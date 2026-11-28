@@ -256,10 +256,14 @@ fn base_details(
                 (
                     Some(u.owner),
                     u.plot,
-                    2 + ["flight_deck", "hangar_deck", "folding_wings"]
-                        .iter()
-                        .filter(|k| u.promotions.contains(k))
-                        .count(),
+                    2 + [
+                        crate::tactics::PromotionId::FlightDeck,
+                        crate::tactics::PromotionId::HangarDeck,
+                        crate::tactics::PromotionId::FoldingWings,
+                    ]
+                    .into_iter()
+                    .filter(|&promotion| u.promotions.contains_id(promotion))
+                    .count(),
                 )
             }),
     }
@@ -371,8 +375,10 @@ pub(crate) fn mark_patrol_combat(game: &mut Game, id: UnitId) {
 
 fn retain_legacy_recovery_after_activity(unit: &mut Unit) {
     // These paths previously allowed further recovery for eligible bombers with Tactical Maintenance.
-    let eligible =
-        unit.recovery_eligible != Some(false) && unit.promotions.contains("tactical_maintenance");
+    let eligible = unit.recovery_eligible != Some(false)
+        && unit
+            .promotions
+            .contains_id(crate::tactics::PromotionId::TacticalMaintenance);
     unit.recovery_eligible = Some(eligible);
 }
 

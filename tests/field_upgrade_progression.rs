@@ -1,4 +1,5 @@
 //! Field upgrade selection, admission, and replacement.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
@@ -339,7 +340,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
     for (last_unit, closed_borders) in [(false, true), (true, false), (true, true)] {
         let (mut sim, actor, warrior, settler) = unfounded_maori_upgrade_fixture();
         let source = sim.game.units.get_mut(warrior).unwrap();
-        source.promotions.insert("battlecry".into());
+        source.promotions.insert_id(PromotionId::Battlecry);
         source.training_experience_percent = 30;
         source.permanent_abilities.extend([
             (PermanentUnitAbility::BarracksExperience, 25),
@@ -446,7 +447,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
                 (successor.plot, successor.hp, successor.experience),
                 (plot, 67, 7)
             );
-            assert!(successor.promotions.contains("battlecry"));
+            assert!(successor.promotions.contains_id(PromotionId::Battlecry));
             assert_eq!(successor.training_experience_bonus(), 25);
             assert_eq!(successor.upgrade_experience_modifier_q8, 2);
             assert_eq!(tactics::promotion_level(&sim.game, replacement), 2);
@@ -669,8 +670,13 @@ fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
 
     let (mut sim, actor, warrior, _) = unfounded_maori_upgrade_fixture();
     let source = sim.game.units.get_mut(warrior).unwrap();
-    for promotion in ["battlecry", "commando", "zweihander", "elite_guard"] {
-        source.promotions.insert(promotion.into());
+    for promotion in [
+        PromotionId::Battlecry,
+        PromotionId::Commando,
+        PromotionId::Zweihander,
+        PromotionId::EliteGuard,
+    ] {
+        source.promotions.insert_id(promotion);
     }
     sim.game.systems.tactics.promotion_levels.insert(warrior, 4);
     let origin = prevent_upgrade_landing(&mut sim, actor, warrior);
@@ -1131,7 +1137,7 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
         u.training_experience_percent = 25;
         u.training_movement_bonus = 1;
         u.standing_order = c6_sim::model::StandingOrder::Fortify;
-        u.promotions.insert("battlecry".into());
+        u.promotions.insert_id(PromotionId::Battlecry);
         u.fortified = true;
         let original = u.clone();
         let city_state = *sim
@@ -1611,7 +1617,7 @@ fn stock_unplaced_upgrade_uses_earned_xp_and_the_owners_promotion_movement_rule(
         let source = sim.game.units.get_mut(warrior).unwrap();
         source.hp = 42;
         source.experience = xp;
-        source.promotions.insert("battlecry".into());
+        source.promotions.insert_id(PromotionId::Battlecry);
         sim.game.systems.tactics.promotion_levels.insert(warrior, 1);
         tactics::grant_free_promotion(&sim.rules, &mut sim.game, warrior, 1).unwrap();
         prevent_upgrade_landing(&mut sim, actor, warrior);
@@ -1627,7 +1633,7 @@ fn stock_unplaced_upgrade_uses_earned_xp_and_the_owners_promotion_movement_rule(
         assert!(!before_movement.unwrap().is_empty());
         let promote = Command::System(SystemCommand::Tactics(Tactical::Promote {
             unit,
-            promotion: "tortoise".into(),
+            promotion: PromotionId::Tortoise,
         }));
         assert_eq!(view.allows(&promote).unwrap(), earns_promotion);
         assert_eq!(sim.validate(actor, &promote).is_ok(), earns_promotion);

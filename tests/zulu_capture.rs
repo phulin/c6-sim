@@ -1,4 +1,5 @@
 //! Synthetic public-documentation profile; no native parity claim.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
@@ -89,9 +90,9 @@ fn scenario(naval: bool, size: u8, civics: &[CivicId]) -> (Simulator, UnitId, Ci
         attacks_remaining: 1,
         experience: 17,
         promotions: if naval {
-            ["helmsman".into()].into()
+            [PromotionId::Helmsman].into()
         } else {
-            ["battlecry".into()].into()
+            [PromotionId::Battlecry].into()
         },
         ..Default::default()
     });

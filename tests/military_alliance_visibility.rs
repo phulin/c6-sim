@@ -2,6 +2,7 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -381,7 +382,7 @@ fn leader_promotion_and_naval_sight_extend_both_concealment_checks() {
     let destroyer = sim.game.players.get(PLAYER).unwrap().units[0];
     let unit = sim.game.units.get_mut(destroyer).unwrap();
     unit.kind = "destroyer".into();
-    unit.promotions.insert("spyglass".into());
+    unit.promotions.insert_id(PromotionId::Spyglass);
     let set_naval_sight = |game: &mut Game, bonus| {
         game.systems
             .culture
@@ -491,7 +492,7 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
         .get_mut(concealed)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     let spy = add_unit(&mut sim.game, THIRD, "spy", ALLY_PLOT);
     let old_plot = PlotId(8);
     let new_plot = PlotId(13);

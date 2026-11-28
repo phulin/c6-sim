@@ -297,7 +297,7 @@ pub(super) fn truth_zone_of_control(
                 && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
                     target.source_projects(
                         definition,
-                        unit.promotions.contains("suppression"),
+                        unit.promotions.contains_id(PromotionId::Suppression),
                         unit.embarked,
                         || super::at_war(game, owner, unit.owner),
                         |religion| religious_hostility(unit.religion, religion),
@@ -458,7 +458,7 @@ fn stock_zone_of_control(
                             target.stock_source_projects(
                                 &unit.kind,
                                 source,
-                                unit.promotions.contains("suppression"),
+                                unit.promotions.contains_id(PromotionId::Suppression),
                                 unit.embarked,
                                 || super::at_war(game, owner, unit.owner),
                                 |faith| religious_hostility(unit.religion, faith),

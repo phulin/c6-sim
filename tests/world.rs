@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
@@ -277,7 +278,7 @@ fn visibility_contacts_use_unit_detection_and_stable_first_viewer_order() {
         if unit.owner == city_state {
             unit.kind = "scout".into();
             unit.plot = concealed_plot;
-            unit.promotions.insert("camouflage".into());
+            unit.promotions.insert_id(PromotionId::Camouflage);
         } else {
             unit.plot = initial_viewer;
         }

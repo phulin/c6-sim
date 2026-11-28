@@ -332,7 +332,7 @@ impl Plan {
 }
 
 fn credit_loot(game: &mut Game, actor: PlayerId, unit: UnitId) -> i32 {
-    if !has(game, unit, "loot") {
+    if !has(game, unit, crate::tactics::PromotionId::Loot) {
         return 0;
     }
     let scaled = combat::scaled_naval_promotion_gold(game, 50);

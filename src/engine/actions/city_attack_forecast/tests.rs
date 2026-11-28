@@ -12,6 +12,7 @@ use crate::{
     model::{City, District, PlayerKind, Plot, Terrain, Unit},
     production::ConstructionStatus,
     setup::{GameConfig, new_game},
+    tactics::PromotionId,
 };
 use std::sync::Arc;
 
@@ -235,7 +236,7 @@ fn forecast_uses_current_position_terrain_and_river_without_attack_admission() {
         .get_mut(attacker)
         .unwrap()
         .promotions
-        .insert("urban_warfare".into());
+        .insert_id(PromotionId::UrbanWarfare);
     let promoted = fixture.forecast(attacker);
     assert_eq!((promoted.target_damage, promoted.self_damage), (32, 28));
     fixture.execute_at_fixed_roll(attacker, AttackMode::Melee);

@@ -344,12 +344,7 @@ fn promotions<'a>(
         .then_some(())
         .into_iter()
         .flat_map(move |_| view.promotion_options(unit))
-        .map(move |promotion| {
-            tactical(Tactical::Promote {
-                unit,
-                promotion: promotion.into(),
-            })
-        })
+        .map(move |promotion| tactical(Tactical::Promote { unit, promotion }))
 }
 
 fn captures(view: &PlayerView<'_>, unit: UnitId, state: &Unit) -> impl Iterator<Item = Command> {

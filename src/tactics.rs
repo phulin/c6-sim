@@ -128,7 +128,7 @@ pub enum Command {
     },
     Promote {
         unit: UnitId,
-        promotion: String,
+        promotion: PromotionId,
     },
     CoastalRaid {
         unit: UnitId,
@@ -270,7 +270,7 @@ pub fn validate(
         | Command::LinkEscortFrom { .. }
         | Command::UnlinkEscort { .. } => EscortPlan::prepare(rules, game, actor, cmd).is_some(),
         Command::Promote { unit, promotion } => {
-            promotions::prepare_for_player(rules, game, actor, p, *unit, promotion).is_some()
+            promotions::prepare_for_player(rules, game, actor, p, *unit, *promotion).is_some()
         }
     };
     if valid {
@@ -312,7 +312,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Engineer { unit, work } => prepare_engineer_work(rules, game, actor, unit, &work)
             .map(|plan| plan.apply(rules, game)),
         Command::Promote { unit, promotion } => {
-            prepare_promotion(rules, game, actor, unit, &promotion)
+            prepare_promotion(rules, game, actor, unit, promotion)
                 .map(|plan| plan.apply(rules, game))
         }
         Command::Pillage { .. } | Command::Repair { .. } => {
@@ -592,8 +592,13 @@ fn set_infrastructure_damage(
 
 fn pillage_movement_cost(game: &Game, unit: UnitId) -> crate::MovementPoints {
     crate::MovementPoints::from_whole(
-        crate::civilization::complete::pillage_movement_cost(game, unit)
-            .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 }),
+        crate::civilization::complete::pillage_movement_cost(game, unit).unwrap_or(
+            if has(game, unit, PromotionId::Depredation) {
+                1
+            } else {
+                3
+            },
+        ),
     )
 }
 

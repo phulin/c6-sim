@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -91,18 +92,23 @@ fn engine_promotion_prerequisites_and_explicit_selection() {
             PlayerId(0),
             EngineCommand::System(SystemCommand::Tactics(Command::Promote {
                 unit: id,
-                promotion: "elite_guard".into()
+                promotion: PromotionId::EliteGuard
             }))
         )
         .is_err()
     );
-    for key in ["battlecry", "commando", "zweihander", "elite_guard"] {
+    for promotion in [
+        PromotionId::Battlecry,
+        PromotionId::Commando,
+        PromotionId::Zweihander,
+        PromotionId::EliteGuard,
+    ] {
         s.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
         execute(
             &mut s,
             Command::Promote {
                 unit: id,
-                promotion: key.into(),
+                promotion,
             },
         );
     }
@@ -117,9 +123,9 @@ fn conditional_promotions_do_not_leak_to_other_targets() {
     let to = g.board.neighbors(PlotId(0))[0];
     let enemy = unit(&mut g, 1, "warrior", to);
     g.units.get_mut(id).unwrap().promotions.extend([
-        "volley".into(),
-        "arrow_storm".into(),
-        "incendiaries".into(),
+        PromotionId::Volley,
+        PromotionId::ArrowStorm,
+        PromotionId::Incendiaries,
     ]);
     let ctx = CombatContext {
         opponent: Some(c6_sim::engine::AttackTarget::Unit(enemy)),
@@ -865,7 +871,7 @@ fn siege_without_expert_crew_can_fire_before_moving() {
         .get_mut(id)
         .unwrap()
         .promotions
-        .insert("expert_crew".into());
+        .insert_id(PromotionId::ExpertCrew);
     assert!(tactics::can_attack_after_moving(&r, &g, id));
 }
 
@@ -891,7 +897,11 @@ fn tactical_queries_preserve_conditional_targets_and_gate_owned_choices() {
     };
     let before = sim.game.rng.clone();
     let view = sim.player_view().unwrap();
-    assert!(!view.promotion_options(military).any(|p| p == "battlecry"));
+    assert!(
+        !view
+            .promotion_options(military)
+            .any(|p| p == PromotionId::Battlecry)
+    );
     let repair = EngineCommand::System(SystemCommand::Tactics(Command::Repair {
         unit: repairer,
         target: PillageTarget::Improvement,
@@ -912,7 +922,7 @@ fn tactical_queries_preserve_conditional_targets_and_gate_owned_choices() {
         sim.player_view()
             .unwrap()
             .promotion_options(military)
-            .any(|p| p == "battlecry")
+            .any(|p| p == PromotionId::Battlecry)
     );
 }
 
@@ -940,7 +950,7 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
         a.recovery_eligible = Some(true);
         a.fortified = true;
         a.fortified_turns = 2;
-        a.promotions.insert("battlecry".into());
+        a.promotions.insert_id(PromotionId::Battlecry);
         a.permanent_abilities
             .insert(PermanentUnitAbility::HimeriosExperience, 25);
         a.permanent_abilities
@@ -955,7 +965,7 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
         b.attacks_remaining = 0;
         b.activity = UnitActivity::Attacked;
         b.promotions
-            .extend(["tortoise".into(), "amphibious".into()]);
+            .extend([PromotionId::Tortoise, PromotionId::Amphibious]);
         b.permanent_abilities.extend([
             (PermanentUnitAbility::HimeriosExperience, 50),
             (PermanentUnitAbility::TimurExperience, 75),
@@ -1035,9 +1045,12 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
     assert_eq!(merged.fortified_turns, 2);
     assert_eq!(
         merged.promotions,
-        ["amphibious", "battlecry", "tortoise"]
-            .map(String::from)
-            .into()
+        [
+            PromotionId::Amphibious,
+            PromotionId::Battlecry,
+            PromotionId::Tortoise
+        ]
+        .into()
     );
     assert_eq!(tactics::promotion_level(&s.game, survivor), 2);
     assert_eq!(
@@ -1070,7 +1083,7 @@ fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
         &mut s,
         Command::Promote {
             unit: survivor,
-            promotion: "commando".into(),
+            promotion: PromotionId::Commando,
         },
     );
     assert_eq!(tactics::promotion_level(&s.game, survivor), 3);

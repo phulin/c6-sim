@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     air::{self, Base},
@@ -131,7 +132,7 @@ fn carrier_sight_tracks_its_highest_boarded_plane_and_current_position() {
         .get_mut(carrier)
         .unwrap()
         .promotions
-        .insert("scout_planes".into());
+        .insert_id(PromotionId::ScoutPlanes);
     let outer_target = unit(&mut sim, RIVAL, "warrior", plot(10, 5));
     sim.game.board.get_mut(plot(16, 6)).unwrap().terrain = Terrain::Mountain;
     init_visibility(&mut sim);

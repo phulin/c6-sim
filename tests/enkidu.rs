@@ -1,4 +1,5 @@
 //! Synthetic public-description profile, not native parity.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
@@ -304,7 +305,11 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
         let a = unit(&mut g, 0, 40);
         unit(&mut g, 1, 42);
         g.units.get_mut(a).unwrap().kind = "privateer".into();
-        g.units.get_mut(a).unwrap().promotions.insert("loot".into());
+        g.units
+            .get_mut(a)
+            .unwrap()
+            .promotions
+            .insert_id(PromotionId::Loot);
         g.board.get_mut(PlotId(40)).unwrap().terrain = Terrain::Coast;
         let t = g.board.get_mut(PlotId(41)).unwrap();
         t.owner = Some(PlayerId(2));
@@ -390,7 +395,7 @@ fn coastal_tribal_village_awards_loot_in_addition_to_the_village_reward() {
         .get_mut(a)
         .unwrap()
         .promotions
-        .insert("loot".into());
+        .insert_id(PromotionId::Loot);
     let c = engine::Command::System(SystemCommand::Tactics(Command::CoastalRaid {
         unit: a,
         plot: village,

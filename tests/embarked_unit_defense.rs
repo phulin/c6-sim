@@ -5,6 +5,7 @@ mod owner_activation;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::WonderKind;
 use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 use c6_sim::{
@@ -246,7 +247,7 @@ fn giant_death_robot_jump_offers_use_disclosed_landing_occupancy() {
                 .get_mut(blocker)
                 .unwrap()
                 .promotions
-                .insert("camouflage".into());
+                .insert_id(PromotionId::Camouflage);
         }
         assert_eq!(
             c6_sim::visibility::unit_visible(&sim.rules, &sim.game, ACTOR, blocker),
@@ -668,7 +669,7 @@ fn mana_adds_embarked_movement_and_ranged_defense_keeps_formation_wounds_and_tor
     player.era = Era::Classical;
     let warrior = sim.game.units.get_mut(defender).unwrap();
     warrior.hp = 80;
-    warrior.promotions.insert("tortoise".into());
+    warrior.promotions.insert_id(PromotionId::Tortoise);
     sim.game
         .systems
         .tactics
@@ -760,7 +761,7 @@ fn a_fighter_strike_uses_embarked_defense_before_the_ranged_promotion() {
     let defender = embarked(&mut sim, DEFENDER, "warrior", target);
     let warrior = sim.game.units.get_mut(defender).unwrap();
     warrior.hp = 90;
-    warrior.promotions.insert("tortoise".into());
+    warrior.promotions.insert_id(PromotionId::Tortoise);
     air::reconcile(&sim.rules, &mut sim.game);
     activate(&mut sim, ACTOR);
     let mut rng = sim.game.rng.clone();
@@ -838,7 +839,7 @@ fn shore_assault_uses_land_strength_and_amphibious_removes_its_penalty() {
                 .get_mut(warrior)
                 .unwrap()
                 .promotions
-                .insert("amphibious".into());
+                .insert_id(PromotionId::Amphibious);
         }
         trial.execute(ACTOR, order.clone()).unwrap();
         assert_eq!(

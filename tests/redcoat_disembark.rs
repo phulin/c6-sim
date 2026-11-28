@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::{CivilizationKind, LeaderKind, PlayerCivilization};
 use c6_sim::research::membership::TechnologyId;
@@ -160,7 +161,7 @@ fn independent_disembarkation_caps_movement_at_the_land_allowance() {
         let unit = sim.game.units.get_mut(id).unwrap();
         unit.movement_start = Some(budget);
         if amphibious {
-            unit.promotions.insert("amphibious".into());
+            unit.promotions.insert_id(PromotionId::Amphibious);
         }
         check_step(
             &mut sim,
@@ -193,7 +194,7 @@ fn independent_move_to_settles_disembarkation_after_passing_an_occupied_tile() {
         .extend([TechnologyId::SquareRigging, TechnologyId::SteamPower]);
     let mover = sim.game.units.get_mut(id).unwrap();
     mover.movement_start = Some(budget);
-    mover.promotions.insert("amphibious".into());
+    mover.promotions.insert_id(PromotionId::Amphibious);
     let blocker = unit(&mut sim, "archer", TO, ACTOR, budget);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_eq!(
@@ -255,7 +256,7 @@ fn ordinary_and_amphibious_transitions_keep_their_prices() {
                 .get_mut(id)
                 .unwrap()
                 .promotions
-                .insert("amphibious".into());
+                .insert_id(PromotionId::Amphibious);
         }
         check_step(
             &mut sim,

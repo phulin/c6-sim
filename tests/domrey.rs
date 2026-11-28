@@ -1,4 +1,4 @@
-
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -233,7 +233,7 @@ fn embarked_siege_cannot_bombard_even_with_move_and_fire_or_exceptions() {
         let u = sim.game.units.get_mut(id).unwrap();
         u.plot = PlotId(1);
         u.embarked = true;
-        u.promotions.insert("expert_crew".into());
+        u.promotions.insert_id(PromotionId::ExpertCrew);
         unit(&mut sim, "supply_convoy", 1, ACTOR);
         assert!(!offers_order(&sim, &attack));
         assert!(sim.validate(ACTOR, &attack).is_err());

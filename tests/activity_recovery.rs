@@ -1,4 +1,5 @@
 //! Public-description coverage for this independent approximate simulator.
+use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -374,7 +375,7 @@ fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
         OWNER,
         Command::System(Tactics(tactics::Command::Promote {
             unit: veteran,
-            promotion: "battlecry".into(),
+            promotion: PromotionId::Battlecry,
         })),
     )
     .unwrap();
@@ -501,7 +502,7 @@ fn round_recovery_stacks_medics_supply_convoys_and_chaplain() {
     let chaplain = unit(&mut sim, OWNER, "apostle", adjacent, 100);
     let chaplain = sim.game.units.get_mut(chaplain).unwrap();
     chaplain.religious_strength = 110;
-    chaplain.promotions.insert("chaplain".into());
+    chaplain.promotions.insert_id(PromotionId::Chaplain);
     unit(&mut sim, OTHER, "medic", adjacent, 100);
 
     activate(&mut sim, OWNER);
@@ -525,7 +526,7 @@ fn naval_round_recovery_stacks_both_promotions_and_neutral_knarr() {
             .get_mut(ship)
             .unwrap()
             .promotions
-            .extend(["auxiliary_ships".into(), "supply_fleet".into()]);
+            .extend([PromotionId::AuxiliaryShips, PromotionId::SupplyFleet]);
 
         activate(&mut sim, OWNER);
 
@@ -856,7 +857,7 @@ fn attacking_then_fortifying_remains_active_even_with_budget_remaining() {
         .get_mut(id)
         .unwrap()
         .promotions
-        .insert("guerrilla".into());
+        .insert_id(PromotionId::Guerrilla);
     let target_plot = sim
         .game
         .board

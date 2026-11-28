@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::membership::CivicId;
+use c6_sim::tactics::PromotionId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -537,7 +538,7 @@ fn class_promotions_are_explicit_and_conditional() {
         &mut g,
         Command::Promote {
             unit: a,
-            promotion: "tortoise".into(),
+            promotion: PromotionId::Tortoise,
         },
     );
     assert_eq!(
@@ -557,7 +558,7 @@ fn class_promotions_are_explicit_and_conditional() {
             PlayerId(0),
             &Command::Promote {
                 unit: a,
-                promotion: "volley".into()
+                promotion: PromotionId::Volley
             }
         )
         .is_err()
@@ -576,10 +577,13 @@ fn stock_promotion_thresholds_are_fixed_and_authored_thresholds_scale() {
             rules: rules.into(),
             game,
         };
-        for (level, promotion, threshold) in [(1, "battlecry", first), (2, "commando", second)] {
+        for (level, promotion, threshold) in [
+            (1, PromotionId::Battlecry, first),
+            (2, PromotionId::Commando, second),
+        ] {
             let tactic = Command::Promote {
                 unit: veteran,
-                promotion: promotion.into(),
+                promotion,
             };
             let command = EngineCommand::System(SystemCommand::Tactics(tactic));
             for (xp, ready) in [(threshold - 1, false), (threshold, true)] {
@@ -613,7 +617,7 @@ fn stock_promotion_thresholds_are_fixed_and_authored_thresholds_scale() {
                     .get_mut(veteran)
                     .unwrap()
                     .promotions
-                    .insert("tortoise".into());
+                    .insert_id(PromotionId::Tortoise);
             }
         }
     }

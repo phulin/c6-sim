@@ -1,4 +1,5 @@
 //! Treasury bankruptcy exercised through real EndTurn settlement.
+use c6_sim::tactics::PromotionId;
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
@@ -613,7 +614,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
         .get_mut(military)
         .unwrap()
         .promotions
-        .insert("battlecry".into());
+        .insert_id(PromotionId::Battlecry);
     funded
         .game
         .players

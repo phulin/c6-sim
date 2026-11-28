@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::GovernmentKind;
@@ -135,7 +136,7 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
         .get_mut(concealed)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     unit(game, CITY_STATE, "warrior", remote_unit);
     let ally_plot = plot(10, 2);
     unit(game, RIVAL, "warrior", ally_plot);

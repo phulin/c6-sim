@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::membership::CivicId;
@@ -491,7 +492,7 @@ fn concealed_blockers_do_not_change_choices_or_validation_before_a_commit() {
         .get_mut(defender)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     assert_eq!(offers(&sim, unit), clear_choices);
     allowed(&sim, unit, SEVEN_WRAPPED, true);
 

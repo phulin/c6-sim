@@ -1,4 +1,5 @@
 //! Combat and lifecycle regressions for fortified sites.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -134,7 +135,7 @@ fn suppression_can_close_a_siege_gap_but_religious_units_cannot() {
         .get_mut(ranged)
         .unwrap()
         .promotions
-        .insert("suppression".into());
+        .insert_id(PromotionId::Suppression);
     assert!(f::under_siege(&s.rules, &s.game, site));
 
     s.game.board.set_river(ring[0], ring[1], true);
@@ -1101,7 +1102,7 @@ fn stock_move_to_attacks_or_enters_a_depleted_encampment() {
         let moving = s.game.units.get_mut(mover).unwrap();
         moving.kind = kind.into();
         moving.attacks_remaining = attacks;
-        moving.promotions.insert("breakthrough".into());
+        moving.promotions.insert_id(PromotionId::Breakthrough);
         if civilian {
             unit(&mut s, 1, "builder", to);
         }
@@ -1148,7 +1149,7 @@ fn stock_move_to_cannot_bypass_a_depleted_encampments_enemy_or_movement_checks()
     let mover = unit(&mut s, actor.0, "tank", from);
     let moving = s.game.units.get_mut(mover).unwrap();
     moving.attacks_remaining = 0;
-    moving.promotions.insert("breakthrough".into());
+    moving.promotions.insert_id(PromotionId::Breakthrough);
     f::set_inner(&mut s.game, site, 0);
     activate(&mut s, actor);
     assert!(tactics::moves_after_attacking(&s.game, mover));
@@ -1217,7 +1218,7 @@ fn stock_move_to_checks_resident_raw_combat_strength_at_a_depleted_encampment() 
         let mover = unit(&mut s, actor.0, "tank", from);
         let tank = s.game.units.get_mut(mover).unwrap();
         tank.attacks_remaining = 0;
-        tank.promotions.insert("breakthrough".into());
+        tank.promotions.insert_id(PromotionId::Breakthrough);
         let builder = std::sync::Arc::make_mut(&mut s.rules)
             .units
             .get_mut("builder")
@@ -1954,7 +1955,7 @@ fn city_center_actual_melee_defense_includes_terrain_and_river_crossings() {
                 .get_mut(attacker)
                 .unwrap()
                 .promotions
-                .insert("amphibious".into());
+                .insert_id(PromotionId::Amphibious);
         }
         sim.game.rng.gameplay.state = 781;
         assert_eq!(

@@ -1,4 +1,5 @@
 //! Unit attention and route orders.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -1664,7 +1665,7 @@ fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
         .get_mut(enemy)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     sim.game.units.get_mut(enemy).unwrap().plot = blocker;
     let watcher = add(&mut sim, OWNER, "warrior", mid);
     publish_after_air_alert_fixture_change(&mut sim);
@@ -1876,7 +1877,7 @@ fn alert_concealment_detection_belongs_to_observer_not_another_unit() {
         .get_mut(target)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     assert!(!c6_sim::visibility::unit_spots(
         &sim.rules, &sim.game, observer, target
     ));
@@ -1922,7 +1923,7 @@ fn alert_uses_shared_detection_within_its_own_sight_when_automation_runs() {
         .get_mut(enemy)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let alert = Command::AlertUnit { unit: observer };
     assert!(!enemy_disclosed(&sim, enemy));
@@ -1965,7 +1966,7 @@ fn alert_start_uses_current_surface_sight_before_decisions_are_published() {
         .get_mut(enemy)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!enemy_disclosed(&sim, enemy));
@@ -2043,7 +2044,7 @@ fn active_trader_and_unit_with_pending_apostle_choice_cannot_be_disbanded() {
         .systems
         .religion
         .promotion_choices
-        .insert(id, vec!["proselytizer".into()]);
+        .insert(id, vec![PromotionId::Proselytizer]);
     let before = sim.snapshot_json().unwrap();
     assert!(
         sim.execute(OWNER, Command::DisbandUnit { unit: id })
@@ -2800,7 +2801,7 @@ fn move_to_does_not_fight_a_blocker_or_start_war() {
         sim.game.diplomacy.relation_mut(OWNER, rival).at_war = at_war;
         if !attack_available {
             let mover = sim.game.units.get_mut(unit).unwrap();
-            mover.promotions.insert("elite_guard".into());
+            mover.promotions.insert_id(PromotionId::EliteGuard);
             mover.attacks_remaining = 0;
             sim.game
                 .systems

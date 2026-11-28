@@ -226,10 +226,7 @@ impl RandomPolicy {
                         .filter_map(|unit| unit.can_promote.then_some(unit.id)),
                     |unit| {
                         view.promotion_options(unit).map(move |promotion| {
-                            tactical_order(TacticalCommand::Promote {
-                                unit,
-                                promotion: promotion.into(),
-                            })
+                            tactical_order(TacticalCommand::Promote { unit, promotion })
                         })
                     },
                 ),

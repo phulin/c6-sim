@@ -1,16 +1,14 @@
-use std::{collections::BTreeSet, fmt};
+use std::{borrow::Cow, fmt};
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
-
-use crate::model::Key;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser::SerializeSeq};
 
 macro_rules! promotion_ids {
     ($($variant:ident => $key:literal),+ $(,)?) => {
         /// A stock unit promotion shared by rules and gameplay state.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[repr(u8)]
         pub enum PromotionId {
-            $($variant),+
+            $(#[serde(rename = $key)] $variant),+
         }
 
         impl PromotionId {
@@ -149,6 +147,7 @@ promotion_ids! {
     Zweihander => "zweihander",
 }
 
+const PILGRIM_VISITED_KEY: &str = "pilgrim_visited";
 const WORDS: usize = PromotionId::ALL.len().div_ceil(u64::BITS as usize);
 
 impl PromotionId {
@@ -165,8 +164,8 @@ impl PromotionId {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct PromotionSet {
     known: [u64; WORDS],
-    // Authored snapshots can include names outside the stock promotion catalog.
-    extra: BTreeSet<Key>,
+    // The Pilgrim reward marker shares the saved array and contributes to progression counts.
+    pub(crate) pilgrim_visited: bool,
 }
 
 impl PromotionSet {
@@ -182,35 +181,15 @@ impl PromotionSet {
         self.known[word] != previous
     }
 
-    pub fn contains(&self, key: &str) -> bool {
-        match PromotionId::from_key(key) {
-            Some(id) => self.contains_id(id),
-            None => self.extra.contains(key),
-        }
-    }
-
-    pub fn insert(&mut self, key: Key) -> bool {
-        match PromotionId::from_key(&key) {
-            Some(id) => self.insert_id(id),
-            None => self.extra.insert(key),
-        }
-    }
-
-    pub fn remove(&mut self, key: &str) -> bool {
-        match PromotionId::from_key(key) {
-            Some(id) => {
-                let (word, mask) = id.bit();
-                let previous = self.known[word];
-                self.known[word] &= !mask;
-                self.known[word] != previous
-            }
-            None => self.extra.remove(key),
-        }
+    pub fn remove_id(&mut self, id: PromotionId) -> bool {
+        let (word, mask) = id.bit();
+        let previous = self.known[word];
+        self.known[word] &= !mask;
+        self.known[word] != previous
     }
 
     pub fn clear(&mut self) {
-        self.known.fill(0);
-        self.extra.clear();
+        *self = Self::default();
     }
 
     pub fn len(&self) -> usize {
@@ -218,11 +197,11 @@ impl PromotionSet {
             .iter()
             .map(|word| word.count_ones() as usize)
             .sum::<usize>()
-            + self.extra.len()
+            + usize::from(self.pilgrim_visited)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.known.iter().all(|&word| word == 0) && self.extra.is_empty()
+        self.known.iter().all(|&word| word == 0) && !self.pilgrim_visited
     }
 
     pub fn iter_ids(&self) -> impl Iterator<Item = PromotionId> {
@@ -241,44 +220,46 @@ impl PromotionSet {
             })
     }
 
-    pub fn iter<'a>(&'a self) -> impl Iterator<Item = &'a str> {
+    fn snapshot_keys(&self) -> impl Iterator<Item = &'static str> {
         crate::ids::merge_names(
-            self.iter_ids().map(|id| -> &'a str { id.key() }),
-            self.extra.iter().map(Key::as_str),
+            self.iter_ids().map(PromotionId::key),
+            self.pilgrim_visited
+                .then_some(PILGRIM_VISITED_KEY)
+                .into_iter(),
         )
+    }
+}
+
+impl fmt::Display for PromotionId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.key())
     }
 }
 
 impl fmt::Debug for PromotionSet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_set().entries(self.iter()).finish()
+        formatter.debug_set().entries(self.snapshot_keys()).finish()
     }
 }
 
-impl From<BTreeSet<Key>> for PromotionSet {
-    fn from(keys: BTreeSet<Key>) -> Self {
-        keys.into_iter().collect()
+impl<const N: usize> From<[PromotionId; N]> for PromotionSet {
+    fn from(ids: [PromotionId; N]) -> Self {
+        ids.into_iter().collect()
     }
 }
 
-impl<const N: usize> From<[Key; N]> for PromotionSet {
-    fn from(keys: [Key; N]) -> Self {
-        keys.into_iter().collect()
-    }
-}
-
-impl FromIterator<Key> for PromotionSet {
-    fn from_iter<T: IntoIterator<Item = Key>>(keys: T) -> Self {
+impl FromIterator<PromotionId> for PromotionSet {
+    fn from_iter<T: IntoIterator<Item = PromotionId>>(ids: T) -> Self {
         let mut set = Self::default();
-        set.extend(keys);
+        set.extend(ids);
         set
     }
 }
 
-impl Extend<Key> for PromotionSet {
-    fn extend<T: IntoIterator<Item = Key>>(&mut self, keys: T) {
-        for key in keys {
-            self.insert(key);
+impl Extend<PromotionId> for PromotionSet {
+    fn extend<T: IntoIterator<Item = PromotionId>>(&mut self, ids: T) {
+        for id in ids {
+            self.insert_id(id);
         }
     }
 }
@@ -286,7 +267,7 @@ impl Extend<Key> for PromotionSet {
 impl Serialize for PromotionSet {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.len()))?;
-        for key in self.iter() {
+        for key in self.snapshot_keys() {
             sequence.serialize_element(key)?;
         }
         sequence.end()
@@ -295,7 +276,17 @@ impl Serialize for PromotionSet {
 
 impl<'de> Deserialize<'de> for PromotionSet {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::deserialize(deserializer).map(|keys| keys.into_iter().collect())
+        let mut set = Self::default();
+        for key in Vec::<Cow<'de, str>>::deserialize(deserializer)? {
+            if key == PILGRIM_VISITED_KEY {
+                set.pilgrim_visited = true;
+            } else {
+                let id = PromotionId::from_key(&key)
+                    .ok_or_else(|| D::Error::custom(format!("unknown unit promotion `{key}`")))?;
+                set.insert_id(id);
+            }
+        }
+        Ok(set)
     }
 }
 
@@ -316,43 +307,80 @@ mod tests {
     }
 
     #[test]
-    fn old_unit_snapshot_names_roundtrip_into_one_membership_set() {
+    fn stock_snapshot_preserves_lexical_keys_and_pilgrim_reward_marker() {
         let mut snapshot = serde_json::to_value(crate::model::Unit::default()).unwrap();
         snapshot["promotions"] = serde_json::json!([
-            "unknown",
             "zweihander",
             "battlecry",
-            "bar",
             "pilgrim_visited",
             "battlecry",
+            "pilgrim",
             "martyr"
         ]);
         let mut unit: crate::model::Unit = serde_json::from_value(snapshot).unwrap();
-        assert_eq!(unit.promotions.len(), 6);
+        assert_eq!(unit.promotions.len(), 5);
         assert!(unit.promotions.iter_ids().eq([
             PromotionId::Battlecry,
             PromotionId::Martyr,
+            PromotionId::Pilgrim,
             PromotionId::Zweihander,
         ]));
         assert!(unit.promotions.contains_id(PromotionId::Battlecry));
         assert!(!unit.promotions.insert_id(PromotionId::Battlecry));
-        assert!(!unit.promotions.insert("battlecry".into()));
-        assert!(unit.promotions.contains("pilgrim_visited"));
-        assert!(unit.promotions.remove("unknown"));
-        assert!(!unit.promotions.remove("unknown"));
+        assert!(unit.promotions.pilgrim_visited);
         assert_eq!(
             serde_json::to_value(&unit).unwrap()["promotions"],
             serde_json::json!([
-                "bar",
                 "battlecry",
                 "martyr",
+                "pilgrim",
                 "pilgrim_visited",
                 "zweihander"
             ])
         );
-        assert!(unit.promotions.remove("zweihander"));
+        assert!(unit.promotions.remove_id(PromotionId::Zweihander));
         assert!(!unit.promotions.contains_id(PromotionId::Zweihander));
         unit.promotions.clear();
         assert!(unit.promotions.is_empty());
+    }
+
+    #[test]
+    fn commands_keep_stock_promotion_wire_keys() {
+        let tactical = crate::tactics::Command::Promote {
+            unit: crate::ids::UnitId(7),
+            promotion: PromotionId::EliteGuard,
+        };
+        let tactical_wire = serde_json::json!({"Promote": {"unit": 7, "promotion": "elite_guard"}});
+        assert_eq!(serde_json::to_value(&tactical).unwrap(), tactical_wire);
+        assert_eq!(
+            serde_json::from_value::<crate::tactics::Command>(tactical_wire).unwrap(),
+            tactical
+        );
+
+        let religious = crate::religion::Command::Promote {
+            apostle: crate::ids::UnitId(9),
+            promotion: PromotionId::HeathenConversion,
+        };
+        let religious_wire =
+            serde_json::json!({"Promote": {"apostle": 9, "promotion": "heathen_conversion"}});
+        assert_eq!(serde_json::to_value(&religious).unwrap(), religious_wire);
+        assert_eq!(
+            serde_json::from_value::<crate::religion::Command>(religious_wire).unwrap(),
+            religious
+        );
+    }
+
+    #[test]
+    fn unknown_promotion_names_are_rejected() {
+        let names = serde_json::json!(["authored_ability"]);
+        let error = serde_json::from_value::<PromotionSet>(names).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown unit promotion `authored_ability`")
+        );
+        assert!(
+            serde_json::from_value::<PromotionId>(serde_json::json!("pilgrim_visited")).is_err()
+        );
     }
 }

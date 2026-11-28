@@ -1,4 +1,5 @@
 //! Admission/discovery regressions for this independent approximate simulator.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
@@ -309,7 +310,7 @@ fn hidden_changes_do_not_change_actor_attack_facts_or_consume_rng() {
         .get_mut(b)
         .unwrap()
         .promotions
-        .insert("tortoise".into());
+        .insert_id(PromotionId::Tortoise);
     s.game.units.get_mut(b).unwrap().movement = c6_sim::MovementPoints::ZERO;
     let after = attacks(&s);
     assert_eq!(before, after);
@@ -359,7 +360,7 @@ fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
         .get_mut(guard)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     let mut departed = Simulator {
         rules: concealed.rules.clone(),
         game: concealed.game.clone(),
@@ -684,9 +685,9 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let unit = sim.game.units.get_mut(a).unwrap();
         let full = unit.movement;
-        unit.promotions.insert("wolfpack".into());
+        unit.promotions.insert_id(PromotionId::Wolfpack);
         if silent_running {
-            unit.promotions.insert("silent_running".into());
+            unit.promotions.insert_id(PromotionId::SilentRunning);
         }
         let attack_allowance = tactics::attacks_per_turn(&sim.game, a);
         sim.game.units.get_mut(a).unwrap().attacks_remaining = attack_allowance;
@@ -794,7 +795,7 @@ fn expert_marksman_retains_both_attacks_after_spending_movement() {
     let (mut sim, attacker, target) = arena("archer", 1);
     let owner = PlayerId(0);
     let unit_state = sim.game.units.get_mut(attacker).unwrap();
-    unit_state.promotions.insert("expert_marksman".into());
+    unit_state.promotions.insert_id(PromotionId::ExpertMarksman);
     unit_state.attacks_remaining = 2;
     unit_state.movement = Mp::from_quarters(3);
     let plot = unit_state.plot;
@@ -860,7 +861,7 @@ fn civilian_capture_respects_movement_permission_after_an_extra_attack() {
     let civilian = unit(&sim.rules, &mut sim.game, 1, "builder", civilian_plot);
     let unit_state = sim.game.units.get_mut(attacker).unwrap();
     let full = unit_state.movement;
-    unit_state.promotions.insert("expert_marksman".into());
+    unit_state.promotions.insert_id(PromotionId::ExpertMarksman);
     unit_state.attacks_remaining = 2;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let capture = Command::System(c6_sim::systems::SystemCommand::Tactics(
@@ -896,7 +897,7 @@ fn attack_allowance_combines_expert_marksman_and_elite_guard() {
         .get_mut(attacker)
         .unwrap()
         .promotions
-        .extend(["expert_marksman".into(), "elite_guard".into()]);
+        .extend([PromotionId::ExpertMarksman, PromotionId::EliteGuard]);
     assert_eq!(tactics::attacks_per_turn(&sim.game, attacker), 3);
 }
 
@@ -911,7 +912,7 @@ fn stock_melee_charges_terrain_cost_whether_or_not_the_attacker_advances() {
         sim.game.board.get_mut(to).unwrap().hills = true;
         let unit_state = sim.game.units.get_mut(attacker).unwrap();
         let full = unit_state.movement;
-        unit_state.promotions.insert("breakthrough".into());
+        unit_state.promotions.insert_id(PromotionId::Breakthrough);
         unit_state.attacks_remaining = 2;
         if defeated {
             sim.game.units.get_mut(target).unwrap().hp = 1;
@@ -998,7 +999,7 @@ fn stock_melee_charges_escorts_when_a_fortified_site_holds() {
         sim.game.board.clear_rivers();
         let unit_state = sim.game.units.get_mut(attacker).unwrap();
         let full = unit_state.movement;
-        unit_state.promotions.insert("breakthrough".into());
+        unit_state.promotions.insert_id(PromotionId::Breakthrough);
         unit_state.attacks_remaining = 2;
         let escort = unit(&sim.rules, &mut sim.game, 0, "builder", from);
         sim.game.units.get_mut(escort).unwrap().movement = full;

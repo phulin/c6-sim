@@ -1,4 +1,5 @@
 //! Derived values respond to current authoritative state without consuming RNG.
+use c6_sim::tactics::PromotionId;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
@@ -95,7 +96,7 @@ fn unit_retirement_movement_and_wound_immunity_are_local_and_live() {
         .get_mut(first)
         .unwrap()
         .promotions
-        .insert("sanjo".into());
+        .insert_id(PromotionId::Sanjo);
     let before = serde_json::to_string(&game).unwrap();
     let actual = query::unit_stats(&rules, &game, first).unwrap();
     assert_eq!(actual.movement, baseline.movement.with_whole_bonus(2));
@@ -476,7 +477,7 @@ fn escorts_use_both_derived_speeds_and_both_terrain_costs() {
         plot: PlotId(20),
         hp: 100,
         movement: c6_sim::MovementPoints::from_whole(3),
-        promotions: ["ranger".into()].into(),
+        promotions: [PromotionId::Ranger].into(),
         ..Default::default()
     });
     let builder = game.units.insert(Unit {

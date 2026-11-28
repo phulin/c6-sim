@@ -1,4 +1,5 @@
 //! Command-level coverage for ordinary and Sultan Saladin combat adjacency.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
@@ -197,16 +198,12 @@ fn military_flanking_doubles_land_and_naval_attack_and_retaliation() {
 #[test]
 fn flanking_promotions_and_great_people_preserve_multiplicative_model() {
     for (kind, promotion) in [
-        ("horseman", "double_envelopment"),
-        ("warrior_monk", "shadow_strike"),
+        ("horseman", PromotionId::DoubleEnvelopment),
+        ("warrior_monk", PromotionId::ShadowStrike),
     ] {
         let (r, mut g, a, b, _) = arena(false, kind, "warrior", false);
         sultan(&mut g, 0);
-        g.units
-            .get_mut(a)
-            .unwrap()
-            .promotions
-            .insert(promotion.into());
+        g.units.get_mut(a).unwrap().promotions.insert_id(promotion);
         g.systems
             .culture
             .people_effects

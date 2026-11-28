@@ -29,7 +29,7 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
                 view.promotion_options(id)
                     .map(|promotion| Command::Promote {
                         unit: id,
-                        promotion: promotion.into(),
+                        promotion,
                     }),
             );
         }
@@ -51,7 +51,7 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
             view.promotion_options(id)
                 .map(|promotion| Command::Promote {
                     unit: id,
-                    promotion: promotion.into(),
+                    promotion,
                 }),
         );
     }

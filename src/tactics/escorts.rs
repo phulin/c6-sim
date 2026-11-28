@@ -407,7 +407,7 @@ impl Plan {
 }
 
 pub(crate) fn lends_movement(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
-    has(game, id, "escort_mobility")
+    has(game, id, crate::tactics::PromotionId::EscortMobility)
         || game
             .units
             .get(id)

@@ -151,7 +151,7 @@ impl<'a> Choices<'a> {
         let mut add = |command, conditional| out.push(command_family(command, conditional));
         if unit.kind == "apostle" {
             for promotion in promotion_choices(self.game, id) {
-                if promotions::promotion_ready(unit, &promotion) {
+                if promotions::promotion_ready(unit, promotion) {
                     add(
                         Command::Promote {
                             apostle: id,
@@ -327,7 +327,7 @@ impl<'a> Choices<'a> {
                 .owned_unit(*apostle)
                 .filter(|unit| unit.kind == "apostle")
                 .is_some_and(|unit| {
-                    promotions::promotion_available(self.game, *apostle, unit, promotion)
+                    promotions::promotion_available(self.game, *apostle, unit, *promotion)
                 }),
             Command::ConvertBarbarians { apostle } => self
                 .owned_unit(*apostle)

@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
@@ -289,7 +290,7 @@ fn survey_increases_the_guaranteed_recon_village_award() {
         let u = sim.game.units.get_mut(visitor).unwrap();
         u.experience = initial_xp;
         if initial_xp >= 15 {
-            u.promotions.insert("ranger".into());
+            u.promotions.insert_id(PromotionId::Ranger);
         }
         let reward = if seed == 0 {
             npc::Reward::Experience {

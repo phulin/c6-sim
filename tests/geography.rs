@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -176,10 +177,10 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
         game,
     };
 
-    let promote = |ship, promotion: &str| {
+    let promote = |ship, promotion: PromotionId| {
         Command::System(SystemCommand::Tactics(tactics::Command::Promote {
             unit: ship,
-            promotion: promotion.into(),
+            promotion,
         }))
     };
     let sail_to = |sim: &mut Simulator, ship, to| {
@@ -191,8 +192,9 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
         sim.game.units.get_mut(ship).unwrap().movement = MovementPoints::from_whole(4);
     };
 
-    sim.execute(actor, promote(ship, "helmsman")).unwrap();
-    for (level, promotion) in [(1, "rutter"), (2, "convoy")] {
+    sim.execute(actor, promote(ship, PromotionId::Helmsman))
+        .unwrap();
+    for (level, promotion) in [(1, PromotionId::Rutter), (2, PromotionId::Convoy)] {
         restore_movement(&mut sim, ship);
         assert_eq!(tactics::promotion_level(&sim.game, ship), level);
         assert!(sim.validate(actor, &promote(ship, promotion)).is_err());
@@ -384,11 +386,15 @@ fn sight_refresh_can_reveal_a_plot_blocked_for_another_source() {
         .get_mut(sentry)
         .unwrap()
         .promotions
-        .insert("sentry".into());
+        .insert_id(PromotionId::Sentry);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     assert!(g.players.get(p).unwrap().visible.contains(&behind_woods));
 
-    g.units.get_mut(sentry).unwrap().promotions.remove("sentry");
+    g.units
+        .get_mut(sentry)
+        .unwrap()
+        .promotions
+        .remove_id(PromotionId::Sentry);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let viewer = g.players.get(p).unwrap();
     assert!(!viewer.visible.contains(&behind_woods));
@@ -448,7 +454,7 @@ fn scout_sight_respects_range_and_repeatability_on_narrow_and_wide_boards() {
                     .get_mut(observer)
                     .unwrap()
                     .promotions
-                    .insert("sentry".into());
+                    .insert_id(PromotionId::Sentry);
             }
             c6_sim::visibility::refresh_visibility(&rules, &mut game);
             let visible = game.players.get(player).unwrap().visible.clone();

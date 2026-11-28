@@ -4,6 +4,7 @@ use c6_sim::research::membership::TechnologyId;
 mod vegetation_fixture;
 
 use c6_sim::model::DistrictKind;
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, cliffs,
     engine::{AttackMode, AttackTarget, MovementResult},
@@ -164,7 +165,7 @@ fn personal_commando_scales_both_directions_and_preserves_ordinary_cost_rng_and_
             .get_mut(u)
             .unwrap()
             .promotions
-            .extend(["battlecry".into(), "commando".into()]);
+            .extend([PromotionId::Battlecry, PromotionId::Commando]);
         s.game.board.get_mut(LAND).unwrap().feature = Some(Feature::Woods);
         s.game.board.get_mut(LAND).unwrap().road = c6_sim::RouteTier::Railroad;
         s.game.board.set_cliff(LAND, SEA, true);
@@ -188,7 +189,7 @@ fn personal_commando_scales_both_directions_and_preserves_ordinary_cost_rng_and_
         .get_mut(builder)
         .unwrap()
         .promotions
-        .insert("commando".into());
+        .insert_id(PromotionId::Commando);
     s.game.board.set_cliff(LAND, SEA, true);
     assert!(cliffs::blocked(&s.rules, &s.game, builder, LAND));
 }
@@ -205,7 +206,7 @@ fn escort_cannot_inherit_commandos_cliff_capability() {
             .get_mut(guard)
             .unwrap()
             .promotions
-            .extend(["battlecry".into(), "commando".into()]);
+            .extend([PromotionId::Battlecry, PromotionId::Commando]);
         reveal(&mut s);
         s.execute(
             A,
@@ -347,7 +348,7 @@ fn land_assault_and_civilian_capture_require_actual_cliff_access() {
             .get_mut(u)
             .unwrap()
             .promotions
-            .extend(["battlecry".into(), "commando".into()]);
+            .extend([PromotionId::Battlecry, PromotionId::Commando]);
         assert!(has(&s, &c));
         s.execute(A, c).unwrap();
         if capture {

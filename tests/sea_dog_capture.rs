@@ -1,5 +1,6 @@
 //! End-to-end command regressions for the simulator's shared military defeat policy.
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     air,
     civilization::Ability,
@@ -194,7 +195,7 @@ fn formation_probability_ignores_promotions_and_wounded_strength() {
         .get_mut(a)
         .unwrap()
         .promotions
-        .insert("bombardment".into());
+        .insert_id(PromotionId::Bombardment);
     let mut expected = g.rng.clone();
     expected.gameplay.below(12);
     let capture = expected.gameplay.below(100).unwrap() < 67;

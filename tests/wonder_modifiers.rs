@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::GovernmentKind;
@@ -205,7 +206,7 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
         .get_mut(veteran)
         .unwrap()
         .promotions
-        .insert("battlecry".into());
+        .insert_id(PromotionId::Battlecry);
     tactics::grant_free_promotion(&rules, &mut game, locked, 1).unwrap();
 
     let encounter = tactics::Experience::Unit {
@@ -259,7 +260,7 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
         OWNER,
         Command::System(SystemCommand::Tactics(tactics::Command::Promote {
             unit: veteran,
-            promotion: "commando".into(),
+            promotion: PromotionId::Commando,
         })),
     )
     .unwrap();

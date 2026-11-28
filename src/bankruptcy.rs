@@ -160,6 +160,7 @@ pub(crate) fn validate_state(game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tactics::PromotionId;
     use crate::{
         model::{Treasury, Unit, UnitOrder, UnitUpgradeProgress},
         setup::{GameConfig, new_game},
@@ -194,9 +195,9 @@ mod tests {
             hp: 86,
             ..Default::default()
         };
-        source.promotions.insert("battlecry".into());
+        source.promotions.insert_id(PromotionId::Battlecry);
         let placed = crate::lifecycle::insert_unit(&mut game, source.clone());
-        source.promotions.insert("tortoise".into());
+        source.promotions.insert_id(PromotionId::Tortoise);
         let progress =
             UnitUpgradeProgress::from_unit(&source, 2, "man_at_arms", &rules.units["man_at_arms"]);
         let order = UnitOrder::from("man_at_arms");

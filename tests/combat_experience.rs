@@ -1,4 +1,5 @@
 //! Combat experience through the query and combat command paths.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::LeaderKind;
@@ -412,7 +413,7 @@ fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
         };
         let promote = Command::System(SystemCommand::Tactics(tactics::Command::Promote {
             unit: attacker,
-            promotion: "volley".into(),
+            promotion: PromotionId::Volley,
         }));
 
         for _ in 0..2 {

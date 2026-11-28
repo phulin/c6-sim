@@ -463,8 +463,8 @@ mod tests {
         let attacker = unit(&mut game, MAJOR, PlotId(14), "warrior", 100);
         let defender = unit(&mut game, OTHER_MAJOR, PlotId(15), "warrior", 1);
         let promotions = &mut game.units.get_mut(defender).unwrap().promotions;
-        promotions.insert("battlecry".into());
-        promotions.insert("commando".into());
+        promotions.insert_id(crate::tactics::PromotionId::Battlecry);
+        promotions.insert_id(crate::tactics::PromotionId::Commando);
         game.systems.tactics.promotion_levels.insert(defender, 2);
         game.diplomacy.relation_mut(MAJOR, OTHER_MAJOR).at_war = true;
         crate::visibility::refresh_visibility(&rules, &mut game);

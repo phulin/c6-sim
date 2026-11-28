@@ -502,7 +502,9 @@ impl<'a> Facts<'a> {
         target: ZoneOfControlTarget,
     ) -> bool {
         self.game.units.get(occupant.id).is_some_and(|unit| {
-            let suppression = unit.promotions.contains("suppression");
+            let suppression = unit
+                .promotions
+                .contains_id(crate::tactics::PromotionId::Suppression);
             let at_war = || self.at_war(occupant.owner);
             let hostile_faith = |religion| religious_hostility(unit.religion, religion);
             {

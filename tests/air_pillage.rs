@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use crate::air_fixture::{empty_board, insert_city, insert_unit};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -172,7 +173,7 @@ fn concealed_land_guard_does_not_change_discovery_or_admission_but_aborts_commit
         .get_mut(guard)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     assert!(!c6_sim::visibility::unit_visible(
         &r,
         &g,
@@ -229,7 +230,7 @@ fn hidden_aa_reuses_interception_rng_and_blocks_below_half_health() {
         .get_mut(guard)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     assert!(!c6_sim::visibility::unit_visible(
         &r,
         &protected,
@@ -402,7 +403,7 @@ fn stock_strategic_bombing_checks_mission_damage_before_kill_healing() {
         .get_mut(bomber)
         .unwrap()
         .promotions
-        .insert("superfortress".into());
+        .insert_id(PromotionId::Superfortress);
     let target = PlotId(4);
     let mut lethal_expected = lethal_game.rng.clone();
     for _ in 0..3 {

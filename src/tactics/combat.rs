@@ -300,12 +300,7 @@ pub fn combat_bonus(
             },
         )
 }
-pub fn has(game: &Game, id: UnitId, key: &str) -> bool {
-    game.units
-        .get(id)
-        .is_some_and(|u| u.promotions.contains(key))
-}
-fn has_id(game: &Game, id: UnitId, promotion: PromotionId) -> bool {
+pub fn has(game: &Game, id: UnitId, promotion: PromotionId) -> bool {
     game.units
         .get(id)
         .is_some_and(|u| u.promotions.contains_id(promotion))
@@ -346,13 +341,13 @@ pub(crate) fn intrinsic_movement_bonus(
         + gdr
 }
 pub fn range_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> u32 {
-    u32::from(has_id(game, id, ForwardObservers) || has_id(game, id, CoincidenceRangefinding))
-        + 2 * u32::from(has_id(game, id, DropTanks) || has_id(game, id, LongRange))
+    u32::from(has(game, id, ForwardObservers) || has(game, id, CoincidenceRangefinding))
+        + 2 * u32::from(has(game, id, DropTanks) || has(game, id, LongRange))
 }
 pub fn sight_bonus(game: &Game, id: UnitId) -> u32 {
     [Spyglass, Rutter, Observation, ScoutPlanes]
         .into_iter()
-        .filter(|k| has_id(game, id, *k))
+        .filter(|k| has(game, id, *k))
         .count() as u32
 }
 pub fn ignores_zoc(game: &Game, id: UnitId) -> bool {
@@ -458,22 +453,20 @@ pub(super) fn attack_after_movement(
 }
 
 pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {
-    if has_id(game, id, DoubleEnvelopment) || has_id(game, id, ShadowStrike) {
+    if has(game, id, DoubleEnvelopment) || has(game, id, ShadowStrike) {
         2
     } else {
         1
     }
 }
 pub fn support_multiplier(game: &Game, id: UnitId) -> i32 {
-    if has_id(game, id, Square) { 2 } else { 1 }
+    if has(game, id, Square) { 2 } else { 1 }
 }
 pub fn amphibious(game: &Game, id: UnitId) -> bool {
-    has_id(game, id, Amphibious)
+    has(game, id, Amphibious)
 }
 pub fn heals_after_attack(game: &Game, id: UnitId) -> bool {
-    has_id(game, id, DeckCrews)
-        || has_id(game, id, GroundCrews)
-        || has_id(game, id, TacticalMaintenance)
+    has(game, id, DeckCrews) || has(game, id, GroundCrews) || has(game, id, TacticalMaintenance)
 }
 
 /// Movement and offensive attacks capture the permission available at the time.
@@ -488,7 +481,7 @@ pub fn heals_outside_friendly_sea(game: &Game, id: UnitId) -> bool {
 }
 
 pub(crate) fn sea_healing_promotion_count(game: &Game, id: UnitId) -> i32 {
-    i32::from(has_id(game, id, AuxiliaryShips)) + i32::from(has_id(game, id, SupplyFleet))
+    i32::from(has(game, id, AuxiliaryShips)) + i32::from(has(game, id, SupplyFleet))
 }
 pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> bool {
     game.units.get(id).is_some_and(|u| {
@@ -813,7 +806,7 @@ pub(super) fn scaled_naval_promotion_gold(game: &Game, standard_gold: i32) -> i3
 
 /// Boarding uses the naval victim's base melee strength as its Standard Gold reward.
 pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
-    if has_id(game, id, Boarding) {
+    if has(game, id, Boarding) {
         let owner = game.units.get(id).unwrap().owner;
         let gold = scaled_naval_promotion_gold(game, victim_strength);
         game.players
@@ -825,7 +818,7 @@ pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
 
 pub fn escort_movement(rules: &Ruleset, game: &Game, id: UnitId, base: i32) -> i32 {
     movement_participants(game, id)
-        .filter(|&other| other != id && has_id(game, other, EscortMobility))
+        .filter(|&other| other != id && has(game, other, EscortMobility))
         .filter_map(|other| {
             let definition = rules.units.get_kind(&game.units.get(other)?.kind)?;
             Some(definition.movement + movement_bonus(rules, game, other))
@@ -860,7 +853,7 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
     }
 }
 pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {
-    has_id(game, id, Sanjo)
+    has(game, id, Sanjo)
 }
 
 pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: TechnologyId) -> bool {
@@ -883,7 +876,7 @@ fn gdr_has_technology(
 }
 
 pub fn anti_air_defense_bonus(game: &Game, id: UnitId) -> i32 {
-    7 * i32::from(has_id(game, id, CockpitArmor) || has_id(game, id, EvasiveManeuvers))
+    7 * i32::from(has(game, id, CockpitArmor) || has(game, id, EvasiveManeuvers))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

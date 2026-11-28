@@ -617,10 +617,8 @@ pub(super) fn formation_level_limit(
             .count()
 }
 
-pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
-    tree_choices(rules, &u.kind, &u.promotions)
-        .map(PromotionId::key)
-        .collect()
+pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<PromotionId> {
+    tree_choices(rules, &u.kind, &u.promotions).collect()
 }
 
 fn tree_choices<'a>(
@@ -697,13 +695,12 @@ pub(crate) fn available_choices<'a>(
     game: &'a Game,
     actor: PlayerId,
     id: UnitId,
-) -> impl Iterator<Item = &'static str> + use<'a> {
+) -> impl Iterator<Item = PromotionId> + use<'a> {
     ready_unit(game, actor, id)
         .filter(|unit| rules.units.contains_key(unit.kind.as_str()))
         .map(|unit| tree_choices(rules, unit.kind, unit.selected))
         .into_iter()
         .flatten()
-        .map(PromotionId::key)
 }
 
 pub(super) fn inherit_formation_promotions(
@@ -739,7 +736,7 @@ pub(crate) fn prepare(
     game: &Game,
     actor: PlayerId,
     unit: UnitId,
-    promotion: &str,
+    promotion: PromotionId,
 ) -> Result<Plan, String> {
     let player = command_player(game, actor)?;
     prepare_for_player(rules, game, actor, player, unit, promotion)
@@ -752,10 +749,9 @@ pub(super) fn prepare_for_player(
     actor: PlayerId,
     player: &Player,
     unit: UnitId,
-    promotion: &str,
+    promotion: PromotionId,
 ) -> Option<Plan> {
     let u = ready_unit(game, actor, unit)?;
-    let promotion = PromotionId::from_key(promotion)?;
     tree_choices(rules, u.kind, u.selected).find(|&id| id == promotion)?;
     let movement = if crate::civilization::complete::promotion_ends_movement(rules, player) {
         crate::MovementPoints::ZERO

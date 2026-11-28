@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -403,7 +404,7 @@ fn stock_occupied_airstrip_evacuates_aircraft_after_a_failed_rebase_landing() {
         .get_mut(blocker)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     air::reconcile(&sim.rules, &mut sim.game);
     assert!(!c6_sim::visibility::unit_visible(
         &sim.rules, &sim.game, actor, blocker
@@ -2155,7 +2156,7 @@ fn upgrade_plotless_fighter(sim: &mut Simulator, home: CityId, base: Base, plot:
     fighter.movement = c6_sim::MovementPoints::ONE;
     fighter.hp = 67;
     fighter.experience = 20;
-    fighter.promotions.insert("dogfighting".into());
+    fighter.promotions.insert_id(PromotionId::Dogfighting);
     unlock_aircraft_upgrade(sim, owner, "jet_fighter");
     sim.execute(owner, Core::UpgradeUnit { unit: old }).unwrap();
     let id = *sim.game.systems.air.attachment_order.last().unwrap();
@@ -3316,7 +3317,7 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
         .get_mut(hidden)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     assert!(!c6_sim::visibility::unit_visible(
         &sim.rules, &sim.game, actor, hidden
     ));
@@ -3392,7 +3393,7 @@ fn airlift_escort_attempt_uses_only_the_selected_units_movement_for_admission() 
         .get_mut(hidden)
         .unwrap()
         .promotions
-        .insert("camouflage".into());
+        .insert_id(PromotionId::Camouflage);
     assert!(airlift_advertised(&r, &g, &order));
     air::apply(&r, &mut g, actor, order);
     for (id, peer) in [(soldier, civilian), (civilian, soldier)] {

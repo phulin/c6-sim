@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -267,7 +268,7 @@ fn theological_attacker_and_defender_use_same_aura_query_and_damage_formula() {
             .get_mut(a)
             .unwrap()
             .promotions
-            .insert("debater".into());
+            .insert_id(PromotionId::Debater);
         g.units.get_mut(a).unwrap().hp = 90;
         let mut expected_rng = g.rng.clone();
         let roll = 24 + expected_rng.gameplay.below(12).unwrap();

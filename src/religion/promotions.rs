@@ -12,15 +12,14 @@ pub(super) const APOSTLE_PROMOTIONS: [PromotionId; 9] = [
     PromotionId::Chaplain,
 ];
 
-pub fn apostle_promotions() -> [&'static str; 9] {
-    APOSTLE_PROMOTIONS.map(PromotionId::key)
+pub fn apostle_promotions() -> [PromotionId; 9] {
+    APOSTLE_PROMOTIONS
 }
-pub fn promotion_choices(game: &Game, id: UnitId) -> Vec<String> {
+pub fn promotion_choices(game: &Game, id: UnitId) -> Vec<PromotionId> {
     game.units
         .get(id)
         .into_iter()
         .flat_map(|unit| unacquired_promotion_choices(game, id, unit))
-        .map(str::to_owned)
         .collect()
 }
 
@@ -28,15 +27,15 @@ pub(crate) fn unacquired_promotion_choices<'a>(
     game: &'a Game,
     id: UnitId,
     unit: &'a Unit,
-) -> impl Iterator<Item = &'a str> {
+) -> impl Iterator<Item = PromotionId> + 'a {
     game.systems
         .religion
         .promotion_choices
         .get(&id)
         .into_iter()
         .flatten()
-        .filter(|&key| !unit.promotions.contains(key))
-        .map(String::as_str)
+        .copied()
+        .filter(|&promotion| !unit.promotions.contains_id(promotion))
 }
 fn grants_martyr(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     crate::ordinary_content::wonder_effects(rules, game, actor).any(|(_, _, effect)| {
@@ -68,43 +67,48 @@ pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitI
         .or_default();
     if unacquired
         .clone()
-        .all(|promotion| used.contains(promotion.key()))
+        .all(|promotion| used.contains(&promotion))
     {
         used.clear();
     }
     let choices = if yerevan {
-        unacquired.map(|promotion| promotion.key().into()).collect()
+        unacquired.collect()
     } else {
         let mut pool: Vec<_> = unacquired
-            .filter(|promotion| !used.contains(promotion.key()))
+            .filter(|promotion| !used.contains(promotion))
             .collect();
         let mut choices = Vec::new();
         while !pool.is_empty() && choices.len() < 3 {
             let n = game.rng.gameplay.below(pool.len() as u32).unwrap() as usize;
-            choices.push(pool.remove(n).key().into());
+            choices.push(pool.remove(n));
         }
         choices
     };
     game.systems.religion.promotion_choices.insert(id, choices);
 }
-pub(super) fn promotion_ready(unit: &Unit, key: &str) -> bool {
-    !unit.movement.is_empty() && !unit.promotions.contains(key)
+pub(super) fn promotion_ready(unit: &Unit, promotion: PromotionId) -> bool {
+    !unit.movement.is_empty() && !unit.promotions.contains_id(promotion)
 }
 
-pub(super) fn promotion_available(game: &Game, id: UnitId, unit: &Unit, key: &str) -> bool {
-    promotion_ready(unit, key)
+pub(super) fn promotion_available(
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    promotion: PromotionId,
+) -> bool {
+    promotion_ready(unit, promotion)
         && game
             .systems
             .religion
             .promotion_choices
             .get(&id)
-            .is_some_and(|choices| choices.iter().any(|choice| choice == key))
+            .is_some_and(|choices| choices.contains(&promotion))
 }
 
 pub(crate) struct ApostlePromotionPlan {
     apostle: UnitId,
     actor: PlayerId,
-    promotion: String,
+    promotion: PromotionId,
 }
 
 impl ApostlePromotionPlan {
@@ -112,7 +116,7 @@ impl ApostlePromotionPlan {
         game: &Game,
         actor: PlayerId,
         apostle: UnitId,
-        promotion: &str,
+        promotion: PromotionId,
     ) -> Result<Self, String> {
         living_major(game, actor)?;
         let u = unit(game, actor, apostle, Some("apostle"))?;
@@ -122,20 +126,16 @@ impl ApostlePromotionPlan {
         Ok(Self {
             apostle,
             actor,
-            promotion: promotion.into(),
+            promotion,
         })
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let u = game.units.get_mut(self.apostle).unwrap();
-        if let Some(promotion) = PromotionId::from_key(&self.promotion) {
-            if promotion == PromotionId::Orator {
-                u.charges += 2;
-            }
-            u.promotions.insert_id(promotion);
-        } else {
-            u.promotions.insert(self.promotion.clone());
+        if self.promotion == PromotionId::Orator {
+            u.charges += 2;
         }
+        u.promotions.insert_id(self.promotion);
         u.mark_activity();
         u.movement = crate::MovementPoints::ZERO;
         let state = &mut game.systems.religion;
@@ -345,7 +345,7 @@ pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {
 }
 
 fn pilgrim_can_visit(u: &crate::model::Unit) -> bool {
-    u.promotions.contains_id(PromotionId::Pilgrim) && !u.promotions.contains("pilgrim_visited")
+    u.promotions.contains_id(PromotionId::Pilgrim) && !u.promotions.pilgrim_visited
 }
 
 fn pilgrim_site(game: &Game, plot: crate::ids::PlotId) -> bool {
@@ -356,7 +356,7 @@ fn pilgrim_site(game: &Game, plot: crate::ids::PlotId) -> bool {
 
 fn claim_pilgrim_visit(u: &mut crate::model::Unit) {
     u.charges += 3;
-    u.promotions.insert("pilgrim_visited".into());
+    u.promotions.pilgrim_visited = true;
 }
 
 pub(super) fn visit_pilgrim_waypoint(game: &mut Game, id: UnitId, plot: crate::ids::PlotId) {

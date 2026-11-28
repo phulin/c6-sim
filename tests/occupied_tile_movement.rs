@@ -1,5 +1,6 @@
 use c6_sim::model::WonderKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     ids::{PlayerId, PlotId, UnitId},
@@ -525,7 +526,7 @@ fn suppression_blocks_a_route_through_an_occupied_hex_at_war() {
                 .get_mut(enemy)
                 .unwrap()
                 .promotions
-                .insert("suppression".into());
+                .insert_id(PromotionId::Suppression);
         }
         sim.game.board.set_river(projection, line[1], river);
         reveal(&mut sim, &line);

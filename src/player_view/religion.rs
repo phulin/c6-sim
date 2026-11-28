@@ -26,7 +26,10 @@ impl PlayerView<'_> {
     }
 
     /// Unacquired promotions in the active player's pending offer for this Apostle.
-    pub fn pending_apostle_promotion_choices(&self, apostle: UnitId) -> impl Iterator<Item = &str> {
+    pub fn pending_apostle_promotion_choices(
+        &self,
+        apostle: UnitId,
+    ) -> impl Iterator<Item = crate::tactics::PromotionId> + '_ {
         self.owned_unit(apostle)
             .filter(|unit| unit.kind == "apostle")
             .into_iter()

@@ -2,6 +2,7 @@
 //! Fighter strikes use ranged strength; bomber strikes use bombard strength.
 //! See docs/tactics.md for public references; these are simulator regressions.
 use c6_sim::model::DistrictKind;
+use c6_sim::tactics::PromotionId;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -94,16 +95,16 @@ fn ranged_defense_depends_on_method_not_attacker_class() {
     // method, rather than that class, controls ranged-defense promotions.
     let enemy = unit(&rules, &mut game, 0, "catapult", PlotId(0));
     for (kind, promotion, bonus) in [
-        ("warrior", "tortoise", 10),
-        ("heavy_chariot", "barding", 7),
-        ("galley", "reinforced_hull", 10),
+        ("warrior", PromotionId::Tortoise, 10),
+        ("heavy_chariot", PromotionId::Barding, 7),
+        ("galley", PromotionId::ReinforcedHull, 10),
     ] {
         let defender = unit(&rules, &mut game, 1, kind, to);
         game.units
             .get_mut(defender)
             .unwrap()
             .promotions
-            .insert(promotion.into());
+            .insert_id(promotion);
         for method in [
             AttackMethod::Melee,
             AttackMethod::Ranged,
@@ -158,7 +159,7 @@ fn city_attack_method_and_target_city_are_distinct() {
         .get_mut(id)
         .unwrap()
         .promotions
-        .insert("emplacement".into());
+        .insert_id(PromotionId::Emplacement);
     let context = CombatContext {
         opponent: Some(c6_sim::engine::AttackTarget::City(CityId(999))),
         attacking: false,
@@ -186,7 +187,7 @@ fn city_attack_method_and_target_city_are_distinct() {
         .get_mut(id)
         .unwrap()
         .promotions
-        .insert("battlecry".into());
+        .insert_id(PromotionId::Battlecry);
     assert_eq!(
         tactics::combat_modifier(
             &rules,
@@ -205,10 +206,16 @@ fn city_attack_method_and_target_city_are_distinct() {
 #[test]
 fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
     for (attacker_kind, defender_kind, promotion, protects, naval) in [
-        ("archer", "warrior", "tortoise", true, false),
-        ("catapult", "warrior", "tortoise", false, false),
-        ("warrior", "warrior", "tortoise", false, false),
-        ("quadrireme", "galley", "reinforced_hull", true, true),
+        ("archer", "warrior", PromotionId::Tortoise, true, false),
+        ("catapult", "warrior", PromotionId::Tortoise, false, false),
+        ("warrior", "warrior", PromotionId::Tortoise, false, false),
+        (
+            "quadrireme",
+            "galley",
+            PromotionId::ReinforcedHull,
+            true,
+            true,
+        ),
     ] {
         let (mut rules, mut game) = fixture();
         let to = game.board.neighbors(PlotId(0))[0];
@@ -242,7 +249,7 @@ fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
             .get_mut(defender)
             .unwrap()
             .promotions
-            .insert(promotion.into());
+            .insert_id(promotion);
         let before = plain.game.rng.clone();
         let _ = c6_sim::query::unit_stats(&plain.rules, &plain.game, attacker);
         assert_eq!(before, plain.game.rng);
@@ -430,7 +437,10 @@ fn siege_unit_defends_against_melee_at_full_strength() {
 
 #[test]
 fn city_fire_applies_ranged_and_city_specific_defenses() {
-    for (kind, promotion) in [("warrior", "tortoise"), ("archer", "emplacement")] {
+    for (kind, promotion) in [
+        ("warrior", PromotionId::Tortoise),
+        ("archer", PromotionId::Emplacement),
+    ] {
         let (rules, mut game) = fixture();
         let to = game.board.neighbors(PlotId(0))[0];
         let city = city(&mut game, 0, PlotId(0));
@@ -445,7 +455,7 @@ fn city_fire_applies_ranged_and_city_specific_defenses() {
             .get_mut(defender)
             .unwrap()
             .promotions
-            .insert(promotion.into());
+            .insert_id(promotion);
         let command = tactics::Command::CityRangedAttack {
             city,
             target: defender,

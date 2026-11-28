@@ -1,4 +1,5 @@
 //! Approximate public-rule Mvemba completion rewards; no native parity claim.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
@@ -278,8 +279,8 @@ fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith
     let unit = sim.game.units.get(id).unwrap();
     assert_eq!(unit.religion, Some(faith));
     assert_eq!(unit.charges, 5);
-    assert!(unit.promotions.contains("martyr"));
-    assert!(!religion::promotion_choices(&sim.game, id).contains(&"martyr".to_owned()));
+    assert!(unit.promotions.contains_id(PromotionId::Martyr));
+    assert!(!religion::promotion_choices(&sim.game, id).contains(&PromotionId::Martyr));
     assert_eq!(religion::promotion_choices(&sim.game, id).len(), 3);
     assert_eq!(
         sim.game

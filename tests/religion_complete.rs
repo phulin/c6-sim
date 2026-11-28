@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -161,9 +162,9 @@ fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
     let plot = adjacent_only(&g, PlotId(11), PlotId(10));
     let id = add_unit(&mut g, PlayerId(0), plot, "apostle", Some(faith), 3);
     g.units.get_mut(id).unwrap().promotions.extend([
-        "translator".into(),
-        "proselytizer".into(),
-        "indulgence_vendor".into(),
+        PromotionId::Translator,
+        PromotionId::Proselytizer,
+        PromotionId::IndulgenceVendor,
     ]);
     g.cities.get_mut(b).unwrap().population = 3;
     let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
@@ -590,6 +591,24 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
 }
 
 #[test]
+fn serialized_apostle_choices_keep_offer_order_and_cycle_keys() {
+    let mut wire = serde_json::to_value(religion::State::default()).unwrap();
+    wire["promotion_choices"] = serde_json::json!({"7": ["orator", "chaplain", "debater"]});
+    wire["promotion_cycle"] = serde_json::json!({"1": ["debater", "pilgrim"]});
+    let state: religion::State = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        state.promotion_choices[&UnitId(7)],
+        [
+            PromotionId::Orator,
+            PromotionId::Chaplain,
+            PromotionId::Debater
+        ]
+    );
+    assert!(state.promotion_cycle[&PlayerId(1)].contains(&PromotionId::Pilgrim));
+    assert_eq!(serde_json::to_value(state).unwrap(), wire);
+}
+
+#[test]
 fn player_view_redacts_foreign_city_pressure_and_promotion_offers() {
     let (r, mut g, a, b) = fixture();
     let faith = found(&r, &mut g, a);
@@ -601,16 +620,20 @@ fn player_view_redacts_foreign_city_pressure_and_promotion_offers() {
         .get_mut(own)
         .unwrap()
         .promotions
-        .insert("martyr".into());
+        .insert_id(PromotionId::Martyr);
     g.systems.religion.promotion_choices.insert(
         own,
-        vec!["orator".into(), "martyr".into(), "debater".into()],
+        vec![
+            PromotionId::Orator,
+            PromotionId::Martyr,
+            PromotionId::Debater,
+        ],
     );
     let enemy = add_unit(&mut g, PlayerId(1), PlotId(11), "apostle", Some(faith), 3);
     g.systems
         .religion
         .promotion_choices
-        .insert(enemy, vec!["debater".into()]);
+        .insert(enemy, vec![PromotionId::Debater]);
     let mut sim = c6_sim::Simulator {
         rules: std::sync::Arc::new(r),
         game: g,
@@ -621,7 +644,7 @@ fn player_view_redacts_foreign_city_pressure_and_promotion_offers() {
     assert_eq!(
         view.pending_apostle_promotion_choices(own)
             .collect::<Vec<_>>(),
-        ["orator", "debater"]
+        [PromotionId::Orator, PromotionId::Debater]
     );
     assert!(
         view.pending_apostle_promotion_choices(enemy)
@@ -721,7 +744,7 @@ fn martyr_combat_creates_relic_and_condemnation_does_not() {
         .get_mut(defender)
         .unwrap()
         .promotions
-        .insert("martyr".into());
+        .insert_id(PromotionId::Martyr);
     let before = g.systems.culture.works.len();
     let cmd = Command::TheologicalCombat { attacker, defender };
     assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
@@ -733,7 +756,7 @@ fn martyr_combat_creates_relic_and_condemnation_does_not() {
         .get_mut(doomed)
         .unwrap()
         .promotions
-        .insert("martyr".into());
+        .insert_id(PromotionId::Martyr);
     let military = add_unit(&mut g, PlayerId(0), PlotId(11), "warrior", None, 0);
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     let cmd = Command::Condemn {
@@ -751,9 +774,9 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
     let faith = found(&r, &mut g, a);
     let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
     g.units.get_mut(apostle).unwrap().promotions.extend([
-        "pilgrim".into(),
-        "chaplain".into(),
-        "heathen_conversion".into(),
+        PromotionId::Pilgrim,
+        PromotionId::Chaplain,
+        PromotionId::HeathenConversion,
     ]);
     g.board.get_mut(PlotId(11)).unwrap().wonder = Some(WonderKind::Oracle);
     religion::on_unit_moved(&r, &mut g);
@@ -814,11 +837,11 @@ fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
         .get_mut(apostle)
         .unwrap()
         .promotions
-        .insert("heathen_conversion".into());
+        .insert_id(PromotionId::HeathenConversion);
     game.systems
         .religion
         .promotion_choices
-        .insert(apostle, vec!["orator".into()]);
+        .insert(apostle, vec![PromotionId::Orator]);
     let barbarian = game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,

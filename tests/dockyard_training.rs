@@ -1,4 +1,5 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
@@ -365,7 +366,7 @@ fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
         Simulator::from_snapshot_json(sim.rules.clone(), &saved.to_string()).unwrap();
     let promote = Command::System(SystemCommand::Tactics(tactics::Command::Promote {
         unit: id,
-        promotion: "helmsman".into(),
+        promotion: PromotionId::Helmsman,
     }));
     let view = restored.player_view().unwrap();
     assert!(view.allows(&promote).unwrap());
@@ -441,7 +442,7 @@ fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
     );
     let promote = Command::System(SystemCommand::Tactics(tactics::Command::Promote {
         unit: id,
-        promotion: "helmsman".into(),
+        promotion: PromotionId::Helmsman,
     }));
     assert!(!view.allows(&promote).unwrap());
     assert!(sim.validate(actor, &promote).is_err());

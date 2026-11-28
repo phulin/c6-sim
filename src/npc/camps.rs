@@ -729,7 +729,7 @@ pub(crate) fn on_unit_enter_at(rules: &Ruleset, game: &mut Game, id: UnitId, pos
     let Some(sight) = crate::query::unit_sight_range(rules, game, id) else {
         return;
     };
-    let ignore_woods = crate::tactics::has(game, id, "sentry");
+    let ignore_woods = crate::tactics::has(game, id, crate::tactics::PromotionId::Sentry);
     let target = report.or_else(|| {
         game.cities
             .iter()

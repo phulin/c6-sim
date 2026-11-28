@@ -1,5 +1,6 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::tactics::PromotionId;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity},
@@ -403,7 +404,7 @@ fn charge_uses_stored_stock_fortification_in_attacking_context() {
         .get_mut(attacker)
         .unwrap()
         .promotions
-        .insert("charge".into());
+        .insert_id(PromotionId::Charge);
     let ctx = tactics::CombatContext {
         attacking: true,
         method: tactics::AttackMethod::Melee,

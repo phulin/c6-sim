@@ -108,7 +108,10 @@ pub(super) fn stock_location_eligible(
     tile: &Plot,
     support_damage: i32,
 ) -> bool {
-    let minimum_hp = if bomber.promotions.contains("superfortress") {
+    let minimum_hp = if bomber
+        .promotions
+        .contains_id(crate::tactics::PromotionId::Superfortress)
+    {
         1
     } else {
         50
@@ -350,7 +353,11 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
     );
     let can_pillage = |bomber: &Unit, damage: i32| {
         let remaining = bomber.hp - damage;
-        remaining > 0 && (remaining >= 50 || bomber.promotions.contains("superfortress"))
+        remaining > 0
+            && (remaining >= 50
+                || bomber
+                    .promotions
+                    .contains_id(crate::tactics::PromotionId::Superfortress))
     };
     let pillages = {
         let reactions = combat::Reactions::roll(rules, game, unit, plot, None);

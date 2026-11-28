@@ -1,4 +1,5 @@
 //! Public-description coverage for this independent approximate simulator.
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
@@ -174,7 +175,7 @@ fn spent_movement_and_attacks_need_rest_but_explicit_active_healing_survives() {
         };
         u.fortified = fortified;
         if active {
-            u.promotions.insert("deck_crews".into());
+            u.promotions.insert_id(PromotionId::DeckCrews);
         }
         activate(&mut sim, OWNER);
         assert_eq!(sim.game.units.get(ship).unwrap().hp, expected);

@@ -52,7 +52,7 @@ use crate::{
     },
     rules::Ruleset,
     systems::SystemCommand,
-    tactics::{Command as TacticalCommand, local_actions::Borrowed as LocalTactics},
+    tactics::{Command as TacticalCommand, PromotionId, local_actions::Borrowed as LocalTactics},
     unit_orders::policy as unit_orders,
     visibility::{intelligence::PlayerEntityKnowledge, known_player},
 };
@@ -405,7 +405,7 @@ impl<'g> PlayerView<'g> {
             Command::System(crate::systems::SystemCommand::Tactics(TacticalCommand::Promote {
                 unit,
                 promotion,
-            })) => Ok(self.can_promote(*unit, promotion)),
+            })) => Ok(self.can_promote(*unit, *promotion)),
             Command::PromoteUnit { .. } => Ok(false),
             Command::UpgradeUnit { unit } => Ok(self.upgrade_option(*unit).is_some()),
             Command::SetGovernment { government } => {
@@ -860,16 +860,16 @@ impl<'g> PlayerView<'g> {
     }
 
     /// Selectable named promotions for one owned unit, in promotion tree order.
-    pub fn promotion_options(&self, unit: UnitId) -> impl Iterator<Item = &'static str> + '_ {
+    pub fn promotion_options(&self, unit: UnitId) -> impl Iterator<Item = PromotionId> + '_ {
         (self.is_alive() && self.can_offer_unit_orders())
             .then(|| crate::tactics::available_promotions(self.rules, self.game, self.actor, unit))
             .into_iter()
             .flatten()
     }
 
-    /// Whether the unit can select this promotion by its canonical key.
-    pub fn can_promote(&self, unit: UnitId, promotion: &str) -> bool {
-        self.promotion_options(unit).any(|key| key == promotion)
+    /// Whether the unit can select this promotion.
+    pub fn can_promote(&self, unit: UnitId, promotion: PromotionId) -> bool {
+        self.promotion_options(unit).any(|id| id == promotion)
     }
 
     pub(crate) fn may_offer_promotion_options(&self, id: UnitId, unit: &Unit) -> bool {
@@ -2113,15 +2113,12 @@ mod tests {
         Command::System(crate::systems::SystemCommand::Tactics(command))
     }
 
-    fn promote(unit: UnitId, promotion: &str) -> Command {
-        tactical(TacticalCommand::Promote {
-            unit,
-            promotion: promotion.into(),
-        })
+    fn promote(unit: UnitId, promotion: PromotionId) -> Command {
+        tactical(TacticalCommand::Promote { unit, promotion })
     }
 
     #[track_caller]
-    fn assert_promotion_options(sim: &Simulator, unit: UnitId, expected: &[&str]) {
+    fn assert_promotion_options(sim: &Simulator, unit: UnitId, expected: &[PromotionId]) {
         let view = sim.player_view().unwrap();
         let space = view.action_space().unwrap();
         let advertised: Vec<_> = space
@@ -2139,10 +2136,15 @@ mod tests {
             .collect();
         assert_eq!(advertised, expected);
         assert_eq!(view.promotion_options(unit).collect::<Vec<_>>(), expected);
-        for key in ["battlecry", "tortoise", "commando", "volley", "unknown"] {
+        for promotion in [
+            PromotionId::Battlecry,
+            PromotionId::Tortoise,
+            PromotionId::Commando,
+            PromotionId::Volley,
+        ] {
             assert_eq!(
-                view.allows(&promote(unit, key)).unwrap(),
-                expected.contains(&key)
+                view.allows(&promote(unit, promotion)).unwrap(),
+                expected.contains(&promotion)
             );
         }
         assert!(!view.allows(&Command::PromoteUnit { unit }).unwrap());
@@ -2164,21 +2166,21 @@ mod tests {
         assert_promotion_options(&sim, UnitId(u32::MAX), &[]);
 
         let warrior = sim.game.units.get_mut(unit).unwrap();
-        warrior.promotions.insert("battlecry".into());
-        warrior.promotions.insert("authored_ability".into());
+        warrior.promotions.insert_id(PromotionId::Battlecry);
+        warrior.promotions.insert_id(PromotionId::Ranger);
         warrior.experience = 44;
         sim.game.systems.tactics.promotion_levels.insert(unit, 1);
         assert_promotion_options(&sim, unit, &[]);
         sim.game.units.get_mut(unit).unwrap().experience = 45;
-        assert_promotion_options(&sim, unit, &["tortoise", "commando"]);
+        assert_promotion_options(&sim, unit, &[PromotionId::Tortoise, PromotionId::Commando]);
         assert!(!sim.player_view().unwrap().is_visible(plot));
 
         sim.game.units.get_mut(unit).unwrap().experience = 0;
         crate::tactics::grant_free_promotion(&sim.rules, &mut sim.game, unit, 1).unwrap();
-        assert_promotion_options(&sim, unit, &["tortoise", "commando"]);
+        assert_promotion_options(&sim, unit, &[PromotionId::Tortoise, PromotionId::Commando]);
         sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
         assert_promotion_options(&sim, unit, &[]);
-        let command = promote(unit, "commando");
+        let command = promote(unit, PromotionId::Commando);
         let before = sim.snapshot_json().unwrap();
         assert!(sim.execute(actor, command.clone()).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -2186,11 +2188,11 @@ mod tests {
         let warrior = sim.game.units.get_mut(unit).unwrap();
         warrior.movement = MovementPoints::ONE;
         warrior.promotion_ready = true;
-        assert_promotion_options(&sim, unit, &["tortoise", "commando"]);
+        assert_promotion_options(&sim, unit, &[PromotionId::Tortoise, PromotionId::Commando]);
         sim.execute(actor, command.clone()).unwrap();
         let warrior = sim.game.units.get(unit).unwrap();
         assert_eq!(warrior.hp, 90);
-        assert!(warrior.promotions.contains("commando"));
+        assert!(warrior.promotions.contains_id(PromotionId::Commando));
         assert_eq!(crate::tactics::free_promotion_count(&sim.game, unit), 1);
         assert_eq!(crate::tactics::promotion_level(&sim.game, unit), 2);
         assert_promotion_options(&sim, unit, &[]);
@@ -2348,7 +2350,7 @@ mod tests {
             .visible
             .remove(&plot);
         assert_upgrade_option(&sim, unit, false);
-        assert_promotion_options(&sim, unit, &["battlecry", "tortoise"]);
+        assert_promotion_options(&sim, unit, &[PromotionId::Battlecry, PromotionId::Tortoise]);
         remember_work_plot(&mut sim, plot);
         sim.game.trade_routes.insert(crate::trade::TradeRoute {
             owner: actor,
@@ -2373,7 +2375,7 @@ mod tests {
             },
         );
         assert_upgrade_option(&sim, unit, true);
-        assert_promotion_options(&sim, unit, &["battlecry", "tortoise"]);
+        assert_promotion_options(&sim, unit, &[PromotionId::Battlecry, PromotionId::Tortoise]);
         sim.game.systems.pending_captures.clear();
         std::sync::Arc::make_mut(&mut sim.rules)
             .policies
@@ -2492,7 +2494,7 @@ mod tests {
             .get_mut(concealed)
             .unwrap()
             .promotions
-            .insert("camouflage".into());
+            .insert_id(PromotionId::Camouflage);
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         assert!(
             sim.game

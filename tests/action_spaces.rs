@@ -96,10 +96,7 @@ fn promotion_families_require_xp_or_saved_credit_and_a_ready_owned_unit() {
                 .map(|&key| (id, key))
         })
         .unwrap();
-    let command = Command::System(S::Tactics(T::Promote {
-        unit,
-        promotion: promotion.into(),
-    }));
+    let command = Command::System(S::Tactics(T::Promote { unit, promotion }));
     let owned = sim.game.units.get_mut(unit).unwrap();
     owned.experience = 0;
     owned.movement = MovementPoints::from_whole(2);

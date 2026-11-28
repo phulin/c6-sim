@@ -74,9 +74,9 @@ pub struct State {
     #[serde(default)]
     pub surviving_dar_e_mehr: BTreeSet<CityId>,
     #[serde(default)]
-    pub promotion_choices: BTreeMap<UnitId, Vec<String>>,
+    pub promotion_choices: BTreeMap<UnitId, Vec<PromotionId>>,
     #[serde(default)]
-    pub promotion_cycle: BTreeMap<PlayerId, BTreeSet<String>>,
+    pub promotion_cycle: BTreeMap<PlayerId, BTreeSet<PromotionId>>,
     #[serde(default)]
     pub purchase_counts: BTreeMap<PlayerId, BTreeMap<String, u32>>,
     #[serde(default)]
@@ -119,7 +119,7 @@ pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {
 pub enum Command {
     Promote {
         apostle: UnitId,
-        promotion: String,
+        promotion: PromotionId,
     },
     ConvertBarbarians {
         apostle: UnitId,
@@ -633,7 +633,7 @@ pub(crate) fn prepare(
 ) -> Result<Plan, String> {
     match cmd {
         Command::Promote { apostle, promotion } => {
-            ApostlePromotionPlan::prepare(game, actor, *apostle, promotion).map(Plan::Promote)
+            ApostlePromotionPlan::prepare(game, actor, *apostle, *promotion).map(Plan::Promote)
         }
         Command::ConvertBarbarians { apostle } => {
             HeathenConversionPlan::prepare(rules, game, actor, *apostle)
@@ -1843,10 +1843,9 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         if game.units.get(id).is_none_or(|u| u.kind != "apostle")
             || choices.is_empty()
             || choices.len() != choices.iter().collect::<BTreeSet<_>>().len()
-            || choices.iter().any(|key| {
-                PromotionId::from_key(key)
-                    .is_none_or(|promotion| !APOSTLE_PROMOTIONS.contains(&promotion))
-            })
+            || choices
+                .iter()
+                .any(|promotion| !APOSTLE_PROMOTIONS.contains(promotion))
         {
             return Err("invalid pending apostle promotion".into());
         }

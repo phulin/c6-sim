@@ -1,6 +1,7 @@
 //! End-to-end command regressions for the simulator's shared military defeat policy.
 use c6_sim::model::DistrictKind;
 use c6_sim::research::membership::TechnologyId;
+use c6_sim::tactics::PromotionId;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -564,7 +565,7 @@ fn stock_armed_melee_counts_all_combat_residents_before_damage() {
     let to = game.board.neighbors(from)[0];
     let attacker = unit(&mut game, actor.0, "swordsman", from, 100);
     let attacking_unit = game.units.get_mut(attacker).unwrap();
-    attacking_unit.promotions.insert("elite_guard".into());
+    attacking_unit.promotions.insert_id(PromotionId::EliteGuard);
     attacking_unit.attacks_remaining = 2;
     let companion = unit(&mut game, actor.0, "battering_ram", from, 100);
     let defender = unit(&mut game, enemy.0, "warrior", to, 1);
@@ -674,7 +675,7 @@ fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
             .get_mut(a)
             .unwrap()
             .promotions
-            .insert("boarding".into());
+            .insert_id(PromotionId::Boarding);
         let opening_q8 = 10 * 256 + 1;
         g.players.get_mut(PlayerId(0)).unwrap().gold = Treasury::from_stock_q8(opening_q8);
         let rival_before = treasury(&g, 1);
@@ -707,7 +708,7 @@ fn double_lethal_naval_combat_pays_boarding_gold_only_if_the_raider_survives() {
         .get_mut(b)
         .unwrap()
         .promotions
-        .insert("boarding".into());
+        .insert_id(PromotionId::Boarding);
     let before = [gold(&g, 0), gold(&g, 1)];
     let galley_strength = r.units["galley"].melee;
     let mut control = sim(r.clone(), g.clone());
@@ -717,7 +718,7 @@ fn double_lethal_naval_combat_pays_boarding_gold_only_if_the_raider_survives() {
         .get_mut(b)
         .unwrap()
         .promotions
-        .remove("boarding");
+        .remove_id(PromotionId::Boarding);
     let command = attack(&control, a, b);
     execute(&mut control, command);
     let mut s = sim(r, g);
@@ -748,7 +749,7 @@ fn boarding_compatibility_callback_scales_and_bounds_treasury_credit() {
         .get_mut(a)
         .unwrap()
         .promotions
-        .insert("boarding".into());
+        .insert_id(PromotionId::Boarding);
     let opening_q8 = 10 * 256 + 1;
     g.players.get_mut(PlayerId(0)).unwrap().gold = Treasury::from_stock_q8(opening_q8);
     tactics::on_naval_kill(&mut g, a, -1);
@@ -772,7 +773,7 @@ fn religious_promotion_yields_use_shared_defeat_callbacks() {
         .get_mut(a)
         .unwrap()
         .promotions
-        .insert("trehsool_mukh".into());
+        .insert_id(PromotionId::TrehsoolMukh);
     let faith = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
     let mut s = sim(r, g);
     {

@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
@@ -174,7 +175,7 @@ fn formation_mobility_uses_the_providers_effective_movement_after_an_attack() {
         .get_mut(provider)
         .unwrap()
         .promotions
-        .insert("elite_guard".into());
+        .insert_id(PromotionId::EliteGuard);
     assert!(s.validate(actor, &command).is_ok());
     assert!(s.player_view().unwrap().allows(&command).unwrap());
 }
@@ -213,19 +214,19 @@ fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
             .get_mut(military)
             .unwrap()
             .promotions
-            .insert("alpine".into());
+            .insert_id(PromotionId::Alpine);
         s.game
             .units
             .get_mut(military)
             .unwrap()
             .promotions
-            .insert("amphibious".into());
+            .insert_id(PromotionId::Amphibious);
         s.game
             .units
             .get_mut(civilian)
             .unwrap()
             .promotions
-            .insert("ranger".into());
+            .insert_id(PromotionId::Ranger);
         Arc::make_mut(&mut s.rules)
             .units
             .get_mut("warrior")
@@ -261,11 +262,25 @@ fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
 fn solo_land_movement_prices_terrain_feature_and_river_independently() {
     let cases = [
         ("scout", &[][..], Some(Feature::Woods), false, 3, 3),
-        ("scout", &["alpine"][..], Some(Feature::Woods), false, 2, 1),
-        ("scout", &["ranger"][..], Some(Feature::Woods), false, 2, 1),
         (
             "scout",
-            &["ranger"][..],
+            &[PromotionId::Alpine][..],
+            Some(Feature::Woods),
+            false,
+            2,
+            1,
+        ),
+        (
+            "scout",
+            &[PromotionId::Ranger][..],
+            Some(Feature::Woods),
+            false,
+            2,
+            1,
+        ),
+        (
+            "scout",
+            &[PromotionId::Ranger][..],
             Some(Feature::Rainforest),
             false,
             2,
@@ -273,18 +288,25 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
         ),
         (
             "scout",
-            &["alpine", "ranger"][..],
+            &[PromotionId::Alpine, PromotionId::Ranger][..],
             Some(Feature::Woods),
             false,
             1,
             1,
         ),
-        ("scout", &["ranger"][..], Some(Feature::Woods), true, 4, 1),
+        (
+            "scout",
+            &[PromotionId::Ranger][..],
+            Some(Feature::Woods),
+            true,
+            4,
+            1,
+        ),
         ("warrior", &[][..], None, true, 3, 3),
-        ("warrior", &["amphibious"][..], None, true, 1, 3),
+        ("warrior", &[PromotionId::Amphibious][..], None, true, 1, 3),
         (
             "warrior",
-            &["amphibious"][..],
+            &[PromotionId::Amphibious][..],
             Some(Feature::Woods),
             true,
             3,
@@ -307,7 +329,7 @@ fn solo_land_movement_prices_terrain_feature_and_river_independently() {
                 .get_mut(unit)
                 .unwrap()
                 .promotions
-                .extend(promotions.iter().map(|&promotion| promotion.into()));
+                .extend(promotions.iter().copied());
             let from = PlotId(0);
             let to = s.game.board.neighbors(from)[0];
             s.game.board.clear_rivers();
@@ -363,7 +385,7 @@ fn solo_stock_melee_attack_spends_the_same_phased_land_price() {
         .get_mut(attacker)
         .unwrap()
         .promotions
-        .extend(["amphibious", "elite_guard"].into_iter().map(Into::into));
+        .extend([PromotionId::Amphibious, PromotionId::EliteGuard]);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
 
     let command = Command::Attack {
@@ -689,14 +711,14 @@ fn promotion_provides_a_group_allowance_without_refilling_the_exhausted_companio
     player.leader = Some(LeaderKind::SimonBolivar);
     let horseman = s.game.units.get_mut(h).unwrap();
     horseman.hp = 63;
-    horseman.promotions.insert("pursuit".into());
+    horseman.promotions.insert_id(PromotionId::Pursuit);
     let horseman_allowance = Mp::from_whole(6);
     horseman.movement_start = Some(horseman_allowance);
     tactics::grant_free_promotion(&s.rules, &mut s.game, h, 1).unwrap();
     linked(&mut s, h, c);
     let promote = Tactical::Promote {
         unit: h,
-        promotion: "escort_mobility".into(),
+        promotion: PromotionId::EscortMobility,
     };
     let command = Command::System(SystemCommand::Tactics(promote.clone()));
     let exhausted = s.snapshot_json().unwrap();
@@ -717,7 +739,7 @@ fn promotion_provides_a_group_allowance_without_refilling_the_exhausted_companio
     assert_eq!(horseman.hp, 100);
     assert_eq!(horseman.experience, 0);
     assert_eq!(horseman.activity, UnitActivity::Idle);
-    assert!(horseman.promotions.contains("escort_mobility"));
+    assert!(horseman.promotions.contains_id(PromotionId::EscortMobility));
     assert_eq!(horseman.movement, remaining);
     assert_eq!(horseman.movement_start, Some(horseman_allowance));
     let builder = s.game.units.get(c).unwrap();

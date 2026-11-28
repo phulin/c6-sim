@@ -117,7 +117,10 @@ pub(crate) fn apply_project_completion(game: &mut Game, actor: PlayerId, key: Pr
 }
 
 fn stock_wmd_minimum_hp(unit: &Unit) -> i32 {
-    if unit.promotions.contains("superfortress") {
+    if unit
+        .promotions
+        .contains_id(crate::tactics::PromotionId::Superfortress)
+    {
         1
     } else {
         50

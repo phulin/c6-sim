@@ -847,7 +847,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             unit,
             promotion,
         })) => {
-            return crate::tactics::prepare_promotion(rules, game, actor, *unit, promotion)
+            return crate::tactics::prepare_promotion(rules, game, actor, *unit, *promotion)
                 .map(PreparedAction::Promote);
         }
         Command::System(crate::systems::SystemCommand::Espionage(cmd)) => {

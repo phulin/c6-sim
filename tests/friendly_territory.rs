@@ -1,3 +1,4 @@
+use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -338,8 +339,8 @@ fn prepare_naval_recovery(
 #[test]
 fn naval_territorial_promotions_grant_ordinary_recovery_in_neutral_and_foreign_waters() {
     for (unit, promotion) in [
-        ("galley", "auxiliary_ships"),
-        ("quadrireme", "supply_fleet"),
+        ("galley", PromotionId::AuxiliaryShips),
+        ("quadrireme", PromotionId::SupplyFleet),
     ] {
         for (territory, expected) in [
             (Territory::Home, 60),
@@ -355,7 +356,7 @@ fn naval_territorial_promotions_grant_ordinary_recovery_in_neutral_and_foreign_w
                 .get_mut(u)
                 .unwrap()
                 .promotions
-                .insert(promotion.into());
+                .insert_id(promotion);
             recover_next_activation(&mut sim, a, cs);
             assert_eq!(
                 sim.game.units.get(u).unwrap().hp,
@@ -394,7 +395,7 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
         let unit = sim.game.units.get_mut(u).unwrap();
         unit.embarked = kind == "warrior";
         if auxiliary_ships {
-            unit.promotions.insert("auxiliary_ships".into());
+            unit.promotions.insert_id(PromotionId::AuxiliaryShips);
         }
         recover_next_activation(&mut sim, a, cs);
         assert_eq!(
@@ -408,12 +409,24 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
 #[test]
 fn territorial_recovery_and_healing_after_attacking_require_separate_permissions() {
     for (eligible, promotions, expected) in [
-        (false, &["auxiliary_ships"][..], 40),
-        (false, &["auxiliary_ships", "deck_crews"][..], 40),
-        (true, &["supercarrier"][..], 40),
-        (true, &["supercarrier", "deck_crews"][..], 40),
-        (true, &["deck_crews"][..], 40),
-        (true, &["auxiliary_ships", "deck_crews"][..], 45),
+        (false, &[PromotionId::AuxiliaryShips][..], 40),
+        (
+            false,
+            &[PromotionId::AuxiliaryShips, PromotionId::DeckCrews][..],
+            40,
+        ),
+        (true, &[PromotionId::Supercarrier][..], 40),
+        (
+            true,
+            &[PromotionId::Supercarrier, PromotionId::DeckCrews][..],
+            40,
+        ),
+        (true, &[PromotionId::DeckCrews][..], 40),
+        (
+            true,
+            &[PromotionId::AuxiliaryShips, PromotionId::DeckCrews][..],
+            45,
+        ),
     ] {
         let (mut sim, a, b, cs, u) = fixture();
         prepare_naval_recovery(
@@ -427,8 +440,7 @@ fn territorial_recovery_and_healing_after_attacking_require_separate_permissions
         let ship = sim.game.units.get_mut(u).unwrap();
         ship.activity = UnitActivity::Attacked;
         ship.recovery_eligible = Some(eligible);
-        ship.promotions
-            .extend(promotions.iter().map(|promotion| (*promotion).into()));
+        ship.promotions.extend(promotions.iter().copied());
         recover_next_activation(&mut sim, a, cs);
         assert_eq!(
             sim.game.units.get(u).unwrap().hp,

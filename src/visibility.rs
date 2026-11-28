@@ -13,6 +13,7 @@ use crate::{
     model::{bookkeeping::PlotBitmap, *},
     rules::compiled_resources::{HiddenResources, ResourceRevealRequirements},
     space_race::SpaceRacePhase,
+    tactics::PromotionId,
 };
 use std::{
     cell::OnceCell,
@@ -372,7 +373,7 @@ impl SightSource {
     fn surface_at(game: &Game, id: UnitId, plot: PlotId) -> Self {
         Self {
             plot,
-            line: if crate::tactics::has(game, id, "sentry") {
+            line: if crate::tactics::has(game, id, PromotionId::Sentry) {
                 SightLine::ThroughWoods
             } else {
                 SightLine::Ground
@@ -2860,7 +2861,7 @@ mod tests {
                 .get_mut(id)
                 .unwrap()
                 .promotions
-                .insert("camouflage".into());
+                .insert_id(PromotionId::Camouflage);
         }
         let sight = unit_sight(&rules, &game, warrior).unwrap();
         assert!(sight.spots(near));
@@ -2878,7 +2879,7 @@ mod tests {
             .get_mut(scout)
             .unwrap()
             .promotions
-            .insert("sentry".into());
+            .insert_id(PromotionId::Sentry);
         let sight = unit_sight(&rules, &game, scout).unwrap();
         assert!(sight.spots(hidden));
         assert_eq!(sight.reveals_concealed.get(), Some(&true));
@@ -2984,7 +2985,7 @@ mod tests {
             .get_mut(concealed)
             .unwrap()
             .promotions
-            .insert("camouflage".into());
+            .insert_id(PromotionId::Camouflage);
         game.players
             .get_mut(actor)
             .unwrap()
@@ -3240,7 +3241,7 @@ mod tests {
             .get_mut(unit)
             .unwrap()
             .promotions
-            .insert("spyglass".into());
+            .insert_id(PromotionId::Spyglass);
         check_incremental_sight(&rules, &mut game, None, BTreeSet::from([actor]));
         assert!(game.players.get(actor).unwrap().visible.contains(&beyond));
 
