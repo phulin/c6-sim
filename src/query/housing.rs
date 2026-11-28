@@ -26,7 +26,7 @@ pub enum WaterHousing {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HousingSource<'a> {
+pub enum HousingSource {
     Water(WaterHousing),
     CityBonus(CityId),
     Palace(CityId),
@@ -68,16 +68,16 @@ pub enum HousingSource<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HousingContribution<'a> {
-    pub source: HousingSource<'a>,
+pub struct HousingContribution {
+    pub source: HousingSource,
     pub hundredths: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HousingBreakdown<'a> {
+pub struct HousingBreakdown {
     pub whole: i32,
     pub hundredths: i32,
-    pub contributions: Vec<HousingContribution<'a>>,
+    pub contributions: Vec<HousingContribution>,
 }
 
 pub(crate) enum HousingEffect<'a> {
@@ -121,7 +121,7 @@ pub(crate) struct HousingEvaluator<'a, 'trace> {
     modifier_context: Option<Context<'a>>,
     whole: i64,
     improvements: i64,
-    trace: Option<&'trace mut Vec<HousingContribution<'a>>>,
+    trace: Option<&'trace mut Vec<HousingContribution>>,
 }
 
 impl WaterHousing {
@@ -143,7 +143,7 @@ pub(crate) fn corporation_growth_housing(percent: i32) -> i32 {
 }
 
 impl<'a> HousingEvaluator<'a, '_> {
-    pub(crate) fn add(&mut self, source: HousingSource<'a>, effect: HousingEffect<'a>) {
+    pub(crate) fn add(&mut self, source: HousingSource, effect: HousingEffect<'a>) {
         use HousingEffect::*;
         let amount = match effect {
             Flat(amount) => amount,
@@ -195,7 +195,7 @@ impl<'a> HousingEvaluator<'a, '_> {
         self.record(source, i64::from(amount) * 100);
     }
 
-    fn record(&mut self, source: HousingSource<'a>, hundredths: i64) {
+    fn record(&mut self, source: HousingSource, hundredths: i64) {
         if let Some(trace) = &mut self.trace
             && hundredths != 0
         {
@@ -214,7 +214,7 @@ fn evaluate<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city_id: CityId,
-    trace: Option<&mut Vec<HousingContribution<'a>>>,
+    trace: Option<&mut Vec<HousingContribution>>,
     sources: fn(&mut HousingEvaluator<'_, '_>),
 ) -> Totals {
     let Some(city) = game.cities.get(city_id) else {
@@ -411,7 +411,7 @@ pub fn hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 
 /// Explains applicable nonzero sources for a city using authoritative game state.
-pub fn breakdown<'a>(rules: &'a Ruleset, game: &'a Game, city: CityId) -> HousingBreakdown<'a> {
+pub fn breakdown(rules: &Ruleset, game: &Game, city: CityId) -> HousingBreakdown {
     let mut contributions = Vec::new();
     let totals = evaluate(rules, game, city, Some(&mut contributions), sources);
     HousingBreakdown {
