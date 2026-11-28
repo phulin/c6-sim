@@ -7,7 +7,7 @@ use crate::model::LeaderKind;
 use crate::model::PlayerCivilization;
 use crate::model::ResourceKind;
 use crate::{
-    environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
+    environment::{HistoricMoment, historic_moment},
     geography::{self, GroundSight, river_names, terrain_territories},
     ids::*,
     model::{bookkeeping::PlotBitmap, *},
@@ -184,7 +184,7 @@ fn completes_circumnavigation(game: &Game, actor: PlayerId, newly_discovered: &[
             .environment
             .historic_moments
             .get(&actor)
-            .is_some_and(|moments| moments.contains(CIRCUMNAVIGATION_KEY))
+            .is_some_and(crate::environment::Milestones::has_circumnavigated)
     {
         return false;
     }

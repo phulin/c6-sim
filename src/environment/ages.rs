@@ -1,4 +1,3 @@
-use super::milestones::StockMilestone;
 use super::*;
 use crate::civilization::is_district;
 use crate::geography::{ContinentId, NaturalWonder};
@@ -203,7 +202,7 @@ pub fn golden_war_available(game: &Game, actor: PlayerId) -> bool {
     golden_dedication(game, actor, Dedication::ToArms)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum FormationKind {
     Corps,
     Fleet,
@@ -218,15 +217,6 @@ impl FormationKind {
             (Domain::Land, UnitFormation::ArmyOrArmada) => Some(Self::Army),
             (Domain::Sea, UnitFormation::ArmyOrArmada) => Some(Self::Armada),
             _ => None,
-        }
-    }
-
-    fn moment_key(self) -> &'static str {
-        match self {
-            Self::Corps => "first-corps",
-            Self::Fleet => "first-fleet",
-            Self::Army => "first-army",
-            Self::Armada => "first-armada",
         }
     }
 
@@ -321,7 +311,7 @@ pub enum HistoricMoment {
         person: crate::culture::PersonDefId,
     },
     FirstUnit {
-        class: String,
+        class: FirstUnitClass,
     },
     FirstFormation {
         formation: FormationKind,
@@ -443,92 +433,71 @@ mod natural_wonder_key {
 impl HistoricMoment {
     fn definition(&self) -> (MilestoneKey, i32, Option<Dedication>, i32) {
         use HistoricMoment::*;
-        let (key, points, dedication, dedication_points) = match self {
-            TribalVillage { plot } => (format!("village:{}", plot.0), 1, None, 0),
+        match self {
+            TribalVillage { plot } => (MilestoneKey::TribalVillage(*plot), 1, None, 0),
             BarbarianCamp { plot, near_city } => (
-                format!("camp:{}", plot.0),
+                MilestoneKey::BarbarianCamp(*plot),
                 if *near_city { 3 } else { 2 },
                 None,
                 0,
             ),
-            NaturalWonder { key } => {
-                return (
-                    MilestoneKey::Stock(StockMilestone::NaturalWonder(*key)),
-                    1,
-                    Some(Dedication::HicSuntDracones),
-                    3,
-                );
-            }
-            Continent { id } => {
-                return (
-                    MilestoneKey::Stock(StockMilestone::Continent(*id)),
-                    0,
-                    Some(Dedication::HicSuntDracones),
-                    3,
-                );
-            }
-            MetCivilization { player } => (format!("met:{}", player.0), 1, None, 0),
+            NaturalWonder { key } => (
+                MilestoneKey::NaturalWonder(*key),
+                1,
+                Some(Dedication::HicSuntDracones),
+                3,
+            ),
+            Continent { id } => (
+                MilestoneKey::Continent(*id),
+                0,
+                Some(Dedication::HicSuntDracones),
+                3,
+            ),
+            MetCivilization { player } => (MilestoneKey::MetCivilization(*player), 1, None, 0),
             CityStateFirstSuzerain { city_state } => (
-                format!("city-state-first-suzerain:{}", city_state.0),
+                MilestoneKey::CityStateFirstSuzerain(*city_state),
                 2,
                 None,
                 0,
             ),
             EnemyCityStatePacified { city_state, .. } => (
-                format!("enemy-city-state-pacified:{}", city_state.0),
+                MilestoneKey::EnemyCityStatePacified(*city_state),
                 2,
                 None,
                 0,
             ),
-            LeviedArmyStandsDown { city_state, .. } => (
-                format!("levied-army-stands-down:{}", city_state.0),
-                2,
-                None,
-                0,
-            ),
+            LeviedArmyStandsDown { city_state, .. } => {
+                (MilestoneKey::LeviedArmyStandsDown(*city_state), 2, None, 0)
+            }
             CityStateArmyLevied {
                 city_state,
                 near_enemy,
             } => (
                 if *near_enemy {
-                    format!("city-state-army-levied-near-enemy:{}", city_state.0)
+                    MilestoneKey::CityStateArmyLeviedNearEnemy(*city_state)
                 } else {
-                    format!("city-state-army-levied:{}", city_state.0)
+                    MilestoneKey::CityStateArmyLevied(*city_state)
                 },
                 if *near_enemy { 2 } else { 1 },
                 None,
                 0,
             ),
-            MetAllCivilizations => ("met-all".into(), 3, None, 0),
-            Circumnavigated => (CIRCUMNAVIGATION_KEY.into(), 3, None, 0),
-            TechnologyEra { era } => {
-                return (
-                    MilestoneKey::Stock(StockMilestone::TechnologyEra(*era)),
-                    1,
-                    None,
-                    0,
-                );
-            }
-            CivicEra { era } => {
-                return (
-                    MilestoneKey::Stock(StockMilestone::CivicEra(*era)),
-                    1,
-                    None,
-                    0,
-                );
-            }
-            Wonder { key, .. } => return (MilestoneKey::wonder(*key), 3, None, 0),
-            UniqueUnit { key } => return (MilestoneKey::unique_unit(*key), 4, None, 0),
-            UniqueInfrastructure { key } => return (MilestoneKey::unique(key.clone()), 4, None, 0),
-            ReligionFounded => ("religion-founded".into(), 2, None, 0),
-            ReligionCompleted => ("religion-completed".into(), 3, None, 0),
-            PantheonFounded => ("pantheon".into(), 1, None, 0),
-            GovernmentTier { tier } => (format!("government:{tier}"), 2, None, 0),
+            MetAllCivilizations => (MilestoneKey::MetAllCivilizations, 3, None, 0),
+            Circumnavigated => (MilestoneKey::Circumnavigated, 3, None, 0),
+            TechnologyEra { era } => (MilestoneKey::TechnologyEra(*era), 1, None, 0),
+            CivicEra { era } => (MilestoneKey::CivicEra(*era), 1, None, 0),
+            Wonder { key, .. } => (MilestoneKey::Wonder(*key), 3, None, 0),
+            UniqueUnit { key } => (MilestoneKey::UniqueUnit(*key), 4, None, 0),
+            UniqueInfrastructure { key } => (MilestoneKey::Unique(key.clone()), 4, None, 0),
+            ReligionFounded => (MilestoneKey::ReligionFounded, 2, None, 0),
+            ReligionCompleted => (MilestoneKey::ReligionCompleted, 3, None, 0),
+            PantheonFounded => (MilestoneKey::PantheonFounded, 1, None, 0),
+            GovernmentTier { tier } => (MilestoneKey::GovernmentTier(*tier), 2, None, 0),
             CityPopulation {
                 city: _,
                 population,
             } => (
-                format!("population:{population}"),
+                MilestoneKey::CityPopulation(*population),
                 if [10, 15, 20, 25].contains(population) {
                     1
                 } else {
@@ -550,43 +519,34 @@ impl HistoricMoment {
                 } else {
                     3
                 };
-                return (
-                    MilestoneKey::Stock(StockMilestone::DistrictAdjacency(*kind)),
+                (
+                    MilestoneKey::DistrictAdjacency(*kind),
                     if *adjacency >= threshold { 3 } else { 0 },
                     None,
                     0,
-                );
+                )
             }
-            FirstNeighborhood { .. } => ("first-neighborhood".into(), 2, None, 0),
+            FirstNeighborhood { .. } => (MilestoneKey::FirstNeighborhood, 2, None, 0),
             DistrictFullyDeveloped { kind, .. } => {
-                return (
-                    MilestoneKey::Stock(StockMilestone::DistrictFullyDeveloped(*kind)),
-                    3,
-                    None,
-                    0,
-                );
+                (MilestoneKey::DistrictFullyDeveloped(*kind), 3, None, 0)
             }
-            GreatPerson { person } => {
-                return (
-                    MilestoneKey::great_person(*person),
-                    1,
-                    Some(Dedication::SkyAndStars),
-                    1,
-                );
-            }
+            GreatPerson { person } => (
+                MilestoneKey::GreatPerson(*person),
+                1,
+                Some(Dedication::SkyAndStars),
+                1,
+            ),
             FirstUnit { class } => (
-                format!("first-unit:{class}"),
-                if class == "sea" {
-                    2
-                } else if class == "air" {
-                    3
-                } else {
-                    1
+                MilestoneKey::FirstUnit(class.clone()),
+                match class {
+                    FirstUnitClass::Sea => 2,
+                    FirstUnitClass::Air => 3,
+                    _ => 1,
                 },
                 None,
                 0,
             ),
-            FirstFormation { formation } => (formation.moment_key().into(), 1, None, 0),
+            FirstFormation { formation } => (MilestoneKey::FirstFormation(*formation), 1, None, 0),
             CityFounded {
                 city,
                 foreign_continent,
@@ -594,36 +554,36 @@ impl HistoricMoment {
                 tundra,
                 near_volcano,
             } => (
-                format!("founded:{}", city.0),
+                MilestoneKey::CityFounded(*city),
                 if *foreign_continent { 2 } else { 0 }
                     + if *desert || *tundra { 1 } else { 0 }
                     + if *near_volcano { 1 } else { 0 },
                 None,
                 0,
             ),
-            CityOnNewContinent { city } => {
-                (format!("city-on-new-continent:{}", city.0), 2, None, 0)
-            }
+            CityOnNewContinent { city } => (MilestoneKey::CityOnNewContinent(*city), 2, None, 0),
             CityConquered { city, capital } => (
-                format!("conquered:{}", city.0),
+                MilestoneKey::CityConquered(*city),
                 if *capital { 4 } else { 0 },
                 None,
                 0,
             ),
-            CivilizationEliminated { player } => (format!("eliminated:{}", player.0), 5, None, 0),
+            CivilizationEliminated { player } => {
+                (MilestoneKey::CivilizationEliminated(*player), 5, None, 0)
+            }
             CityReturnedToOriginalOwner { plot } => {
-                (format!("city-returned:{}", plot.0), 2, None, 0)
+                (MilestoneKey::CityReturnedToOriginalOwner(*plot), 2, None, 0)
             }
             ReligionConversion {
                 city,
                 holy_city,
                 during_war,
             } => (
-                format!(
-                    "religion-conversion-{}:{}",
-                    if *holy_city { "holy" } else { "war" },
-                    city.0
-                ),
+                if *holy_city {
+                    MilestoneKey::HolyCityConverted(*city)
+                } else {
+                    MilestoneKey::WartimeCityConverted(*city)
+                },
                 if *holy_city {
                     4
                 } else if *during_war {
@@ -634,29 +594,29 @@ impl HistoricMoment {
                 Some(Dedication::Exodus),
                 2,
             ),
-            EmergencyWon { id } => (format!("emergency:{id}"), 3, None, 0),
+            EmergencyWon { id } => (MilestoneKey::EmergencyWon(*id), 3, None, 0),
             AllianceLevel { partner, level } => (
-                format!("alliance:{}:{level}", partner.0),
+                MilestoneKey::AllianceLevel(*partner, *level),
                 if *level == 3 { 2 } else { 0 },
                 None,
                 0,
             ),
-            TradingPost { player } => (format!("trading-post:{}", player.0), 1, None, 0),
+            TradingPost { player } => (MilestoneKey::TradingPost(*player), 1, None, 0),
             TradeCompleted { route } => (
-                format!("trade-completed:{route}"),
+                MilestoneKey::TradeCompleted(*route),
                 0,
                 Some(Dedication::ReformTheCoinage),
                 1,
             ),
             SpyOperation { operation } => (
-                format!("spy-operation:{operation}"),
+                MilestoneKey::SpyOperation(*operation),
                 0,
                 Some(Dedication::BodyguardOfLies),
                 1,
             ),
-            FirstShipwreck => ("first-shipwreck".into(), 2, None, 0),
+            FirstShipwreck => (MilestoneKey::FirstShipwreck, 2, None, 0),
             Artifact { id } => (
-                format!("artifact:{id}"),
+                MilestoneKey::Artifact(*id),
                 0,
                 Some(Dedication::WishYouWereHere),
                 1,
@@ -667,7 +627,7 @@ impl HistoricMoment {
                 barbarian,
                 giant_robot,
             } => (
-                format!("kill:{action}"),
+                MilestoneKey::UnitKilled(*action),
                 0,
                 if *barbarian {
                     None
@@ -680,51 +640,46 @@ impl HistoricMoment {
                 },
                 1,
             ),
-            NationalPark { plot } => (format!("national-park:{}", plot.0), 3, None, 0),
-            FirstRockBandConcert => (FIRST_ROCK_BAND_CONCERT_KEY.into(), 2, None, 0),
-            SeasideResort { .. } => ("first-seaside-resort".into(), 2, None, 0),
-            Canal { .. } => ("first-canal".into(), 2, None, 0),
-            MountainTunnel { .. } => ("first-mountain-tunnel".into(), 2, None, 0),
-            RailroadConnected { .. } => (FIRST_RAILROAD_KEY.into(), 2, None, 0),
-            PowerConnected { .. } => ("first-power".into(), 2, None, 0),
-            GreenImprovement { .. } => ("first-green-improvement".into(), 2, None, 0),
-            ImprovedAfterDisaster { .. } => ("first-improvement-after-disaster".into(), 1, None, 0),
-            FloodPrevented { city } => (format!("flood-prevented:{}", city.0), 1, None, 0),
-            VolcanoSettlement { city } => (format!("volcano-settlement:{}", city.0), 1, None, 0),
-            WorldCongressResolution { session } => (format!("congress:{session}"), 2, None, 0),
+            NationalPark { plot } => (MilestoneKey::NationalPark(*plot), 3, None, 0),
+            FirstRockBandConcert => (MilestoneKey::FirstRockBandConcert, 2, None, 0),
+            SeasideResort { .. } => (MilestoneKey::FirstSeasideResort, 2, None, 0),
+            Canal { .. } => (MilestoneKey::FirstCanal, 2, None, 0),
+            MountainTunnel { .. } => (MilestoneKey::FirstMountainTunnel, 2, None, 0),
+            RailroadConnected { .. } => (MilestoneKey::FirstRailroad, 2, None, 0),
+            PowerConnected { .. } => (MilestoneKey::FirstPower, 2, None, 0),
+            GreenImprovement { .. } => (MilestoneKey::FirstGreenImprovement, 2, None, 0),
+            ImprovedAfterDisaster { .. } => {
+                (MilestoneKey::FirstImprovementAfterDisaster, 1, None, 0)
+            }
+            FloodPrevented { city } => (MilestoneKey::FloodPrevented(*city), 1, None, 0),
+            VolcanoSettlement { city } => (MilestoneKey::VolcanoSettlement(*city), 1, None, 0),
+            WorldCongressResolution { session } => {
+                (MilestoneKey::WorldCongressResolution(*session), 2, None, 0)
+            }
             Project { key, .. } => {
                 let points = if key.is_space_launch() { 2 } else { 0 };
-                return (MilestoneKey::project(*key), points, None, 0);
+                (MilestoneKey::Project(*key), points, None, 0)
             }
-        };
-        (
-            MilestoneKey::other(key),
-            points,
-            dedication,
-            dedication_points,
-        )
+        }
     }
 }
-pub(crate) const FIRST_RAILROAD_KEY: &str = "first-railroad";
-pub(crate) const CIRCUMNAVIGATION_KEY: &str = "circumnavigation";
-const FIRST_ROCK_BAND_CONCERT_KEY: &str = "first-rock-band-concert";
 
 pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment) {
     record_historic_moment(game, actor, moment, true);
 }
 
 pub(crate) fn rock_band_concert_moment(game: &mut Game, actor: PlayerId) {
-    let key = FIRST_ROCK_BAND_CONCERT_KEY;
+    let key = MilestoneKey::FirstRockBandConcert;
     let environment = &mut game.systems.environment;
-    if !environment.world_firsts.contains(key) {
+    if !environment.world_firsts.contains_key(&key) {
         // Old saves recorded concerts before this Historic Moment was tracked.
         for concert in &game.systems.culture.rock_bands.concerts {
-            environment.world_firsts.insert_other(key.into());
+            environment.world_firsts.insert(key.clone());
             environment
                 .historic_moments
                 .entry(concert.owner)
                 .or_default()
-                .insert(MilestoneKey::other(key.into()));
+                .insert(key.clone());
         }
     }
     historic_moment(game, actor, HistoricMoment::FirstRockBandConcert);
@@ -830,8 +785,12 @@ fn record_historic_moment(
         | HistoricMoment::PowerConnected { .. }
         | HistoricMoment::MountainTunnel { .. }
         | HistoricMoment::RailroadConnected { .. } => Some(3),
-        HistoricMoment::FirstUnit { class } if class == "air" => Some(5),
-        HistoricMoment::FirstUnit { class } if class == "sea" => Some(3),
+        HistoricMoment::FirstUnit {
+            class: FirstUnitClass::Air,
+        } => Some(5),
+        HistoricMoment::FirstUnit {
+            class: FirstUnitClass::Sea,
+        } => Some(3),
         HistoricMoment::FirstUnit { .. } => Some(2),
         HistoricMoment::FirstFormation { .. } => Some(2),
         HistoricMoment::Project { key, .. } if key.is_space_launch() => Some(4),
@@ -1111,7 +1070,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         moments.push((
                             *actor,
                             HistoricMoment::FirstUnit {
-                                class: "sea".into(),
+                                class: FirstUnitClass::Sea,
                             },
                         ));
                     }
@@ -1119,7 +1078,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         moments.push((
                             *actor,
                             HistoricMoment::FirstUnit {
-                                class: "air".into(),
+                                class: FirstUnitClass::Air,
                             },
                         ));
                     }
@@ -1127,7 +1086,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         moments.push((
                             *actor,
                             HistoricMoment::FirstUnit {
-                                class: format!("strategic:{}", cost.resource),
+                                class: FirstUnitClass::Strategic(cost.resource),
                             },
                         ));
                     }
@@ -1350,7 +1309,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         game,
                         *actor,
                         Dedication::Monumentality,
-                        MilestoneKey::other(format!("dedication-district:{}", id.0)),
+                        MilestoneKey::DedicationDistrict(id),
                         1,
                     );
                 }
@@ -1374,7 +1333,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                             game,
                             *actor,
                             Dedication::FreeInquiry,
-                            MilestoneKey::building(BuildingMilestone::Science, id, *key),
+                            MilestoneKey::Building(BuildingMilestone::Science, id, *key),
                             1,
                         );
                     }
@@ -1391,7 +1350,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                             game,
                             *actor,
                             Dedication::PenBrushVoice,
-                            MilestoneKey::building(BuildingMilestone::GreatWork, id, *key),
+                            MilestoneKey::Building(BuildingMilestone::GreatWork, id, *key),
                             1,
                         );
                     }
@@ -1400,7 +1359,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                             game,
                             *actor,
                             Dedication::HeartbeatOfSteam,
-                            MilestoneKey::building(BuildingMilestone::Industrial, id, *key),
+                            MilestoneKey::Building(BuildingMilestone::Industrial, id, *key),
                             2,
                         );
                     }
@@ -1413,7 +1372,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                             game,
                             *actor,
                             Dedication::SkyAndStars,
-                            MilestoneKey::building(BuildingMilestone::Aerodrome, id, *key),
+                            MilestoneKey::Building(BuildingMilestone::Aerodrome, id, *key),
                             1,
                         );
                     }
@@ -1518,7 +1477,7 @@ pub fn research_boosted(game: &mut Game, actor: PlayerId, key: &ResearchKey, civ
         game,
         actor,
         dedication,
-        MilestoneKey::research_boost(*key),
+        MilestoneKey::ResearchBoost(*key),
         1,
     );
 }

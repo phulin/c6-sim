@@ -1,7 +1,7 @@
 use super::*;
+use crate::RouteTier;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
-use crate::{RouteTier, environment::FIRST_RAILROAD_KEY};
 use std::collections::VecDeque;
 
 pub(super) fn airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
@@ -386,7 +386,7 @@ fn new_railroad_connection(game: &Game, actor: PlayerId, built: PlotId) -> Optio
         .environment
         .historic_moments
         .get(&actor)
-        .is_some_and(|history| history.contains(FIRST_RAILROAD_KEY))
+        .is_some_and(crate::environment::Milestones::has_connected_railroad)
         || !game.board.get(built).is_some_and(operational_railroad)
     {
         return None;

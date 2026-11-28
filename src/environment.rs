@@ -25,7 +25,7 @@ pub use disasters::*;
 mod ages;
 mod milestones;
 use milestones::{BuildingMilestone, MilestoneKey};
-pub use milestones::{InfrastructureKind, Milestones};
+pub use milestones::{FirstUnitClass, InfrastructureKind, Milestones};
 mod carbon;
 mod coastal_units;
 mod deforestation;
@@ -931,22 +931,22 @@ pub(crate) fn prepare<'r>(
 fn dedication_baseline(game: &Game, actor: PlayerId, player: &Player) -> Vec<MilestoneKey> {
     let mut baseline = Vec::new();
     for t in player.boosted_techs.iter() {
-        baseline.push(MilestoneKey::research_boost((*t).into()));
+        baseline.push(MilestoneKey::ResearchBoost((*t).into()));
     }
     for t in player.boosted_civics.iter() {
-        baseline.push(MilestoneKey::research_boost((*t).into()));
+        baseline.push(MilestoneKey::ResearchBoost((*t).into()));
     }
     for (id, d) in game
         .districts
         .iter()
         .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
     {
-        baseline.push(MilestoneKey::other(format!("dedication-district:{}", id.0)));
+        baseline.push(MilestoneKey::DedicationDistrict(id));
         for b in d.buildings.unpillaged() {
-            baseline.push(MilestoneKey::building(BuildingMilestone::Science, id, b));
-            baseline.push(MilestoneKey::building(BuildingMilestone::GreatWork, id, b));
-            baseline.push(MilestoneKey::building(BuildingMilestone::Industrial, id, b));
-            baseline.push(MilestoneKey::building(BuildingMilestone::Aerodrome, id, b));
+            baseline.push(MilestoneKey::Building(BuildingMilestone::Science, id, b));
+            baseline.push(MilestoneKey::Building(BuildingMilestone::GreatWork, id, b));
+            baseline.push(MilestoneKey::Building(BuildingMilestone::Industrial, id, b));
+            baseline.push(MilestoneKey::Building(BuildingMilestone::Aerodrome, id, b));
         }
     }
     baseline
@@ -1057,12 +1057,12 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     if let Some(p) = game.players.get(actor) {
         if dedication == Some(Dedication::FreeInquiry) {
             for t in p.boosted_techs.iter() {
-                milestones.push((MilestoneKey::research_boost((*t).into()), 1));
+                milestones.push((MilestoneKey::ResearchBoost((*t).into()), 1));
             }
         }
         if dedication == Some(Dedication::PenBrushVoice) {
             for t in p.boosted_civics.iter() {
-                milestones.push((MilestoneKey::research_boost((*t).into()), 1));
+                milestones.push((MilestoneKey::ResearchBoost((*t).into()), 1));
             }
         }
         for &city in &p.cities {
@@ -1070,10 +1070,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 if dedication == Some(Dedication::Monumentality)
                     && rules.districts.get(d.kind).is_some_and(|def| def.specialty)
                 {
-                    milestones.push((
-                        MilestoneKey::other(format!("dedication-district:{}", id.0)),
-                        1,
-                    ));
+                    milestones.push((MilestoneKey::DedicationDistrict(id), 1));
                 }
                 if dedication == Some(Dedication::HeartbeatOfSteam) {
                     for b in d.buildings.unpillaged() {
@@ -1085,7 +1082,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                             .is_some_and(|t| t.era >= Era::Industrial)
                         {
                             milestones.push((
-                                MilestoneKey::building(BuildingMilestone::Industrial, id, b),
+                                MilestoneKey::Building(BuildingMilestone::Industrial, id, b),
                                 2,
                             ));
                         }
@@ -1095,7 +1092,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 {
                     for b in d.buildings.unpillaged() {
                         milestones.push((
-                            MilestoneKey::building(BuildingMilestone::Aerodrome, id, b),
+                            MilestoneKey::Building(BuildingMilestone::Aerodrome, id, b),
                             1,
                         ));
                     }
@@ -1111,7 +1108,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                                 | BuildingKind::Palace
                         ) {
                             milestones.push((
-                                MilestoneKey::building(BuildingMilestone::GreatWork, id, b),
+                                MilestoneKey::Building(BuildingMilestone::GreatWork, id, b),
                                 1,
                             ));
                         }
@@ -1125,7 +1122,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                             .is_some_and(|def| def.yields.science > 0)
                         {
                             milestones.push((
-                                MilestoneKey::building(BuildingMilestone::Science, id, b),
+                                MilestoneKey::Building(BuildingMilestone::Science, id, b),
                                 1,
                             ));
                         }
@@ -2439,7 +2436,7 @@ pub fn religion_converted(game: &mut Game, actor: PlayerId, city: CityId) {
     let e = game.systems.environment.eras.entry(actor).or_default();
     let first = e
         .milestones
-        .insert(MilestoneKey::other(format!("converted:{}", city.0)));
+        .insert(MilestoneKey::FirstReligiousConversion(city));
     let eligible = (matches!(e.age, Age::Normal | Age::Dark) || georgia)
         && e.dedications.contains(&Dedication::Exodus);
     if first && eligible {
