@@ -8,6 +8,8 @@ pub(crate) mod city_state_assault_approach;
 pub(crate) mod city_state_assault_approach_orders;
 #[allow(dead_code, reason = "Attack City input producers and controller integration are pending")]
 pub(crate) mod city_state_assault_attack_assignment;
+#[allow(dead_code, reason = "Attack City controller integration is pending")]
+pub(crate) mod city_state_assault_attack_orders;
 pub(crate) mod city_state_assault_evaluation;
 pub(crate) mod city_state_assault_geography;
 pub(crate) mod city_state_assault_luxury;
