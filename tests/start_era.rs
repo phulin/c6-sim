@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -68,7 +69,7 @@ fn configure_policies(sim: &mut Simulator) {
     sim.execute(
         ACTOR,
         Command::SetPolicies {
-            policies: vec!["discipline".into(), "urban_planning".into()],
+            policies: vec![PolicyKind::Discipline, PolicyKind::UrbanPlanning],
         },
     )
     .unwrap();

@@ -3,6 +3,7 @@
 mod vegetation_fixture;
 use c6_sim::action_space::resolves;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     culture::{self, Class, Payment},
@@ -43,9 +44,9 @@ fn fixture(rules: Ruleset) -> Simulator {
     Simulator::new(Arc::new(rules), game).unwrap()
 }
 
-fn command(economic: &str) -> Command {
+fn command(economic: PolicyKind) -> Command {
     Command::SetPolicies {
-        policies: vec!["discipline".into(), economic.into()],
+        policies: vec![PolicyKind::Discipline, economic],
     }
 }
 
@@ -54,7 +55,7 @@ fn found_city(s: &mut Simulator) -> c6_sim::ids::CityId {
     s.game.players.get(A).unwrap().cities[0]
 }
 
-fn unlock_policy(s: &mut Simulator, actor: PlayerId, policy: &str) {
+fn unlock_policy(s: &mut Simulator, actor: PlayerId, policy: PolicyKind) {
     let civic = s.rules.policies[policy].requirements.civic.clone().unwrap();
     s.game.players.get_mut(actor).unwrap().civics.insert(civic);
 }
@@ -120,14 +121,12 @@ fn military_organization_grants_actual_great_general_movement() {
         .unwrap()
         .wildcard_slots = 1;
     let mut s = fixture(rules);
-    let loadout = |wildcard: &str| Command::SetPolicies {
-        policies: ["discipline", "god_king", wildcard]
-            .map(str::to_owned)
-            .to_vec(),
+    let loadout = |wildcard: PolicyKind| Command::SetPolicies {
+        policies: [PolicyKind::Discipline, PolicyKind::GodKing, wildcard].to_vec(),
     };
-    let policy = "military_organization";
+    let policy = PolicyKind::MilitaryOrganization;
     unlock_policy(&mut s, A, policy);
-    s.execute(A, loadout("urban_planning")).unwrap();
+    s.execute(A, loadout(PolicyKind::UrbanPlanning)).unwrap();
     let capital = found_city(&mut s);
     end_turn(&mut s);
     end_turn(&mut s);
@@ -239,7 +238,7 @@ fn military_organization_grants_actual_great_general_movement() {
     assert_eq!(movement(&s, 1), points(1));
 
     s.game.players.get_mut(A).unwrap().free_configuration = true;
-    s.execute(A, loadout("urban_planning")).unwrap();
+    s.execute(A, loadout(PolicyKind::UrbanPlanning)).unwrap();
     assert_eq!(movement(&s, 1), points(1));
     end_turn(&mut s);
     end_turn(&mut s);
@@ -256,16 +255,12 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
         .unwrap()
         .wildcard_slots = 1;
     let mut s = fixture(rules);
-    let policy = "military_organization";
+    let policy = PolicyKind::MilitaryOrganization;
     unlock_policy(&mut s, A, policy);
     let loadout = |economic, wildcard| Command::SetPolicies {
-        policies: vec![
-            "discipline".into(),
-            str::to_owned(economic),
-            str::to_owned(wildcard),
-        ],
+        policies: vec![PolicyKind::Discipline, economic, wildcard],
     };
-    s.execute(A, loadout("god_king", policy)).unwrap();
+    s.execute(A, loadout(PolicyKind::GodKing, policy)).unwrap();
     found_city(&mut s);
     end_turn(&mut s);
     end_turn(&mut s);
@@ -290,11 +285,12 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
             .any(|effect| effect == &movement_effect)
     );
     assert!(
-        ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == "god_king")
+        ordinary_content::active_policy_keys(&s.rules, &s.game, A)
+            .any(|key| key == PolicyKind::GodKing)
     );
     assert!(!ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == policy));
     let view = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
-    assert!(view.current.contains(policy));
+    assert!(view.current.contains(&policy));
     assert!(view.repair_required);
     assert_eq!(
         view.cards
@@ -311,8 +307,8 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     assert!(view.government_quote.is_none());
     let choices = s.player_view().unwrap();
     assert!(choices.obligations().contains(&Obligation::PolicyLoadout));
-    let expired = loadout("urban_planning", policy);
-    let replacement = loadout("god_king", "urban_planning");
+    let expired = loadout(PolicyKind::UrbanPlanning, policy);
+    let replacement = loadout(PolicyKind::GodKing, PolicyKind::UrbanPlanning);
     assert!(!choices.allows(&expired).unwrap());
     assert!(choices.allows(&replacement).unwrap());
     assert!(matches!(s.execute(A, expired), Err(Error::Invalid(reason)) if reason == CLOSED_RACE));
@@ -330,10 +326,10 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
 fn revelation_expires_for_recruiter_while_rivals_can_still_use_it() {
     let mut s = fixture(Ruleset::stock());
     let rival = PlayerId(1);
-    let policy = "revelation";
+    let policy = PolicyKind::Revelation;
     unlock_policy(&mut s, A, policy);
     unlock_policy(&mut s, rival, policy);
-    s.execute(A, command("god_king")).unwrap();
+    s.execute(A, command(PolicyKind::GodKing)).unwrap();
     found_city(&mut s);
     assert_eq!(
         ordinary_content::policy_allowed(&s.rules, &s.game, A, policy),
@@ -354,13 +350,12 @@ fn revelation_expires_for_recruiter_while_rivals_can_still_use_it() {
 #[test]
 fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
     let mut s = fixture(Ruleset::stock());
-    s.execute(A, command("god_king")).unwrap();
+    s.execute(A, command(PolicyKind::GodKing)).unwrap();
     let city = found_city(&mut s);
     end_turn(&mut s);
     end_turn(&mut s);
     // Model a persisted loadout from an older/custom catalog, without silently dropping it.
-    s.game.players.get_mut(A).unwrap().policies = ["discipline", "meritocracy"]
-        .map(str::to_owned)
+    s.game.players.get_mut(A).unwrap().policies = [PolicyKind::Discipline, PolicyKind::Meritocracy]
         .into_iter()
         .collect();
     let snapshot = s.snapshot_json().unwrap();
@@ -369,14 +364,14 @@ fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
     let retained_yields = query::city_yields(&s.rules, &s.game, city);
     assert_eq!(
         ordinary_content::active_policy_effects(&s.rules, &s.game, A).count(),
-        s.rules.policies["discipline"].effects.len()
+        s.rules.policies[PolicyKind::Discipline].effects.len()
     );
     let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
-    assert!(loadout.current.contains("meritocracy"));
+    assert!(loadout.current.contains(&PolicyKind::Meritocracy));
     assert!(loadout.repair_required);
     let choices = s.player_view().unwrap();
     assert!(choices.obligations().contains(&Obligation::PolicyLoadout));
-    assert!(choices.allows(&command("god_king")).unwrap());
+    assert!(choices.allows(&command(PolicyKind::GodKing)).unwrap());
     assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
     let mut without_card = s.game.clone();
     without_card
@@ -384,20 +379,20 @@ fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
         .get_mut(A)
         .unwrap()
         .policies
-        .remove("meritocracy");
+        .remove(PolicyKind::Meritocracy);
     assert_eq!(
         retained_yields,
         query::city_yields(&s.rules, &without_card, city)
     );
     let rng = serde_json::to_vec(&s.game.rng).unwrap();
-    s.execute(A, command("god_king")).unwrap();
+    s.execute(A, command(PolicyKind::GodKing)).unwrap();
     assert!(
         !s.game
             .players
             .get(A)
             .unwrap()
             .policies
-            .contains("meritocracy")
+            .contains(PolicyKind::Meritocracy)
     );
     assert!(
         !s.player_view()

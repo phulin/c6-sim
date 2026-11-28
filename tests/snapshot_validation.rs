@@ -1,4 +1,5 @@
 use c6_sim::action_space::resolves;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Simulator,
@@ -391,23 +392,27 @@ fn invalid_rules_fail_at_constructor_boundary() {
     rules.units.remove("settler");
     assert!(Simulator::new(Arc::new(rules), sim.game.clone()).is_err());
     let mut rules = (*sim.rules).clone();
+    rules.policies.remove(PolicyKind::TwilightValor);
     rules
         .policies
-        .get_mut("colonization")
+        .get_mut(PolicyKind::Colonization)
         .unwrap()
         .eligibility
-        .obsolete_by = vec!["missing_policy".into()];
+        .obsolete_by = vec![PolicyKind::TwilightValor];
     assert!(
         Simulator::new(Arc::new(rules), sim.game.clone())
             .err()
             .is_some_and(|error| error.to_string().contains("invalid policy eligibility"))
     );
     let mut rules = (*sim.rules).clone();
-    rules.policies.get_mut("colonization").unwrap().effects =
-        vec![c6_sim::ordinary_content::PolicyEffect::Production(
-            c6_sim::ordinary_content::ProductionSelector::Unit("missing_unit".into()),
-            50,
-        )];
+    rules
+        .policies
+        .get_mut(PolicyKind::Colonization)
+        .unwrap()
+        .effects = vec![c6_sim::ordinary_content::PolicyEffect::Production(
+        c6_sim::ordinary_content::ProductionSelector::Unit("missing_unit".into()),
+        50,
+    )];
     assert!(
         Simulator::new(Arc::new(rules), sim.game.clone())
             .err()
@@ -429,7 +434,11 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
         condition,
         effect,
     };
-    rules.policies.get_mut("colonization").unwrap().modifiers = vec![
+    rules
+        .policies
+        .get_mut(PolicyKind::Colonization)
+        .unwrap()
+        .modifiers = vec![
         modifier(Target::Player, Condition::Always, Effect::TradeCapacity(-1)),
         modifier(
             Target::Player,

@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, GameConfig, Simulator,
@@ -84,7 +85,7 @@ fn slot_policies(s: &mut Simulator) {
     s.execute(
         OWNER,
         Command::SetPolicies {
-            policies: vec!["urban_planning".into(), "god_king".into()],
+            policies: vec![PolicyKind::UrbanPlanning, PolicyKind::GodKing],
         },
     )
     .unwrap();
@@ -102,7 +103,11 @@ fn district_policy_modifiers_validate_scope_operations_and_district_keys() {
         operations: vec![Operation::Add(Value::Gold(100))],
     };
     let set_effect = |rules: &mut Ruleset, effect| {
-        rules.policies.get_mut("public_transport").unwrap().effects = vec![effect];
+        rules
+            .policies
+            .get_mut(PolicyKind::PublicTransport)
+            .unwrap()
+            .effects = vec![effect];
     };
     set_effect(&mut rules, PolicyEffect::CityYieldModifier(rule.clone()));
     assert!(validate_game(&rules, &game).is_ok());
@@ -168,7 +173,7 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
     let (mut rules, game) = fixture();
     rules
         .policies
-        .get_mut("urban_planning")
+        .get_mut(PolicyKind::UrbanPlanning)
         .unwrap()
         .effects
         .extend([
@@ -213,7 +218,7 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
     let rules = Arc::make_mut(&mut s.rules);
     rules
         .policies
-        .get_mut("urban_planning")
+        .get_mut(PolicyKind::UrbanPlanning)
         .unwrap()
         .effects
         .remove(0);
@@ -244,9 +249,12 @@ fn serialized_building_yields_saturate_at_each_grant_in_policy_order() {
             operations: vec![Operation::Add(Value::Production(amount))],
         })
     };
-    rules.policies.get_mut("god_king").unwrap().effects = vec![typed(-400)];
-    rules.policies.get_mut("urban_planning").unwrap().effects =
-        vec![typed(100), legacy_effect, typed(-10)];
+    rules.policies.get_mut(PolicyKind::GodKing).unwrap().effects = vec![typed(-400)];
+    rules
+        .policies
+        .get_mut(PolicyKind::UrbanPlanning)
+        .unwrap()
+        .effects = vec![typed(100), legacy_effect, typed(-10)];
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     let city = add_city(&mut s.game, OWNER, PlotId(0));
     add_building(

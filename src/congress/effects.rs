@@ -146,9 +146,9 @@ pub fn trade_capacity_bonus(game: &Game, actor: PlayerId) -> usize {
         .filter(|e| e.side == Side::A && e.target == Target::Player(actor))
         .count()
 }
-pub fn policy_allowed(game: &Game, policy: &str) -> bool {
+pub fn policy_allowed(game: &Game, policy: crate::model::PolicyKind) -> bool {
     !active(game, Resolution::PolicyTreaty)
-        .any(|e| e.side == Side::B && e.target == Target::Policy(policy.into()))
+        .any(|e| e.side == Side::B && e.target == Target::Policy(policy))
 }
 pub fn policy_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let Some(p) = game.players.get(actor) else {
@@ -157,7 +157,7 @@ pub fn policy_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let enabled = crate::ordinary_content::policy_effects_enabled(rules, game, actor);
     active(game, Resolution::PolicyTreaty)
         .filter(|e| {
-            enabled && e.side == Side::A && matches!(&e.target,Target::Policy(k) if p.policies.contains(k) && crate::ordinary_content::policy_allowed(rules, game, actor, k).is_ok())
+            enabled && e.side == Side::A && matches!(&e.target,Target::Policy(k) if p.policies.contains(*k) && crate::ordinary_content::policy_allowed(rules, game, actor, *k).is_ok())
         })
         .count() as i32
 }

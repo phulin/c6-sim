@@ -1,11 +1,16 @@
+use c6_sim::model::PolicyKind;
 use c6_sim::{action_space::*, engine::Command, ids::*, rng::Rng, rules::PolicySlot};
 use std::collections::BTreeSet;
 
 #[test]
 fn six_card_loadouts_are_lazy_complete_subsets() {
-    let cards = (0..120)
-        .map(|i| PolicyOption {
-            key: format!("card_{i:03}"),
+    let kinds = &PolicyKind::ALL[..120];
+    let cards = kinds
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, key)| PolicyOption {
+            key,
             slot: match i % 3 {
                 0 => PolicySlot::Military,
                 1 => PolicySlot::Economic,
@@ -20,18 +25,9 @@ fn six_card_loadouts_are_lazy_complete_subsets() {
         cards,
         current: BTreeSet::new(),
     };
-    assert!(
-        options.contains(
-            &[
-                "card_000", "card_003", "card_001", "card_004", "card_002", "card_005"
-            ]
-            .map(str::to_owned)
-        )
-    );
-    assert!(
-        !options.contains(&["card_000", "card_003", "card_006", "card_009"].map(str::to_owned))
-    );
-    assert!(!options.contains(&["card_000", "card_000"].map(str::to_owned)));
+    assert!(options.contains(&[0, 3, 1, 4, 2, 5].map(|i| kinds[i])));
+    assert!(!options.contains(&[0, 3, 6, 9].map(|i| kinds[i])));
+    assert!(!options.contains(&[kinds[0], kinds[0]]));
     let mut rng = Rng::new(19);
     let mut six = false;
     for _ in 0..1000 {

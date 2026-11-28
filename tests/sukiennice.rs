@@ -249,11 +249,11 @@ fn building_bonus_stacks_before_shared_route_percent_modifiers() {
         .get_mut(PlayerId(0))
         .unwrap()
         .policies
-        .insert("caravansaries".into());
-    g.players.get_mut(PlayerId(0)).unwrap().policies = ["caravansaries".into()].into();
+        .insert(PolicyKind::Caravansaries);
+    g.players.get_mut(PlayerId(0)).unwrap().policies = [PolicyKind::Caravansaries].into();
     configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     r.policies
-        .get_mut("caravansaries")
+        .get_mut(PolicyKind::Caravansaries)
         .unwrap()
         .effects
         .push(PolicyEffect::TradeYieldPercent {

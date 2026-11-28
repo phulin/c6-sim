@@ -113,7 +113,7 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, adoption:
     }
     p.government = Some(adoption.destination);
     let policies = if p.in_anarchy() {
-        crate::model::InstalledPolicies::buffer_slots(&rules.policies, previous, unassigned_active)
+        crate::model::InstalledPolicies::buffer_slots(previous, unassigned_active)
     } else {
         carry_policy_loadout(rules, game, actor, previous, unassigned_active)
     };
@@ -154,13 +154,7 @@ fn restore_government(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     {
         grant_policy_configuration(rules, game, actor);
     }
-    let previous = old
-        .buffered_slots()
-        .map_or_else(Default::default, |groups| {
-            groups
-                .each_ref()
-                .map(|group| group.iter().map(Option::as_ref).collect())
-        });
+    let previous = old.buffered_slots().cloned().unwrap_or_default();
     let policies = crate::ordinary_content::carry_policy_loadout(
         rules,
         game,
@@ -175,7 +169,7 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> 
     if p.policies
         .unassigned_active()
         .iter()
-        .any(|key| !rules.policies.contains_key(key))
+        .any(|&key| !rules.policies.contains_key(key))
     {
         return Err("unknown unassigned active policy".into());
     }
@@ -190,16 +184,11 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> 
             .iter()
             .flatten()
             .flatten()
-            .any(|key| p.policies.has_unassigned_active(key))
+            .any(|key| p.policies.has_unassigned_active(*key))
         {
             return Err("buffered policy also has an unassigned active flag".into());
         }
-        crate::ordinary_content::validate_policy_slots(
-            rules,
-            groups
-                .each_ref()
-                .map(|group| group.iter().map(Option::as_ref).collect()),
-        )?;
+        crate::ordinary_content::validate_policy_slots(rules, groups)?;
     }
     if p.kind != crate::model::PlayerKind::Major
         && (p.free_configuration || !p.free_government_destinations.is_empty())

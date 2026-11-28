@@ -877,7 +877,7 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
                 p.last_adopted_government_by_tier =
                     c6_sim::government::initial_tier_history(&r, p.government);
                 p.policies.clear();
-                p.policies.insert("raid".into());
+                p.policies.insert(PolicyKind::Raid);
             }
             if anarchy {
                 p.government_phase = c6_sim::government::GovernmentPhase::Anarchy {
@@ -898,7 +898,7 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
                 s.execute(
                     A,
                     Command::SetPolicies {
-                        policies: vec!["raid".into(), "veterancy".into()],
+                        policies: vec![PolicyKind::Raid, PolicyKind::Veterancy],
                     },
                 )
                 .unwrap();

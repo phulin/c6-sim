@@ -1,3 +1,6 @@
+use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -146,7 +149,7 @@ fn live_plaza_contributes_across_city_and_empire_borders_and_scales_city_income(
 
     let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
     player.civics.insert("recorded_history".into());
-    player.policies.insert("natural_philosophy".into());
+    player.policies.insert(PolicyKind::NaturalPhilosophy);
     assert_eq!(campus_science(&game), 200);
     assert_eq!(city_science(&game), baseline_income + 200);
 

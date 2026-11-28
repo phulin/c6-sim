@@ -1450,7 +1450,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ProjectKind;
+use crate::model::{PolicyKind, ProjectKind};
     use crate::{
         ids::{PlayerId, PlotId},
         model::City,
@@ -1471,7 +1471,7 @@ mod tests {
         let actor = PlayerId(0);
         let player = game.players.get_mut(actor).unwrap();
         player.civics.insert("craftsmanship".into());
-        player.policies.insert("ilkum".into());
+        player.policies.insert(PolicyKind::Ilkum);
         let city = game.cities.insert(City {
             owner: actor,
             ..Default::default()

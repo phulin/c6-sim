@@ -87,7 +87,7 @@ fn prepare_opening_research(sim: &mut Simulator, actor: PlayerId, kind: Research
             sim.execute(
                 actor,
                 EngineCommand::SetPolicies {
-                    policies: vec!["discipline".into(), "urban_planning".into()],
+                    policies: vec![PolicyKind::Discipline, PolicyKind::UrbanPlanning],
                 },
             )
             .unwrap();

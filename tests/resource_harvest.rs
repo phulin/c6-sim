@@ -253,7 +253,7 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
         let mut rules = (*sim.rules).clone();
         rules.units.get_mut("scout").unwrap().cost = 10000;
         rules.policies.insert(
-            "harvest_policy".into(),
+            PolicyKind::UrbanPlanning,
             c6_sim::rules::PolicyDef {
                 effects: vec![c6_sim::ordinary_content::PolicyEffect::Production(
                     c6_sim::ordinary_content::ProductionSelector::Unit("scout".into()),
@@ -268,7 +268,7 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
             .get_mut(actor)
             .unwrap()
             .policies
-            .insert("harvest_policy".into());
+            .insert(PolicyKind::UrbanPlanning);
         sim.execute(
             actor,
             Command::SetProduction {

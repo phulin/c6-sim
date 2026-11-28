@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::PolicyKind;
 use crate::{
     diplomacy::{Denouncement, directed_key},
     hex::Board,
@@ -442,7 +443,7 @@ fn outer_strength_modifier_applies_to_steel_defenses_while_they_have_hp() {
     let mut f = Fixture::new();
     let owner = f.game.players.get_mut(f.owner).unwrap();
     owner.civics.insert("defensive_tactics".into());
-    owner.policies.insert("bastions".into());
+    owner.policies.insert(PolicyKind::Bastions);
     owner.technologies.insert("steel".into());
     let defense = |f: &Fixture| city_defense_for_threat(&f.rules, &f.game, f.city).unwrap();
     assert_eq!(defense(&f).without_garrison, 21);

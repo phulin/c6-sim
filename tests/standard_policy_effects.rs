@@ -29,7 +29,7 @@ fn simulator() -> Simulator {
     Simulator { rules, game }
 }
 
-fn slot(sim: &mut Simulator, keys: &[&str]) {
+fn slot(sim: &mut Simulator, keys: &[PolicyKind]) {
     let actor = PlayerId(0);
     // Each effect fixture intentionally uses a complete small wildcard government.
     let government = sim.game.players.get(actor).unwrap().government.unwrap();
@@ -49,15 +49,13 @@ fn slot(sim: &mut Simulator, keys: &[&str]) {
         let card = loadout.cards.iter().find(|card| card.key == *key).unwrap();
         assert_eq!(card.unavailable_reason, None, "{key}");
     }
-    if sim.game.players.get(actor).unwrap().policies
-        == keys.iter().map(|key| (*key).into()).collect()
-    {
+    if sim.game.players.get(actor).unwrap().policies == keys.iter().copied().collect() {
         return;
     }
     sim.execute(
         actor,
         Command::SetPolicies {
-            policies: keys.iter().map(|key| (*key).into()).collect(),
+            policies: keys.iter().copied().collect(),
         },
     )
     .unwrap();
@@ -65,7 +63,7 @@ fn slot(sim: &mut Simulator, keys: &[&str]) {
         ordinary_content::policy_loadout(&sim.rules, &sim.game, actor)
             .unwrap()
             .current,
-        keys.iter().map(|key| (*key).into()).collect()
+        keys.iter().copied().collect()
     );
 }
 
@@ -89,7 +87,7 @@ fn gunboat_opens_city_state_borders_and_rogue_state_stops_influence() {
     assert!(!diplomacy::has_open_borders(
         &sim.rules, &sim.game, city_state, actor
     ));
-    slot(&mut sim, &["gunboat_diplomacy"]);
+    slot(&mut sim, &[PolicyKind::GunboatDiplomacy]);
     assert!(diplomacy::has_open_borders(
         &sim.rules, &sim.game, city_state, actor
     ));
@@ -113,7 +111,10 @@ fn gunboat_opens_city_state_borders_and_rogue_state_stops_influence() {
         .entry(actor)
         .or_default()
         .age = environment::Age::Dark;
-    slot(&mut sim, &["rogue_state", "gunboat_diplomacy"]);
+    slot(
+        &mut sim,
+        &[PolicyKind::RogueState, PolicyKind::GunboatDiplomacy],
+    );
     diplomacy::advance_envoy_influence(&sim.rules, &mut sim.game);
     assert_eq!(
         sim.game.systems.diplomacy.envoy_influence[&actor],
@@ -164,7 +165,7 @@ fn aerospace_contractors_supplies_power_and_aluminum_for_operational_spaceports(
         unit_economy::resource_income(&sim.rules, &sim.game, actor).get(&ResourceKind::Aluminum),
         None
     );
-    slot(&mut sim, &["future_victory_science"]);
+    slot(&mut sim, &[PolicyKind::FutureVictoryScience]);
     assert_eq!(environment::renewable_power(&sim.rules, &sim.game, city), 3);
     assert_eq!(
         unit_economy::resource_income(&sim.rules, &sim.game, actor)[&ResourceKind::Aluminum],
@@ -199,7 +200,7 @@ fn automated_workforce_applies_project_output_amenities_and_loyalty() {
         .age = environment::Age::Dark;
     let baseline = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).total();
     let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
-    slot(&mut sim, &["automated_workforce"]);
+    slot(&mut sim, &[PolicyKind::AutomatedWorkforce]);
     let loyalty = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city);
     assert_eq!(loyalty.policy, -5);
     assert_eq!(loyalty.total(), baseline - 5);
@@ -259,7 +260,7 @@ fn twilight_valor_keeps_turn_recovery_inside_own_territory() {
         sim.game.players.get_mut(actor).unwrap().units.push(id);
         units.push(id);
     }
-    slot(&mut sim, &["twilight_valor"]);
+    slot(&mut sim, &[PolicyKind::TwilightValor]);
     let final_player = sim.game.players.iter().last().unwrap().0;
     sim.game.active_player = final_player;
     sim.execute(final_player, Command::EndTurn).unwrap();
@@ -307,7 +308,7 @@ fn native_conquest_awards_gold_for_earlier_era_units_after_combat() {
         game: sim.game.clone(),
     };
     slot(&mut baseline, &[]);
-    slot(&mut sim, &["native_conquest"]);
+    slot(&mut sim, &[PolicyKind::NativeConquest]);
     for simulation in [&mut sim, &mut baseline] {
         simulation
             .execute(

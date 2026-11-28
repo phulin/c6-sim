@@ -38,6 +38,7 @@ impl PlayerView<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::PolicyKind;
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
@@ -298,7 +299,7 @@ mod tests {
             };
             let player = sim.game.players.get_mut(actor).unwrap();
             player.civics.insert("conservation".into());
-            player.policies.insert("resource_management".into());
+            player.policies.insert(PolicyKind::ResourceManagement);
             let builder = spawn(&mut sim.game, actor, "builder", plot);
             let city = crate::lifecycle::insert_city(
                 &mut sim.game,
@@ -356,8 +357,8 @@ mod tests {
         let unit = spawn(&mut sim.game, actor, "builder", plot);
         let p = sim.game.players.get_mut(actor).unwrap();
         p.civics.insert("foreign_trade".into());
-        p.policies.insert("caravansaries".into());
-        p.policies.insert("maritime_industries".into());
+        p.policies.insert(PolicyKind::Caravansaries);
+        p.policies.insert(PolicyKind::MaritimeIndustries);
         p.visible.remove(&site);
         p.discovered.insert(site);
         let remembered = p.known_plots.entry(site).or_default();

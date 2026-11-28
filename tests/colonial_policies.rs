@@ -1,6 +1,7 @@
 //! Public-prose colonial policy profile, independently authored; no native parity claim.
 use c6_sim::model::ProjectKind;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::PolicyKind;
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 
@@ -23,7 +24,7 @@ use std::sync::Arc;
 
 const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
-const CARDS: &[&str] = &["colonial_offices", "colonial_taxes"];
+const CARDS: &[PolicyKind] = &[PolicyKind::ColonialOffices, PolicyKind::ColonialTaxes];
 
 fn production_hundredths(raw_q8: i64) -> i32 {
     production::ProductionWork::from_raw_q8(raw_q8).hundredths()
@@ -57,7 +58,7 @@ fn fixture() -> (Simulator, [CityId; 3]) {
     );
     // Installed custom content isolates an existing project item rate from the colonial rate.
     rules.policies.insert(
-        "fixture_project_rate".into(),
+        PolicyKind::Aesthetics,
         PolicyDef {
             slot: PolicySlot::Economic,
             effects: vec![PolicyEffect::Production(ProductionSelector::Projects, 50)],
@@ -153,10 +154,10 @@ fn fixture() -> (Simulator, [CityId; 3]) {
     (sim, cities)
 }
 
-fn slot(sim: &mut Simulator, keys: &[&str]) {
+fn slot(sim: &mut Simulator, keys: &[PolicyKind]) {
     policy_configuration::select(sim, A, keys);
     for key in keys {
-        assert!(ordinary_content::policy_allowed(&sim.rules, &sim.game, A, key).is_ok());
+        assert!(ordinary_content::policy_allowed(&sim.rules, &sim.game, A, *key).is_ok());
     }
 }
 fn family(sim: &Simulator, city: CityId) -> (i32, i32, i32, i32) {
@@ -174,7 +175,7 @@ fn without_colonial(sim: &Simulator) -> c6_sim::model::Game {
         .get_mut(A)
         .unwrap()
         .policies
-        .retain(|k| !CARDS.contains(&k.as_str()));
+        .retain(|k| !CARDS.contains(&k));
     game
 }
 fn production_order(sim: &mut Simulator, city: CityId, production: Production) {
@@ -193,10 +194,10 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     slot(
         &mut sim,
         &[
-            "colonial_offices",
-            "colonial_taxes",
-            "agoge",
-            "fixture_project_rate",
+            PolicyKind::ColonialOffices,
+            PolicyKind::ColonialTaxes,
+            PolicyKind::Agoge,
+            PolicyKind::Aesthetics,
         ],
     );
     for (order, item_percent) in [
@@ -368,7 +369,7 @@ fn unslot_anarchy_and_ineligible_retained_cards_suppress_the_whole_family() {
             .get(A)
             .unwrap()
             .policies
-            .contains("colonial_offices")
+            .contains(PolicyKind::ColonialOffices)
     );
     assert!(
         sim.game
@@ -376,7 +377,7 @@ fn unslot_anarchy_and_ineligible_retained_cards_suppress_the_whole_family() {
             .get(A)
             .unwrap()
             .policies
-            .contains("colonial_taxes")
+            .contains(PolicyKind::ColonialTaxes)
     );
     assert_eq!(family(&sim, overseas), (0, 0, 0, 0));
 }
@@ -391,15 +392,18 @@ fn colonial_typed_sources_roundtrip_and_follow_recipient_owner() {
     };
     assert_eq!(
         (growth.policy, growth.effect_index),
-        ("colonial_offices", 0)
+        (PolicyKind::ColonialOffices, 0)
     );
     assert_eq!(growth.adjustments.percent.growth, 15);
     assert_eq!(
         (loyalty.policy, loyalty.effect_index),
-        ("colonial_offices", 1)
+        (PolicyKind::ColonialOffices, 1)
     );
     assert_eq!(loyalty.adjustments.add.loyalty, 3);
-    assert_eq!((taxes.policy, taxes.effect_index), ("colonial_taxes", 0));
+    assert_eq!(
+        (taxes.policy, taxes.effect_index),
+        (PolicyKind::ColonialTaxes, 0)
+    );
     assert_eq!(taxes.owner, A);
     assert_eq!(taxes.adjustments.add.yields, Yields::ZERO);
     assert_eq!(taxes.adjustments.percent.yields.production, 10);
@@ -415,8 +419,8 @@ fn colonial_typed_sources_roundtrip_and_follow_recipient_owner() {
     let serialized = serde_json::to_vec(&*sim.rules).unwrap();
     let restored: Ruleset = serde_json::from_slice(&serialized).unwrap();
     assert_eq!(
-        serde_json::to_value(&restored.policies["colonial_taxes"]).unwrap(),
-        serde_json::to_value(&sim.rules.policies["colonial_taxes"]).unwrap()
+        serde_json::to_value(&restored.policies[PolicyKind::ColonialTaxes]).unwrap(),
+        serde_json::to_value(&sim.rules.policies[PolicyKind::ColonialTaxes]).unwrap()
     );
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, overseas, B).unwrap();
     assert_eq!(
@@ -425,7 +429,7 @@ fn colonial_typed_sources_roundtrip_and_follow_recipient_owner() {
     );
     // B's original capital shares this continent, even when B retains the card.
     sim.game.active_player = B;
-    policy_configuration::select(&mut sim, B, &["colonial_taxes"]);
+    policy_configuration::select(&mut sim, B, &[PolicyKind::ColonialTaxes]);
     sim.game.active_player = A;
     assert_eq!(
         city_policy_modifiers(&sim.rules, &sim.game, overseas).count(),

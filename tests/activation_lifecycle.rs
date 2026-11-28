@@ -1385,7 +1385,7 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
                     &mut replay,
                     owner,
                     Command::SetPolicies {
-                        policies: vec!["discipline".into(), "urban_planning".into()],
+                        policies: vec![PolicyKind::Discipline, PolicyKind::UrbanPlanning],
                     },
                 );
                 opening_command(
@@ -1397,8 +1397,8 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
                 );
             }
             21 => {
-                assert!(player.policies.contains("discipline"));
-                assert!(player.policies.contains("urban_planning"));
+                assert!(player.policies.contains(PolicyKind::Discipline));
+                assert!(player.policies.contains(PolicyKind::UrbanPlanning));
             }
             _ => {}
         }

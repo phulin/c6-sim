@@ -1,3 +1,4 @@
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     MovementPoints,
     content::stock_ruleset,
@@ -186,7 +187,7 @@ fn online_peace_and_redeclaration_open_on_the_eighth_turn() {
         game.active_player = A;
         let actor = game.players.get_mut(A).unwrap();
         actor.civics.insert("code_of_laws".into());
-        actor.policies = ["discipline".into(), "urban_planning".into()].into();
+        actor.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
         let mut sim = Simulator {
             rules: Arc::new(rules),
             game,
@@ -271,7 +272,7 @@ fn checked_peace_displaces_both_sides_and_preserves_escorts_and_rng() {
     let recipient = game.players.get_mut(B).unwrap();
     recipient.civics.insert("code_of_laws".into());
     recipient.civic_research.selected = None;
-    recipient.policies = ["discipline".into(), "urban_planning".into()].into();
+    recipient.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let pending = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &pending).unwrap();

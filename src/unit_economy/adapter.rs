@@ -48,9 +48,8 @@ pub(crate) fn stock_upgrade_materials(
         return None;
     }
     facts.resource_exempt = game.players.get(successor.owner)?.kind == PlayerKind::CityState;
-    let policies = crate::ordinary_content::active_policy_keys(rules, game, successor.owner)
-        .cloned()
-        .collect();
+    let policies =
+        crate::ordinary_content::active_policy_keys(rules, game, successor.owner).collect();
     upgrade_resource_payment(
         source,
         target,
@@ -75,9 +74,7 @@ pub(crate) fn plan_upgrade_on_plot<'r>(
         // governing city. The unit's individual upkeep exemption is unrelated.
         facts.resource_exempt = !governing_upgrade_city(game, unit.plot, plot_owner);
     }
-    let policies = crate::ordinary_content::active_policy_keys(rules, game, unit.owner)
-        .cloned()
-        .collect();
+    let policies = crate::ordinary_content::active_policy_keys(rules, game, unit.owner).collect();
     plan_upgrade_at_speed(
         rules,
         unit,

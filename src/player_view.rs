@@ -1084,7 +1084,7 @@ fn city_name_constraint() -> NameConstraint {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::ResourceKind;
+    use crate::model::{PolicyKind, ResourceKind};
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
@@ -1365,8 +1365,8 @@ mod tests {
                 player
                     .civics
                     .extend(["code_of_laws".into(), "foreign_trade".into()]);
-                player.policies.insert("discipline".into());
-                player.policies.insert("god_king".into());
+                player.policies.insert(PolicyKind::Discipline);
+                player.policies.insert(PolicyKind::GodKing);
                 let mut add_city = |owner, plot: PlotId| {
                     let city = crate::lifecycle::insert_city(
                         &mut sim.game,
@@ -2358,12 +2358,15 @@ mod tests {
         assert_upgrade_option(&sim, unit, true);
         assert_promotion_options(&sim, unit, &["battlecry", "tortoise"]);
         sim.game.systems.pending_captures.clear();
+        std::sync::Arc::make_mut(&mut sim.rules)
+            .policies
+            .remove(PolicyKind::Survey);
         sim.game
             .players
             .get_mut(actor)
             .unwrap()
             .policies
-            .insert("unknown_card".into());
+            .insert(PolicyKind::Survey);
         assert_upgrade_option(&sim, unit, false);
         assert_promotion_options(&sim, unit, &[]);
         sim.game.players.get_mut(actor).unwrap().policies.clear();

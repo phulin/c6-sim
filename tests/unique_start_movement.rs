@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PolicyKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -254,7 +255,7 @@ fn berserker_enemy_start_four_steps_and_no_bonus_for_own_neutral_or_peace() {
     no_step(&mut s, id, PlotId(3));
 }
 
-fn slot_territory_policy(s: &mut Simulator, policy: &str) {
+fn slot_territory_policy(s: &mut Simulator, policy: PolicyKind) {
     let rules = Arc::make_mut(&mut s.rules);
     configuration_fixture::neutral_government(rules, &mut s.game, A, [1, 0, 0, 1]);
     s.game
@@ -269,8 +270,8 @@ fn slot_territory_policy(s: &mut Simulator, policy: &str) {
 #[test]
 fn conditional_readiness_stacks_with_friendly_and_enemy_policy_bonuses() {
     for (kind, policy, owner, expected) in [
-        ("maryannu_chariot_archer", "logistics", A, 5),
-        ("berserker", "future_victory_domination", B, 5),
+        ("maryannu_chariot_archer", PolicyKind::Logistics, A, 5),
+        ("berserker", PolicyKind::FutureVictoryDomination, B, 5),
     ] {
         let mut s = fixture();
         let id = add(&mut s, kind);

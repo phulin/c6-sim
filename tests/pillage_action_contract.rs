@@ -318,7 +318,7 @@ fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.technologies.clear();
     player.civics = ["military_training".into()].into();
-    player.policies = ["raid".into()].into();
+    player.policies = [PolicyKind::Raid].into();
     sim.game.systems.environment.speed_percent = 67;
     let (yields, _) = tactics::pillage_reward(
         rules,

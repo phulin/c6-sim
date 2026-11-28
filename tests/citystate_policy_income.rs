@@ -23,11 +23,11 @@ use c6_sim::{
 };
 use std::sync::Arc;
 const A: PlayerId = PlayerId(0);
-const CARDS: &[&str] = &[
-    "raj",
-    "merchant_confederation",
-    "collective_activism",
-    "international_space_agency",
+const CARDS: &[PolicyKind] = &[
+    PolicyKind::Raj,
+    PolicyKind::MerchantConfederation,
+    PolicyKind::CollectiveActivism,
+    PolicyKind::InternationalSpaceAgency,
 ];
 
 fn fork(s: &Simulator) -> Simulator {
@@ -104,7 +104,7 @@ fn fixture(found: bool, kupe: bool) -> Simulator {
     );
     s
 }
-fn select(s: &mut Simulator, cards: &[&str]) {
+fn select(s: &mut Simulator, cards: &[PolicyKind]) {
     let mut rules = (*s.rules).clone();
     configuration_fixture::neutral_government(&mut rules, &mut s.game, A, [0, 0, 0, 4]);
     for key in CARDS {
@@ -299,7 +299,7 @@ fn raj_trade_route_gold_does_not_require_suzerainty() {
     };
     let base = trade::route_yields(&s.rules, &s.game, &route);
     assert!(base.gold > 0);
-    select(&mut s, &["raj"]);
+    select(&mut s, &[PolicyKind::Raj]);
     assert_eq!(income(&s), Yields::ZERO);
     assert_eq!(
         trade::route_yields(&s.rules, &s.game, &route),
@@ -319,7 +319,7 @@ fn fixed_income_ignores_capital_local_conditions_city_count_and_capital_move() {
     s.game.cities.get_mut(c).unwrap().loyalty = 50;
     Arc::make_mut(&mut s.rules)
         .policies
-        .get_mut("raj")
+        .get_mut(PolicyKind::Raj)
         .unwrap()
         .effects
         .push(PolicyEffect::CityYieldPercent(
@@ -346,7 +346,7 @@ fn fixed_income_ignores_capital_local_conditions_city_count_and_capital_move() {
         // Remove the deliberately installed local modifier before checking allocation.
         Arc::make_mut(&mut s.rules)
             .policies
-            .get_mut("raj")
+            .get_mut(PolicyKind::Raj)
             .unwrap()
             .effects
             .retain(|e| !matches!(e, PolicyEffect::CityYieldPercent(..)));
@@ -495,7 +495,7 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, A), 0);
     Arc::make_mut(&mut s.rules)
         .policies
-        .get_mut("raj")
+        .get_mut(PolicyKind::Raj)
         .unwrap()
         .effects = vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
         recipient: RecipientKind::Player,
@@ -576,7 +576,7 @@ fn unsupported_national_yield_operations_are_rejected() {
     for (recipient, count, operations) in definitions {
         Arc::make_mut(&mut s.rules)
             .policies
-            .get_mut("raj")
+            .get_mut(PolicyKind::Raj)
             .unwrap()
             .effects = vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
             recipient,
@@ -634,7 +634,10 @@ fn installment_budget_rechecks_policy_income_on_consent() {
     let duration = 10;
     let mut s = fixture(true, false);
     cs(&mut s, 3);
-    select(&mut s, &["raj", "merchant_confederation"]);
+    select(
+        &mut s,
+        &[PolicyKind::Raj, PolicyKind::MerchantConfederation],
+    );
     let payer = s.game.players.get_mut(A).unwrap();
     payer.gold.set_cents(15_000);
     payer.met.insert(partner);
@@ -741,10 +744,10 @@ fn civic_completion_overflow_and_historical_culture_use_existing_spent_credit_ow
 fn custom_food_production_and_other_percent_channels_keep_local_behavior() {
     let mut s = fixture(true, false);
     cs(&mut s, 3);
-    select(&mut s, &["raj"]);
+    select(&mut s, &[PolicyKind::Raj]);
     Arc::make_mut(&mut s.rules)
         .policies
-        .get_mut("raj")
+        .get_mut(PolicyKind::Raj)
         .unwrap()
         .effects = vec![
         PolicyEffect::SuzerainYields(Yields {

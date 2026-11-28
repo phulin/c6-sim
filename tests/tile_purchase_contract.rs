@@ -1,6 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     Command, Simulator,
     city_economy::{self as economy, Command as Purchase},
@@ -159,7 +160,7 @@ fn last_best_west_halves_each_cold_terrain_quote_after_the_policy() {
         player.civilization = "canada".into();
         player.leader = "wilfrid_laurier".into();
         player.civics.insert("early_empire".into());
-        player.policies.insert("land_surveyors".into());
+        player.policies.insert(PolicyKind::LandSurveyors);
         configuration_fixture::repair(&mut sim, actor);
         assert_quick_purchase(&mut sim, actor, city, plot, 100 - retained);
     }

@@ -100,7 +100,7 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
 fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     let rules = Ruleset {
         policies: [(
-            "arbitrary_policy".into(),
+            PolicyKind::Survey,
             PolicyDef {
                 effects: vec![PolicyEffect::UnitProduction(UnitProductionModifier {
                     selector: UnitSelector::CombatStrength,
@@ -121,7 +121,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     };
     let player = Player {
         civilization: "arbitrary_civ".into(),
-        policies: ["arbitrary_policy".into()].into(),
+        policies: [PolicyKind::Survey].into(),
         ..Default::default()
     };
     let city = City::default();
@@ -130,7 +130,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         melee: 10,
         ..Default::default()
     };
-    let eligible_policies = player.policies.iter().cloned().collect();
+    let eligible_policies = player.policies.iter().collect();
     let mut context = ProductionContext {
         rules: &rules,
         player: &player,
@@ -173,7 +173,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
     player
         .civics
         .extend(["code_of_laws".into(), "craftsmanship".into()]);
-    player.policies.insert("agoge".into());
+    player.policies.insert(PolicyKind::Agoge);
     player.modifiers = [0, -15]
         .into_iter()
         .map(|percent| Modifier {
@@ -243,7 +243,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
                 Source::Government(government),
                 -125
             ),
-            ("policy:agoge:0", Source::Policy("agoge".into()), 50),
+            ("policy:agoge:0", Source::Policy(PolicyKind::Agoge), 50),
             (
                 "wonder:statue_of_zeus:0",
                 Source::Wonder(WonderKind::StatueOfZeus),
@@ -288,7 +288,7 @@ fn selectors_respect_class_era_and_city_source_scope() {
         city_plot: PlotId(4),
         quantity: 1,
     }];
-    let eligible_policies = player.policies.iter().cloned().collect();
+    let eligible_policies = player.policies.iter().collect();
     let mut context = ProductionContext {
         rules: &rules,
         player: &player,
@@ -326,11 +326,11 @@ fn selectors_respect_class_era_and_city_source_scope() {
 
 #[test]
 fn installed_replacement_controls_admission_production_and_snapshot_identity() {
-    let key = "colonization";
+    let key = PolicyKind::Colonization;
     let stock = Ruleset::stock();
     let mut custom = stock.clone();
     custom.policies.insert(
-        key.into(),
+        key,
         PolicyDef {
             name: "Custom Colonization".into(),
             effects: vec![PolicyEffect::Production(
@@ -343,7 +343,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
     let (custom, game, city) = fixture(custom);
     let actor = game.active_player;
     let command = Command::SetPolicies {
-        policies: vec![key.into()],
+        policies: vec![key],
     };
     let stock_sim = Simulator::new(Arc::new(stock), game.clone()).unwrap();
     assert!(stock_sim.validate(actor, &command).is_err());
@@ -390,10 +390,10 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
 
 #[test]
 fn owner_activation_accrues_using_installed_policy_effects() {
-    let key = "external_content_production_policy";
+    let key = PolicyKind::UrbanPlanning;
     let mut rules = Ruleset::stock();
     rules.policies.insert(
-        key.into(),
+        key,
         PolicyDef {
             effects: vec![PolicyEffect::Production(
                 ProductionSelector::Unit("warrior".into()),
@@ -404,7 +404,7 @@ fn owner_activation_accrues_using_installed_policy_effects() {
     );
     let (rules, mut game, city) = fixture(rules);
     let actor = game.active_player;
-    game.players.get_mut(actor).unwrap().policies = [key.into()].into();
+    game.players.get_mut(actor).unwrap().policies = [key].into();
     let base = query::city_yields(&rules, &game, city).production;
     assert!(base > 0);
     let expected = base * 175 / 100;
@@ -437,7 +437,7 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
     let player = game.players.get_mut(actor).unwrap();
     player.civics.insert("code_of_laws".into());
     player.civic_research.selected = None;
-    player.policies = ["agoge".into(), "god_king".into()].into();
+    player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
     assert_eq!(breakdown(&rules, &game, "warrior").amount, 103);
     game.players
         .get_mut(actor)
@@ -451,7 +451,7 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
             rate.contributions,
             [production_rules::ProductionContribution {
                 rule: "policy:agoge:0".into(),
-                source: Source::Policy("agoge".into()),
+                source: Source::Policy(PolicyKind::Agoge),
                 percent: 50,
             }]
         );
@@ -489,7 +489,7 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
     assert_eq!(query::production_yield(&blocked, &game, city, 103), 103);
     let [PolicyEffect::UnitProduction(modifier)] = restored
         .policies
-        .get_mut("agoge")
+        .get_mut(PolicyKind::Agoge)
         .unwrap()
         .effects
         .as_mut_slice()
@@ -701,7 +701,7 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
     let player = game.players.get_mut(actor).unwrap();
     player.pantheon = Some(BeliefId::MonumentToTheGods);
     player.civics.insert("state_workforce".into());
-    player.policies.insert("corvee".into());
+    player.policies.insert(PolicyKind::Corvee);
     let mut legacy = rules.clone();
     legacy
         .beliefs
@@ -899,7 +899,7 @@ fn brussels_and_corvee_multiply_separate_wonder_factors() {
     let player = game.players.get_mut(actor).unwrap();
     player.envoys.insert(brussels, 3);
     player.civics.insert("state_workforce".into());
-    player.policies.insert("corvee".into());
+    player.policies.insert(PolicyKind::Corvee);
     let c = game.cities.get_mut(city).unwrap();
     c.production = Some(wonder_order(WonderKind::Pyramids, c.plot));
     assert_eq!(query::production_yield(&rules, &game, city, 2_000), 2_632);
@@ -926,7 +926,7 @@ fn integrated_space_cell_requires_operating_building_families() {
     let actor = game.active_player;
     let player = game.players.get_mut(actor).unwrap();
     player.civics.insert("space_race".into());
-    player.policies = ["integrated_space_cell".into()].into();
+    player.policies = [PolicyKind::IntegratedSpaceCell].into();
     let replacement = BuildingKind::Armory;
     rules.buildings.insert(
         replacement.into(),

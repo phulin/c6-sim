@@ -214,13 +214,13 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
     rules.units.get_mut("warrior").unwrap().faith_cost = 3_001;
     rules
         .policies
-        .get_mut("god_king")
+        .get_mut(PolicyKind::GodKing)
         .unwrap()
         .effects
         .push(PolicyEffect::UnitProductionCostPercent(50));
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert("code_of_laws".into());
-    player.policies = ["god_king".into()].into();
+    player.policies = [PolicyKind::GodKing].into();
     sim.game.systems.environment.speed_percent = 67;
     for currency in ["gold", "faith"] {
         sim.game.systems.congress.active.push(Enactment {
@@ -245,15 +245,20 @@ fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
     use c6_sim::ordinary_content::PolicyEffect;
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.policies.get_mut("god_king").unwrap().effects.extend([
-        PolicyEffect::BuilderPurchaseDiscount(i32::MIN),
-        PolicyEffect::UnitProductionCostPercent(i32::MAX),
-        PolicyEffect::UnitProductionCostPercent(1),
-        PolicyEffect::FaithEntertainmentPurchase,
-    ]);
+    rules
+        .policies
+        .get_mut(PolicyKind::GodKing)
+        .unwrap()
+        .effects
+        .extend([
+            PolicyEffect::BuilderPurchaseDiscount(i32::MIN),
+            PolicyEffect::UnitProductionCostPercent(i32::MAX),
+            PolicyEffect::UnitProductionCostPercent(1),
+            PolicyEffect::FaithEntertainmentPurchase,
+        ]);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert("code_of_laws".into());
-    player.policies.insert("god_king".into());
+    player.policies.insert(PolicyKind::GodKing);
     let arena = Production::Building(BuildingKind::Arena);
     assert!(query::faith_purchase_allowed(
         &sim.rules, &sim.game, actor, &arena

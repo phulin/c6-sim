@@ -7,7 +7,7 @@ use crate::{
     civilization::{ContentAccess, ContentKind},
     formation_production::CityResourceTerms,
     ids::PlayerId,
-    model::{Key, Player, PlayerKind, Plot, Unit, UnitOrder},
+    model::{Player, PlayerKind, Plot, Unit, UnitOrder},
     modifier::UpgradeCostChannel,
     ordinary_content::PolicyEffect,
     rules::{
@@ -364,11 +364,14 @@ pub fn acquisition_cost_at_speed(
 }
 
 /// Resolve the discount for an eligible owned field upgrade from eligible policy keys.
-pub fn policy_upgrade_discount(rules: &Ruleset, policies: &BTreeSet<Key>) -> UpgradeDiscount {
+pub fn policy_upgrade_discount(
+    rules: &Ruleset,
+    policies: &BTreeSet<crate::model::PolicyKind>,
+) -> UpgradeDiscount {
     let mut result = UpgradeDiscount::default();
     for (channel, percent) in policies
         .iter()
-        .filter_map(|key| rules.policies.get(key))
+        .filter_map(|&key| rules.policies.get(key))
         .flat_map(|policy| &policy.effects)
         .filter_map(|effect| match *effect {
             PolicyEffect::UpgradeCostModifier(modifier) => modifier.discount(),
@@ -512,7 +515,7 @@ pub fn plan_upgrade<'r>(
     unit: &Unit,
     player: &Player,
     friendly_territory: bool,
-    eligible_policies: &BTreeSet<Key>,
+    eligible_policies: &BTreeSet<crate::model::PolicyKind>,
     facts: UpgradeFacts,
 ) -> Result<UpgradePlan<'r>, String> {
     plan_upgrade_at_speed(
@@ -531,7 +534,7 @@ pub fn plan_upgrade_at_speed<'r>(
     unit: &Unit,
     player: &Player,
     friendly_territory: bool,
-    eligible_policies: &BTreeSet<Key>,
+    eligible_policies: &BTreeSet<crate::model::PolicyKind>,
     mut facts: UpgradeFacts,
     speed_percent: u32,
 ) -> Result<UpgradePlan<'r>, String> {
@@ -565,8 +568,8 @@ pub fn plan_upgrade_at_speed<'r>(
     }
     let policy_cost_percent = eligible_policies
         .iter()
-        .filter(|key| !crate::ordinary_content::stock_flower_power(rules, key))
-        .filter_map(|key| rules.policies.get(key))
+        .filter(|&&key| key != crate::model::PolicyKind::FlowerPower)
+        .filter_map(|&key| rules.policies.get(key))
         .flat_map(|policy| &policy.effects)
         .filter_map(|effect| match *effect {
             PolicyEffect::UnitProductionCostPercent(percent) => Some(percent),

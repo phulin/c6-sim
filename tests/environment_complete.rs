@@ -993,42 +993,42 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
             "mali",
             Dedication::FreeInquiry,
             "guilds",
-            "town_charters",
+            PolicyKind::TownCharters,
         ),
         (
             DistrictKind::Suguba,
             "mali",
             Dedication::FreeInquiry,
             "guilds",
-            "town_charters",
+            PolicyKind::TownCharters,
         ),
         (
             DistrictKind::Harbor,
             "phoenicia",
             Dedication::FreeInquiry,
             "naval_tradition",
-            "naval_infrastructure",
+            PolicyKind::NavalInfrastructure,
         ),
         (
             DistrictKind::Cothon,
             "phoenicia",
             Dedication::FreeInquiry,
             "naval_tradition",
-            "naval_infrastructure",
+            PolicyKind::NavalInfrastructure,
         ),
         (
             DistrictKind::Campus,
             "korea",
             Dedication::HeartbeatOfSteam,
             "recorded_history",
-            "natural_philosophy",
+            PolicyKind::NaturalPhilosophy,
         ),
         (
             DistrictKind::Seowon,
             "korea",
             Dedication::HeartbeatOfSteam,
             "recorded_history",
-            "natural_philosophy",
+            PolicyKind::NaturalPhilosophy,
         ),
     ] {
         let (rules, mut game, owner, city, _) = fixture();
@@ -1080,11 +1080,7 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
         let base = district_adjacency(&rules, &game, plot, kind);
         assert_ne!(base, Yields::ZERO, "{kind}");
 
-        game.players
-            .get_mut(owner)
-            .unwrap()
-            .policies
-            .insert(policy.into());
+        game.players.get_mut(owner).unwrap().policies.insert(policy);
         let boosted = district_adjacency(&rules, &game, plot, kind);
         assert_eq!(boosted, base.scale_percent(200), "{kind}");
         let before = city_yield_adjustment(&rules, &game, city);

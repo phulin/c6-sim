@@ -1021,7 +1021,7 @@ fn alfred_nobel_scales_lifetime_recruitment_credit_at_activation() {
         sim.execute(
             actor,
             c6_sim::Command::SetPolicies {
-                policies: vec!["native_conquest".into(), "rationalism".into()],
+                policies: vec![PolicyKind::NativeConquest, PolicyKind::Rationalism],
             },
         )
         .unwrap();
@@ -1398,7 +1398,7 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
         .get_mut(actor)
         .unwrap()
         .policies
-        .insert("frescoes".into());
+        .insert(PolicyKind::Frescoes);
     g.players
         .get_mut(actor)
         .unwrap()
@@ -1498,9 +1498,9 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
         })
     };
     let cards = [
-        ("base_points", legacy_effects),
+        (PolicyKind::Aesthetics, legacy_effects),
         (
-            "replacement_points",
+            PolicyKind::UrbanPlanning,
             vec![
                 points(200, BuildingKind::Madrasa),
                 points(400, BuildingKind::Sewer),
@@ -1510,18 +1510,14 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
     ];
     for (key, effects) in cards {
         rules.policies.insert(
-            key.into(),
+            key,
             PolicyDef {
                 effects,
                 ..PolicyDef::default()
             },
         );
         for owner in [actor, recipient] {
-            game.players
-                .get_mut(owner)
-                .unwrap()
-                .policies
-                .insert(key.into());
+            game.players.get_mut(owner).unwrap().policies.insert(key);
         }
     }
     for owner in [actor, recipient] {
@@ -1555,7 +1551,7 @@ fn flat_policy_points_are_settled_to_their_class() {
     let baseline = culture::great_people_points_per_turn(&rules, &game, actor);
     let player = game.players.get_mut(actor).unwrap();
     player.civics.insert("mysticism".into());
-    player.policies.insert("revelation".into());
+    player.policies.insert(PolicyKind::Revelation);
 
     let forecast = culture::great_people_points_per_turn(&rules, &game, actor);
     culture::on_player_turn(&rules, &mut game, actor);

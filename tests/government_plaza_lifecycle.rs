@@ -126,7 +126,7 @@ fn plaza(s: &mut Simulator, city: CityId, plot: PlotId) -> DistrictId {
     );
     s.game.board.get(plot).unwrap().district.unwrap()
 }
-fn cards(s: &Simulator) -> Vec<String> {
+fn cards(s: &Simulator) -> Vec<PolicyKind> {
     s.game
         .systems
         .ordinary_content
@@ -223,9 +223,9 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     rules
         .governments
         .insert(GovernmentKind::Theocracy, government);
-    let mut card = rules.policies["gov_monarchy"].clone();
+    let mut card = rules.policies[PolicyKind::GovMonarchy].clone();
     card.eligibility.legacy_government = Some(GovernmentKind::Theocracy);
-    rules.policies.insert("custom_legacy".into(), card);
+    rules.policies.insert(PolicyKind::GovCommunism, card);
     for (key, replaces) in [
         (BuildingKind::Grove, BuildingKind::ForeignMinistry),
         (BuildingKind::Sanctuary, BuildingKind::Grove),
@@ -261,7 +261,7 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     );
     adopt(&mut s, GovernmentKind::Theocracy);
     complete(&mut s, city, Production::Building(BuildingKind::Sanctuary));
-    assert!(cards(&s).contains(&"custom_legacy".into()));
+    assert!(cards(&s).contains(&PolicyKind::GovCommunism));
     assert_roundtrip(&s);
 
     let (mut s, city, plot) = fixture(Ruleset::stock());
@@ -279,7 +279,7 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
         city,
         Production::Building(BuildingKind::QueensBibliotheque),
     );
-    assert_eq!(cards(&s), ["gov_merchant_republic"]);
+    assert_eq!(cards(&s), [PolicyKind::GovMerchantRepublic]);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 3);
 
     for recipient in [PlayerId(1), ACTOR] {
@@ -298,7 +298,7 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
         city,
         Production::Building(BuildingKind::ForeignMinistry),
     );
-    assert_eq!(cards(&s), ["gov_merchant_republic"]);
+    assert_eq!(cards(&s), [PolicyKind::GovMerchantRepublic]);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 4);
     assert_roundtrip(&s);
 }
@@ -371,7 +371,7 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
     flush(&mut s, city);
     let rng = serde_json::to_value(&s.game.rng).unwrap();
     let titles = s.game.players.get(ACTOR).unwrap().governor_titles;
-    assert_eq!(cards(&s), ["gov_monarchy"]);
+    assert_eq!(cards(&s), [PolicyKind::GovMonarchy]);
     engine::transfer_city(&s.rules, &mut s.game, city, PlayerId(1)).unwrap();
     assert!(!s.game.districts.contains(id));
     assert_eq!(s.game.board.get(plot).unwrap().district, None);
@@ -487,15 +487,18 @@ fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
     found_extra(&mut s, ACTOR);
     adopt(&mut s, GovernmentKind::Monarchy);
     unlock(&mut s, "mysticism");
-    configuration_fixture::select(&mut s, ACTOR, &["gov_oligarchy", "inspiration"]);
+    configuration_fixture::select(
+        &mut s,
+        ACTOR,
+        &[PolicyKind::GovOligarchy, PolicyKind::Inspiration],
+    );
     let player = s.game.players.get_mut(ACTOR).unwrap();
     player.free_configuration = false;
     assert_eq!(player.last_policy_change_turn, Some(s.game.turn));
     let remaining = player
         .policies
         .iter()
-        .filter(|key| key.as_str() != "gov_oligarchy")
-        .cloned()
+        .filter(|&key| key != PolicyKind::GovOligarchy)
         .collect();
     let mut expected_layout = serde_json::to_value(&player.policies).unwrap();
     let slot = expected_layout["slots"][3]
@@ -552,18 +555,23 @@ fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
     assert!(options.repair_required);
     assert_eq!(options.policy_quote.unwrap().gold_cost, 0);
     assert!(options.government_quote.is_none());
-    assert!(ordinary_content::policy_allowed(&s.rules, &s.game, ACTOR, "gov_oligarchy").is_err());
+    assert!(
+        ordinary_content::policy_allowed(&s.rules, &s.game, ACTOR, PolicyKind::GovOligarchy)
+            .is_err()
+    );
     let mut repaired = Simulator {
         rules: s.rules.clone(),
         game: s.game.clone(),
     };
     repaired.game.active_player = ACTOR;
-    let policies = former_owner
-        .policies
-        .iter()
-        .cloned()
-        .chain(["fixture_neutral_0_3_1".into()])
-        .collect();
+    let policies = repaired
+        .player_view()
+        .unwrap()
+        .policy_loadout_options()
+        .unwrap()
+        .unwrap()
+        .first_change()
+        .unwrap();
     repaired
         .execute(ACTOR, Command::SetPolicies { policies })
         .unwrap();
@@ -696,7 +704,7 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
 
     for sim in [&mut s, &mut restored] {
         unlock(sim, "feudalism");
-        configuration_fixture::select(sim, ACTOR, &["serfdom"]);
+        configuration_fixture::select(sim, ACTOR, &[PolicyKind::Serfdom]);
         sim.execute(ACTOR, Command::DisbandUnit { unit: blockers[0] })
             .unwrap();
         sim.execute(ACTOR, Command::EndTurn).unwrap();
@@ -832,7 +840,7 @@ fn production_uses_government_at_completion_and_lower_tier_cannot_continue() {
         &mut vec![]
     ));
     flush(&mut s, city);
-    assert_eq!(cards(&s), ["gov_oligarchy"]);
+    assert_eq!(cards(&s), [PolicyKind::GovOligarchy]);
     adopt(&mut s, GovernmentKind::Monarchy);
     let item = Production::Building(BuildingKind::ForeignMinistry);
     order(&mut s, city, item.clone());
@@ -847,7 +855,7 @@ fn production_uses_government_at_completion_and_lower_tier_cannot_continue() {
         &mut vec![]
     ));
     assert_eq!(s.snapshot_json().unwrap(), before);
-    assert_eq!(cards(&s), ["gov_oligarchy"]);
+    assert_eq!(cards(&s), [PolicyKind::GovOligarchy]);
 }
 
 #[test]
@@ -884,7 +892,7 @@ fn queued_completion_keeps_recorded_actor_when_recipient_already_has_a_plaza() {
     assert!(
         engine::grant_building(&s.rules, &mut s.game, city, BuildingKind::AncestralHall).unwrap()
     );
-    assert_eq!(cards(&s), ["gov_oligarchy"]);
+    assert_eq!(cards(&s), [PolicyKind::GovOligarchy]);
     engine::transfer_city(&s.rules, &mut s.game, city, PlayerId(1)).unwrap();
     assert!(!s.game.districts.contains(removed));
     assert!(s.game.districts.contains(retained));

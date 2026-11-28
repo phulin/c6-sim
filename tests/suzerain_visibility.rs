@@ -1,4 +1,5 @@
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
@@ -53,7 +54,7 @@ fn fixture() -> Simulator {
         p.known_plots.clear();
         p.known_cliff_edges.clear();
         p.civics.insert("code_of_laws".into());
-        p.policies = ["discipline".into(), "urban_planning".into()].into();
+        p.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
     }
     Simulator {
         game,
@@ -283,10 +284,10 @@ fn first_contact_cascade_settles_before_the_moving_player_observes() {
     p.government = Some(GovernmentKind::ClassicalRepublic);
     p.civics.insert("political_philosophy".into());
     p.policies = [
-        "diplomatic_league".into(),
-        "charismatic_leader".into(),
-        "god_king".into(),
-        "urban_planning".into(),
+        PolicyKind::DiplomaticLeague,
+        PolicyKind::CharismaticLeader,
+        PolicyKind::GodKing,
+        PolicyKind::UrbanPlanning,
     ]
     .into();
     visibility::refresh_visibility(&sim.rules, &mut sim.game);

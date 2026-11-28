@@ -181,7 +181,7 @@ fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
             .get_mut(actor)
             .unwrap()
             .policies
-            .insert("god_king".into());
+            .insert(PolicyKind::GodKing);
         adopt(&mut s, key);
         assert!(s.game.players.get(actor).unwrap().policies.is_empty());
         assert_eq!(
@@ -281,10 +281,10 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
         .get_mut(PlayerId(0))
         .unwrap()
         .policies
-        .insert("project_bonus".into());
+        .insert(PolicyKind::IntegratedSpaceCell);
     let mut rules = (*s.rules).clone();
     rules.policies.insert(
-        "project_bonus".into(),
+        PolicyKind::IntegratedSpaceCell,
         c6_sim::rules::PolicyDef {
             effects: vec![ordinary_content::PolicyEffect::Production(
                 ordinary_content::ProductionSelector::Projects,

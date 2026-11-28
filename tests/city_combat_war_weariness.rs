@@ -2,6 +2,7 @@
 mod support;
 
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     engine::{AttackMode, AttackTarget, Simulator},
     ids::{PlayerId, PlotId},
@@ -50,7 +51,7 @@ fn defense_of_the_motherland_does_not_reduce_district_weariness() {
     let owner = sim.game.players.get_mut(CITY_OWNER).unwrap();
     owner.government = Some(GovernmentKind::Communism);
     owner.civics.insert("communism".into());
-    owner.policies = ["defense_of_motherland".into()].into();
+    owner.policies = [PolicyKind::DefenseOfMotherland].into();
     assert!(
         active_policy_effects(&sim.rules, &sim.game, CITY_OWNER)
             .any(|effect| matches!(effect, PolicyEffect::HomeWarWearinessImmune))

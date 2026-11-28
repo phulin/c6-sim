@@ -1,7 +1,7 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
-    BuildingKind, CivilizationKind, GovernmentKind, InstalledPolicies, LeaderKind, ProjectKind,
-    compiled_districts::DistrictKind, compiled_improvements::ImprovementKind,
+    BuildingKind, CivilizationKind, GovernmentKind, InstalledPolicies, LeaderKind, PolicyKind,
+    ProjectKind, compiled_districts::DistrictKind, compiled_improvements::ImprovementKind,
     compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
 };
 use crate::{
@@ -2586,12 +2586,6 @@ impl Game {
         for (_, player) in self.players.iter_mut() {
             rules.civilizations.bind_kind(&mut player.civilization);
             rules.leaders.bind_kind(&mut player.leader);
-        }
-    }
-
-    pub(crate) fn bind_policy_types(&mut self, rules: &Ruleset) {
-        for (_, player) in self.players.iter_mut() {
-            player.policies.bind(&rules.policies);
         }
     }
 

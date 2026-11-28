@@ -466,7 +466,7 @@ fn establish_wisselbanken_route(
         },
     )
     .unwrap();
-    configuration_fixture::select(&mut sim, actor, &["wisselbanken"]);
+    configuration_fixture::select(&mut sim, actor, &[PolicyKind::Wisselbanken]);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let destination_plot = sim.game.cities.get(destination).unwrap().plot;
     let destination_snapshot = sim.game.board.get(destination_plot).unwrap().clone();

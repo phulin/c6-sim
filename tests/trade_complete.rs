@@ -950,14 +950,14 @@ fn district_gold_alone_receives_transport_multiplier() {
         .get_mut(PlayerId(0))
         .unwrap()
         .policies
-        .insert("caravansaries".into());
+        .insert(PolicyKind::Caravansaries);
     let out = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap());
     assert_eq!(out.gold, 800);
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
         .policies
-        .insert("letters_of_marque".into());
+        .insert(PolicyKind::LettersOfMarque);
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold,
         400
@@ -1481,12 +1481,12 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
         actor,
         [0, 1, 0, 0],
     );
-    legacy_game.players.get_mut(actor).unwrap().policies = ["caravansaries".into()].into();
+    legacy_game.players.get_mut(actor).unwrap().policies = [PolicyKind::Caravansaries].into();
     let legacy_domestic = quote(&legacy_rules, &legacy_game, domestic).gold;
     let legacy_foreign = quote(&legacy_rules, &legacy_game, foreign).gold;
     legacy_rules
         .policies
-        .get_mut("caravansaries")
+        .get_mut(PolicyKind::Caravansaries)
         .unwrap()
         .effects
         .push(PolicyEffect::TradeDestinationDistrictGold(125));

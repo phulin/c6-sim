@@ -1086,7 +1086,7 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
         .get_mut(actor)
         .unwrap()
         .policies
-        .insert("inquisition".into());
+        .insert(PolicyKind::Inquisition);
     g.world.era = Era::Classical;
     g.systems.environment.eras.get_mut(&actor).unwrap().age = c6_sim::environment::Age::Dark;
     configuration_fixture::neutral_government(&mut r, &mut g, actor, [0, 0, 0, 1]);

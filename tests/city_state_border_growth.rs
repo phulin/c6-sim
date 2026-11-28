@@ -3,6 +3,7 @@ mod configuration_fixture;
 
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     Command, Simulator,
     city_economy::{self as economy, BorderCulture, Command as EconomyCommand},
@@ -130,7 +131,7 @@ fn diplomatic_league_bonus_counts_for_influence_then_the_next_dispatch_claims_on
     player.government = Some(GovernmentKind::ClassicalRepublic);
     player.civics.insert("political_philosophy".into());
     sim.game.active_player = A;
-    configuration_fixture::select(&mut sim, A, &["diplomatic_league"]);
+    configuration_fixture::select(&mut sim, A, &[PolicyKind::DiplomaticLeague]);
 
     let opening_size = size(&sim, city);
     send(&mut sim, A);

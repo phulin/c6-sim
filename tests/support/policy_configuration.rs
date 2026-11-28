@@ -3,6 +3,7 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::{
     Command, Simulator,
     ids::PlayerId,
+    model::PolicyKind,
     ordinary_content,
     rules::{PolicyDef, PolicySlot},
 };
@@ -21,16 +22,11 @@ pub fn repair(s: &mut Simulator, actor: PlayerId) {
         .unwrap()
         .policies
         .iter()
-        .filter(|key| ordinary_content::policy_allowed(&s.rules, &s.game, actor, key).is_ok())
-        .cloned()
+        .filter(|&key| ordinary_content::policy_allowed(&s.rules, &s.game, actor, key).is_ok())
         .collect();
-    select(
-        s,
-        actor,
-        &keys.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
+    select(s, actor, &keys);
 }
-pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
+pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[PolicyKind]) {
     let marker = format!("fixture_configuration_player_{}", actor.0);
     std::sync::Arc::make_mut(&mut s.rules)
         .civics
@@ -53,7 +49,7 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
         PolicySlot::Wildcard,
     ];
     let mut counts = [0u32; 4];
-    let mut target: Vec<String> = requested.iter().map(|key| (*key).into()).collect();
+    let mut target = requested.to_vec();
     for key in requested {
         let i = kinds
             .iter()
@@ -65,32 +61,93 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
         + (0..3)
             .map(|i| counts[i].saturating_sub(slots[i]))
             .sum::<u32>();
-    for i in 0..4 {
+    use PolicyKind::*;
+    // These fixed identities are reserved for neutral fixture definitions. Roles
+    // are disjoint so changing one slot's capacity leaves other fillers intact.
+    let fillers: [&[PolicyKind]; 4] = [
+        &[
+            AfterActionReports,
+            CyberWarfare,
+            LightningWarfare,
+            PressGangs,
+            StrategicAirForce,
+            ThirdAlternative,
+        ],
+        &[
+            Aesthetics,
+            CivilPrestige,
+            EconomicUnion,
+            FreeMarket,
+            Liberalism,
+            NavalInfrastructure,
+            SportsMedia,
+            TownCharters,
+        ],
+        &[
+            CommunicationsOffice,
+            Containment,
+            GunboatDiplomacy,
+            MerchantConfederation,
+            NobelPrize,
+            Praetorium,
+        ],
+        &[
+            Frescoes,
+            IntegratedSpaceCell,
+            LiteraryTradition,
+            Navigation,
+            SatelliteBroadcasts,
+            Symphonies,
+            TravelingMerchants,
+            FutureVictoryDiplomatic,
+        ],
+    ];
+    for (i, pool) in fillers.into_iter().enumerate() {
         let used = if i == 3 { wildcard_used } else { counts[i] };
-        let unused = (0..)
-            .map(|n| format!("fixture_neutral_{}_{i}_{n}", actor.0))
-            .filter(|key| !requested.contains(&key.as_str()));
-        for key in unused.take(slots[i].saturating_sub(used) as usize) {
+        let mut remaining = slots[i].saturating_sub(used);
+        for &key in pool {
+            if remaining == 0 {
+                break;
+            }
+            let selected_elsewhere = s
+                .game
+                .players
+                .iter()
+                .any(|(id, player)| id != actor && player.policies.contains(key));
+            if requested.contains(&key) || selected_elsewhere {
+                continue;
+            }
             let catalog = &mut std::sync::Arc::make_mut(&mut s.rules).policies;
-            if !catalog.contains_key(&key) {
-                catalog.insert(
-                    key.clone(),
-                    PolicyDef {
-                        slot: kinds[i],
-                        requirements: c6_sim::rules::Requirements {
-                            civic: Some(marker.clone()),
-                            ..Default::default()
-                        },
+            if let Some(civic) = catalog
+                .get(key)
+                .and_then(|card| card.requirements.civic.as_deref())
+                && civic.starts_with("fixture_configuration_player_")
+                && civic != marker
+            {
+                continue;
+            }
+            catalog.insert(
+                key,
+                PolicyDef {
+                    slot: kinds[i],
+                    requirements: c6_sim::rules::Requirements {
+                        civic: Some(marker.clone()),
                         ..Default::default()
                     },
-                );
-            }
+                    ..Default::default()
+                },
+            );
             target.push(key);
+            remaining -= 1;
         }
+        assert_eq!(
+            remaining, 0,
+            "neutral policy fixture exhausted its stock identities"
+        );
     }
     if target
         .iter()
-        .cloned()
+        .copied()
         .collect::<c6_sim::model::InstalledPolicies>()
         != s.game.players.get(actor).unwrap().policies
         || ordinary_content::policy_loadout(&s.rules, &s.game, actor)

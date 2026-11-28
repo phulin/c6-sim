@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -259,12 +260,12 @@ fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
 #[test]
 fn survey_increases_the_guaranteed_recon_village_award() {
     for (policy, kind, initial_xp, expected_xp, seed) in [
-        ("discipline", "scout", 0, 5, 2),
-        ("survey", "scout", 0, 10, 2),
-        ("survey", "warrior", 0, 0, 2),
-        ("survey", "scout", 12, 15, 2),
+        (PolicyKind::Discipline, "scout", 0, 5, 2),
+        (PolicyKind::Survey, "scout", 0, 10, 2),
+        (PolicyKind::Survey, "warrior", 0, 0, 2),
+        (PolicyKind::Survey, "scout", 12, 15, 2),
         // The drawn 20 XP leaves only 5 XP of room for the guaranteed award.
-        ("survey", "scout", 20, 45, 0),
+        (PolicyKind::Survey, "scout", 20, 45, 0),
     ] {
         let mut sim = blank();
         let actor = PlayerId(0);
@@ -274,7 +275,7 @@ fn survey_increases_the_guaranteed_recon_village_award() {
         sim.execute(
             actor,
             Command::SetPolicies {
-                policies: [policy, "urban_planning"].map(str::to_owned).to_vec(),
+                policies: [policy, PolicyKind::UrbanPlanning].to_vec(),
             },
         )
         .unwrap();

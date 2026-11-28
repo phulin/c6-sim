@@ -124,7 +124,7 @@ fn standard_speed_upgrade_examples_and_formations_use_base_production_difference
         assert_eq!(quote.gold, 11_000 * i32::from(size));
         assert_eq!(quote.resource.unwrap().amount, 20 * i32::from(size));
     }
-    let cards = ["professional_army".to_owned(), "retinues".to_owned()].into();
+    let cards = [PolicyKind::ProfessionalArmy, PolicyKind::Retinues].into();
     let quote = unit_economy::upgrade_quote(
         warrior,
         swordsman,
@@ -152,16 +152,22 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
     for (acquisition, levied, policy, civic, expected) in [
         (20, false, None, None, 13),
         (20, true, None, None, 3),
-        (20, false, Some("retinues"), Some("mercenaries"), 7),
-        (20, true, Some("retinues"), Some("mercenaries"), 2),
+        (
+            20,
+            false,
+            Some(PolicyKind::Retinues),
+            Some("mercenaries"),
+            7,
+        ),
+        (20, true, Some(PolicyKind::Retinues), Some("mercenaries"), 2),
         (
             20,
             true,
-            Some("force_modernization"),
+            Some(PolicyKind::ForceModernization),
             Some("urbanization"),
             2,
         ),
-        (1, true, Some("retinues"), Some("mercenaries"), 0),
+        (1, true, Some(PolicyKind::Retinues), Some("mercenaries"), 0),
     ] {
         let (mut sim, actor, city) = fixture_with_city_states(1);
         let player = sim.game.players.get_mut(actor).unwrap();
@@ -261,7 +267,9 @@ fn upgrade_card_definitions_require_bounded_fee_discount_percentages() {
     };
     let stock = effect(Operation::AddPercent(value(50)));
     assert_eq!(
-        rules.policies["professional_army"].effects.as_slice(),
+        rules.policies[PolicyKind::ProfessionalArmy]
+            .effects
+            .as_slice(),
         std::slice::from_ref(&stock),
     );
     assert_eq!(
@@ -275,7 +283,11 @@ fn upgrade_card_definitions_require_bounded_fee_discount_percentages() {
         Operation::AddPercent(value(-1)),
         Operation::AddPercent(value(101)),
     ] {
-        rules.policies.get_mut("professional_army").unwrap().effects[0] = effect(operation);
+        rules
+            .policies
+            .get_mut(PolicyKind::ProfessionalArmy)
+            .unwrap()
+            .effects[0] = effect(operation);
         assert_eq!(
             c6_sim::validation::validate_game(&rules, &sim.game),
             Err("invalid policy effect: professional_army".into()),
@@ -443,7 +455,7 @@ fn stock_gold_rounds_corps_upkeep_before_the_owner_adjustment() {
         .get_mut(actor)
         .unwrap()
         .policies
-        .insert("elite_forces".into());
+        .insert(PolicyKind::EliteForces);
     assert_eq!(upkeep(&sim), 700);
     sim.game
         .players
@@ -456,7 +468,7 @@ fn stock_gold_rounds_corps_upkeep_before_the_owner_adjustment() {
         .get_mut(actor)
         .unwrap()
         .policies
-        .insert("conscription".into());
+        .insert(PolicyKind::Conscription);
     assert_eq!(upkeep(&sim), 600);
 }
 
@@ -522,8 +534,8 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
     let p = sim.game.players.get_mut(actor).unwrap();
     p.technologies.extend([iron_tech, oil_tech]);
     p.resources.insert(ResourceKind::Iron, 59);
-    p.policies.insert("equestrian_orders".into());
-    let civic = sim.rules.policies["equestrian_orders"]
+    p.policies.insert(PolicyKind::EquestrianOrders);
+    let civic = sim.rules.policies[PolicyKind::EquestrianOrders]
         .requirements
         .civic
         .clone()
@@ -583,8 +595,8 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     p.gold.set_cents(100_000);
     p.resources.insert(ResourceKind::Oil, 3);
     p.reserved_resources.insert(ResourceKind::Oil, 2);
-    p.policies.insert("conscription".into());
-    let civic = sim.rules.policies["conscription"]
+    p.policies.insert(PolicyKind::Conscription);
+    let civic = sim.rules.policies[PolicyKind::Conscription]
         .requirements
         .civic
         .clone()

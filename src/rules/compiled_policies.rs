@@ -1,53 +1,190 @@
-//! Dense installed policy definitions and sparse player loadouts.
+//! Stock policy definitions and sparse player loadouts.
 use super::{
     DecisionRules, PolicyDef,
     compiled_construction::{CompiledConstruction, Prerequisites, ResearchCompletions},
+    stock_kinds::{KindMap, stock_kind},
 };
 use crate::{
-    ids::Id,
-    model::{Key, Player},
+    model::Player,
     research::membership::{CivicId, Domains, TechnologyId},
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
-use std::{
-    borrow::Borrow, collections::BTreeSet, fmt, iter::Peekable, ops::Index, slice, sync::Arc,
-};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{collections::BTreeSet, fmt, ops::Index, slice, sync::Arc};
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct PolicyId(u32);
-
-impl Id for PolicyId {
-    fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("policy catalog exceeds ID space"))
+stock_kind!(
+    /// A stock policy card.
+    PolicyKind, "policy" {
+        Aesthetics = "aesthetics",
+        AfterActionReports = "after_action_reports",
+        Agoge = "agoge",
+        AutomatedWorkforce = "automated_workforce",
+        Bastions = "bastions",
+        Caravansaries = "caravansaries",
+        CharismaticLeader = "charismatic_leader",
+        Chivalry = "chivalry",
+        CivilPrestige = "civil_prestige",
+        CollectiveActivism = "collective_activism",
+        Collectivism = "collectivism",
+        Collectivization = "collectivization",
+        ColonialOffices = "colonial_offices",
+        ColonialTaxes = "colonial_taxes",
+        Colonization = "colonization",
+        CommunicationsOffice = "communications_office",
+        Conscription = "conscription",
+        Containment = "containment",
+        Corvee = "corvee",
+        Craftsmen = "craftsmen",
+        Cryptography = "cryptography",
+        CultureIndustry = "culture_industry",
+        CyberWarfare = "cyber_warfare",
+        Decentralization = "decentralization",
+        DefenseOfMotherland = "defense_of_motherland",
+        DespoticPaternalism = "despotic_paternalism",
+        DiplomaticLeague = "diplomatic_league",
+        Discipline = "discipline",
+        DisinformationCampaign = "disinformation_campaign",
+        DrillManuals = "drill_manuals",
+        Ecommerce = "ecommerce",
+        EconomicUnion = "economic_union",
+        EliteForces = "elite_forces",
+        EquestrianOrders = "equestrian_orders",
+        ExodusOfTheEvangelists = "exodus_of_the_evangelists",
+        Expropriation = "expropriation",
+        FeudalContract = "feudal_contract",
+        FinestHour = "finest_hour",
+        FiveYearPlan = "five_year_plan",
+        FlowerPower = "flower_power",
+        ForceModernization = "force_modernization",
+        FreeEnquiry = "free_enquiry",
+        FreeMarket = "free_market",
+        Frescoes = "frescoes",
+        FutureCounterCulture = "future_counter_culture",
+        FutureCounterDiplomatic = "future_counter_diplomatic",
+        FutureCounterDomination = "future_counter_domination",
+        FutureCounterScience = "future_counter_science",
+        FutureVictoryCulture = "future_victory_culture",
+        FutureVictoryDiplomatic = "future_victory_diplomatic",
+        FutureVictoryDomination = "future_victory_domination",
+        FutureVictoryScience = "future_victory_science",
+        GodKing = "god_king",
+        GothicArchitecture = "gothic_architecture",
+        GovAutocracy = "gov_autocracy",
+        GovClassicalRepublic = "gov_classical_republic",
+        GovCommunism = "gov_communism",
+        GovDemocracy = "gov_democracy",
+        GovFascism = "gov_fascism",
+        GovMerchantRepublic = "gov_merchant_republic",
+        GovMonarchy = "gov_monarchy",
+        GovOligarchy = "gov_oligarchy",
+        GovTheocracy = "gov_theocracy",
+        GrandArmee = "grand_armee",
+        GrandOpera = "grand_opera",
+        GrandeArmee = "grande_armee",
+        GunboatDiplomacy = "gunboat_diplomacy",
+        HeartbeatOfSteam = "heartbeat_of_steam",
+        HeritageTourism = "heritage_tourism",
+        Ilkum = "ilkum",
+        Inquisition = "inquisition",
+        Inspiration = "inspiration",
+        Insulae = "insulae",
+        IntegratedSpaceCell = "integrated_space_cell",
+        InternationalSpaceAgency = "international_space_agency",
+        InternationalWaters = "international_waters",
+        Invention = "invention",
+        Isolationism = "isolationism",
+        LaissezFaire = "laissez_faire",
+        LandSurveyors = "land_surveyors",
+        LettersOfMarque = "letters_of_marque",
+        LeveeEnMasse = "levee_en_masse",
+        Liberalism = "liberalism",
+        LightningWarfare = "lightning_warfare",
+        Limes = "limes",
+        Limitanei = "limitanei",
+        LiteraryTradition = "literary_tradition",
+        Logistics = "logistics",
+        Machiavellianism = "machiavellianism",
+        MandalaState = "mandala_state",
+        Maneuver = "maneuver",
+        MaritimeIndustries = "maritime_industries",
+        MarketEconomy = "market_economy",
+        MartialLaw = "martial_law",
+        MedinaQuarter = "medina_quarter",
+        MerchantConfederation = "merchant_confederation",
+        Meritocracy = "meritocracy",
+        MilitaryFirst = "military_first",
+        MilitaryIndustrialComplex = "military_industrial_complex",
+        MilitaryOrganization = "military_organization",
+        MilitaryResearch = "military_research",
+        Monasticism = "monasticism",
+        Monumentality = "monumentality",
+        MusicCensorship = "music_censorship",
+        NationalIdentity = "national_identity",
+        NativeConquest = "native_conquest",
+        NaturalPhilosophy = "natural_philosophy",
+        NavalInfrastructure = "naval_infrastructure",
+        Navigation = "navigation",
+        NewDeal = "new_deal",
+        NobelPrize = "nobel_prize",
+        NuclearEspionage = "nuclear_espionage",
+        OnlineCommunities = "online_communities",
+        PopularFront = "popular_front",
+        PraetorianGuard = "praetorian_guard",
+        Praetorium = "praetorium",
+        PressGangs = "press_gangs",
+        ProfessionalArmy = "professional_army",
+        Propaganda = "propaganda",
+        PublicTransport = "public_transport",
+        PublicWorks = "public_works",
+        Raid = "raid",
+        Raj = "raj",
+        Rationalism = "rationalism",
+        ReformTheCoinage = "reform_the_coinage",
+        ReligiousOrders = "religious_orders",
+        ResourceManagement = "resource_management",
+        Retainers = "retainers",
+        Retinues = "retinues",
+        Revelation = "revelation",
+        RobberBarons = "robber_barons",
+        RogueState = "rogue_state",
+        Sakdina = "sakdina",
+        Samoderzhaviye = "samoderzhaviye",
+        SatelliteBroadcasts = "satellite_broadcasts",
+        Scripture = "scripture",
+        SecondStrikeCapability = "second_strike_capability",
+        Serfdom = "serfdom",
+        Simultaneum = "simultaneum",
+        SkyAndStars = "sky_and_stars",
+        Skyscrapers = "skyscrapers",
+        SoftTargets = "soft_targets",
+        Soldarity = "soldarity",
+        SportsMedia = "sports_media",
+        StrategicAirForce = "strategic_air_force",
+        Strategos = "strategos",
+        Survey = "survey",
+        Symphonies = "symphonies",
+        ThirdAlternative = "third_alternative",
+        ToArms = "to_arms",
+        TotalWar = "total_war",
+        TownCharters = "town_charters",
+        TradeConfederation = "trade_confederation",
+        TravelingMerchants = "traveling_merchants",
+        TriangularTrade = "triangular_trade",
+        TwilightValor = "twilight_valor",
+        UrbanPlanning = "urban_planning",
+        Veterancy = "veterancy",
+        WarsOfReligion = "wars_of_religion",
+        WishYouWereHere = "wish_you_were_here",
+        Wisselbanken = "wisselbanken",
     }
+);
 
-    fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct PolicyNames(Vec<Key>);
-
-impl PolicyNames {
-    fn search<Q: Ord + ?Sized>(&self, name: &Q) -> Result<usize, usize>
-    where
-        Key: Borrow<Q>,
-    {
-        self.0.binary_search_by(|key| key.borrow().cmp(name))
-    }
-
-    fn key(&self, id: PolicyId) -> &Key {
-        &self.0[id.index()]
-    }
-}
-
-/// Policy definitions in lexical key order, with the same named map on the wire.
-#[derive(Clone, Debug, Default)]
+/// Policy definitions in lexical stock order, with the same keyed map on the wire.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(transparent)]
 pub struct PolicyCatalog {
-    names: Arc<PolicyNames>,
-    definitions: Vec<PolicyDef>,
-    research_hints: Option<Arc<[PolicyResearchHints]>>,
+    definitions: KindMap<PolicyKind, PolicyDef>,
+    #[serde(skip)]
+    research_hints: Option<Arc<KindMap<PolicyKind, PolicyResearchHints>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -58,27 +195,32 @@ struct PolicyResearchHints {
 
 impl PolicyCatalog {
     pub(crate) fn build_research_hints(&mut self, domains: &Domains) {
-        self.research_hints = Some(
-            self.values()
-                .map(|definition| PolicyResearchHints {
-                    technology: definition
-                        .requirements
-                        .technology
-                        .as_ref()
-                        .and_then(|key| domains.technologies.id(key)),
-                    civic: definition
-                        .requirements
-                        .civic
-                        .as_ref()
-                        .and_then(|key| domains.civics.id(key)),
+        self.research_hints = Some(Arc::new(
+            self.iter()
+                .map(|(kind, definition)| {
+                    (
+                        kind,
+                        PolicyResearchHints {
+                            technology: definition
+                                .requirements
+                                .technology
+                                .as_ref()
+                                .and_then(|key| domains.technologies.id(key)),
+                            civic: definition
+                                .requirements
+                                .civic
+                                .as_ref()
+                                .and_then(|key| domains.civics.id(key)),
+                        },
+                    )
                 })
                 .collect(),
-        );
+        ));
     }
 
     pub(crate) fn requirements_met(
         &self,
-        id: PolicyId,
+        kind: PolicyKind,
         definition: &PolicyDef,
         player: &Player,
     ) -> bool {
@@ -86,7 +228,7 @@ impl PolicyCatalog {
         let Some(hints) = &self.research_hints else {
             return crate::query::requirements_met(player, requirements);
         };
-        let hints = hints[id.index()];
+        let hints = hints[kind];
         requirements.technology.as_deref().is_none_or(|key| {
             player
                 .technologies
@@ -100,111 +242,60 @@ impl PolicyCatalog {
                 .is_none_or(|key| crate::query::has_resource(player, key))
     }
 
-    pub(crate) fn successor_civic_completed(&self, key: &str, player: &Player) -> bool {
-        self.identified(key).is_some_and(|(id, successor)| {
+    pub(crate) fn successor_civic_completed(&self, kind: PolicyKind, player: &Player) -> bool {
+        self.get(kind).is_some_and(|successor| {
             successor.requirements.civic.as_deref().is_some_and(|key| {
                 let hint = self
                     .research_hints
                     .as_ref()
-                    .and_then(|hints| hints[id.index()].civic);
+                    .and_then(|hints| hints[kind].civic);
                 player.civics.contains_with_hint(hint, key)
             })
         })
     }
 
-    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&PolicyDef>
-    where
-        Key: Borrow<Q>,
-    {
-        self.names.search(key).ok().map(|i| &self.definitions[i])
+    pub fn get(&self, kind: PolicyKind) -> Option<&PolicyDef> {
+        self.definitions.get(kind)
     }
 
-    pub(crate) fn identified<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(PolicyId, &PolicyDef)>
-    where
-        Key: Borrow<Q>,
-    {
-        let index = self.names.search(key).ok()?;
-        Some((PolicyId::from_index(index), &self.definitions[index]))
-    }
-
-    pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut PolicyDef>
-    where
-        Key: Borrow<Q>,
-    {
-        let i = self.names.search(key).ok()?;
+    pub fn get_mut(&mut self, kind: PolicyKind) -> Option<&mut PolicyDef> {
         self.research_hints = None;
-        Some(&mut self.definitions[i])
+        self.definitions.get_mut(kind)
     }
 
-    pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
-    where
-        Key: Borrow<Q>,
-    {
-        self.names.search(key).is_ok()
+    pub fn contains_key(&self, kind: PolicyKind) -> bool {
+        self.definitions.contains_key(kind)
     }
 
-    pub fn insert(&mut self, key: Key, definition: PolicyDef) -> Option<PolicyDef> {
+    pub fn insert(&mut self, kind: PolicyKind, definition: PolicyDef) -> Option<PolicyDef> {
         self.research_hints = None;
-        match self.names.search(&key) {
-            Ok(i) => Some(std::mem::replace(&mut self.definitions[i], definition)),
-            Err(i) => {
-                Arc::make_mut(&mut self.names).0.insert(i, key);
-                self.definitions.insert(i, definition);
-                None
-            }
-        }
+        self.definitions.insert(kind, definition)
     }
 
-    pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<PolicyDef>
-    where
-        Key: Borrow<Q>,
-    {
-        let i = self.names.search(key).ok()?;
+    pub fn remove(&mut self, kind: PolicyKind) -> Option<PolicyDef> {
         self.research_hints = None;
-        Arc::make_mut(&mut self.names).0.remove(i);
-        Some(self.definitions.remove(i))
+        self.definitions.remove(kind)
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&Key, &mut PolicyDef) -> bool) {
+    pub fn retain(&mut self, keep: impl FnMut(PolicyKind, &mut PolicyDef) -> bool) {
         self.research_hints = None;
-        let kept: Vec<_> = self
-            .names
-            .0
-            .iter()
-            .zip(&mut self.definitions)
-            .map(|(key, definition)| keep(key, definition))
-            .collect();
-        if kept.contains(&false) {
-            let mut keep_keys = kept.iter();
-            Arc::make_mut(&mut self.names)
-                .0
-                .retain(|_| *keep_keys.next().unwrap());
-            let mut keep_definitions = kept.into_iter();
-            self.definitions
-                .retain(|_| keep_definitions.next().unwrap());
-        }
+        self.definitions.retain(keep);
     }
 
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&Key, &PolicyDef)> {
-        self.into_iter()
-    }
-
-    pub(crate) fn iter_identified(&self) -> impl Iterator<Item = (PolicyId, &Key, &PolicyDef)> {
-        self.iter()
-            .enumerate()
-            .map(|(i, (key, def))| (PolicyId::from_index(i), key, def))
-    }
-
-    pub fn keys(&self) -> impl Iterator<Item = &Key> {
-        self.names.0.iter()
-    }
-
-    pub fn values(&self) -> impl Iterator<Item = &PolicyDef> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (PolicyKind, &PolicyDef)> + Clone {
         self.definitions.iter()
+    }
+
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = PolicyKind> + Clone + '_ {
+        self.definitions.keys()
+    }
+
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &PolicyDef> + Clone {
+        self.definitions.values()
     }
 
     pub fn len(&self) -> usize {
@@ -216,88 +307,42 @@ impl PolicyCatalog {
     }
 }
 
-impl<'a> IntoIterator for &'a PolicyCatalog {
-    type Item = (&'a Key, &'a PolicyDef);
-    type IntoIter = std::iter::Zip<slice::Iter<'a, Key>, slice::Iter<'a, PolicyDef>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.names.0.iter().zip(&self.definitions)
-    }
-}
-
-impl<Q: Ord + ?Sized> Index<&Q> for PolicyCatalog
-where
-    Key: Borrow<Q>,
-{
+impl Index<PolicyKind> for PolicyCatalog {
     type Output = PolicyDef;
 
-    fn index(&self, key: &Q) -> &Self::Output {
-        self.get(key).expect("no entry found for key")
+    fn index(&self, kind: PolicyKind) -> &Self::Output {
+        &self.definitions[kind]
     }
 }
 
-impl<const N: usize> From<[(Key, PolicyDef); N]> for PolicyCatalog {
-    fn from(entries: [(Key, PolicyDef); N]) -> Self {
+impl<const N: usize> From<[(PolicyKind, PolicyDef); N]> for PolicyCatalog {
+    fn from(entries: [(PolicyKind, PolicyDef); N]) -> Self {
         entries.into_iter().collect()
     }
 }
 
-impl FromIterator<(Key, PolicyDef)> for PolicyCatalog {
-    fn from_iter<T: IntoIterator<Item = (Key, PolicyDef)>>(entries: T) -> Self {
-        let entries: std::collections::BTreeMap<_, _> = entries.into_iter().collect();
-        let (keys, definitions) = entries.into_iter().unzip();
+impl FromIterator<(PolicyKind, PolicyDef)> for PolicyCatalog {
+    fn from_iter<T: IntoIterator<Item = (PolicyKind, PolicyDef)>>(entries: T) -> Self {
         Self {
-            names: Arc::new(PolicyNames(keys)),
-            definitions,
+            definitions: entries.into_iter().collect(),
             research_hints: None,
         }
     }
 }
 
-impl Serialize for PolicyCatalog {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_map(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for PolicyCatalog {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let entries = std::collections::BTreeMap::<Key, PolicyDef>::deserialize(deserializer)?;
-        let (keys, definitions) = entries.into_iter().unzip();
-        Ok(Self {
-            names: Arc::new(PolicyNames(keys)),
-            definitions,
-            research_hints: None,
-        })
-    }
-}
-
-struct CompiledPolicy<'r> {
-    prerequisites: Prerequisites<'r>,
-    successors: Box<[PolicyId]>,
-}
-
-/// Policy prerequisites and successors in the immutable catalog's lexical order.
+/// Policy prerequisites indexed by stock identity.
 pub(super) struct CompiledPolicies<'r> {
     catalog: &'r PolicyCatalog,
-    definitions: Vec<CompiledPolicy<'r>>,
+    prerequisites: KindMap<PolicyKind, Prerequisites<'r>>,
 }
 
 impl<'r> CompiledPolicies<'r> {
     pub(super) fn new(catalog: &'r PolicyCatalog, construction: &CompiledConstruction<'r>) -> Self {
         Self {
             catalog,
-            definitions: catalog
-                .values()
-                .map(|definition| CompiledPolicy {
-                    prerequisites: construction.compile(&definition.requirements),
-                    successors: definition
-                        .eligibility
-                        .obsolete_by
-                        .iter()
-                        .filter_map(|key| catalog.identified(key).map(|(id, _)| id))
-                        .collect(),
-                })
+            prerequisites: catalog
+                .iter()
+                .map(|(kind, definition)| (kind, construction.compile(&definition.requirements)))
                 .collect(),
         }
     }
@@ -324,291 +369,167 @@ impl<'a> DecisionRules<'a> {
 }
 
 impl PolicyPrerequisites<'_> {
-    pub(crate) fn requirements_met(&self, id: PolicyId) -> bool {
+    pub(crate) fn requirements_met(&self, kind: PolicyKind) -> bool {
         self.rules.construction.requirements_met(
-            &self.rules.policies.definitions[id.index()].prerequisites,
+            &self.rules.policies.prerequisites[kind],
             self.player,
             &self.research,
         )
     }
 
-    pub(crate) fn obsolete(&self, id: PolicyId) -> bool {
-        let definitions = &self.rules.policies.definitions;
-        definitions[id.index()].successors.iter().any(|successor| {
-            definitions[successor.index()]
+    pub(crate) fn obsolete(&self, successors: &[PolicyKind]) -> bool {
+        successors.iter().any(|&successor| {
+            self.rules
+                .policies
                 .prerequisites
-                .required_civic_completed(&self.research)
+                .get(successor)
+                .is_some_and(|prerequisites| prerequisites.required_civic_completed(&self.research))
         })
     }
 }
 
-/// Installed cards stored as catalog IDs when bound and serialized by policy key.
+/// Installed cards in lexical stock order with optional physical slot assignments.
 #[derive(Clone, Default)]
 pub struct InstalledPolicies {
-    names: Option<Arc<PolicyNames>>,
-    ids: Vec<PolicyId>,
-    named: Vec<Key>,
+    ids: Vec<PolicyKind>,
     layout: Option<Box<PolicyLayout>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct PolicyLayout {
     /// Military, Economic, Diplomatic, and Wildcard positions with trailing vacancies omitted.
-    /// Occupied positions point into the lexical key order of the installed cards.
-    slots: [Vec<Option<usize>>; 4],
-    effects_detached: bool,
-    unassigned_active: Vec<Key>,
-    buffered_slots: Option<[Vec<Option<Key>>; 4]>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct SlottedPolicies<K> {
-    slots: [Vec<Option<K>>; 4],
+    slots: PolicySlots,
     #[serde(default)]
     effects_detached: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    unassigned_active: Vec<Key>,
+    unassigned_active: Vec<PolicyKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    buffered_slots: Option<[Vec<Option<Key>>; 4]>,
+    buffered_slots: Option<PolicySlots>,
 }
 
+type PolicySlots = [Vec<Option<PolicyKind>>; 4];
+
 impl InstalledPolicies {
-    pub fn contains<Q: Ord + ?Sized>(&self, key: &Q) -> bool
-    where
-        Key: Borrow<Q>,
-    {
-        match self.id(key) {
-            Some(id) => self.ids.binary_search(&id).is_ok(),
-            None => self
-                .named
-                .binary_search_by(|name| name.borrow().cmp(key))
-                .is_ok(),
-        }
+    pub fn contains(&self, kind: PolicyKind) -> bool {
+        self.ids.binary_search(&kind).is_ok()
     }
 
-    pub fn insert(&mut self, key: Key) -> bool {
-        let inserted = match self.id(&key) {
-            Some(id) => insert_sorted(&mut self.ids, id),
-            None => insert_sorted(&mut self.named, key),
+    pub fn insert(&mut self, kind: PolicyKind) -> bool {
+        let Err(index) = self.ids.binary_search(&kind) else {
+            return false;
         };
-        if inserted {
-            self.layout = None;
-        }
-        inserted
+        self.ids.insert(index, kind);
+        self.layout = None;
+        true
     }
 
-    pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> bool
-    where
-        Key: Borrow<Q>,
-    {
-        let removed = match self.id(key) {
-            Some(id) => remove_at(&mut self.ids, |ids| ids.binary_search(&id)),
-            None => remove_at(&mut self.named, |names| {
-                names.binary_search_by(|name| name.borrow().cmp(key))
-            }),
+    pub fn remove(&mut self, kind: PolicyKind) -> bool {
+        let Ok(index) = self.ids.binary_search(&kind) else {
+            return false;
         };
-        if removed {
-            self.layout = None;
-        }
-        removed
+        self.ids.remove(index);
+        self.layout = None;
+        true
     }
 
     pub fn clear(&mut self) {
         self.ids.clear();
-        self.named.clear();
         self.layout = None;
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&Key) -> bool) {
-        let removed: Vec<_> = self.iter().filter(|key| !keep(key)).cloned().collect();
-        for key in removed {
-            self.remove(&key);
+    pub fn retain(&mut self, mut keep: impl FnMut(PolicyKind) -> bool) {
+        let original_len = self.ids.len();
+        self.ids.retain(|&kind| keep(kind));
+        if self.ids.len() != original_len {
+            self.layout = None;
         }
     }
 
     /// Remove policy flags and vacate their positions, preserving all other slot assignments.
-    pub(crate) fn retire(&mut self, catalog: &PolicyCatalog, retired: &BTreeSet<Key>) -> bool {
-        let slotted = self.iter().any(|key| retired.contains(key));
-        let unassigned = self
-            .unassigned_active()
-            .iter()
-            .any(|key| retired.contains(key));
-        let buffered = self.buffered_slots().is_some_and(|groups| {
-            groups
-                .iter()
-                .flatten()
-                .flatten()
-                .any(|key| retired.contains(key))
-        });
-        if !slotted && !unassigned && !buffered {
-            return false;
-        }
-        let unassigned_active = self
-            .unassigned_active()
-            .iter()
-            .filter(|key| !retired.contains(*key))
-            .cloned()
-            .collect();
-        if let Some(groups) = self.buffered_slots() {
-            let slots = groups.each_ref().map(|group| {
-                group
-                    .iter()
-                    .map(|key| key.as_ref().filter(|key| !retired.contains(*key)))
-                    .collect()
-            });
-            *self = Self::buffer_slots(catalog, slots, unassigned_active);
-        } else if let Some(slots) = self.slotted_keys() {
-            let slots = slots.map(|group| {
-                group
-                    .into_iter()
-                    .map(|key| key.filter(|key| !retired.contains(*key)))
-                    .collect()
-            });
-            *self = Self::from_slots(catalog, slots, self.effects_detached(), unassigned_active);
-        } else {
-            self.retain(|key| !retired.contains(key));
+    pub(crate) fn retire(&mut self, retired: &BTreeSet<PolicyKind>) -> bool {
+        let original_len = self.ids.len();
+        self.ids.retain(|kind| !retired.contains(kind));
+        let slotted = self.ids.len() != original_len;
+        if let Some(layout) = self.layout.as_mut() {
+            let original_active = layout.unassigned_active.len();
+            layout
+                .unassigned_active
+                .retain(|kind| !retired.contains(kind));
+            if let Some(buffered) = layout.buffered_slots.as_mut() {
+                let removed_buffered = vacate_slots(buffered, retired);
+                if slotted || layout.unassigned_active.len() != original_active || removed_buffered
+                {
+                    *self = Self::buffer_slots(
+                        std::mem::take(buffered),
+                        std::mem::take(&mut layout.unassigned_active),
+                    );
+                }
+            } else if slotted {
+                vacate_slots(&mut layout.slots, retired);
+                trim_slots(&mut layout.slots);
+            }
         }
         slotted
     }
 
     pub fn len(&self) -> usize {
-        self.ids.len() + self.named.len()
+        self.ids.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.ids.is_empty()
     }
 
-    pub fn iter(&self) -> InstalledPolicyKeys<'_> {
-        InstalledPolicyKeys {
-            domain: self.names.as_deref(),
-            ids: self.ids.iter().peekable(),
-            named: self.named.iter().peekable(),
-        }
+    pub fn iter(&self) -> std::iter::Copied<slice::Iter<'_, PolicyKind>> {
+        self.ids.iter().copied()
     }
 
-    pub fn first(&self) -> Option<&Key> {
-        self.iter().next()
-    }
-
-    fn id<Q: Ord + ?Sized>(&self, key: &Q) -> Option<PolicyId>
-    where
-        Key: Borrow<Q>,
-    {
-        self.names
-            .as_ref()?
-            .search(key)
-            .ok()
-            .map(PolicyId::from_index)
-    }
-
-    fn matches(&self, catalog: &PolicyCatalog) -> bool {
-        self.names
-            .as_ref()
-            .is_some_and(|domain| Arc::ptr_eq(domain, &catalog.names))
-    }
-
-    fn from_keys<'a>(catalog: &PolicyCatalog, keys: impl IntoIterator<Item = &'a Key>) -> Self {
-        let mut bound = Self {
-            names: Some(Arc::clone(&catalog.names)),
-            ..Self::default()
-        };
-        for key in keys {
-            match bound.id(key) {
-                Some(id) => bound.ids.push(id),
-                None => bound.named.push(key.clone()),
-            }
-        }
-        bound.ids.sort_unstable();
-        bound.ids.dedup();
-        bound.named.sort_unstable();
-        bound.named.dedup();
-        bound
+    pub fn first(&self) -> Option<PolicyKind> {
+        self.ids.first().copied()
     }
 
     pub(crate) fn from_slots(
-        catalog: &PolicyCatalog,
-        slots: [Vec<Option<&Key>>; 4],
+        mut slots: PolicySlots,
         effects_detached: bool,
-        unassigned_active: Vec<Key>,
+        mut unassigned_active: Vec<PolicyKind>,
     ) -> Self {
-        let mut installed = Self::from_keys(catalog, slots.iter().flatten().flatten().copied());
-        installed.record_slots(slots, effects_detached, unassigned_active);
-        installed
-    }
-
-    fn record_slots(
-        &mut self,
-        slots: [Vec<Option<&Key>>; 4],
-        effects_detached: bool,
-        mut unassigned_active: Vec<Key>,
-    ) {
-        let lexical: Vec<_> = self.iter().collect();
-        let mut slots = slots.map(|group| {
-            group
-                .into_iter()
-                .map(|key| {
-                    key.map(|key| {
-                        lexical
-                            .binary_search(&key)
-                            .expect("assigned policy is installed")
-                    })
-                })
-                .collect::<Vec<_>>()
-        });
-        for group in &mut slots {
-            while group.last() == Some(&None) {
-                group.pop();
-            }
-        }
+        let mut installed: Self = slots.iter().flatten().flatten().copied().collect();
+        trim_slots(&mut slots);
         unassigned_active.sort_unstable();
-        self.layout = Some(Box::new(PolicyLayout {
+        installed.layout = Some(Box::new(PolicyLayout {
             slots,
             effects_detached,
             unassigned_active,
             buffered_slots: None,
         }));
-    }
-
-    pub(crate) fn buffer_slots(
-        catalog: &PolicyCatalog,
-        buffered: [Vec<Option<&Key>>; 4],
-        unassigned_active: Vec<Key>,
-    ) -> Self {
-        if buffered.iter().flatten().all(Option::is_none) && unassigned_active.is_empty() {
-            return Self::default();
-        }
-        let mut installed = Self::from_slots(catalog, Default::default(), false, unassigned_active);
-        installed.layout.as_mut().unwrap().buffered_slots =
-            Some(buffered.map(|group| group.into_iter().map(|card| card.cloned()).collect()));
         installed
     }
 
-    pub(crate) fn buffered_slots(&self) -> Option<&[Vec<Option<Key>>; 4]> {
+    pub(crate) fn buffer_slots(buffered: PolicySlots, unassigned_active: Vec<PolicyKind>) -> Self {
+        if buffered.iter().flatten().all(Option::is_none) && unassigned_active.is_empty() {
+            return Self::default();
+        }
+        let mut installed = Self::from_slots(Default::default(), false, unassigned_active);
+        installed.layout.as_mut().unwrap().buffered_slots = Some(buffered);
+        installed
+    }
+
+    pub(crate) fn buffered_slots(&self) -> Option<&PolicySlots> {
         self.layout.as_ref()?.buffered_slots.as_ref()
     }
 
-    pub(crate) fn slotted_keys(&self) -> Option<[Vec<Option<&Key>>; 4]> {
-        let layout = self.layout.as_ref()?;
-        let lexical: Vec<_> = self.iter().collect();
-        Some(std::array::from_fn(|i| {
-            layout.slots[i]
-                .iter()
-                .map(|rank| rank.map(|rank| lexical[rank]))
-                .collect()
-        }))
+    pub(crate) fn slotted_keys(&self) -> Option<&PolicySlots> {
+        Some(&self.layout.as_ref()?.slots)
     }
 
-    pub(crate) fn unassigned_active(&self) -> &[Key] {
+    pub(crate) fn unassigned_active(&self) -> &[PolicyKind] {
         self.layout
             .as_ref()
             .map_or(&[], |layout| layout.unassigned_active.as_slice())
     }
 
-    pub(crate) fn has_unassigned_active(&self, key: &str) -> bool {
-        self.unassigned_active()
-            .binary_search_by(|name| name.as_str().cmp(key))
-            .is_ok()
+    pub(crate) fn has_unassigned_active(&self, kind: PolicyKind) -> bool {
+        self.unassigned_active().binary_search(&kind).is_ok()
     }
 
     pub(crate) fn fits_slots(&self, capacity: [u32; 4]) -> bool {
@@ -627,86 +548,38 @@ impl InstalledPolicies {
             .is_some_and(|layout| layout.effects_detached)
     }
 
-    pub(crate) fn bind(&mut self, catalog: &PolicyCatalog) {
-        if !self.matches(catalog) {
-            let mut rebound = Self::from_keys(catalog, self.iter());
-            rebound.layout = self.layout.take();
-            *self = rebound;
-        }
-    }
-
-    /// Yield installed definitions in lexical order, skipping unrecognized names.
+    /// Yield installed definitions in lexical order, skipping absent definitions.
     pub(crate) fn definitions<'a>(
         &'a self,
         catalog: &'a PolicyCatalog,
-    ) -> impl Iterator<Item = (&'a Key, &'a PolicyDef)> + 'a {
-        self.identified_definitions(catalog)
-            .map(|(_, key, definition)| (key, definition))
-    }
-
-    pub(crate) fn identified_definitions<'a>(
-        &'a self,
-        catalog: &'a PolicyCatalog,
-    ) -> impl Iterator<Item = (PolicyId, &'a Key, &'a PolicyDef)> + 'a {
-        let indexed = self.matches(catalog);
-        let ids = if indexed { self.ids.as_slice() } else { &[] };
-        ids.iter()
-            .map(|&id| (id, catalog.names.key(id), &catalog.definitions[id.index()]))
-            .chain(
-                (!indexed)
-                    .then(|| self.iter())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|key| catalog.identified(key).map(|(id, def)| (id, key, def))),
-            )
+    ) -> impl Iterator<Item = (PolicyKind, &'a PolicyDef)> + 'a {
+        self.iter()
+            .filter_map(|kind| catalog.get(kind).map(|definition| (kind, definition)))
     }
 }
 
-fn insert_sorted<T: Ord>(items: &mut Vec<T>, item: T) -> bool {
-    match items.binary_search(&item) {
-        Ok(_) => false,
-        Err(i) => {
-            items.insert(i, item);
-            true
+fn vacate_slots(slots: &mut PolicySlots, retired: &BTreeSet<PolicyKind>) -> bool {
+    let mut removed = false;
+    for card in slots.iter_mut().flatten() {
+        if card.is_some_and(|kind| retired.contains(&kind)) {
+            *card = None;
+            removed = true;
         }
     }
+    removed
 }
 
-fn remove_at<T>(items: &mut Vec<T>, search: impl FnOnce(&[T]) -> Result<usize, usize>) -> bool {
-    match search(items) {
-        Ok(i) => {
-            items.remove(i);
-            true
+fn trim_slots(slots: &mut PolicySlots) {
+    for group in slots {
+        while group.last() == Some(&None) {
+            group.pop();
         }
-        Err(_) => false,
-    }
-}
-
-pub struct InstalledPolicyKeys<'a> {
-    domain: Option<&'a PolicyNames>,
-    ids: Peekable<slice::Iter<'a, PolicyId>>,
-    named: Peekable<slice::Iter<'a, Key>>,
-}
-
-impl<'a> Iterator for InstalledPolicyKeys<'a> {
-    type Item = &'a Key;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let Some(id) = self.ids.peek() else {
-            return self.named.next();
-        };
-        let key = self.domain.unwrap().key(**id);
-        if self.named.peek().is_some_and(|&name| name < key) {
-            return self.named.next();
-        }
-        self.ids.next();
-        Some(key)
     }
 }
 
 impl<'a> IntoIterator for &'a InstalledPolicies {
-    type Item = &'a Key;
-    type IntoIter = InstalledPolicyKeys<'a>;
+    type Item = PolicyKind;
+    type IntoIter = std::iter::Copied<slice::Iter<'a, PolicyKind>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -715,14 +588,8 @@ impl<'a> IntoIterator for &'a InstalledPolicies {
 
 impl fmt::Debug for InstalledPolicies {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(slots) = self.slotted_keys() {
-            return f
-                .debug_struct("InstalledPolicies")
-                .field("slots", &slots)
-                .field("effects_detached", &self.effects_detached())
-                .field("unassigned_active", &self.unassigned_active())
-                .field("buffered_slots", &self.buffered_slots())
-                .finish();
+        if let Some(layout) = &self.layout {
+            return layout.fmt(f);
         }
         f.debug_set().entries(self).finish()
     }
@@ -730,64 +597,54 @@ impl fmt::Debug for InstalledPolicies {
 
 impl PartialEq for InstalledPolicies {
     fn eq(&self, other: &Self) -> bool {
-        // This collection compares the assigned key set, independent of its slot layout.
-        self.len() == other.len() && self.iter().eq(other)
+        // Membership equality ignores slot layout.
+        self.ids == other.ids
     }
 }
 
 impl Eq for InstalledPolicies {}
 
-impl From<BTreeSet<Key>> for InstalledPolicies {
-    fn from(keys: BTreeSet<Key>) -> Self {
+impl From<BTreeSet<PolicyKind>> for InstalledPolicies {
+    fn from(kinds: BTreeSet<PolicyKind>) -> Self {
         Self {
-            named: keys.into_iter().collect(),
+            ids: kinds.into_iter().collect(),
             ..Self::default()
         }
     }
 }
 
-impl<const N: usize> From<[Key; N]> for InstalledPolicies {
-    fn from(keys: [Key; N]) -> Self {
-        keys.into_iter().collect()
+impl<const N: usize> From<[PolicyKind; N]> for InstalledPolicies {
+    fn from(kinds: [PolicyKind; N]) -> Self {
+        kinds.into_iter().collect()
     }
 }
 
-impl FromIterator<Key> for InstalledPolicies {
-    fn from_iter<T: IntoIterator<Item = Key>>(keys: T) -> Self {
-        let mut named: Vec<_> = keys.into_iter().collect();
-        named.sort_unstable();
-        named.dedup();
+impl FromIterator<PolicyKind> for InstalledPolicies {
+    fn from_iter<T: IntoIterator<Item = PolicyKind>>(kinds: T) -> Self {
+        let mut ids: Vec<_> = kinds.into_iter().collect();
+        ids.sort_unstable();
+        ids.dedup();
         Self {
-            named,
+            ids,
             ..Self::default()
         }
     }
 }
 
-impl Extend<Key> for InstalledPolicies {
-    fn extend<T: IntoIterator<Item = Key>>(&mut self, keys: T) {
-        for key in keys {
-            self.insert(key);
+impl Extend<PolicyKind> for InstalledPolicies {
+    fn extend<T: IntoIterator<Item = PolicyKind>>(&mut self, kinds: T) {
+        for kind in kinds {
+            self.insert(kind);
         }
     }
 }
 
 impl Serialize for InstalledPolicies {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let Some(slots) = self.slotted_keys() {
-            return SlottedPolicies {
-                slots,
-                effects_detached: self.effects_detached(),
-                unassigned_active: self.unassigned_active().to_vec(),
-                buffered_slots: self.buffered_slots().cloned(),
-            }
-            .serialize(serializer);
+        if let Some(layout) = &self.layout {
+            return layout.serialize(serializer);
         }
-        let mut sequence = serializer.serialize_seq(Some(self.len()))?;
-        for key in self {
-            sequence.serialize_element(key)?;
-        }
-        sequence.end()
+        self.ids.serialize(serializer)
     }
 }
 
@@ -796,35 +653,32 @@ impl<'de> Deserialize<'de> for InstalledPolicies {
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Wire {
-            Keys(Vec<Key>),
-            Slotted(SlottedPolicies<Key>),
+            Keys(Vec<PolicyKind>),
+            Slotted(PolicyLayout),
         }
         match Wire::deserialize(deserializer)? {
-            Wire::Keys(keys) => Ok(keys.into_iter().collect()),
-            Wire::Slotted(SlottedPolicies {
+            Wire::Keys(kinds) => Ok(kinds.into_iter().collect()),
+            Wire::Slotted(PolicyLayout {
                 slots,
                 effects_detached,
                 unassigned_active,
                 buffered_slots,
             }) => {
                 let assigned = slots.iter().flatten().flatten();
-                let mut installed: Self = assigned.clone().cloned().collect();
-                if installed.len() != assigned.count() {
+                if assigned.clone().collect::<BTreeSet<_>>().len() != assigned.count() {
                     return Err(serde::de::Error::custom("a policy occupies multiple slots"));
                 }
-                if unassigned_active.iter().collect::<BTreeSet<_>>().len()
-                    != unassigned_active.len()
-                    || unassigned_active.iter().any(|key| installed.contains(key))
+                let unique_active = unassigned_active.iter().collect::<BTreeSet<_>>();
+                if unique_active.len() != unassigned_active.len()
+                    || slots
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .any(|kind| unique_active.contains(kind))
                 {
                     return Err(serde::de::Error::custom("duplicate active policy"));
                 }
-                installed.record_slots(
-                    slots
-                        .each_ref()
-                        .map(|group| group.iter().map(Option::as_ref).collect()),
-                    effects_detached,
-                    unassigned_active,
-                );
+                let mut installed = Self::from_slots(slots, effects_detached, unassigned_active);
                 installed.layout.as_mut().unwrap().buffered_slots = buffered_slots;
                 Ok(installed)
             }
@@ -841,7 +695,40 @@ mod tests {
     };
 
     #[test]
-    fn stock_research_hints_follow_policy_names_across_shifted_rules_and_saves() {
+    fn policy_catalog_and_loadouts_preserve_stock_keys_on_the_wire() {
+        use PolicyKind::*;
+
+        let rules = Ruleset::stock();
+        assert!(rules.policies.keys().eq(PolicyKind::ALL.iter().copied()));
+        let json = serde_json::to_string(&rules.policies).unwrap();
+        let installed: PolicyCatalog = serde_json::from_str(&json).unwrap();
+        assert_eq!(serde_json::to_string(&installed).unwrap(), json);
+        assert!(serde_json::from_str::<PolicyCatalog>(r#"{"custom_policy":{}}"#).is_err());
+        assert!(serde_json::from_str::<InstalledPolicies>(r#"["custom_policy"]"#).is_err());
+
+        let from_old_list: InstalledPolicies =
+            serde_json::from_str(r#"["urban_planning","discipline"]"#).unwrap();
+        assert!(from_old_list.iter().eq([Discipline, UrbanPlanning]));
+        assert_eq!(
+            serde_json::to_string(&from_old_list).unwrap(),
+            r#"["discipline","urban_planning"]"#,
+        );
+        let slots = r#"{"slots":[["discipline"],[null,"urban_planning"],[],[]],"effects_detached":true,"unassigned_active":["survey"]}"#;
+        let mut slotted: InstalledPolicies = serde_json::from_str(slots).unwrap();
+        assert_eq!(serde_json::to_string(&slotted).unwrap(), slots);
+        assert!(slotted.has_unassigned_active(Survey));
+        assert!(slotted.retire(&BTreeSet::from([Discipline, Survey])));
+        assert_eq!(
+            serde_json::to_string(&slotted).unwrap(),
+            r#"{"slots":[[],[null,"urban_planning"],[],[]],"effects_detached":true}"#,
+        );
+        let buffered = r#"{"slots":[[],[],[],[]],"effects_detached":false,"buffered_slots":[["discipline"],["urban_planning"],[],[]]}"#;
+        let buffered_loadout: InstalledPolicies = serde_json::from_str(buffered).unwrap();
+        assert_eq!(serde_json::to_string(&buffered_loadout).unwrap(), buffered);
+    }
+
+    #[test]
+    fn stock_research_hints_follow_policy_ids_across_shifted_rules_and_saves() {
         use crate::research::planning::Compiled;
 
         let stock = Ruleset::stock();
@@ -863,9 +750,10 @@ mod tests {
         let actor = game.active_player;
         let check = |rules: &Ruleset, game: &crate::model::Game, completed| {
             let player = game.players.get(actor).unwrap();
-            let (id, definition) = rules.policies.identified("discipline").unwrap();
+            let id = PolicyKind::Discipline;
+            let definition = rules.policies.get(id).unwrap();
             assert_eq!(
-                rules.policies.research_hints.as_ref().unwrap()[id.index()].civic,
+                rules.policies.research_hints.as_ref().unwrap()[id].civic,
                 Some(original)
             );
             assert_eq!(
@@ -875,11 +763,12 @@ mod tests {
             assert_eq!(
                 rules
                     .policies
-                    .successor_civic_completed("discipline", player),
+                    .successor_civic_completed(PolicyKind::Discipline, player),
                 completed
             );
             assert_eq!(
-                crate::ordinary_content::policy_allowed(rules, game, actor, "discipline").is_ok(),
+                crate::ordinary_content::policy_allowed(rules, game, actor, PolicyKind::Discipline)
+                    .is_ok(),
                 completed,
             );
         };

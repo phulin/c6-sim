@@ -1,6 +1,5 @@
 //! Policy facts transcribed from the public Gathering Storm Civilopedia.
 use super::*;
-use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::GovernmentKind;
 use crate::model::ImprovementKind;
@@ -200,7 +199,7 @@ fn unit_production(selector: UnitSelector, percent: i32) -> PolicyEffect {
 }
 
 struct PolicyRule {
-    key: &'static str,
+    key: PolicyKind,
     name: &'static str,
     slot: PolicySlot,
     civic: Option<&'static str>,
@@ -212,14 +211,14 @@ struct PolicyRule {
     golden_age: bool,
     dramatic_age_only: bool,
     unsupported_reason: Option<&'static str>,
-    obsolete_by: &'static [&'static str],
+    obsolete_by: &'static [PolicyKind],
     effects: Vec<PolicyEffect>,
 }
 
 fn build_policy_rules() -> Vec<PolicyRule> {
     let mut rules = vec![
         PolicyRule {
-            key: "aesthetics",
+            key: PolicyKind::Aesthetics,
             name: "Aesthetics",
             slot: PolicySlot::Economic,
             civic: Some("medieval_faires"),
@@ -231,11 +230,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["sports_media"],
+            obsolete_by: &[PolicyKind::SportsMedia],
             effects: vec![district_adjacency(DistrictKind::TheaterSquare, 100)],
         },
         PolicyRule {
-            key: "after_action_reports",
+            key: PolicyKind::AfterActionReports,
             name: "After Action Reports",
             slot: PolicySlot::Military,
             civic: Some("rapid_deployment"),
@@ -254,7 +253,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }],
         },
         PolicyRule {
-            key: "agoge",
+            key: PolicyKind::Agoge,
             name: "Agoge",
             slot: PolicySlot::Military,
             civic: Some("craftsmanship"),
@@ -266,7 +265,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["feudal_contract"],
+            obsolete_by: &[PolicyKind::FeudalContract],
             effects: vec![UnitProduction(UnitProductionModifier {
                 selector: UnitSelector::Classes {
                     classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
@@ -278,7 +277,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "automated_workforce",
+            key: PolicyKind::AutomatedWorkforce,
             name: "Automated Workforce",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -301,7 +300,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "bastions",
+            key: PolicyKind::Bastions,
             name: "Bastions",
             slot: PolicySlot::Military,
             civic: Some("defensive_tactics"),
@@ -313,7 +312,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["public_works"],
+            obsolete_by: &[PolicyKind::PublicWorks],
             effects: vec![city_modifier(
                 CityCondition::All,
                 vec![
@@ -323,7 +322,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "caravansaries",
+            key: PolicyKind::Caravansaries,
             name: "Caravansaries",
             slot: PolicySlot::Economic,
             civic: Some("foreign_trade"),
@@ -335,7 +334,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["triangular_trade"],
+            obsolete_by: &[PolicyKind::TriangularTrade],
             effects: vec![TradeYields {
                 scope: TradeScope::All,
                 origin: y(0, 0, 200, 0, 0, 0),
@@ -343,7 +342,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }],
         },
         PolicyRule {
-            key: "charismatic_leader",
+            key: PolicyKind::CharismaticLeader,
             name: "Charismatic Leader",
             slot: PolicySlot::Diplomatic,
             civic: Some("political_philosophy"),
@@ -355,11 +354,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["gunboat_diplomacy"],
+            obsolete_by: &[PolicyKind::GunboatDiplomacy],
             effects: vec![Influence(200)],
         },
         PolicyRule {
-            key: "chivalry",
+            key: PolicyKind::Chivalry,
             name: "Chivalry",
             slot: PolicySlot::Military,
             civic: Some("divine_right"),
@@ -371,7 +370,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["lightning_warfare"],
+            obsolete_by: &[PolicyKind::LightningWarfare],
             effects: vec![unit_production(
                 UnitSelector::Classes {
                     classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
@@ -381,7 +380,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "civil_prestige",
+            key: PolicyKind::CivilPrestige,
             name: "Civil Prestige",
             slot: PolicySlot::Economic,
             civic: Some("civil_service"),
@@ -400,7 +399,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "collective_activism",
+            key: PolicyKind::CollectiveActivism,
             name: "Collective Activism",
             slot: PolicySlot::Diplomatic,
             civic: Some("social_media"),
@@ -419,7 +418,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "collectivism",
+            key: PolicyKind::Collectivism,
             name: "Collectivism",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -440,7 +439,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "collectivization",
+            key: PolicyKind::Collectivization,
             name: "Collectivization",
             slot: PolicySlot::Economic,
             civic: Some("communism"),
@@ -460,7 +459,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }],
         },
         PolicyRule {
-            key: "colonial_offices",
+            key: PolicyKind::ColonialOffices,
             name: "Colonial Offices",
             slot: PolicySlot::Diplomatic,
             civic: Some("exploration"),
@@ -479,7 +478,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "colonial_taxes",
+            key: PolicyKind::ColonialTaxes,
             name: "Colonial Taxes",
             slot: PolicySlot::Diplomatic,
             civic: Some("colonialism"),
@@ -505,7 +504,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "colonization",
+            key: PolicyKind::Colonization,
             name: "Colonization",
             slot: PolicySlot::Economic,
             civic: Some("early_empire"),
@@ -517,11 +516,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["expropriation"],
+            obsolete_by: &[PolicyKind::Expropriation],
             effects: vec![unit_production(UnitSelector::Key("settler".into()), 50)],
         },
         PolicyRule {
-            key: "communications_office",
+            key: PolicyKind::CommunicationsOffice,
             name: "Communications Office",
             slot: PolicySlot::Diplomatic,
             civic: Some("social_media"),
@@ -537,7 +536,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![GovernorLoyaltyPerPromotion(1)],
         },
         PolicyRule {
-            key: "conscription",
+            key: PolicyKind::Conscription,
             name: "Conscription",
             slot: PolicySlot::Military,
             civic: Some("state_workforce"),
@@ -549,7 +548,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["levee_en_masse"],
+            obsolete_by: &[PolicyKind::LeveeEnMasse],
             effects: vec![UnitGoldMaintenanceModifier(Rule {
                 recipient: RecipientKind::Unit,
                 conditions: vec![RecipientCondition::SameOwner],
@@ -557,7 +556,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "containment",
+            key: PolicyKind::Containment,
             name: "Containment",
             slot: PolicySlot::Diplomatic,
             civic: Some("cold_war"),
@@ -573,7 +572,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![DifferentGovernmentEnvoyDouble],
         },
         PolicyRule {
-            key: "corvee",
+            key: PolicyKind::Corvee,
             name: "Corvée",
             slot: PolicySlot::Economic,
             civic: Some("state_workforce"),
@@ -585,7 +584,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["gothic_architecture", "skyscrapers"],
+            obsolete_by: &[PolicyKind::GothicArchitecture, PolicyKind::Skyscrapers],
             effects: vec![ItemProduction(ItemProductionModifier {
                 selector: ItemProductionSelector::Wonders {
                     from: Era::Ancient,
@@ -595,7 +594,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "craftsmen",
+            key: PolicyKind::Craftsmen,
             name: "Craftsmen",
             slot: PolicySlot::Military,
             civic: Some("guilds"),
@@ -607,11 +606,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["five_year_plan"],
+            obsolete_by: &[PolicyKind::FiveYearPlan],
             effects: vec![district_adjacency(DistrictKind::IndustrialZone, 100)],
         },
         PolicyRule {
-            key: "cryptography",
+            key: PolicyKind::Cryptography,
             name: "Cryptography",
             slot: PolicySlot::Diplomatic,
             civic: Some("cold_war"),
@@ -636,7 +635,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "culture_industry",
+            key: PolicyKind::CultureIndustry,
             name: "Culture Industry",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -659,7 +658,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "cyber_warfare",
+            key: PolicyKind::CyberWarfare,
             name: "Cyber Warfare",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -678,7 +677,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "decentralization",
+            key: PolicyKind::Decentralization,
             name: "Decentralization",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -697,7 +696,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "defense_of_motherland",
+            key: PolicyKind::DefenseOfMotherland,
             name: "Defense of the Motherland",
             slot: PolicySlot::Wildcard,
             civic: Some("communism"),
@@ -723,7 +722,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "despotic_paternalism",
+            key: PolicyKind::DespoticPaternalism,
             name: "Despotic Paternalism",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -748,7 +747,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "diplomatic_league",
+            key: PolicyKind::DiplomaticLeague,
             name: "Diplomatic League",
             slot: PolicySlot::Diplomatic,
             civic: Some("political_philosophy"),
@@ -764,7 +763,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![FirstEnvoyDouble],
         },
         PolicyRule {
-            key: "discipline",
+            key: PolicyKind::Discipline,
             name: "Discipline",
             slot: PolicySlot::Military,
             civic: Some("code_of_laws"),
@@ -776,14 +775,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["native_conquest"],
+            obsolete_by: &[PolicyKind::NativeConquest],
             effects: vec![combat_modifier(
                 vec![OpponentPlayerKind(PlayerKind::Barbarian)],
                 5,
             )],
         },
         PolicyRule {
-            key: "disinformation_campaign",
+            key: PolicyKind::DisinformationCampaign,
             name: "Disinformation Campaign",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -802,7 +801,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "drill_manuals",
+            key: PolicyKind::DrillManuals,
             name: "Drill Manuals",
             slot: PolicySlot::Military,
             civic: Some("mercantilism"),
@@ -821,7 +820,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ])],
         },
         PolicyRule {
-            key: "ecommerce",
+            key: PolicyKind::Ecommerce,
             name: "Ecommerce",
             slot: PolicySlot::Economic,
             civic: Some("globalization"),
@@ -841,7 +840,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }],
         },
         PolicyRule {
-            key: "economic_union",
+            key: PolicyKind::EconomicUnion,
             name: "Economic Union",
             slot: PolicySlot::Economic,
             civic: Some("ideology"),
@@ -860,7 +859,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "elite_forces",
+            key: PolicyKind::EliteForces,
             name: "Elite Forces",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -889,7 +888,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "equestrian_orders",
+            key: PolicyKind::EquestrianOrders,
             name: "Equestrian Orders",
             slot: PolicySlot::Military,
             civic: Some("military_training"),
@@ -908,7 +907,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ])],
         },
         PolicyRule {
-            key: "exodus_of_the_evangelists",
+            key: PolicyKind::ExodusOfTheEvangelists,
             name: "Exodus of the Evangelists",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -931,7 +930,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "expropriation",
+            key: PolicyKind::Expropriation,
             name: "Expropriation",
             slot: PolicySlot::Economic,
             civic: Some("scorched_earth"),
@@ -950,7 +949,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "feudal_contract",
+            key: PolicyKind::FeudalContract,
             name: "Feudal Contract",
             slot: PolicySlot::Military,
             civic: Some("feudalism"),
@@ -962,7 +961,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["grande_armee"],
+            obsolete_by: &[PolicyKind::GrandeArmee],
             effects: vec![unit_production(
                 UnitSelector::Classes {
                     classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
@@ -972,7 +971,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "finest_hour",
+            key: PolicyKind::FinestHour,
             name: "Their Finest Hour",
             slot: PolicySlot::Wildcard,
             civic: Some("democracy"),
@@ -993,7 +992,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "five_year_plan",
+            key: PolicyKind::FiveYearPlan,
             name: "Five-Year Plan",
             slot: PolicySlot::Economic,
             civic: Some("ideology"),
@@ -1012,7 +1011,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "flower_power",
+            key: PolicyKind::FlowerPower,
             name: "Flower Power",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1031,7 +1030,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "force_modernization",
+            key: PolicyKind::ForceModernization,
             name: "Force Modernization",
             slot: PolicySlot::Military,
             civic: Some("urbanization"),
@@ -1050,7 +1049,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "free_enquiry",
+            key: PolicyKind::FreeEnquiry,
             name: "Free Inquiry",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1066,7 +1065,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![CommercialAdjacencyScience, CampusAdjacencyGold],
         },
         PolicyRule {
-            key: "free_market",
+            key: PolicyKind::FreeMarket,
             name: "Free Market",
             slot: PolicySlot::Economic,
             civic: Some("enlightenment"),
@@ -1082,7 +1081,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: building_yield_modifiers(DistrictKind::CommercialHub, Value::Gold(50)),
         },
         PolicyRule {
-            key: "frescoes",
+            key: PolicyKind::Frescoes,
             name: "Frescoes",
             slot: PolicySlot::Wildcard,
             civic: Some("humanism"),
@@ -1101,7 +1100,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "future_counter_culture",
+            key: PolicyKind::FutureCounterCulture,
             name: "Space Tourism",
             slot: PolicySlot::Wildcard,
             civic: Some("exodus_imperative"),
@@ -1117,7 +1116,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![tourism_modifier(IncomingFromRival, Incoming, -20)],
         },
         PolicyRule {
-            key: "future_counter_diplomatic",
+            key: PolicyKind::FutureCounterDiplomatic,
             name: "Rabblerousing",
             slot: PolicySlot::Wildcard,
             civic: Some("information_warfare"),
@@ -1133,7 +1132,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![CongressRefundPercent(50), Favor(1)],
         },
         PolicyRule {
-            key: "future_counter_domination",
+            key: PolicyKind::FutureCounterDomination,
             name: "Global Coalition",
             slot: PolicySlot::Wildcard,
             civic: Some("smart_power_doctrine"),
@@ -1154,7 +1153,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "future_counter_science",
+            key: PolicyKind::FutureCounterScience,
             name: "Non-State Actors",
             slot: PolicySlot::Wildcard,
             civic: Some("cultural_hegemony"),
@@ -1170,7 +1169,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![AllSpyPromotions],
         },
         PolicyRule {
-            key: "future_victory_culture",
+            key: PolicyKind::FutureVictoryCulture,
             name: "Hallyu",
             slot: PolicySlot::Wildcard,
             civic: Some("cultural_hegemony"),
@@ -1186,7 +1185,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![AllRockBandPromotions],
         },
         PolicyRule {
-            key: "future_victory_diplomatic",
+            key: PolicyKind::FutureVictoryDiplomatic,
             name: "Diplomatic Capital",
             slot: PolicySlot::Wildcard,
             civic: Some("smart_power_doctrine"),
@@ -1202,7 +1201,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![Favor(4)],
         },
         PolicyRule {
-            key: "future_victory_domination",
+            key: PolicyKind::FutureVictoryDomination,
             name: "Integrated Attack Logistics",
             slot: PolicySlot::Wildcard,
             civic: Some("information_warfare"),
@@ -1230,7 +1229,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "future_victory_science",
+            key: PolicyKind::FutureVictoryScience,
             name: "Aerospace Contractors",
             slot: PolicySlot::Wildcard,
             civic: Some("exodus_imperative"),
@@ -1246,7 +1245,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![SpaceportResourcesAndPower],
         },
         PolicyRule {
-            key: "god_king",
+            key: PolicyKind::GodKing,
             name: "God King",
             slot: PolicySlot::Economic,
             civic: Some("code_of_laws"),
@@ -1258,7 +1257,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["scripture"],
+            obsolete_by: &[PolicyKind::Scripture],
             effects: vec![CityYieldModifier(Rule {
                 recipient: RecipientKind::City,
                 conditions: vec![
@@ -1272,7 +1271,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "gothic_architecture",
+            key: PolicyKind::GothicArchitecture,
             name: "Gothic Architecture",
             slot: PolicySlot::Economic,
             civic: Some("divine_right"),
@@ -1284,7 +1283,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["skyscrapers"],
+            obsolete_by: &[PolicyKind::Skyscrapers],
             effects: vec![ItemProduction(ItemProductionModifier {
                 selector: ItemProductionSelector::Wonders {
                     from: Era::Ancient,
@@ -1294,7 +1293,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "gov_autocracy",
+            key: PolicyKind::GovAutocracy,
             name: "Autocratic Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1310,7 +1309,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![GovernmentBuildingYields(y(100, 100, 100, 100, 100, 100))],
         },
         PolicyRule {
-            key: "gov_classical_republic",
+            key: PolicyKind::GovClassicalRepublic,
             name: "Republican Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1329,7 +1328,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "gov_communism",
+            key: PolicyKind::GovCommunism,
             name: "Communist Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1345,7 +1344,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![GovernorCitizenYields(y(0, 60, 0, 0, 0, 0))],
         },
         PolicyRule {
-            key: "gov_democracy",
+            key: PolicyKind::GovDemocracy,
             name: "Democratic Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1368,7 +1367,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "gov_fascism",
+            key: PolicyKind::GovFascism,
             name: "Fascist Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1384,7 +1383,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![combat_modifier(vec![], 5), WarWeariness(-15)],
         },
         PolicyRule {
-            key: "gov_merchant_republic",
+            key: PolicyKind::GovMerchantRepublic,
             name: "Mercantile Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1403,7 +1402,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "gov_monarchy",
+            key: PolicyKind::GovMonarchy,
             name: "Monarchic Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1422,7 +1421,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "gov_oligarchy",
+            key: PolicyKind::GovOligarchy,
             name: "Oligarchic Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1445,7 +1444,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "gov_theocracy",
+            key: PolicyKind::GovTheocracy,
             name: "Theocratic Legacy",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1464,7 +1463,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "grand_opera",
+            key: PolicyKind::GrandOpera,
             name: "Grand Opera",
             slot: PolicySlot::Economic,
             civic: Some("opera_and_ballet"),
@@ -1481,7 +1480,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         },
         // This legacy key remains distinct for existing clients of the stock catalog.
         PolicyRule {
-            key: "grand_armee",
+            key: PolicyKind::GrandArmee,
             name: "Grande Armée",
             slot: PolicySlot::Military,
             civic: Some("nationalism"),
@@ -1500,7 +1499,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "grande_armee",
+            key: PolicyKind::GrandeArmee,
             name: "Grande Armée",
             slot: PolicySlot::Military,
             civic: Some("nationalism"),
@@ -1512,7 +1511,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["military_first"],
+            obsolete_by: &[PolicyKind::MilitaryFirst],
             effects: vec![unit_production(
                 UnitSelector::Classes {
                     classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
@@ -1522,7 +1521,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "gunboat_diplomacy",
+            key: PolicyKind::GunboatDiplomacy,
             name: "Gunboat Diplomacy",
             slot: PolicySlot::Diplomatic,
             civic: Some("ideology"),
@@ -1538,7 +1537,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![Influence(400), OpenCityStates],
         },
         PolicyRule {
-            key: "heartbeat_of_steam",
+            key: PolicyKind::HeartbeatOfSteam,
             name: "Heartbeat of Steam",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1563,7 +1562,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "heritage_tourism",
+            key: PolicyKind::HeritageTourism,
             name: "Heritage Tourism",
             slot: PolicySlot::Economic,
             civic: Some("cultural_heritage"),
@@ -1579,7 +1578,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![tourism_modifier(SourceOutput, ArtAndArtifacts, 100)],
         },
         PolicyRule {
-            key: "ilkum",
+            key: PolicyKind::Ilkum,
             name: "Ilkum",
             slot: PolicySlot::Economic,
             civic: Some("craftsmanship"),
@@ -1591,11 +1590,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["serfdom"],
+            obsolete_by: &[PolicyKind::Serfdom],
             effects: vec![unit_production(UnitSelector::Key("builder".into()), 30)],
         },
         PolicyRule {
-            key: "inquisition",
+            key: PolicyKind::Inquisition,
             name: "Inquisition",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1611,7 +1610,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![InquisitionOneCharge, Combat(ReligiousFriendly, 15)],
         },
         PolicyRule {
-            key: "inspiration",
+            key: PolicyKind::Inspiration,
             name: "Inspiration",
             slot: PolicySlot::Wildcard,
             civic: Some("mysticism"),
@@ -1623,11 +1622,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["nobel_prize"],
+            obsolete_by: &[PolicyKind::NobelPrize],
             effects: vec![great_person_points(Class::Scientist, 200, None)],
         },
         PolicyRule {
-            key: "insulae",
+            key: PolicyKind::Insulae,
             name: "Insulae",
             slot: PolicySlot::Economic,
             civic: Some("games_and_recreation"),
@@ -1639,14 +1638,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["medina_quarter"],
+            obsolete_by: &[PolicyKind::MedinaQuarter],
             effects: vec![city_modifier(
                 SpecialtyDistricts(2),
                 vec![Add(Value::Housing(1))],
             )],
         },
         PolicyRule {
-            key: "integrated_space_cell",
+            key: PolicyKind::IntegratedSpaceCell,
             name: "Integrated Space Cell",
             slot: PolicySlot::Military,
             civic: Some("space_race"),
@@ -1665,7 +1664,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "international_space_agency",
+            key: PolicyKind::InternationalSpaceAgency,
             name: "International Space Agency",
             slot: PolicySlot::Diplomatic,
             civic: Some("globalization"),
@@ -1684,7 +1683,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "international_waters",
+            key: PolicyKind::InternationalWaters,
             name: "International Waters",
             slot: PolicySlot::Military,
             civic: Some("cold_war"),
@@ -1705,7 +1704,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "invention",
+            key: PolicyKind::Invention,
             name: "Invention",
             slot: PolicySlot::Wildcard,
             civic: Some("humanism"),
@@ -1724,7 +1723,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "isolationism",
+            key: PolicyKind::Isolationism,
             name: "Isolationism",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1747,7 +1746,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "laissez_faire",
+            key: PolicyKind::LaissezFaire,
             name: "Laissez-Faire",
             slot: PolicySlot::Wildcard,
             civic: Some("capitalism"),
@@ -1768,7 +1767,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "land_surveyors",
+            key: PolicyKind::LandSurveyors,
             name: "Land Surveyors",
             slot: PolicySlot::Economic,
             civic: Some("early_empire"),
@@ -1780,11 +1779,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["expropriation"],
+            obsolete_by: &[PolicyKind::Expropriation],
             effects: vec![tile_purchase_discount(20)],
         },
         PolicyRule {
-            key: "levee_en_masse",
+            key: PolicyKind::LeveeEnMasse,
             name: "Levée en Masse",
             slot: PolicySlot::Military,
             civic: Some("mobilization"),
@@ -1804,7 +1803,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "liberalism",
+            key: PolicyKind::Liberalism,
             name: "Liberalism",
             slot: PolicySlot::Economic,
             civic: Some("enlightenment"),
@@ -1823,7 +1822,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "lightning_warfare",
+            key: PolicyKind::LightningWarfare,
             name: "Lightning Warfare",
             slot: PolicySlot::Military,
             civic: Some("ideology"),
@@ -1845,7 +1844,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "limes",
+            key: PolicyKind::Limes,
             name: "Limes",
             slot: PolicySlot::Military,
             civic: Some("defensive_tactics"),
@@ -1857,14 +1856,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["lightning_warfare"],
+            obsolete_by: &[PolicyKind::LightningWarfare],
             effects: vec![ItemProduction(ItemProductionModifier {
                 selector: ItemProductionSelector::DefensiveBuildings,
                 operation: Operation::AddPercent(Value::Production(100)),
             })],
         },
         PolicyRule {
-            key: "limitanei",
+            key: PolicyKind::Limitanei,
             name: "Limitanei",
             slot: PolicySlot::Military,
             civic: Some("early_empire"),
@@ -1880,7 +1879,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![city_modifier(Garrison, vec![Add(Value::Loyalty(2))])],
         },
         PolicyRule {
-            key: "literary_tradition",
+            key: PolicyKind::LiteraryTradition,
             name: "Literary Tradition",
             slot: PolicySlot::Wildcard,
             civic: Some("drama_and_poetry"),
@@ -1896,7 +1895,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![great_person_points(Class::Writer, 200, None)],
         },
         PolicyRule {
-            key: "logistics",
+            key: PolicyKind::Logistics,
             name: "Logistics",
             slot: PolicySlot::Military,
             civic: Some("mercantilism"),
@@ -1915,7 +1914,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "machiavellianism",
+            key: PolicyKind::Machiavellianism,
             name: "Machiavellianism",
             slot: PolicySlot::Diplomatic,
             civic: Some("diplomatic_service"),
@@ -1937,7 +1936,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "mandala_state",
+            key: PolicyKind::MandalaState,
             name: "Mandala State",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -1959,7 +1958,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "maneuver",
+            key: PolicyKind::Maneuver,
             name: "Maneuver",
             slot: PolicySlot::Military,
             civic: Some("military_tradition"),
@@ -1971,7 +1970,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["chivalry", "lightning_warfare"],
+            obsolete_by: &[PolicyKind::Chivalry, PolicyKind::LightningWarfare],
             effects: vec![unit_production(
                 UnitSelector::Classes {
                     classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
@@ -1981,7 +1980,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "maritime_industries",
+            key: PolicyKind::MaritimeIndustries,
             name: "Maritime Industries",
             slot: PolicySlot::Military,
             civic: Some("foreign_trade"),
@@ -1993,7 +1992,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["press_gangs", "international_waters"],
+            obsolete_by: &[PolicyKind::PressGangs, PolicyKind::InternationalWaters],
             effects: vec![unit_production(
                 UnitSelector::Naval {
                     through: Era::Classical,
@@ -2002,7 +2001,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "market_economy",
+            key: PolicyKind::MarketEconomy,
             name: "Market Economy",
             slot: PolicySlot::Economic,
             civic: Some("capitalism"),
@@ -2034,7 +2033,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "martial_law",
+            key: PolicyKind::MartialLaw,
             name: "Martial Law",
             slot: PolicySlot::Wildcard,
             civic: Some("fascism"),
@@ -2053,7 +2052,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "medina_quarter",
+            key: PolicyKind::MedinaQuarter,
             name: "Medina Quarter",
             slot: PolicySlot::Economic,
             civic: Some("medieval_faires"),
@@ -2065,14 +2064,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["new_deal"],
+            obsolete_by: &[PolicyKind::NewDeal],
             effects: vec![city_modifier(
                 SpecialtyDistricts(3),
                 vec![Add(Value::Housing(2))],
             )],
         },
         PolicyRule {
-            key: "merchant_confederation",
+            key: PolicyKind::MerchantConfederation,
             name: "Merchant Confederation",
             slot: PolicySlot::Diplomatic,
             civic: Some("medieval_faires"),
@@ -2091,7 +2090,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "meritocracy",
+            key: PolicyKind::Meritocracy,
             name: "Meritocracy",
             slot: PolicySlot::Economic,
             civic: Some("civil_service"),
@@ -2109,7 +2108,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![],
         },
         PolicyRule {
-            key: "military_first",
+            key: PolicyKind::MilitaryFirst,
             name: "Military First",
             slot: PolicySlot::Military,
             civic: Some("rapid_deployment"),
@@ -2131,7 +2130,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "military_industrial_complex",
+            key: PolicyKind::MilitaryIndustrialComplex,
             name: "Military-Industrial Complex",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2158,7 +2157,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "military_organization",
+            key: PolicyKind::MilitaryOrganization,
             name: "Military Organization",
             slot: PolicySlot::Wildcard,
             civic: Some("scorched_earth"),
@@ -2178,7 +2177,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "military_research",
+            key: PolicyKind::MilitaryResearch,
             name: "Military Research",
             slot: PolicySlot::Military,
             civic: Some("urbanization"),
@@ -2190,7 +2189,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["integrated_space_cell"],
+            obsolete_by: &[PolicyKind::IntegratedSpaceCell],
             effects: vec![
                 city_modifier(
                     Building(BuildingKind::MilitaryAcademy),
@@ -2207,7 +2206,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "monasticism",
+            key: PolicyKind::Monasticism,
             name: "Monasticism",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2232,7 +2231,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "monumentality",
+            key: PolicyKind::Monumentality,
             name: "Monumentality",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2259,7 +2258,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "music_censorship",
+            key: PolicyKind::MusicCensorship,
             name: "Music Censorship",
             slot: PolicySlot::Diplomatic,
             civic: Some("space_race"),
@@ -2278,7 +2277,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "national_identity",
+            key: PolicyKind::NationalIdentity,
             name: "National Identity",
             slot: PolicySlot::Military,
             civic: Some("nationalism"),
@@ -2294,7 +2293,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![InjuryPenaltyReduction(50)],
         },
         PolicyRule {
-            key: "native_conquest",
+            key: PolicyKind::NativeConquest,
             name: "Native Conquest",
             slot: PolicySlot::Military,
             civic: Some("colonialism"),
@@ -2310,7 +2309,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![KillEarlierEraGoldPercent(50)],
         },
         PolicyRule {
-            key: "natural_philosophy",
+            key: PolicyKind::NaturalPhilosophy,
             name: "Natural Philosophy",
             slot: PolicySlot::Economic,
             civic: Some("recorded_history"),
@@ -2322,11 +2321,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["five_year_plan"],
+            obsolete_by: &[PolicyKind::FiveYearPlan],
             effects: vec![district_adjacency(DistrictKind::Campus, 100)],
         },
         PolicyRule {
-            key: "naval_infrastructure",
+            key: PolicyKind::NavalInfrastructure,
             name: "Naval Infrastructure",
             slot: PolicySlot::Economic,
             civic: Some("naval_tradition"),
@@ -2338,11 +2337,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["economic_union"],
+            obsolete_by: &[PolicyKind::EconomicUnion],
             effects: vec![district_adjacency(DistrictKind::Harbor, 100)],
         },
         PolicyRule {
-            key: "navigation",
+            key: PolicyKind::Navigation,
             name: "Navigation",
             slot: PolicySlot::Wildcard,
             civic: Some("naval_tradition"),
@@ -2358,7 +2357,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![great_person_points(Class::Admiral, 200, None)],
         },
         PolicyRule {
-            key: "new_deal",
+            key: PolicyKind::NewDeal,
             name: "New Deal",
             slot: PolicySlot::Economic,
             civic: Some("democracy"),
@@ -2377,7 +2376,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "nobel_prize",
+            key: PolicyKind::NobelPrize,
             name: "Science Foundations",
             slot: PolicySlot::Wildcard,
             civic: Some("nuclear_program"),
@@ -2400,7 +2399,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "nuclear_espionage",
+            key: PolicyKind::NuclearEspionage,
             name: "Nuclear Espionage",
             slot: PolicySlot::Diplomatic,
             civic: Some("nuclear_program"),
@@ -2416,7 +2415,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![ExtraUndetectedTechBoost],
         },
         PolicyRule {
-            key: "online_communities",
+            key: PolicyKind::OnlineCommunities,
             name: "Online Communities",
             slot: PolicySlot::Economic,
             civic: Some("social_media"),
@@ -2432,7 +2431,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![tourism_modifier(OutboundTradeRoute, TradePartners, 50)],
         },
         PolicyRule {
-            key: "popular_front",
+            key: PolicyKind::PopularFront,
             name: "Popular Front",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2455,7 +2454,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "praetorian_guard",
+            key: PolicyKind::PraetorianGuard,
             name: "Praetorian Guard",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2489,7 +2488,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "praetorium",
+            key: PolicyKind::Praetorium,
             name: "Praetorium",
             slot: PolicySlot::Diplomatic,
             civic: Some("recorded_history"),
@@ -2501,11 +2500,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["communications_office"],
+            obsolete_by: &[PolicyKind::CommunicationsOffice],
             effects: vec![city_modifier(Governor, vec![Add(Value::Loyalty(2))])],
         },
         PolicyRule {
-            key: "press_gangs",
+            key: PolicyKind::PressGangs,
             name: "Press Gangs",
             slot: PolicySlot::Military,
             civic: Some("exploration"),
@@ -2517,7 +2516,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["international_waters"],
+            obsolete_by: &[PolicyKind::InternationalWaters],
             effects: vec![unit_production(
                 UnitSelector::Naval {
                     through: Era::Industrial,
@@ -2526,7 +2525,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             )],
         },
         PolicyRule {
-            key: "professional_army",
+            key: PolicyKind::ProfessionalArmy,
             name: "Professional Army",
             slot: PolicySlot::Military,
             civic: Some("mercenaries"),
@@ -2538,11 +2537,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["force_modernization"],
+            obsolete_by: &[PolicyKind::ForceModernization],
             effects: vec![upgrade_discount(UpgradeCostChannel::Gold, 50)],
         },
         PolicyRule {
-            key: "propaganda",
+            key: PolicyKind::Propaganda,
             name: "Propaganda",
             slot: PolicySlot::Military,
             civic: Some("mass_media"),
@@ -2558,7 +2557,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![WarWeariness(-25)],
         },
         PolicyRule {
-            key: "public_transport",
+            key: PolicyKind::PublicTransport,
             name: "Public Transportation",
             slot: PolicySlot::Economic,
             civic: Some("urbanization"),
@@ -2578,7 +2577,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                 .collect(),
         },
         PolicyRule {
-            key: "public_works",
+            key: PolicyKind::PublicWorks,
             name: "Public Works",
             slot: PolicySlot::Economic,
             civic: Some("civil_engineering"),
@@ -2597,7 +2596,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "raid",
+            key: PolicyKind::Raid,
             name: "Raid",
             slot: PolicySlot::Military,
             civic: Some("military_training"),
@@ -2609,14 +2608,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["total_war"],
+            obsolete_by: &[PolicyKind::TotalWar],
             effects: vec![PillageRewardModifier(AddPercent(Value::PillageReward {
                 channel: PillageRewardChannel::TilePillage,
                 percent: 50,
             }))],
         },
         PolicyRule {
-            key: "raj",
+            key: PolicyKind::Raj,
             name: "Raj",
             slot: PolicySlot::Diplomatic,
             civic: Some("colonialism"),
@@ -2647,7 +2646,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "rationalism",
+            key: PolicyKind::Rationalism,
             name: "Rationalism",
             slot: PolicySlot::Economic,
             civic: Some("enlightenment"),
@@ -2663,7 +2662,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: building_yield_modifiers(DistrictKind::Campus, Value::Science(50)),
         },
         PolicyRule {
-            key: "reform_the_coinage",
+            key: PolicyKind::ReformTheCoinage,
             name: "Reform the Coinage",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2679,7 +2678,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![TraderImmune, TradeDestinationDistrictGold(300)],
         },
         PolicyRule {
-            key: "religious_orders",
+            key: PolicyKind::ReligiousOrders,
             name: "Religious Orders",
             slot: PolicySlot::Economic,
             civic: Some("reformed_church"),
@@ -2695,7 +2694,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![ReligiousCombatStrength(5)],
         },
         PolicyRule {
-            key: "resource_management",
+            key: PolicyKind::ResourceManagement,
             name: "Resource Management",
             slot: PolicySlot::Military,
             civic: Some("conservation"),
@@ -2714,7 +2713,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ])],
         },
         PolicyRule {
-            key: "retainers",
+            key: PolicyKind::Retainers,
             name: "Retainers",
             slot: PolicySlot::Military,
             civic: Some("civil_service"),
@@ -2726,11 +2725,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["propaganda"],
+            obsolete_by: &[PolicyKind::Propaganda],
             effects: vec![city_modifier(Garrison, vec![Add(Value::Amenities(1))])],
         },
         PolicyRule {
-            key: "retinues",
+            key: PolicyKind::Retinues,
             name: "Retinues",
             slot: PolicySlot::Military,
             civic: Some("mercenaries"),
@@ -2742,11 +2741,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["force_modernization"],
+            obsolete_by: &[PolicyKind::ForceModernization],
             effects: vec![upgrade_discount(UpgradeCostChannel::StrategicResource, 50)],
         },
         PolicyRule {
-            key: "revelation",
+            key: PolicyKind::Revelation,
             name: "Revelation",
             slot: PolicySlot::Wildcard,
             civic: Some("mysticism"),
@@ -2758,11 +2757,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["invention"],
+            obsolete_by: &[PolicyKind::Invention],
             effects: vec![great_person_points(Class::Prophet, 200, None)],
         },
         PolicyRule {
-            key: "robber_barons",
+            key: PolicyKind::RobberBarons,
             name: "Robber Barons",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2787,7 +2786,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "rogue_state",
+            key: PolicyKind::RogueState,
             name: "Rogue State",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2809,7 +2808,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "sakdina",
+            key: PolicyKind::Sakdina,
             name: "Sakdina",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2828,7 +2827,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "samoderzhaviye",
+            key: PolicyKind::Samoderzhaviye,
             name: "Samoderzhaviye",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2847,7 +2846,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "satellite_broadcasts",
+            key: PolicyKind::SatelliteBroadcasts,
             name: "Satellite Broadcasts",
             slot: PolicySlot::Economic,
             civic: Some("space_race"),
@@ -2863,7 +2862,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![tourism_modifier(SourceOutput, Music, 200)],
         },
         PolicyRule {
-            key: "scripture",
+            key: PolicyKind::Scripture,
             name: "Scripture",
             slot: PolicySlot::Economic,
             civic: Some("theology"),
@@ -2879,7 +2878,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![district_adjacency(DistrictKind::HolySite, 100)],
         },
         PolicyRule {
-            key: "second_strike_capability",
+            key: PolicyKind::SecondStrikeCapability,
             name: "Second Strike Capability",
             slot: PolicySlot::Military,
             civic: Some("cold_war"),
@@ -2895,7 +2894,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![NuclearMaintenanceDiscount(50)],
         },
         PolicyRule {
-            key: "serfdom",
+            key: PolicyKind::Serfdom,
             name: "Serfdom",
             slot: PolicySlot::Economic,
             civic: Some("feudalism"),
@@ -2907,11 +2906,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["public_works"],
+            obsolete_by: &[PolicyKind::PublicWorks],
             effects: vec![new_builder_charges(2)],
         },
         PolicyRule {
-            key: "simultaneum",
+            key: PolicyKind::Simultaneum,
             name: "Simultaneum",
             slot: PolicySlot::Economic,
             civic: Some("reformed_church"),
@@ -2927,7 +2926,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: building_yield_modifiers(DistrictKind::HolySite, Value::Faith(50)),
         },
         PolicyRule {
-            key: "sky_and_stars",
+            key: PolicyKind::SkyAndStars,
             name: "Sky and Stars",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2958,7 +2957,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "skyscrapers",
+            key: PolicyKind::Skyscrapers,
             name: "Skyscrapers",
             slot: PolicySlot::Economic,
             civic: Some("civil_engineering"),
@@ -2980,7 +2979,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "soft_targets",
+            key: PolicyKind::SoftTargets,
             name: "Soft Targets",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -2999,7 +2998,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "soldarity",
+            key: PolicyKind::Soldarity,
             name: "Solidarity",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -3021,7 +3020,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "sports_media",
+            key: PolicyKind::SportsMedia,
             name: "Sports Media",
             slot: PolicySlot::Economic,
             civic: Some("professional_sports"),
@@ -3043,7 +3042,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "strategic_air_force",
+            key: PolicyKind::StrategicAirForce,
             name: "Strategic Air Force",
             slot: PolicySlot::Military,
             civic: Some("globalization"),
@@ -3059,7 +3058,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![unit_production(UnitSelector::AircraftAndCarriers, 50)],
         },
         PolicyRule {
-            key: "strategos",
+            key: PolicyKind::Strategos,
             name: "Strategos",
             slot: PolicySlot::Wildcard,
             civic: Some("military_tradition"),
@@ -3071,11 +3070,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["military_organization"],
+            obsolete_by: &[PolicyKind::MilitaryOrganization],
             effects: vec![great_person_points(Class::General, 200, None)],
         },
         PolicyRule {
-            key: "survey",
+            key: PolicyKind::Survey,
             name: "Survey",
             slot: PolicySlot::Military,
             civic: Some("code_of_laws"),
@@ -3087,7 +3086,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["native_conquest"],
+            obsolete_by: &[PolicyKind::NativeConquest],
             effects: vec![
                 NaturalWonderDiscoveryExperiencePercent(100),
                 Experience {
@@ -3097,7 +3096,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "symphonies",
+            key: PolicyKind::Symphonies,
             name: "Symphonies",
             slot: PolicySlot::Wildcard,
             civic: Some("opera_and_ballet"),
@@ -3116,7 +3115,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "third_alternative",
+            key: PolicyKind::ThirdAlternative,
             name: "Third Alternative",
             slot: PolicySlot::Military,
             civic: Some("fascism"),
@@ -3153,7 +3152,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "to_arms",
+            key: PolicyKind::ToArms,
             name: "To Arms!",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -3175,7 +3174,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "total_war",
+            key: PolicyKind::TotalWar,
             name: "Total War",
             slot: PolicySlot::Military,
             civic: Some("scorched_earth"),
@@ -3200,7 +3199,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "town_charters",
+            key: PolicyKind::TownCharters,
             name: "Town Charters",
             slot: PolicySlot::Economic,
             civic: Some("guilds"),
@@ -3212,11 +3211,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["economic_union"],
+            obsolete_by: &[PolicyKind::EconomicUnion],
             effects: vec![district_adjacency(DistrictKind::CommercialHub, 100)],
         },
         PolicyRule {
-            key: "trade_confederation",
+            key: PolicyKind::TradeConfederation,
             name: "Trade Confederation",
             slot: PolicySlot::Economic,
             civic: Some("mercenaries"),
@@ -3228,7 +3227,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["market_economy"],
+            obsolete_by: &[PolicyKind::MarketEconomy],
             effects: vec![TradeYields {
                 scope: TradeScope::International,
                 origin: y(0, 0, 0, 100, 100, 0),
@@ -3236,7 +3235,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }],
         },
         PolicyRule {
-            key: "traveling_merchants",
+            key: PolicyKind::TravelingMerchants,
             name: "Traveling Merchants",
             slot: PolicySlot::Wildcard,
             civic: Some("guilds"),
@@ -3248,11 +3247,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["laissez_faire"],
+            obsolete_by: &[PolicyKind::LaissezFaire],
             effects: vec![great_person_points(Class::Merchant, 200, None)],
         },
         PolicyRule {
-            key: "triangular_trade",
+            key: PolicyKind::TriangularTrade,
             name: "Triangular Trade",
             slot: PolicySlot::Economic,
             civic: Some("mercantilism"),
@@ -3264,7 +3263,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["ecommerce"],
+            obsolete_by: &[PolicyKind::Ecommerce],
             effects: vec![TradeYields {
                 scope: TradeScope::All,
                 origin: y(0, 0, 400, 0, 0, 100),
@@ -3272,7 +3271,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }],
         },
         PolicyRule {
-            key: "urban_planning",
+            key: PolicyKind::UrbanPlanning,
             name: "Urban Planning",
             slot: PolicySlot::Economic,
             civic: Some("code_of_laws"),
@@ -3284,7 +3283,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             unsupported_reason: None,
             dramatic_age_only: false,
             golden_age: false,
-            obsolete_by: &["rationalism"],
+            obsolete_by: &[PolicyKind::Rationalism],
             effects: vec![CityYieldModifier(Rule {
                 recipient: RecipientKind::City,
                 conditions: vec![RecipientCondition::SameOwner],
@@ -3292,7 +3291,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "veterancy",
+            key: PolicyKind::Veterancy,
             name: "Veterancy",
             slot: PolicySlot::Military,
             civic: Some("military_training"),
@@ -3314,7 +3313,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             })],
         },
         PolicyRule {
-            key: "wars_of_religion",
+            key: PolicyKind::WarsOfReligion,
             name: "Wars of Religion",
             slot: PolicySlot::Military,
             civic: Some("reformed_church"),
@@ -3330,7 +3329,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             effects: vec![combat_modifier(vec![OpponentDifferentReligion], 4)],
         },
         PolicyRule {
-            key: "wish_you_were_here",
+            key: PolicyKind::WishYouWereHere,
             name: "Wish You Were Here",
             slot: PolicySlot::Wildcard,
             civic: None,
@@ -3349,7 +3348,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             ],
         },
         PolicyRule {
-            key: "wisselbanken",
+            key: PolicyKind::Wisselbanken,
             name: "Wisselbanken",
             slot: PolicySlot::Diplomatic,
             civic: Some("diplomatic_service"),
@@ -3376,10 +3375,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         card.dramatic_age_only = card.golden_age
             || matches!(
                 card.key,
-                "decentralization" | "despotic_paternalism" | "samoderzhaviye" | "soft_targets"
+                PolicyKind::Decentralization
+                    | PolicyKind::DespoticPaternalism
+                    | PolicyKind::Samoderzhaviye
+                    | PolicyKind::SoftTargets
             );
         match card.key {
-            "monasticism" => {
+            PolicyKind::Monasticism => {
                 card.effects = vec![
                     city_modifier(
                         District(DistrictKind::HolySite),
@@ -3388,7 +3390,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     city_modifier(CityCondition::All, vec![AddPercent(Value::Culture(-25))]),
                 ]
             }
-            "isolationism" => {
+            PolicyKind::Isolationism => {
                 card.effects = vec![
                     TradeYields {
                         scope: TradeScope::Domestic,
@@ -3398,7 +3400,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     NoSettlers,
                 ]
             }
-            "elite_forces" => {
+            PolicyKind::EliteForces => {
                 card.min_era = Era::Industrial;
                 card.max_era = Era::Future;
                 card.effects = vec![
@@ -3416,7 +3418,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     }),
                 ];
             }
-            "collectivism" => {
+            PolicyKind::Collectivism => {
                 card.effects = vec![
                     improvement_modifier(ImprovementKind::Farm, Value::Food(100)),
                     city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
@@ -3424,7 +3426,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     GreatPeoplePercent(-50),
                 ]
             }
-            "robber_barons" => {
+            PolicyKind::RobberBarons => {
                 card.effects = vec![
                     city_modifier(
                         Building(BuildingKind::StockExchange),
@@ -3437,7 +3439,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     city_modifier(CityCondition::All, vec![Add(Value::Amenities(-2))]),
                 ]
             }
-            "after_action_reports" => {
+            PolicyKind::AfterActionReports => {
                 card.effects = vec![Experience {
                     class: None,
                     percent: 50,
@@ -3447,7 +3449,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         }
     }
     rules.push(PolicyRule {
-        key: "twilight_valor",
+        key: PolicyKind::TwilightValor,
         name: "Twilight Valor",
         slot: PolicySlot::Wildcard,
         civic: None,
@@ -3473,7 +3475,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         ],
     });
     rules.push(PolicyRule {
-        key: "letters_of_marque",
+        key: PolicyKind::LettersOfMarque,
         name: "Letters of Marque",
         slot: PolicySlot::Wildcard,
         civic: None,
@@ -3511,8 +3513,8 @@ pub(super) fn install(rules: &mut Ruleset) {
     for p in build_policy_rules() {
         // These fixed Science penalties apply to the empire's recurring Science.
         let science = match p.key {
-            "disinformation_campaign" => -10,
-            "inquisition" => -25,
+            PolicyKind::DisinformationCampaign => -10,
+            PolicyKind::Inquisition => -25,
             _ => 0,
         };
         let mut modifiers = Vec::new();
@@ -3527,7 +3529,7 @@ pub(super) fn install(rules: &mut Ruleset) {
             });
         }
         rules.policies.insert(
-            p.key.into(),
+            p.key,
             PolicyDef {
                 name: p.name.into(),
                 slot: p.slot,
@@ -3543,18 +3545,20 @@ pub(super) fn install(rules: &mut Ruleset) {
                     golden_age: p.golden_age,
                     dramatic_age_only: p.dramatic_age_only,
                     unsupported_reason: p.unsupported_reason.map(Into::into),
-                    obsolete_by: p.obsolete_by.iter().map(|key| (*key).into()).collect(),
+                    obsolete_by: p.obsolete_by.to_vec(),
                     // Card-specific recruitment requirements in public policy descriptions.
                     // The April 2021 update removed the Scientist gate for Science Foundations.
                     requires_open_great_person_race: match p.key {
-                        "inspiration" => Some(Class::Scientist),
-                        "invention" => Some(Class::Engineer),
-                        "laissez_faire" | "traveling_merchants" => Some(Class::Merchant),
-                        "literary_tradition" => Some(Class::Writer),
-                        "military_organization" => Some(Class::General),
-                        "navigation" => Some(Class::Admiral),
-                        "revelation" => Some(Class::Prophet),
-                        "symphonies" => Some(Class::Musician),
+                        PolicyKind::Inspiration => Some(Class::Scientist),
+                        PolicyKind::Invention => Some(Class::Engineer),
+                        PolicyKind::LaissezFaire | PolicyKind::TravelingMerchants => {
+                            Some(Class::Merchant)
+                        }
+                        PolicyKind::LiteraryTradition => Some(Class::Writer),
+                        PolicyKind::MilitaryOrganization => Some(Class::General),
+                        PolicyKind::Navigation => Some(Class::Admiral),
+                        PolicyKind::Revelation => Some(Class::Prophet),
+                        PolicyKind::Symphonies => Some(Class::Musician),
                         _ => None,
                     },
                     legacy_government: p.legacy_government,

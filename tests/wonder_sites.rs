@@ -205,7 +205,7 @@ fn active_wonder_salvage_finishes_replacement_and_carries_only_raw_refund() {
         player
             .civics
             .extend(["code_of_laws".into(), "craftsmanship".into()]);
-        player.policies = ["agoge".into(), "god_king".into()].into();
+        player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
         let previous_units = player.units.len();
         sim.game
             .cities

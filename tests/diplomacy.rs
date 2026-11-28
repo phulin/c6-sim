@@ -2295,7 +2295,7 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
         .insert("early_empire".into(), cost - 1);
     for command in [
         EngineCommand::SetPolicies {
-            policies: vec!["discipline".into(), "urban_planning".into()],
+            policies: vec![PolicyKind::Discipline, PolicyKind::UrbanPlanning],
         },
         EngineCommand::ChooseResearch {
             technology: "pottery".into(),

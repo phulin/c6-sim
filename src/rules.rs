@@ -31,8 +31,8 @@ pub use compiled_civilizations::{
 pub use compiled_districts::DistrictKind;
 pub use compiled_governments::GovernmentKind;
 pub use compiled_improvements::ImprovementKind;
-pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
-pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
+pub(crate) use compiled_policies::PolicyPrerequisites;
+pub use compiled_policies::{InstalledPolicies, PolicyCatalog, PolicyKind};
 pub use compiled_projects::ProjectKind;
 pub use compiled_resources::ResourceKind;
 pub use compiled_units::{UnitCatalog, UnitEntry};
@@ -952,7 +952,7 @@ pub struct PolicyEligibility {
     pub golden_age: bool,
     pub dramatic_age_only: bool,
     pub unsupported_reason: Option<String>,
-    pub obsolete_by: Vec<Key>,
+    pub obsolete_by: Vec<PolicyKind>,
     /// Requires an open world race. Great Prophets also require personal recruitment eligibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires_open_great_person_race: Option<crate::culture::Class>,

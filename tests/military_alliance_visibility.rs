@@ -1,3 +1,4 @@
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
@@ -54,7 +55,7 @@ fn sight_fixture(config: GameConfig) -> Simulator {
         let p = game.players.get_mut(actor).unwrap();
         p.met.insert(partner);
         p.civics.insert("civil_service".into());
-        p.policies = ["civil_prestige".into(), "retainers".into()].into();
+        p.policies = [PolicyKind::CivilPrestige, PolicyKind::Retainers].into();
     }
     Simulator {
         game,

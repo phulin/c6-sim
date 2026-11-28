@@ -1,5 +1,5 @@
 use super::{ActionFamily, Availability, Family, Knowledge, NameConstraint, pick};
-use crate::model::ResourceKind;
+use crate::model::{PolicyKind, ResourceKind};
 use crate::{
     congress::VotePrice,
     diplomacy::{
@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyOption {
-    pub key: String,
+    pub key: PolicyKind,
     pub slot: PolicySlot,
 }
 /// All selectable maximum-feasible complete loadouts.
@@ -29,7 +29,7 @@ pub struct PolicyLoadoutOptions {
     /// Military, economic, diplomatic, wildcard after civilization effects.
     pub slots: [u32; 4],
     pub cards: Vec<PolicyOption>,
-    pub current: BTreeSet<String>,
+    pub current: BTreeSet<PolicyKind>,
     pub maximum_cards: usize,
     pub quote: crate::government::ConfigurationQuote,
 }
@@ -50,8 +50,8 @@ impl PolicyLoadoutOptions {
         }
     }
 
-    pub fn contains(&self, policies: &[String]) -> bool {
-        let unique: BTreeSet<_> = policies.iter().cloned().collect();
+    pub fn contains(&self, policies: &[PolicyKind]) -> bool {
+        let unique: BTreeSet<_> = policies.iter().copied().collect();
         if !self.quote.affordable
             || policies.len() != self.maximum_cards
             || unique.len() != policies.len()
@@ -61,7 +61,7 @@ impl PolicyLoadoutOptions {
         }
         self.fits(policies)
     }
-    pub fn sample(&self, rng: &mut Rng) -> Option<Vec<String>> {
+    pub fn sample(&self, rng: &mut Rng) -> Option<Vec<PolicyKind>> {
         // Greedy bases of this four-bin matching matroid are maximum-cardinality.
         // Every valid complete set occurs for a permutation with its members first.
         for _ in 0..16 {
@@ -77,13 +77,13 @@ impl PolicyLoadoutOptions {
         }
         self.first_change()
     }
-    fn greedy(&self, order: impl IntoIterator<Item = usize>) -> Vec<String> {
+    fn greedy(&self, order: impl IntoIterator<Item = usize>) -> Vec<PolicyKind> {
         let mut selected = Vec::new();
         for i in order {
             if selected.len() == self.maximum_cards {
                 break;
             }
-            selected.push(self.cards[i].key.clone());
+            selected.push(self.cards[i].key);
             if !self.fits(&selected) {
                 selected.pop();
             }
@@ -92,7 +92,7 @@ impl PolicyLoadoutOptions {
         selected
     }
     /// If the first base is unchanged, try a base containing a card outside the current base.
-    pub fn first_change(&self) -> Option<Vec<String>> {
+    pub fn first_change(&self) -> Option<Vec<PolicyKind>> {
         if !self.quote.affordable {
             return None;
         }
@@ -111,7 +111,7 @@ impl PolicyLoadoutOptions {
         }
         None
     }
-    fn fits(&self, policies: &[String]) -> bool {
+    fn fits(&self, policies: &[PolicyKind]) -> bool {
         let mut counts = [0u32; 4];
         for key in policies {
             let Some(card) = self.cards.iter().find(|c| &c.key == key) else {

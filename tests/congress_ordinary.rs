@@ -425,9 +425,9 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
             ACTOR,
             EngineCommand::SetPolicies {
                 policies: vec![
-                    "discipline".into(),
-                    "urban_planning".into(),
-                    "god_king".into(),
+                    PolicyKind::Discipline,
+                    PolicyKind::UrbanPlanning,
+                    PolicyKind::GodKing,
                 ],
             },
         )
@@ -473,7 +473,7 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
         .execute(
             ACTOR,
             EngineCommand::SetPolicies {
-                policies: vec!["discipline".into(), "god_king".into()],
+                policies: vec![PolicyKind::Discipline, PolicyKind::GodKing],
             },
         )
         .unwrap();
@@ -865,7 +865,7 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
             c6_sim::government::initial_tier_history(&rules, p.government);
         p.civics
             .extend(["code_of_laws".into(), "political_philosophy".into()]);
-        p.policies.insert("discipline".into());
+        p.policies.insert(PolicyKind::Discipline);
     }
     assert_eq!(
         c6_sim::ordinary_content::policy_slots(&rules, &game, foreign).unwrap()[3],
@@ -887,7 +887,7 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
             .get(foreign)
             .unwrap()
             .policies
-            .contains("discipline")
+            .contains(PolicyKind::Discipline)
     );
     game.active_player = foreign;
     let mut simulator = sim(rules, game);
@@ -921,9 +921,9 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
             foreign,
             EngineCommand::SetPolicies {
                 policies: vec![
-                    "god_king".into(),
-                    "urban_planning".into(),
-                    "charismatic_leader".into(),
+                    PolicyKind::GodKing,
+                    PolicyKind::UrbanPlanning,
+                    PolicyKind::CharismaticLeader,
                 ],
             },
         )

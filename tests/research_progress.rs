@@ -1,4 +1,4 @@
-use c6_sim::model::{ProjectKind, ResourceKind};
+use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -119,7 +119,7 @@ fn engine_and_standalone_choices_defer_banked_research_until_allocation() {
             sim.execute(
                 actor,
                 Command::SetPolicies {
-                    policies: vec!["discipline".into(), "god_king".into()],
+                    policies: vec![PolicyKind::Discipline, PolicyKind::GodKing],
                 },
             )
             .unwrap();
@@ -665,7 +665,7 @@ fn population_inspiration_can_complete_research_before_city_border_growth() {
     sim.execute(
         actor,
         Command::SetPolicies {
-            policies: vec!["discipline".into(), "god_king".into()],
+            policies: vec![PolicyKind::Discipline, PolicyKind::GodKing],
         },
     )
     .unwrap();

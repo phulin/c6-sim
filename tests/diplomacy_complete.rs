@@ -258,7 +258,7 @@ fn grievance_decay_uses_the_offender_policy_and_established_ibrahim_and_holder_a
     let debtor = game.players.get_mut(offender).unwrap();
     debtor.government = Some(GovernmentKind::Democracy);
     debtor.civics.insert("democracy".into());
-    debtor.policies = ["cyber_warfare".into()].into_iter().collect();
+    debtor.policies = [PolicyKind::CyberWarfare].into_iter().collect();
     debtor.governors.push(Governor {
         kind: "ibrahim".into(),
         city: Some(capital),
@@ -603,7 +603,7 @@ fn diplomatic_engine_fixture() -> (Ruleset, Game) {
         player.civic_research.selected = None;
         player
             .policies
-            .extend(["discipline", "urban_planning"].map(String::from));
+            .extend([PolicyKind::Discipline, PolicyKind::UrbanPlanning]);
     }
     (r, g)
 }

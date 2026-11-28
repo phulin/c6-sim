@@ -193,8 +193,8 @@ impl<'a> CombatFacts<'a> {
 
 /// An applicable ordinary combat strength adjustment from the recipient unit's active policies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CombatPolicyModifier<'a> {
-    pub policy: &'a str,
+pub struct CombatPolicyModifier {
+    pub policy: crate::model::PolicyKind,
     pub owner: PlayerId,
     pub effect_index: usize,
     pub strength: i32,
@@ -206,7 +206,7 @@ pub fn combat_policy_modifiers<'a>(
     game: &'a Game,
     unit: UnitId,
     context: &CombatContext,
-) -> impl Iterator<Item = CombatPolicyModifier<'a>> + 'a {
+) -> impl Iterator<Item = CombatPolicyModifier> + 'a {
     CombatFacts::resolve(rules, game, unit, *context)
         .into_iter()
         .flat_map(move |facts| {

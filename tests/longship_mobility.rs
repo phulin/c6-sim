@@ -3,6 +3,7 @@ mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -258,7 +259,7 @@ fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     p.last_adopted_government_by_tier =
         c6_sim::government::initial_tier_history(&s.rules, p.government);
     p.civics.insert("mercantilism".into());
-    p.policies.insert("logistics".into());
+    p.policies.insert(PolicyKind::Logistics);
     configuration_fixture::repair(&mut s, A);
     activate(&mut s);
     assert_eq!(budget(&s, id), Mp::from_whole(5));

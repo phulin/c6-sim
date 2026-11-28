@@ -254,7 +254,7 @@ pub enum Target {
     GreatPersonClass(String),
     Resource(ResourceKind),
     Project(ProjectKind),
-    Policy(String),
+    Policy(crate::model::PolicyKind),
     Religion(crate::ids::ReligionId),
     Governor(crate::diplomacy::GovernorKind),
     Work(WorkType),

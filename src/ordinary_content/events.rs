@@ -715,7 +715,7 @@ fn award_stock_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u
             .legacy_cards
             .entry(actor)
             .or_default()
-            .insert(key.clone())
+            .insert(key)
     {
         crate::government::grant_policy_configuration(rules, game, actor);
     }
@@ -745,7 +745,7 @@ pub(crate) fn plaza_buildings_destroyed(rules: &Ruleset, game: &mut Game, distri
     }
     let retired: BTreeSet<_> = owned
         .extract_if(.., |key| {
-            legacy_policy_tier(rules, key).is_some_and(|tier| tiers.contains(&tier))
+            legacy_policy_tier(rules, *key).is_some_and(|tier| tiers.contains(&tier))
         })
         .collect();
     if owned.is_empty() {
@@ -753,13 +753,13 @@ pub(crate) fn plaza_buildings_destroyed(rules: &Ruleset, game: &mut Game, distri
     }
     if !retired.is_empty() {
         let player = game.players.get_mut(actor).unwrap();
-        if player.policies.retire(&rules.policies, &retired) {
+        if player.policies.retire(&retired) {
             player.last_policy_change_turn = None;
         }
     }
 }
 
-fn legacy_policy_tier(rules: &Ruleset, key: &str) -> Option<u8> {
+fn legacy_policy_tier(rules: &Ruleset, key: PolicyKind) -> Option<u8> {
     let government = rules.policies.get(key)?.eligibility.legacy_government?;
     Some(government_tier(rules, Some(government)))
 }

@@ -959,12 +959,11 @@ fn equip_great_person_movement_policies(sim: &mut Simulator, owner: PlayerId) {
         owner,
         EngineCommand::SetPolicies {
             policies: [
-                "logistics",
-                "god_king",
-                "military_organization",
-                "future_victory_domination",
+                PolicyKind::Logistics,
+                PolicyKind::GodKing,
+                PolicyKind::MilitaryOrganization,
+                PolicyKind::FutureVictoryDomination,
             ]
-            .map(str::to_owned)
             .to_vec(),
         },
     )

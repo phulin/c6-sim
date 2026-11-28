@@ -677,7 +677,7 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
     );
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -35);
     Arc::make_mut(&mut s.rules).policies.insert(
-        "test_science".into(),
+        PolicyKind::Rationalism,
         PolicyDef {
             effects: vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
                 recipient: RecipientKind::Player,
@@ -693,7 +693,7 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
         .get_mut(a)
         .unwrap()
         .policies
-        .insert("test_science".into());
+        .insert(PolicyKind::Rationalism);
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -18);
     let wonder = Arc::make_mut(&mut s.rules)
         .wonders
@@ -724,7 +724,7 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
         .get_mut(a)
         .unwrap()
         .policies
-        .insert("test_science".into());
+        .insert(PolicyKind::Rationalism);
     s.game.players.get_mut(a).unwrap().government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,
     };

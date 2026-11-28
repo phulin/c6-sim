@@ -207,7 +207,7 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
             .luxury_targets
             .clone()
             .unwrap_or_else(|| map_luxury_targets(rules, game)),
-        Resolution::PolicyTreaty => rules.policies.keys().cloned().map(Target::Policy).collect(),
+        Resolution::PolicyTreaty => rules.policies.keys().map(Target::Policy).collect(),
         Resolution::PublicWorks => PROJECTS
             .into_iter()
             .filter(|key| rules.projects.contains_key(*key))
@@ -389,7 +389,7 @@ pub(super) fn stored_target_valid(
             .resources
             .get(*key)
             .is_some_and(|resource| resource.class == ResourceClass::Luxury),
-        (Resolution::PolicyTreaty, Target::Policy(key)) => rules.policies.contains_key(key),
+        (Resolution::PolicyTreaty, Target::Policy(key)) => rules.policies.contains_key(*key),
         (Resolution::PublicWorks, Target::Project(key)) => rules.projects.contains_key(*key),
         (Resolution::WorldReligion, Target::Religion(id)) => game.world.religions.contains(*id),
         (Resolution::GovernanceDoctrine, Target::Governor(_))

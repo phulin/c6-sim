@@ -956,7 +956,7 @@ impl PurchasePolicyEffects {
                         effects.builder_percent -= i64::from(percent);
                     }
                     PolicyEffect::UnitProductionCostPercent(percent)
-                        if stock_flower_power(rules, key) =>
+                        if key == PolicyKind::FlowerPower =>
                     {
                         effects.flower_power_percent += i64::from(percent);
                     }
@@ -1414,7 +1414,7 @@ pub fn unit_production_cost_percent(
 ) -> i32 {
     if land_unit_cost_applies(key, rules.units.get(key)) {
         super::active_policy_definitions(rules, game, actor)
-            .filter(|(policy, _)| !stock_flower_power(rules, policy))
+            .filter(|(policy, _)| *policy != PolicyKind::FlowerPower)
             .flat_map(|(_, policy)| &policy.effects)
             .filter_map(unit_cost_effect)
             .sum()
@@ -1425,20 +1425,16 @@ pub fn unit_production_cost_percent(
 
 // Stock Flower Power uses city yield and purchase modifiers. Older installed
 // definitions encode both through the original positive cost effect.
-pub(crate) fn stock_flower_power(_rules: &Ruleset, policy: &str) -> bool {
-    policy == "flower_power"
-}
-
 pub(crate) fn flower_power_production_percent(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
 ) -> i32 {
-    if !super::policy_has_active_bit(game, actor, "flower_power") {
+    if !super::policy_has_active_bit(game, actor, PolicyKind::FlowerPower) {
         return 0;
     }
     super::active_policy_definitions(rules, game, actor)
-        .filter(|(key, _)| stock_flower_power(rules, key))
+        .filter(|(key, _)| *key == PolicyKind::FlowerPower)
         .flat_map(|(_, policy)| &policy.effects)
         .filter_map(unit_cost_effect)
         .fold(0i32, i32::saturating_sub)

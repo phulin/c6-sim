@@ -53,9 +53,9 @@ pub enum HousingSource<'a> {
         government: GovernmentKind,
         wall: BuildingKind,
     },
-    Policy(&'a str),
+    Policy(crate::model::PolicyKind),
     PolicyWall {
-        policy: &'a str,
+        policy: crate::model::PolicyKind,
         wall: BuildingKind,
     },
     BuildingAbility(BuildingKind),

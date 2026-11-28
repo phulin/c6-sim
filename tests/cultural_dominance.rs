@@ -196,7 +196,7 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                         .get_mut(A)
                         .unwrap()
                         .policies
-                        .insert("machiavellianism".into());
+                        .insert(PolicyKind::Machiavellianism);
                     configuration_fixture::neutral_government(&mut r, &mut g, A, [0, 0, 1, 0]);
                 }
                 dominate(&r, &mut g, A, B);

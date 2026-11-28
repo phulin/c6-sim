@@ -860,6 +860,7 @@ pub(super) fn finish_if_no_surviving_majors(game: &mut Game, trace: &mut Vec<Str
 
 #[cfg(test)]
 mod publication_tests {
+    use crate::model::PolicyKind;
     use super::*;
     use crate::model::DistrictKind;
     use crate::{
@@ -981,7 +982,7 @@ mod publication_tests {
         sim.execute(
             actor,
             Command::SetPolicies {
-                policies: vec!["discipline".into(), "urban_planning".into()],
+                policies: vec![PolicyKind::Discipline, PolicyKind::UrbanPlanning],
             },
         )
         .unwrap();

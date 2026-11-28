@@ -311,9 +311,8 @@ fn unit_production_total(
     let modifiers = crate::query::modifiers(rules, game, c.owner, Some(c));
     let mut modifier_context = crate::query::city_context(game, c);
     modifier_context.unit_class = Some(crate::query::class_key(unit.class));
-    let eligible_policies = crate::ordinary_content::active_policy_keys(rules, game, c.owner)
-        .cloned()
-        .collect();
+    let eligible_policies =
+        crate::ordinary_content::active_policy_keys(rules, game, c.owner).collect();
     let context = ProductionContext {
         rules,
         player,

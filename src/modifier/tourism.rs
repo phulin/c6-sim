@@ -2,7 +2,7 @@
 use super::Operation;
 use crate::{
     ids::PlayerId,
-    model::Game,
+    model::{Game, PolicyKind},
     ordinary_content::{PolicyEffect, TourismSource, active_policy_definitions},
     rules::Ruleset,
 };
@@ -37,7 +37,7 @@ impl TourismPolicyScope {
         outgoing: bool,
     ) -> impl Iterator<Item = (TourismSource, i32)> + 'a {
         Self::OutboundTradeRoute.percents_for_policies(rules, game, owner, move |key| {
-            outgoing || (key == "online_communities")
+            outgoing || (key == PolicyKind::OnlineCommunities)
         })
     }
 
@@ -46,10 +46,10 @@ impl TourismPolicyScope {
         rules: &'a Ruleset,
         game: &'a Game,
         owner: PlayerId,
-        includes: impl Fn(&str) -> bool + 'a,
+        includes: impl Fn(PolicyKind) -> bool + 'a,
     ) -> impl Iterator<Item = (TourismSource, i32)> + 'a {
         active_policy_definitions(rules, game, owner)
-            .filter(move |(key, _)| includes(key))
+            .filter(move |(key, _)| includes(*key))
             .flat_map(|(_, policy)| &policy.effects)
             .filter_map(move |effect| match *effect {
                 PolicyEffect::TourismModifier(modifier) if modifier.scope == self => {

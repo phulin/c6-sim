@@ -291,7 +291,7 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
 
     for (saved_speed, loot) in [(0, 5000), (67, 3300), (300, 15000)] {
         let (mut r, mut g) = fixture();
-        r.policies.retain(|key, _| key == "raid");
+        r.policies.retain(|key, _| key == PolicyKind::Raid);
         g.systems.environment.speed_percent = saved_speed;
         let actor = PlayerId(0);
         let ally = PlayerId(1);
@@ -326,7 +326,7 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
         sim.execute(
             actor,
             engine::Command::SetPolicies {
-                policies: vec!["raid".into()],
+                policies: vec![PolicyKind::Raid],
             },
         )
         .unwrap();

@@ -87,7 +87,7 @@ fn terrain_science_is_city_income_independent_of_building_multiplier_and_power()
     );
     let before = query::city_yields(&sim.rules, &sim.game, city).science;
     Arc::make_mut(&mut sim.rules).policies.insert(
-        "test_building".into(),
+        PolicyKind::PublicWorks,
         PolicyDef {
             effects: vec![PolicyEffect::BuildingYieldPercent(
                 DistrictKind::Campus,
@@ -104,7 +104,7 @@ fn terrain_science_is_city_income_independent_of_building_multiplier_and_power()
         .get_mut(actor)
         .unwrap()
         .policies
-        .insert("test_building".into());
+        .insert(PolicyKind::PublicWorks);
     // +100% on Library+University building base science, no terrain multiplication.
     assert_eq!(
         query::city_yields(&sim.rules, &sim.game, city).science,
@@ -138,7 +138,7 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
     let (mut sim, city, campus, _) = fixture();
     let actor = sim.game.active_player;
     Arc::make_mut(&mut sim.rules).policies.insert(
-        "test_naval".into(),
+        PolicyKind::PressGangs,
         PolicyDef {
             effects: vec![PolicyEffect::Production(
                 ProductionSelector::Naval(c6_sim::model::Era::Future),
@@ -152,7 +152,7 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
         .get_mut(actor)
         .unwrap()
         .policies
-        .insert("test_naval".into());
+        .insert(PolicyKind::PressGangs);
     let rate = unit_production_breakdown(&sim.rules, &sim.game, city, "galley", 103).unwrap();
     // The stock quote rounds 1.03 Production to 264 Q8 units and applies
     // the +100% policy and +25% Navigation School modifiers together.

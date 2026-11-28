@@ -741,14 +741,14 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     configuration_fixture::select(&mut s, actor, &[]);
     let player = s.game.players.get(actor).unwrap();
     let government = player.government.unwrap();
-    let policy = player.policies.first().unwrap().clone();
+    let policy = player.policies.first().unwrap();
     let rules = Arc::make_mut(&mut s.rules);
     let government = &mut rules.governments.get_mut(government).unwrap().abilities;
     government.gold_purchase_discount = 15;
     government.faith_purchase_discount = 17;
     rules
         .policies
-        .get_mut(&policy)
+        .get_mut(policy)
         .unwrap()
         .effects
         .push(PolicyEffect::UnitProductionCostPercent(13));

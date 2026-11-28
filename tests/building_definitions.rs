@@ -305,11 +305,14 @@ fn regional_building_policy_requires_a_known_building_and_a_regional_amenity_rul
             },
         ),
     ] {
-        rules.policies.get_mut("sports_media").unwrap().effects[1] =
-            PolicyEffect::RegionalBuildingModifier {
-                building: building.into(),
-                rule,
-            };
+        rules
+            .policies
+            .get_mut(PolicyKind::SportsMedia)
+            .unwrap()
+            .effects[1] = PolicyEffect::RegionalBuildingModifier {
+            building: building.into(),
+            rule,
+        };
         let error = Simulator::new(Arc::new(rules.clone()), game.clone())
             .err()
             .unwrap();

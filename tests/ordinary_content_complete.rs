@@ -71,9 +71,9 @@ fn fixture() -> (Ruleset, Game, CityId) {
     game.cities.get_mut(city).unwrap().districts.push(center);
     (rules, game, city)
 }
-fn policies(rules: &mut Ruleset, game: &mut Game, keys: &[&str]) {
+fn policies(rules: &mut Ruleset, game: &mut Game, keys: &[PolicyKind]) {
     let p = game.players.get_mut(PlayerId(0)).unwrap();
-    p.policies = keys.iter().map(|key| (*key).into()).collect();
+    p.policies = keys.iter().copied().collect();
     for key in keys {
         if let Some(civic) = &rules.policies[*key].requirements.civic {
             p.civics.insert(civic.clone());
@@ -134,7 +134,12 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
     policies(
         &mut r,
         &mut g,
-        &["insulae", "liberalism", "colonization", "veterancy"],
+        &[
+            PolicyKind::Insulae,
+            PolicyKind::Liberalism,
+            PolicyKind::Colonization,
+            PolicyKind::Veterancy,
+        ],
     );
     district(&mut g, c, DistrictKind::Campus, PlotId(64), &[]);
     assert_eq!(ordinary::housing(&r, &g, c), 0);
@@ -142,7 +147,7 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
     assert_eq!(ordinary::housing(&r, &g, c), 1);
     assert_eq!(ordinary::amenities(&r, &g, c), 1);
     use c6_sim::production_rules::{ProductionRuleSource, adapter::unit_production_breakdown};
-    let colonization = ProductionRuleSource::Policy("colonization".into());
+    let colonization = ProductionRuleSource::Policy(PolicyKind::Colonization);
     let colonization_percent = |unit| {
         unit_production_breakdown(&r, &g, c, unit, 100)
             .unwrap()
@@ -170,7 +175,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
     g.board.get_mut(PlotId(65)).unwrap().district = Some(center);
     for (card, family, building, bonus) in [
         (
-            "free_market",
+            PolicyKind::FreeMarket,
             DistrictKind::CommercialHub,
             BuildingKind::Market,
             Yields {
@@ -179,7 +184,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
             },
         ),
         (
-            "grand_opera",
+            PolicyKind::GrandOpera,
             DistrictKind::TheaterSquare,
             BuildingKind::Amphitheater,
             Yields {
@@ -188,7 +193,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
             },
         ),
         (
-            "rationalism",
+            PolicyKind::Rationalism,
             DistrictKind::Campus,
             BuildingKind::Library,
             Yields {
@@ -197,7 +202,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
             },
         ),
         (
-            "simultaneum",
+            PolicyKind::Simultaneum,
             DistrictKind::HolySite,
             BuildingKind::Shrine,
             Yields {
@@ -456,13 +461,13 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
     assert_eq!(
         view.cards
             .iter()
-            .find(|p| p.key == "cryptography")
+            .find(|p| p.key == PolicyKind::Cryptography)
             .unwrap()
             .unavailable_reason,
         None
     );
     assert_eq!(
-        ordinary::policy_loadout_allowed(&r, &g, PlayerId(0), &["cryptography".into()]),
+        ordinary::policy_loadout_allowed(&r, &g, PlayerId(0), &[PolicyKind::Cryptography]),
         Err("government has no matching policy slot".into())
     );
     assert!(
@@ -470,7 +475,7 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
             &r,
             &g,
             PlayerId(0),
-            &["discipline".into(), "urban_planning".into()]
+            &[PolicyKind::Discipline, PolicyKind::UrbanPlanning]
         )
         .is_ok()
     );
@@ -479,7 +484,7 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
             &r,
             &g,
             PlayerId(0),
-            &["urban_planning".into(), "discipline".into()]
+            &[PolicyKind::UrbanPlanning, PolicyKind::Discipline]
         )
         .is_ok()
     );
@@ -489,9 +494,9 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
             &g,
             PlayerId(0),
             &[
-                "discipline".into(),
-                "urban_planning".into(),
-                "god_king".into()
+                PolicyKind::Discipline,
+                PolicyKind::UrbanPlanning,
+                PolicyKind::GodKing
             ]
         )
         .is_err()
@@ -501,7 +506,7 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
             &r,
             &g,
             PlayerId(0),
-            &["discipline".into(), "discipline".into()]
+            &[PolicyKind::Discipline, PolicyKind::Discipline]
         )
         .is_err()
     );
@@ -538,7 +543,7 @@ fn projected_policy_status_does_not_reveal_hidden_opponent_state() {
     let opponent = other.players.get_mut(PlayerId(1)).unwrap();
     opponent.gold.set_cents(123456);
     opponent.faith = 98765.into();
-    opponent.policies.insert("cryptography".into());
+    opponent.policies.insert(PolicyKind::Cryptography);
     opponent.civics.extend(r.civics.keys().cloned());
     assert_eq!(
         ordinary::policy_loadout(&r, &g, PlayerId(0)).unwrap(),
@@ -556,9 +561,9 @@ fn dark_cards_use_world_era_and_capital_effects_use_current_capital_identity() {
         .entry(PlayerId(0))
         .or_default()
         .age = c6_sim::environment::Age::Dark;
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_ok());
+    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), PolicyKind::Monasticism).is_ok());
     g.world.era = Era::Industrial;
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "monasticism").is_err());
+    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), PolicyKind::Monasticism).is_err());
     let former = g.cities.insert(City {
         owner: PlayerId(0),
         founder: PlayerId(1),
@@ -571,7 +576,7 @@ fn dark_cards_use_world_era_and_capital_effects_use_current_capital_identity() {
             first_founded_plot: PlotId(3),
             domination_city: former,
         });
-    policies(&mut r, &mut g, &["god_king"]);
+    policies(&mut r, &mut g, &[PolicyKind::GodKing]);
     assert_eq!(ordinary::city_yields(&r, &g, c).gold, 100);
     assert_eq!(ordinary::city_yields(&r, &g, former).gold, 0);
 }

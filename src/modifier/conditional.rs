@@ -1347,8 +1347,8 @@ pub struct WonderModifier {
 
 /// An applicable city or plot adjustment from a policy active for the city's current owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PolicyModifier<'a> {
-    pub policy: &'a str,
+pub struct PolicyModifier {
+    pub policy: crate::model::PolicyKind,
     pub owner: PlayerId,
     pub effect_index: usize,
     pub adjustments: Adjustments,
@@ -1366,9 +1366,9 @@ pub struct BuildingModifier {
 }
 
 pub(crate) enum CityPolicyEffect<'a> {
-    Modifier(PolicyModifier<'a>),
+    Modifier(PolicyModifier),
     Other {
-        policy: &'a str,
+        policy: crate::model::PolicyKind,
         effect: &'a PolicyEffect,
     },
 }
@@ -1381,7 +1381,7 @@ pub(crate) struct CityPolicyLoyaltyFacts {
 }
 
 impl<'a> CityPolicyEffect<'a> {
-    pub(crate) fn modifier(self) -> Option<PolicyModifier<'a>> {
+    pub(crate) fn modifier(self) -> Option<PolicyModifier> {
         match self {
             Self::Modifier(modifier) => Some(modifier),
             Self::Other { .. } => None,
@@ -2327,7 +2327,7 @@ fn active_indexed_policy_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
-) -> impl Iterator<Item = (&'a str, usize, &'a PolicyEffect)> + 'a {
+) -> impl Iterator<Item = (crate::model::PolicyKind, usize, &'a PolicyEffect)> + 'a {
     active_policy_definitions(rules, game, owner).flat_map(|(policy, definition)| {
         definition
             .effects
@@ -2343,7 +2343,7 @@ pub fn plot_policy_modifiers<'a>(
     game: &'a Game,
     city: CityId,
     plot: PlotId,
-) -> impl Iterator<Item = PolicyModifier<'a>> + 'a {
+) -> impl Iterator<Item = PolicyModifier> + 'a {
     let recipient = game
         .board
         .get(plot)
@@ -2388,7 +2388,7 @@ pub fn city_policy_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-) -> impl Iterator<Item = PolicyModifier<'a>> + 'a {
+) -> impl Iterator<Item = PolicyModifier> + 'a {
     city_policy_effects(rules, game, city, |_| true).filter_map(CityPolicyEffect::modifier)
 }
 

@@ -2,6 +2,7 @@
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -305,7 +306,7 @@ fn private_music_censorship_stops_an_admitted_rock_band() {
         .get_mut(RIVAL)
         .unwrap()
         .policies
-        .insert("music_censorship".into());
+        .insert(PolicyKind::MusicCensorship);
 
     let command = Command::MoveUnit { unit: band, to: TO };
     let clear_view = clear.player_view().unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::DistrictKind;
+use crate::model::{DistrictKind, PolicyKind};
 use crate::{
     engine::{AttackMode, AttackTarget, Obligation, Simulator},
     hex::Board,
@@ -158,7 +158,7 @@ fn capture_and_policy_families_coexist_while_sampling_prefers_capture() {
     let policy = sim.player_view().unwrap().action_space().unwrap();
     assert_eq!(policy.obligations[0], Obligation::PolicyLoadout);
     let policies = Command::SetPolicies {
-        policies: vec!["discipline".into(), "god_king".into()],
+        policies: vec![PolicyKind::Discipline, PolicyKind::GodKing],
     };
     let research = Command::ChooseResearch {
         technology: "pottery".into(),

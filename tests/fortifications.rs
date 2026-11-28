@@ -657,7 +657,7 @@ fn free_city_district_uses_its_founders_training_history() {
 fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
     let (mut s, _, city, district, _) = fixture();
     assert!(matches!(
-        s.rules.policies["bastions"].effects.as_slice(),
+        s.rules.policies[PolicyKind::Bastions].effects.as_slice(),
         [PolicyEffect::CityModifier(_)]
     ));
     let actor = PlayerId(1);
@@ -696,7 +696,7 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
     s.execute(
         actor,
         Command::SetPolicies {
-            policies: vec!["bastions".into()],
+            policies: vec![PolicyKind::Bastions],
         },
     )
     .unwrap();
@@ -708,7 +708,7 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
 
     std::sync::Arc::make_mut(&mut s.rules)
         .policies
-        .get_mut("bastions")
+        .get_mut(PolicyKind::Bastions)
         .unwrap()
         .effects = serde_json::from_str(r#"[{"CityDefense":6},{"CityRanged":5}]"#).unwrap();
     assert_eq!(strengths(&s), expected);
@@ -875,7 +875,7 @@ fn bastions_defense_requires_remaining_outer_defenses_and_wall_strength() {
     let baseline = defense(&sim);
     let owner = sim.game.players.get_mut(PlayerId(1)).unwrap();
     owner.civics.insert("defensive_tactics".into());
-    owner.policies.insert("bastions".into());
+    owner.policies.insert(PolicyKind::Bastions);
     assert_eq!(defense(&sim), baseline);
 
     sim.game
@@ -1824,7 +1824,7 @@ fn city_center_fractional_injury_affects_both_damage_layers_and_melee_retaliatio
                 .insert(PlayerId(1), 50);
             let owner = sim.game.players.get_mut(PlayerId(1)).unwrap();
             owner.civics.insert("nationalism".into());
-            owner.policies.insert("national_identity".into());
+            owner.policies.insert(PolicyKind::NationalIdentity);
             if garrison {
                 unit(&mut sim, 1, "scout", plot);
             }
@@ -2908,7 +2908,7 @@ fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {
     );
     let p = s.game.players.get_mut(PlayerId(1)).unwrap();
     p.civics.insert("defensive_tactics".into());
-    p.policies = ["limes".into()].into();
+    p.policies = [PolicyKind::Limes].into();
     assert_eq!(
         c6_sim::query::production_yield(&s.rules, &s.game, c, 100),
         150

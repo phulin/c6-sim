@@ -22,7 +22,7 @@ pub mod catalog;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionRuleSource {
-    Policy(Key),
+    Policy(crate::model::PolicyKind),
     Government(GovernmentKind),
     Civilization(Key),
     Leader(Key),
@@ -200,7 +200,7 @@ pub struct ProductionContext<'a> {
     pub rules: &'a Ruleset,
     pub player: &'a Player,
     /// Prevalidated active identities; the Game-aware adapter filters retained pending cards.
-    pub eligible_policies: &'a std::collections::BTreeSet<Key>,
+    pub eligible_policies: &'a std::collections::BTreeSet<crate::model::PolicyKind>,
     pub city: &'a City,
     pub unit_key: &'a str,
     pub unit: &'a UnitDef,
@@ -411,7 +411,7 @@ fn total_percent(
             )
         });
     }
-    for key in context.eligible_policies {
+    for &key in context.eligible_policies {
         if let Some(policy) = context.rules.policies.get(key) {
             for (index, effect) in policy.effects.iter().enumerate() {
                 let percent = match effect {
@@ -429,7 +429,7 @@ fn total_percent(
                     total.add(percent, || {
                         (
                             format!("policy:{key}:{index}"),
-                            ProductionRuleSource::Policy(key.clone()),
+                            ProductionRuleSource::Policy(key),
                         )
                     });
                 }

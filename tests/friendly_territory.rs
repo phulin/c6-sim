@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -524,7 +525,7 @@ fn twilight_valor_allows_healing_in_friendly_territory() {
             .get_mut(a)
             .unwrap()
             .policies
-            .insert("twilight_valor".into());
+            .insert(PolicyKind::TwilightValor);
         sim.game.world.era = c6_sim::model::Era::Classical;
         sim.game.systems.environment.eras.get_mut(&a).unwrap().age = c6_sim::environment::Age::Dark;
         configuration_fixture::neutral_government(

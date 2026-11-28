@@ -215,9 +215,8 @@ fn unlock(sim: &mut Simulator, actor: PlayerId, kinds: &[&str]) {
     configuration_fixture::repair(sim, actor);
 }
 fn plan(sim: &Simulator, actor: PlayerId, unit: UnitId) -> Result<(String, UpgradeQuote), String> {
-    let policies = c6_sim::ordinary_content::active_policy_keys(&sim.rules, &sim.game, actor)
-        .cloned()
-        .collect();
+    let policies =
+        c6_sim::ordinary_content::active_policy_keys(&sim.rules, &sim.game, actor).collect();
     // This reference quote assumes a governing city for the unit's plot.
     let mut facts = unit_economy::adapter::upgrade_facts(&sim.game, unit);
     facts.resource_exempt = false;

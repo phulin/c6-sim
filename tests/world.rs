@@ -342,7 +342,7 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .get_mut(owner)
         .unwrap()
         .policies
-        .insert("urban_planning".into());
+        .insert(PolicyKind::UrbanPlanning);
     game.players
         .get_mut(owner)
         .unwrap()

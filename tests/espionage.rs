@@ -1864,10 +1864,10 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         &mut sim,
         actor,
         &[
-            "cryptography",
-            "machiavellianism",
-            "nuclear_espionage",
-            "future_counter_science",
+            PolicyKind::Cryptography,
+            PolicyKind::Machiavellianism,
+            PolicyKind::NuclearEspionage,
+            PolicyKind::FutureCounterScience,
         ],
     );
     assert_eq!(
@@ -1894,7 +1894,7 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         game: sim.game.clone(),
     };
     protected.game.active_player = defender;
-    configuration_fixture::select(&mut protected, defender, &["cryptography"]);
+    configuration_fixture::select(&mut protected, defender, &[PolicyKind::Cryptography]);
     // Both comparison arms use the same installed neutral fixture definitions.
     sim.rules = protected.rules.clone();
     let query_rules = sim.rules.clone();
@@ -2098,11 +2098,14 @@ fn spy_operation_rules_validate_the_operation_for_each_recipient() {
             Operation::Add(Value::CombatStrength(1)),
         ),
     ] {
-        rules.policies.get_mut("cryptography").unwrap().effects =
-            vec![PolicyEffect::SpyOperationModifier(SpyOperationModifier {
-                recipient,
-                operation,
-            })];
+        rules
+            .policies
+            .get_mut(PolicyKind::Cryptography)
+            .unwrap()
+            .effects = vec![PolicyEffect::SpyOperationModifier(SpyOperationModifier {
+            recipient,
+            operation,
+        })];
         assert_eq!(
             c6_sim::validation::validate_game(&rules, &game).unwrap_err(),
             "invalid policy effect: cryptography"

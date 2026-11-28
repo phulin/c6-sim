@@ -215,7 +215,7 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     p.civics.insert("environmentalism".into());
     p.government = Some(GovernmentKind::SyntheticTechnocracy);
     p.civics.insert("social_media".into());
-    p.policies.insert("online_communities".into());
+    p.policies.insert(PolicyKind::OnlineCommunities);
     g.players.get_mut(PlayerId(1)).unwrap().government = Some(GovernmentKind::SyntheticTechnocracy);
     g.systems
         .culture

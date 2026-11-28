@@ -174,7 +174,7 @@ fn foreign_warrior(game: &mut Game) -> UnitId {
     player
         .civics
         .extend(["code_of_laws".into(), "early_empire".into()]);
-    player.policies = ["discipline".into(), "urban_planning".into()].into();
+    player.policies = [PolicyKind::Discipline, PolicyKind::UrbanPlanning].into();
     // Keep the first legal landing outside the plots that the Culture Bomb will claim.
     let shared_neighbor = game.board.neighbors(TRIGGER)[1];
     game.board.get_mut(shared_neighbor).unwrap().terrain = Terrain::Mountain;

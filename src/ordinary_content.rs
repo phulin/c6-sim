@@ -456,7 +456,7 @@ pub struct State {
         std::collections::BTreeMap<crate::model::WonderKind, BTreeSet<UnitId>>,
     pub capture_production_until: std::collections::BTreeMap<PlayerId, u32>,
     /// Legacy cards unlocked for each player. Stock teardown can lock them again.
-    pub legacy_cards: std::collections::BTreeMap<PlayerId, BTreeSet<String>>,
+    pub legacy_cards: std::collections::BTreeMap<PlayerId, BTreeSet<PolicyKind>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -483,9 +483,8 @@ pub(crate) fn active_policy_definitions<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
-) -> impl Iterator<Item = (&'a str, &'a PolicyDef)> + 'a {
+) -> impl Iterator<Item = (PolicyKind, &'a PolicyDef)> + 'a {
     eligibility::eligible_policy_definitions(rules, game, actor)
-        .map(|(key, policy)| (key.as_str(), policy))
 }
 
 /// Trusted Player-only evaluator: callers must prevalidate world-dependent eligibility.
@@ -537,7 +536,7 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
         for key in cards {
             let identity = rules
                 .policies
-                .get(key)
+                .get(*key)
                 .and_then(|p| p.eligibility.legacy_government)
                 .ok_or("earned policy is not an installed legacy card")?;
             let tier = rules

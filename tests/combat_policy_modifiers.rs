@@ -1,4 +1,5 @@
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     GameConfig,
     engine::AttackTarget,
@@ -47,16 +48,20 @@ fn legacy_rules(rules: &Ruleset) -> Ruleset {
     let mut legacy = rules.clone();
     for (key, index, effect) in [
         (
-            "cyber_warfare",
+            PolicyKind::CyberWarfare,
             0,
             Combat(EnemyEraAtLeast(Era::Information), 10),
         ),
-        ("discipline", 0, Combat(Barbarians, 5)),
-        ("finest_hour", 0, Combat(HomeOrAdjacent, 5)),
-        ("future_counter_domination", 0, Combat(FriendlyTerritory, 7)),
-        ("gov_fascism", 0, Combat(All, 5)),
+        (PolicyKind::Discipline, 0, Combat(Barbarians, 5)),
+        (PolicyKind::FinestHour, 0, Combat(HomeOrAdjacent, 5)),
         (
-            "gov_oligarchy",
+            PolicyKind::FutureCounterDomination,
+            0,
+            Combat(FriendlyTerritory, 7),
+        ),
+        (PolicyKind::GovFascism, 0, Combat(All, 5)),
+        (
+            PolicyKind::GovOligarchy,
             0,
             ClassCombat(
                 vec![
@@ -67,11 +72,11 @@ fn legacy_rules(rules: &Ruleset) -> Ruleset {
                 4,
             ),
         ),
-        ("military_industrial_complex", 1, Combat(All, 5)),
-        ("soft_targets", 0, Combat(Cities, 10)),
-        ("soft_targets", 1, Combat(Units, -3)),
-        ("wars_of_religion", 0, Combat(OtherReligion, 4)),
-        ("twilight_valor", 0, Combat(MeleeAttack, 5)),
+        (PolicyKind::MilitaryIndustrialComplex, 1, Combat(All, 5)),
+        (PolicyKind::SoftTargets, 0, Combat(Cities, 10)),
+        (PolicyKind::SoftTargets, 1, Combat(Units, -3)),
+        (PolicyKind::WarsOfReligion, 0, Combat(OtherReligion, 4)),
+        (PolicyKind::TwilightValor, 0, Combat(MeleeAttack, 5)),
     ] {
         let effects = &mut legacy.policies.get_mut(key).unwrap().effects;
         assert!(matches!(effects[index], PolicyEffect::CombatModifier(_)));
@@ -80,7 +85,7 @@ fn legacy_rules(rules: &Ruleset) -> Ruleset {
     legacy
 }
 
-fn slot(game: &mut Game, cards: &[&str], era: Era) {
+fn slot(game: &mut Game, cards: &[PolicyKind], era: Era) {
     game.world.era = era;
     game.systems.environment.eras.entry(OWNER).or_default().age = Age::Dark;
     let player = game.players.get_mut(OWNER).unwrap();
@@ -91,11 +96,11 @@ fn slot(game: &mut Game, cards: &[&str], era: Era) {
         "reformed_church".into(),
         "smart_power_doctrine".into(),
     ]);
-    player.policies = cards.iter().map(|key| (*key).into()).collect();
-    game.systems
-        .ordinary_content
-        .legacy_cards
-        .insert(OWNER, ["gov_fascism".into(), "gov_oligarchy".into()].into());
+    player.policies = cards.iter().copied().collect();
+    game.systems.ordinary_content.legacy_cards.insert(
+        OWNER,
+        [PolicyKind::GovFascism, PolicyKind::GovOligarchy].into(),
+    );
 }
 
 #[test]
@@ -106,7 +111,7 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
     // Relax the optional game mode requirement to exercise both signed effects.
     rules
         .policies
-        .get_mut("soft_targets")
+        .get_mut(PolicyKind::SoftTargets)
         .unwrap()
         .eligibility
         .dramatic_age_only = false;
@@ -152,7 +157,7 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
         );
     };
 
-    slot(&mut game, &["twilight_valor"], Era::Classical);
+    slot(&mut game, &[PolicyKind::TwilightValor], Era::Classical);
     check(&game, warrior, ctx, 5);
     check(&game, monk, ctx, 0);
     check(
@@ -192,13 +197,13 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
         0,
     );
 
-    slot(&mut game, &["gov_oligarchy"], Era::Classical);
+    slot(&mut game, &[PolicyKind::GovOligarchy], Era::Classical);
     check(&game, warrior, ctx, 4);
     check(&game, archer, ctx, 0);
 
     slot(
         &mut game,
-        &["finest_hour", "future_counter_domination"],
+        &[PolicyKind::FinestHour, PolicyKind::FutureCounterDomination],
         Era::Information,
     );
     check(&game, warrior, ctx, 12);
@@ -213,7 +218,7 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
     );
     check(&game, warrior, CombatContext { to: far, ..ctx }, 0);
 
-    slot(&mut game, &["cyber_warfare"], Era::Information);
+    slot(&mut game, &[PolicyKind::CyberWarfare], Era::Information);
     check(&game, warrior, ctx, 0);
     check(
         &game,
@@ -230,14 +235,14 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
     };
     check(&game, warrior, city_combat, 0);
 
-    slot(&mut game, &["discipline"], Era::Classical);
+    slot(&mut game, &[PolicyKind::Discipline], Era::Classical);
     check(&game, warrior, ctx, 0);
     game.players.get_mut(RIVAL).unwrap().kind = PlayerKind::Barbarian;
     check(&game, warrior, ctx, 5);
     check(&game, warrior, city_combat, 5);
     game.players.get_mut(RIVAL).unwrap().kind = PlayerKind::Major;
 
-    slot(&mut game, &["wars_of_religion"], Era::Renaissance);
+    slot(&mut game, &[PolicyKind::WarsOfReligion], Era::Renaissance);
     game.players.get_mut(OWNER).unwrap().religion = Some(ReligionId(0));
     check(&game, warrior, ctx, 0);
     game.players.get_mut(RIVAL).unwrap().religion = Some(ReligionId(0));
@@ -248,7 +253,11 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
 
     slot(
         &mut game,
-        &["gov_fascism", "soft_targets", "wars_of_religion"],
+        &[
+            PolicyKind::GovFascism,
+            PolicyKind::SoftTargets,
+            PolicyKind::WarsOfReligion,
+        ],
         Era::Industrial,
     );
     assert_eq!(policy_combat_modifier(&stock, &game, warrior, &ctx), 9);
@@ -267,19 +276,19 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
         combat_policy_modifiers(&rules, &game, warrior, &ctx).collect::<Vec<_>>(),
         [
             CombatPolicyModifier {
-                policy: "gov_fascism",
+                policy: PolicyKind::GovFascism,
                 owner: OWNER,
                 effect_index: 0,
                 strength: 5
             },
             CombatPolicyModifier {
-                policy: "soft_targets",
+                policy: PolicyKind::SoftTargets,
                 owner: OWNER,
                 effect_index: 1,
                 strength: -3
             },
             CombatPolicyModifier {
-                policy: "wars_of_religion",
+                policy: PolicyKind::WarsOfReligion,
                 owner: OWNER,
                 effect_index: 0,
                 strength: 4
@@ -289,11 +298,11 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
 
     slot(
         &mut game,
-        &["military_industrial_complex"],
+        &[PolicyKind::MilitaryIndustrialComplex],
         Era::Information,
     );
     check(&game, warrior, ctx, 0);
-    slot(&mut game, &["inquisition"], Era::Classical);
+    slot(&mut game, &[PolicyKind::Inquisition], Era::Classical);
     check(&game, warrior, ctx, 0);
 }
 
@@ -307,10 +316,10 @@ fn combat_policy_definitions_validate_and_round_trip() {
         let admitted: Ruleset = serde_json::from_str(&serialized).unwrap();
         validate_game(&admitted, &game).unwrap();
         for key in [
-            "gov_oligarchy",
-            "soft_targets",
-            "twilight_valor",
-            "inquisition",
+            PolicyKind::GovOligarchy,
+            PolicyKind::SoftTargets,
+            PolicyKind::TwilightValor,
+            PolicyKind::Inquisition,
         ] {
             assert_eq!(admitted.policies[key].effects, rules.policies[key].effects);
         }
@@ -325,11 +334,14 @@ fn combat_policy_definitions_validate_and_round_trip() {
     );
 
     let mut custom = rules.clone();
-    custom.policies.get_mut("discipline").unwrap().effects =
-        vec![PolicyEffect::CombatModifier(CombatModifier {
-            conditions: vec![CombatRecipientCondition::ExcludesUnit("absent_unit".into())],
-            operation: Operation::Add(Value::CombatStrength(5)),
-        })];
+    custom
+        .policies
+        .get_mut(PolicyKind::Discipline)
+        .unwrap()
+        .effects = vec![PolicyEffect::CombatModifier(CombatModifier {
+        conditions: vec![CombatRecipientCondition::ExcludesUnit("absent_unit".into())],
+        operation: Operation::Add(Value::CombatStrength(5)),
+    })];
     validate_game(&custom, &game).unwrap();
 
     for (conditions, operation) in [
@@ -345,11 +357,14 @@ fn combat_policy_definitions_validate_and_round_trip() {
         ),
     ] {
         let mut rules = rules.clone();
-        rules.policies.get_mut("discipline").unwrap().effects =
-            vec![PolicyEffect::CombatModifier(CombatModifier {
-                conditions,
-                operation,
-            })];
+        rules
+            .policies
+            .get_mut(PolicyKind::Discipline)
+            .unwrap()
+            .effects = vec![PolicyEffect::CombatModifier(CombatModifier {
+            conditions,
+            operation,
+        })];
         assert_eq!(
             validate_game(&rules, &game),
             Err("invalid policy effect: discipline".into())

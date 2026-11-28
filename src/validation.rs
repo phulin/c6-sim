@@ -1859,7 +1859,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers, format_args!("government {key:?}"))?;
     }
-    for (key, policy) in &rules.policies {
+    for (key, policy) in rules.policies.iter() {
         validate_requirements(rules, &policy.requirements)?;
         validate_modifiers(rules, &policy.modifiers, format_args!("policy {key:?}"))?;
         crate::ordinary_content::validate_policy_definition(rules, key, policy)?;

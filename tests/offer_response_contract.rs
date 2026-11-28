@@ -1,5 +1,6 @@
 //! Recipient-owned offers are actionable independently of directional map discovery.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command as EngineCommand, MovementPoints, Simulator,
@@ -253,7 +254,7 @@ fn city_deal_fixture() -> (Ruleset, Game) {
         ]);
         player
             .policies
-            .extend(["discipline".into(), "urban_planning".into()]);
+            .extend([PolicyKind::Discipline, PolicyKind::UrbanPlanning]);
         player.met.extend(
             [PlayerId(0), PlayerId(1), PlayerId(2)]
                 .into_iter()

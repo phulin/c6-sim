@@ -150,7 +150,7 @@ pub enum Command {
     },
     UnlockPolicies,
     SetPolicies {
-        policies: Vec<String>,
+        policies: Vec<crate::model::PolicyKind>,
     },
     System(crate::systems::SystemCommand),
     EndTurn,

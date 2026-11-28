@@ -159,14 +159,14 @@ fn slot_collectivism(s: &mut Simulator) {
         .entry(actor)
         .or_default()
         .age = Age::Dark;
-    configuration_fixture::select(s, actor, &["collectivism"]);
+    configuration_fixture::select(s, actor, &[PolicyKind::Collectivism]);
 }
 
 #[test]
 fn collectivism_plot_modifier_follows_operating_farms_and_the_city_owner() {
     let (mut s, city, plots) = fixture(Ruleset::stock());
     assert!(matches!(
-        s.rules.policies["collectivism"].effects[0],
+        s.rules.policies[PolicyKind::Collectivism].effects[0],
         PolicyEffect::PlotModifier(_)
     ));
     let (farm, mine) = (plots[0], plots[1]);
@@ -189,7 +189,7 @@ fn collectivism_plot_modifier_follows_operating_farms_and_the_city_owner() {
     let [grant] = grants.as_slice() else {
         panic!("expected one plot adjustment, got {grants:?}");
     };
-    assert_eq!(grant.policy, "collectivism");
+    assert_eq!(grant.policy, PolicyKind::Collectivism);
     assert_eq!(grant.owner, s.game.active_player);
     assert_eq!(grant.effect_index, 0);
     assert_eq!(grant.adjustments.add.yields, bonus);
@@ -232,7 +232,11 @@ fn serialized_legacy_and_typed_plot_modifiers_keep_effect_order() {
         .unwrap()
     };
     let mut rules = Ruleset::stock();
-    rules.policies.get_mut("collectivism").unwrap().effects = vec![
+    rules
+        .policies
+        .get_mut(PolicyKind::Collectivism)
+        .unwrap()
+        .effects = vec![
         legacy(i32::MAX - 40),
         PolicyEffect::PlotModifier(Rule {
             recipient: RecipientKind::Plot,
@@ -631,8 +635,8 @@ fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
         .legacy_cards
         .entry(PlayerId(0))
         .or_default()
-        .insert("gov_monarchy".into());
-    configuration_fixture::select(&mut s, PlayerId(0), &["gov_monarchy"]);
+        .insert(PolicyKind::GovMonarchy);
+    configuration_fixture::select(&mut s, PlayerId(0), &[PolicyKind::GovMonarchy]);
     let prior = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
     end(&mut s);
     assert_eq!(

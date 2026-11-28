@@ -187,7 +187,7 @@ fn recurring_work_keeps_the_original_building_yield_and_uses_the_next_orders_rat
         .civics
         .extend(["code_of_laws".into(), "craftsmanship".into()]);
     player.civic_research.selected = Some("foreign_trade".into());
-    player.policies = ["agoge".into(), "god_king".into()].into();
+    player.policies = [PolicyKind::Agoge, PolicyKind::GodKing].into();
     let university = building(BuildingKind::University);
     let warrior = unit("warrior");
     sim.execute(actor, append(city, &university)).unwrap();
@@ -273,14 +273,14 @@ fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
 
 #[test]
 fn owner_activation_carries_only_raw_work_to_the_next_order() {
-    for (policy, bonus) in [("discipline", 0), ("agoge", 50)] {
+    for (policy, bonus) in [(PolicyKind::Discipline, 0), (PolicyKind::Agoge, 50)] {
         let (mut sim, actor, city) = fixture(Ruleset::stock());
         let player = sim.game.players.get_mut(actor).unwrap();
         player
             .civics
             .extend(["code_of_laws".into(), "craftsmanship".into()]);
         player.civic_research.selected = Some("foreign_trade".into());
-        player.policies = [policy.into(), "god_king".into()].into();
+        player.policies = [policy, PolicyKind::GodKing].into();
         let warrior = unit("warrior");
         let next = building(BuildingKind::Monument);
         sim.execute(actor, append(city, &warrior)).unwrap();

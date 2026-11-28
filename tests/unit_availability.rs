@@ -936,11 +936,10 @@ fn owner_activation_carries_observation_balloon_production_to_drone() {
         .policies
         .iter()
         .next()
-        .unwrap()
-        .clone();
+        .unwrap();
     Arc::make_mut(&mut s.rules)
         .policies
-        .get_mut(&policy)
+        .get_mut(policy)
         .unwrap()
         .effects
         .push(c6_sim::ordinary_content::PolicyEffect::Production(

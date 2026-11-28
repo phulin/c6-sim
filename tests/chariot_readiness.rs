@@ -1,5 +1,6 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use c6_sim::model::PolicyKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -213,7 +214,7 @@ fn logistics_and_escorts_use_chariot_activation_budget() {
                 .get_mut(A)
                 .unwrap()
                 .policies
-                .insert("logistics".into());
+                .insert(PolicyKind::Logistics);
             s.game
                 .players
                 .get_mut(A)

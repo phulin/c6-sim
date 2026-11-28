@@ -182,7 +182,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     let player = game.players.get_mut(OWNER).unwrap();
     player.pantheon = Some(BeliefId::SacredPath);
     player.civics.insert("theology".into());
-    player.policies.insert("scripture".into());
+    player.policies.insert(PolicyKind::Scripture);
     game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
     for &id in &adjacent[1..3] {
         game.board.get_mut(id).unwrap().terrain = Terrain::Tundra;
@@ -431,22 +431,25 @@ fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_impr
 fn stock_adjacency_cards_target_the_documented_district_families() {
     let rules = Ruleset::stock();
     for (key, expected) in [
-        ("aesthetics", &[DistrictKind::TheaterSquare][..]),
-        ("collectivism", &[DistrictKind::IndustrialZone][..]),
-        ("craftsmen", &[DistrictKind::IndustrialZone][..]),
+        (PolicyKind::Aesthetics, &[DistrictKind::TheaterSquare][..]),
         (
-            "economic_union",
+            PolicyKind::Collectivism,
+            &[DistrictKind::IndustrialZone][..],
+        ),
+        (PolicyKind::Craftsmen, &[DistrictKind::IndustrialZone][..]),
+        (
+            PolicyKind::EconomicUnion,
             &[DistrictKind::CommercialHub, DistrictKind::Harbor][..],
         ),
         (
-            "five_year_plan",
+            PolicyKind::FiveYearPlan,
             &[DistrictKind::Campus, DistrictKind::IndustrialZone][..],
         ),
-        ("natural_philosophy", &[DistrictKind::Campus][..]),
-        ("naval_infrastructure", &[DistrictKind::Harbor][..]),
-        ("scripture", &[DistrictKind::HolySite][..]),
-        ("sports_media", &[DistrictKind::TheaterSquare][..]),
-        ("town_charters", &[DistrictKind::CommercialHub][..]),
+        (PolicyKind::NaturalPhilosophy, &[DistrictKind::Campus][..]),
+        (PolicyKind::NavalInfrastructure, &[DistrictKind::Harbor][..]),
+        (PolicyKind::Scripture, &[DistrictKind::HolySite][..]),
+        (PolicyKind::SportsMedia, &[DistrictKind::TheaterSquare][..]),
+        (PolicyKind::TownCharters, &[DistrictKind::CommercialHub][..]),
     ] {
         let families: Vec<_> = rules.policies[key]
             .effects
@@ -495,11 +498,15 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         .get_mut(OWNER)
         .unwrap()
         .policies
-        .insert("scripture".into());
+        .insert(PolicyKind::Scripture);
 
     let legacy: PolicyEffect = serde_json::from_str(r#"{"Adjacency":["holy_site",100]}"#).unwrap();
     let mut legacy_rules = rules.clone();
-    legacy_rules.policies.get_mut("scripture").unwrap().effects = vec![legacy];
+    legacy_rules
+        .policies
+        .get_mut(PolicyKind::Scripture)
+        .unwrap()
+        .effects = vec![legacy];
     let expected = Yields {
         faith: 602,
         ..Yields::ZERO
@@ -519,7 +526,11 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
     }
 
     // Both formats contribute before rounding the combined multiplier.
-    let effects = &mut rules.policies.get_mut("scripture").unwrap().effects;
+    let effects = &mut rules
+        .policies
+        .get_mut(PolicyKind::Scripture)
+        .unwrap()
+        .effects;
     let PolicyEffect::DistrictAdjacencyModifier(modifier) = &mut effects[0] else {
         panic!("Scripture must install a typed adjacency modifier");
     };
@@ -564,7 +575,7 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
     // Install a conversion on an ordinary card so this test needs no optional game mode.
     rules
         .policies
-        .get_mut("naval_infrastructure")
+        .get_mut(PolicyKind::NavalInfrastructure)
         .unwrap()
         .effects
         .push(PolicyEffect::CommercialAdjacencyScience);
@@ -572,7 +583,7 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
         .get_mut(OWNER)
         .unwrap()
         .policies
-        .insert("naval_infrastructure".into());
+        .insert(PolicyKind::NavalInfrastructure);
     let starting = Yields {
         gold: 200,
         ..Yields::ZERO
