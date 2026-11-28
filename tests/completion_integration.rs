@@ -35,12 +35,16 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
             executed < 1500,
             "external policy failed to advance the round"
         );
-        let before = sim.snapshot_json().unwrap();
+        let before = serde_json::to_vec(&sim.game).unwrap();
         let view = sim.player_view().unwrap();
         let actor = view.player();
         let actions = view.action_space().unwrap();
         let commands = actions.representative_commands();
-        assert_eq!(sim.snapshot_json().unwrap(), before, "queries mutate state");
+        assert_eq!(
+            serde_json::to_vec(&sim.game).unwrap(),
+            before,
+            "queries mutate state"
+        );
         for command in &commands {
             if actions.availability(command) == Some(&c6_sim::action_space::Availability::Known) {
                 sim.validate(actor, command)

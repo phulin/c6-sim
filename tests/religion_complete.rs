@@ -3289,12 +3289,13 @@ fn stock_custom_symbols_stay_claimed_after_defeat_and_allow_duplicate_labels() {
     );
     let legacy: Game = serde_json::from_value(original.clone()).unwrap();
     assert!(legacy.systems.religion.religion_symbols.is_empty());
+    let actions = sim.player_view().unwrap().action_space().unwrap();
     let overlong = "x".repeat(33);
     for name in ["", "   ", "sET RELIGION NAME", &overlong] {
         let invalid = first(name);
         let view = sim.player_view().unwrap();
         assert!(!view.allows(&invalid).unwrap());
-        assert!(!view.action_space().unwrap().contains(&invalid));
+        assert!(!actions.contains(&invalid));
         assert!(sim.execute(founder, invalid).is_err());
         assert_eq!(serde_json::to_value(&sim.game).unwrap(), original);
     }
@@ -3338,8 +3339,9 @@ fn stock_custom_symbols_stay_claimed_after_defeat_and_allow_duplicate_labels() {
     let distinct = second(CustomReligionSymbol::Two);
     assert!(!view.allows(&colliding).unwrap());
     assert!(view.allows(&distinct).unwrap());
-    assert!(!view.action_space().unwrap().contains(&colliding));
-    assert!(view.action_space().unwrap().contains(&distinct));
+    let actions = view.action_space().unwrap();
+    assert!(!actions.contains(&colliding));
+    assert!(actions.contains(&distinct));
     let before_collision = serde_json::to_value(&sim.game).unwrap();
     assert!(sim.execute(next, colliding).is_err());
     assert_eq!(serde_json::to_value(&sim.game).unwrap(), before_collision);
@@ -3896,15 +3898,14 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
     };
 
     let order = |command| c6_sim::Command::System(SystemCommand::Religion(command));
-    let assert_admission = |sim: &Simulator, command, expected| {
+    let assert_admission = |sim: &Simulator, cases: &[(Command, bool)]| {
         let view = sim.player_view().unwrap();
-        let wrapped = order(command);
-        assert_eq!(view.allows(&wrapped).unwrap(), expected, "{wrapped:?}");
-        assert_eq!(
-            view.action_space().unwrap().contains(&wrapped),
-            expected,
-            "{wrapped:?}"
-        );
+        let actions = view.action_space().unwrap();
+        for (command, expected) in cases {
+            let wrapped = order(command.clone());
+            assert_eq!(view.allows(&wrapped).unwrap(), *expected, "{wrapped:?}");
+            assert_eq!(actions.contains(&wrapped), *expected, "{wrapped:?}");
+        }
     };
     let spread = Command::Spread {
         unit: missionary,
@@ -3929,52 +3930,55 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
         kind: "missionary".into(),
     };
 
-    for (command, allowed) in [
-        (&spread, true),
-        (&attack, true),
-        (&heal, true),
-        (&condemn, true),
-        (&promote, true),
-        (&inquisition, true),
-        (&own_purchase, true),
-    ] {
-        assert_admission(&sim, command.clone(), allowed);
-    }
+    assert_admission(
+        &sim,
+        &[
+            (spread.clone(), true),
+            (attack.clone(), true),
+            (heal.clone(), true),
+            (condemn.clone(), true),
+            (promote.clone(), true),
+            (inquisition.clone(), true),
+            (own_purchase.clone(), true),
+        ],
+    );
     // The target's affiliation is private even while the unit is visible.
     sim.game.units.get_mut(defender).unwrap().religion = Some(faith);
-    assert_admission(&sim, attack.clone(), true);
+    assert_admission(&sim, &[(attack.clone(), true)]);
     assert!(religion::validate(&sim.rules, &sim.game, actor, &attack).is_err());
     sim.game.units.get_mut(defender).unwrap().religion = Some(rival_faith);
 
     assert_admission(
         &sim,
-        Command::Spread {
-            unit: defender,
-            city: home,
-        },
-        false,
-    );
-    assert_admission(
-        &sim,
-        Command::RemoveHeresy {
-            unit: inquisitor,
-            city: rival_city,
-        },
-        false,
-    );
-    assert_admission(
-        &sim,
-        Command::Purchase {
-            city: rival_city,
-            kind: "missionary".into(),
-        },
-        false,
+        &[
+            (
+                Command::Spread {
+                    unit: defender,
+                    city: home,
+                },
+                false,
+            ),
+            (
+                Command::RemoveHeresy {
+                    unit: inquisitor,
+                    city: rival_city,
+                },
+                false,
+            ),
+            (
+                Command::Purchase {
+                    city: rival_city,
+                    kind: "missionary".into(),
+                },
+                false,
+            ),
+        ],
     );
 
-    let assert_families = |sim: &Simulator, unit, expected| {
-        let view = sim.player_view().unwrap();
+    let view = sim.player_view().unwrap();
+    let full = view.action_space().unwrap();
+    let assert_families = |unit, expected| {
         let local = view.religion_unit_options(unit);
-        let full = view.action_space().unwrap();
         for family in &local {
             let encoded = serde_json::to_value(family).unwrap();
             assert!(
@@ -3988,26 +3992,28 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
         availability.map(|f| f.availability.clone())
     };
     assert!(matches!(
-        assert_families(&sim, inquisitor, attack.clone()),
+        assert_families(inquisitor, attack.clone()),
         Some(Availability::Conditional { .. })
     ));
     assert!(matches!(
-        assert_families(&sim, guru, heal.clone()),
+        assert_families(guru, heal.clone()),
         Some(Availability::Conditional { .. })
     ));
     assert!(matches!(
-        assert_families(&sim, apostle, inquisition.clone()),
+        assert_families(apostle, inquisition.clone()),
         Some(Availability::Known)
     ));
 
     sim.game.units.get_mut(inquisitor).unwrap().charges = 2;
     assert_admission(
         &sim,
-        Command::RemoveHeresy {
-            unit: inquisitor,
-            city: home,
-        },
-        true,
+        &[(
+            Command::RemoveHeresy {
+                unit: inquisitor,
+                city: home,
+            },
+            true,
+        )],
     );
     sim.game
         .players
@@ -4015,13 +4021,19 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
         .unwrap()
         .visible
         .remove(&rival_plot);
-    for command in [spread, attack, condemn, heal] {
-        assert_admission(&sim, command, false);
-    }
+    assert_admission(
+        &sim,
+        &[
+            (spread, false),
+            (attack, false),
+            (condemn, false),
+            (heal, false),
+        ],
+    );
     for id in [apostle, inquisitor, guru] {
         sim.game.units.get_mut(id).unwrap().plot = rival_plot;
     }
-    assert_admission(&sim, own_purchase.clone(), true);
+    assert_admission(&sim, &[(own_purchase.clone(), true)]);
     let choices = sim.player_view().unwrap().religion_city_options(home);
     let own_purchase = order(own_purchase);
     assert!(choices.iter().any(|f| f.choices.contains(&own_purchase)));
@@ -4039,7 +4051,7 @@ fn religion_orders_match_full_choices_for_owned_scopes_and_visible_contacts() {
             .iter()
             .any(|family| family.choices.contains(&own_purchase))
     );
-    assert_admission(&sim, promote, true);
+    assert_admission(&sim, &[(promote, true)]);
 }
 
 #[test]
