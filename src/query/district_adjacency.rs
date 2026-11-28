@@ -116,7 +116,7 @@ pub(super) fn ordinary_adjacency<'a>(
         .filter(|rule| !stock_hansa || rule.source == District)
     {
         let matches = match &rule.source {
-            River => i32::from(game.board.has_river(plot)),
+            River => i32::from(game.plot_has_river(plot)),
             District => ordinary_districts,
             Feature(crate::model::Feature::Rainforest) => out.rainforests,
             source => neighbors()

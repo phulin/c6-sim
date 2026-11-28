@@ -1,12 +1,55 @@
 use crate::ids::{PlotId, RiverId};
+use crate::store::{StoreRevision, StoreRevisionState};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
 pub(crate) type RiverEdge = (PlotId, PlotId);
 
 pub(crate) fn river_edge(a: PlotId, b: PlotId) -> RiverEdge {
     (a.min(b), a.max(b))
+}
+
+/// Physical river crossings in canonical edge order.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RiverEdges {
+    edges: BTreeSet<RiverEdge>,
+    #[serde(skip)]
+    revision: StoreRevisionState,
+}
+
+impl PartialEq for RiverEdges {
+    fn eq(&self, other: &Self) -> bool {
+        self.edges == other.edges
+    }
+}
+
+impl Eq for RiverEdges {}
+
+impl Deref for RiverEdges {
+    type Target = BTreeSet<RiverEdge>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.edges
+    }
+}
+
+impl DerefMut for RiverEdges {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.revision.invalidate();
+        &mut self.edges
+    }
+}
+
+impl<'a> IntoIterator for &'a RiverEdges {
+    type Item = &'a RiverEdge;
+    type IntoIter = std::collections::btree_set::Iter<'a, RiverEdge>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.edges.iter()
+    }
 }
 
 /// The three sides stored by the owning plot of a generated river edge.
@@ -48,7 +91,7 @@ impl OwnedRiverEdge {
         self.opposite_in(board.geometry())
     }
 
-    fn opposite_in(self, geometry: HexGeometry) -> Option<PlotId> {
+    pub(crate) fn opposite_in(self, geometry: HexGeometry) -> Option<PlotId> {
         geometry.id_at(geometry.hex(self.owner)?.neighbor(self.side.direction()))
     }
 
@@ -303,7 +346,7 @@ pub struct Board {
     #[serde(default)]
     pub cliff_edges: BTreeSet<(PlotId, PlotId)>,
     /// Physical crossings. Use the river methods to keep registrations and plot flags aligned.
-    pub river_edges: BTreeSet<RiverEdge>,
+    pub river_edges: RiverEdges,
     /// River instances in creation order, each with its own mapped Floodplains.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rivers: Vec<(RiverId, Vec<PlotId>)>,
@@ -315,6 +358,8 @@ pub struct Board {
     native_river_flags: BTreeSet<OwnedRiverEdge>,
     #[serde(skip)]
     rivers_by_plot: OnceLock<Arc<BTreeMap<PlotId, PlotRivers>>>,
+    #[serde(skip)]
+    native_river_revision: StoreRevisionState,
 }
 impl Board {
     pub fn new(width: u32, height: u32, wrap_x: bool, plot: crate::model::Plot) -> Self {
@@ -335,6 +380,7 @@ impl Board {
             river_registrations: Vec::new(),
             native_river_flags: BTreeSet::new(),
             rivers_by_plot: OnceLock::new(),
+            native_river_revision: StoreRevisionState::default(),
         }
     }
     pub fn geometry(&self) -> HexGeometry {
@@ -394,6 +440,7 @@ impl Board {
         self.rivers.clear();
         self.river_registrations.clear();
         self.native_river_flags.clear();
+        self.native_river_revision.invalidate();
         self.rivers_by_plot.take();
         for plot in &mut self.plots {
             plot.river = false;
@@ -434,6 +481,7 @@ impl Board {
         });
         self.native_river_flags
             .retain(|flag| flag.shared(geometry) != Some(edge));
+        self.native_river_revision.invalidate();
         self.rivers_by_plot.take();
     }
 
@@ -452,6 +500,7 @@ impl Board {
         if !self.native_river_flags.insert(edge) {
             return;
         }
+        self.native_river_revision.invalidate();
 
         let other = edge.opposite(self);
         if let Some(other) = other
@@ -477,6 +526,7 @@ impl Board {
             .collect();
         for (edge, other) in incident {
             self.native_river_flags.remove(&edge);
+            self.native_river_revision.invalidate();
             if let Some(other) = other {
                 let shared = river_edge(edge.owner, other);
                 if !self.river_registrations.iter().any(|&registration| {
@@ -604,6 +654,13 @@ impl Board {
 
     pub(crate) fn native_river_flags(&self) -> &BTreeSet<OwnedRiverEdge> {
         &self.native_river_flags
+    }
+
+    pub(crate) fn river_edge_revisions(&self) -> [StoreRevision; 2] {
+        [
+            self.river_edges.revision.current(),
+            self.native_river_revision.current(),
+        ]
     }
 
     pub(crate) fn has_border_river(&self, id: PlotId) -> bool {

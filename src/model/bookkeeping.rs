@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     civilization::is_building,
-    hex::HexGeometry,
+    hex::{Board, HexGeometry},
     production::{district_completed, district_operational},
     query::construction::site::ObservedConstructionPlots,
     store::StoreRevision,
@@ -362,11 +362,70 @@ impl ConstructionPlotCache {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RiverBankInputs {
+    revisions: [StoreRevision; 2],
+    geometry: HexGeometry,
+    plots: usize,
+}
+
+impl RiverBankInputs {
+    fn new(board: &Board) -> Option<Self> {
+        Some(Self {
+            revisions: board.river_edge_revisions(),
+            geometry: HexGeometry::new(board.width, board.height, board.wrap_x)?,
+            plots: board.plots.len(),
+        })
+    }
+}
+
+#[derive(Debug)]
+struct RiverBanks {
+    inputs: RiverBankInputs,
+    shared: PlotBitmap,
+    border: PlotBitmap,
+}
+
+impl RiverBanks {
+    fn new(board: &Board, inputs: RiverBankInputs) -> Self {
+        let mut shared = PlotBitmap::new(inputs.plots);
+        let mut border = PlotBitmap::new(inputs.plots);
+        for &(a, b) in &board.river_edges {
+            shared.insert(a);
+            shared.insert(b);
+        }
+        for &edge in board.native_river_flags() {
+            if edge.opposite_in(inputs.geometry).is_none() {
+                border.insert(edge.owner);
+            }
+        }
+        Self {
+            inputs,
+            shared,
+            border,
+        }
+    }
+
+    fn contains(&self, board: &Board, plot: PlotId) -> bool {
+        self.shared.contains(plot).map_or_else(
+            || board.has_river(plot),
+            |shared| {
+                shared
+                    || self.border.contains(plot) == Some(true)
+                        && board
+                            .get(plot)
+                            .is_some_and(|tile| !crate::query::is_water(tile))
+            },
+        )
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct GameBookkeeping {
     buildings: RwLock<Option<Shared<BuildingMasks>>>,
     districts: RwLock<Option<DistrictIndexCache>>,
     construction_plots: RwLock<Option<ConstructionPlotCache>>,
+    river_banks: RwLock<Option<Shared<RiverBanks>>>,
     pub(crate) observed_plots: PlotBitmap,
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
     pub(crate) sight_coverage: crate::visibility::SightCoverage,
@@ -378,6 +437,7 @@ impl Clone for GameBookkeeping {
             buildings: RwLock::new(self.buildings.read().unwrap().clone()),
             districts: RwLock::new(self.districts.read().unwrap().clone()),
             construction_plots: RwLock::new(self.construction_plots.read().unwrap().clone()),
+            river_banks: RwLock::new(self.river_banks.read().unwrap().clone()),
             observed_plots: PlotBitmap::default(),
             short_sight: None,
             sight_coverage: Default::default(),
@@ -402,9 +462,28 @@ impl GameBookkeeping {
                 }
                 construction
             });
+        *game.bookkeeping.river_banks.get_mut().unwrap() = RiverBankInputs::new(&game.board)
+            .map(|inputs| RiverBanks::new(&game.board, inputs).into());
         game.bookkeeping
             .observed_plots
             .resize(game.board.plots.len());
+    }
+
+    pub(super) fn plot_has_river(&self, board: &Board, plot: PlotId) -> bool {
+        let Some(inputs) = RiverBankInputs::new(board) else {
+            return board.has_river(plot);
+        };
+        let current = self.river_banks.read().unwrap();
+        if let Some(banks) = current.as_ref().filter(|banks| banks.inputs == inputs) {
+            return banks.contains(board, plot);
+        }
+        drop(current);
+        let mut current = self.river_banks.write().unwrap();
+        let banks = current.get_or_insert_with(|| RiverBanks::new(board, inputs).into());
+        if banks.inputs != inputs {
+            *banks = RiverBanks::new(board, inputs).into();
+        }
+        banks.contains(board, plot)
     }
 
     pub(crate) fn construction_plots(
@@ -627,6 +706,68 @@ mod tests {
         bits.clear();
         assert_eq!(bits.contains(PlotId(63)), Some(false));
         assert_eq!(bits.contains(PlotId(64)), Some(false));
+    }
+
+    #[test]
+    fn river_bank_masks_follow_raw_edits_clones_and_loads() {
+        use crate::{
+            hex::{OwnedRiverEdge, RiverFlow, RiverSide},
+            ids::RiverId,
+            model::{Plot, Terrain},
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(5, 3, false, Plot::default());
+        let (a, b, c, border) = (PlotId(0), PlotId(1), PlotId(2), PlotId(4));
+        assert!(!game.plot_has_river(a));
+        assert!(game.board.set_river(a, b, true));
+        assert!(game.plot_has_river(a));
+        assert!(game.plot_has_river(b));
+        assert!(!game.plot_has_river(c));
+
+        let mut branch = game.clone();
+        // Fixtures can edit physical edges directly without refreshing Plot::river.
+        branch.board.river_edges.remove(&(a, b));
+        branch.board.river_edges.insert((b, c));
+        assert!(!branch.plot_has_river(a));
+        assert!(branch.plot_has_river(b));
+        assert!(branch.plot_has_river(c));
+        assert!(game.plot_has_river(a));
+        assert!(!game.plot_has_river(c));
+
+        let edge = OwnedRiverEdge {
+            owner: border,
+            side: RiverSide::East,
+        };
+        branch
+            .board
+            .register_native_river_edge(edge, RiverFlow::North, RiverId(0));
+        assert!(branch.plot_has_river(border));
+        branch.board.plots[border.index()].terrain = Terrain::Coast;
+        assert!(!branch.plot_has_river(border));
+        branch.board.get_mut(border).unwrap().terrain = Terrain::Grassland;
+        assert!(branch.plot_has_river(border));
+        branch.board.wrap_x = true;
+        assert!(!branch.plot_has_river(border));
+        branch.board.wrap_x = false;
+        assert!(branch.plot_has_river(border));
+
+        let saved = serde_json::to_value(&branch).unwrap();
+        assert_eq!(saved["board"]["river_edges"], serde_json::json!([[1, 2]]));
+        assert!(saved["board"].get("native_river_revision").is_none());
+        assert!(saved.get("bookkeeping").is_none());
+        let mut loaded: Game = serde_json::from_value(saved.clone()).unwrap();
+        assert!(loaded.bookkeeping.river_banks.read().unwrap().is_some());
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), saved);
+        for plot in loaded.board.ids() {
+            assert_eq!(loaded.plot_has_river(plot), loaded.board.has_river(plot));
+        }
+        loaded.board.clear_native_river_flags_at(border);
+        assert!(!loaded.plot_has_river(border));
+        assert!(loaded.plot_has_river(b));
+        loaded.board.clear_rivers();
+        assert!(!loaded.plot_has_river(b));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{
 pub(crate) struct StoreRevision(u64);
 
 #[derive(Debug, Default)]
-struct StoreRevisionState(AtomicU64);
+pub(crate) struct StoreRevisionState(AtomicU64);
 
 impl Clone for StoreRevisionState {
     fn clone(&self) -> Self {
@@ -18,11 +18,11 @@ impl Clone for StoreRevisionState {
 }
 
 impl StoreRevisionState {
-    fn invalidate(&mut self) {
+    pub(crate) fn invalidate(&mut self) {
         *self.0.get_mut() = 0;
     }
 
-    fn current(&self) -> StoreRevision {
+    pub(crate) fn current(&self) -> StoreRevision {
         static NEXT: AtomicU64 = AtomicU64::new(1);
 
         let current = self.0.load(Ordering::Relaxed);

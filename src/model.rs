@@ -2583,6 +2583,10 @@ impl Game {
         bookkeeping::GameBookkeeping::rebuild(self);
     }
 
+    pub(crate) fn plot_has_river(&self, plot: PlotId) -> bool {
+        self.bookkeeping.plot_has_river(&self.board, plot)
+    }
+
     pub(crate) fn city_has_installed_building(
         &self,
         rules: &Ruleset,
