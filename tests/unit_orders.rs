@@ -593,7 +593,7 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
         .find(|person| person.class == Class::Admiral)
         .unwrap();
     let person = Person {
-        definition: general.id.as_str().into(),
+        definition: general.id,
         owner: OWNER,
         charges: 1,
         location: PersonLocation::OnMap {
@@ -607,7 +607,7 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
     sim.game.systems.culture.people.push(person);
     assert_skip_available(&sim, builder, false);
     let person = &mut sim.game.systems.culture.people[0];
-    person.definition = admiral.id.as_str().into();
+    person.definition = admiral.id;
     person.location = PersonLocation::OnMap {
         plot,
         embarked: false,
@@ -621,9 +621,7 @@ fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets
         .iter()
         .find(|person| person.class == Class::Prophet)
         .unwrap()
-        .id
-        .as_str()
-        .into();
+        .id;
     person.location = PersonLocation::Unit(prophet);
     assert_skip_available(&sim, prophet, true);
 }
@@ -2883,7 +2881,7 @@ fn attack_enabled_move_to_uses_the_plot_order_for_an_exposed_great_person() {
         let [origin, destination, ..] = line;
         let unit = add(&mut sim, OWNER, "warrior", origin);
         sim.game.systems.culture.people.push(Person {
-            definition: "timur".into(),
+            definition: c6_sim::culture::PersonDefId::Timur,
             owner: rival,
             location: PersonLocation::OnMap {
                 plot: destination,

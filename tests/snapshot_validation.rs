@@ -84,13 +84,13 @@ fn snapshot_preserves_the_current_gameplay_stream() {
 }
 
 #[test]
-fn snapshot_preserves_authored_great_person_points() {
+fn snapshot_preserves_stock_great_person_point_keys() {
     use c6_sim::culture::Class;
 
     let sim = simulator();
     let mut snapshot: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
     let path = "/game/players/slots/0/great_people_points";
-    let authored = serde_json::json!({"great_scientist": 100, "writer": 0});
+    let authored = serde_json::json!({"scientist": 100, "writer": 0});
     *snapshot.pointer_mut(path).unwrap() = authored.clone();
     let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot.to_string()).unwrap();
     let points = &restored
@@ -100,12 +100,11 @@ fn snapshot_preserves_authored_great_person_points() {
         .unwrap()
         .great_people_points;
     assert_eq!(points.get_class(Class::Writer), Some(&0));
-    assert_eq!(points.get_class(Class::Scientist), None);
-    assert_eq!(points["great_scientist"], 100);
+    assert_eq!(points[Class::Scientist], 100);
     let saved: Value = serde_json::from_str(&restored.snapshot_json().unwrap()).unwrap();
     assert_eq!(saved.pointer(path), Some(&authored));
 
-    for key in ["great_scientist", "writer"] {
+    for key in ["scientist", "writer"] {
         let mut malformed = snapshot.clone();
         malformed.pointer_mut(path).unwrap()[key] = (-1).into();
         let result = Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string());

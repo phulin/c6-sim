@@ -176,16 +176,20 @@ fn score_counts_completed_assets_and_historical_recruitment() {
         .territory
         .insert(wonder_plot);
     let culture = &mut game.systems.culture;
-    culture.claimed.insert("hypatia".into());
+    culture
+        .claimed
+        .insert_id(c6_sim::culture::PersonDefId::Hypatia);
     culture.people.push(Person {
         owner: A,
-        definition: "hypatia".into(),
+        definition: c6_sim::culture::PersonDefId::Hypatia,
         location: PersonLocation::Retired,
         charges: 0,
         activations: 1,
         charge_grants: Default::default(),
     });
-    culture.skipped.insert("boudica".into());
+    culture
+        .skipped
+        .insert_id(c6_sim::culture::PersonDefId::Boudica);
 
     let score = score_breakdown(&rules, &game, A).unwrap();
     assert_eq!(

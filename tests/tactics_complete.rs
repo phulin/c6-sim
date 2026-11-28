@@ -1095,7 +1095,7 @@ fn formation_inherits_timurs_experience_ability_without_his_promotion_credit() {
         .civics
         .insert("nationalism".into());
     g.systems.culture.people.push(Person {
-        definition: "timur".into(),
+        definition: c6_sim::culture::PersonDefId::Timur,
         owner: actor,
         charges: 1,
         location: PersonLocation::OnMap {

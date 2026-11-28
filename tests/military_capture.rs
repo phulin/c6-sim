@@ -304,7 +304,7 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
         .culture
         .people
         .push(c6_sim::culture::Person {
-            definition: prophet_definition.into(),
+            definition: c6_sim::culture::PersonDefId::from_key(prophet_definition).unwrap(),
             owner: defender,
             charges: 0,
             location: c6_sim::culture::PersonLocation::Unit(prophet_first),

@@ -253,9 +253,9 @@ mod tests {
             .passed
             .entry(ARABIA)
             .or_default()
-            .insert(expected.id.clone());
+            .insert_id(expected.id);
         let player = game.players.get_mut(ARABIA).unwrap();
-        player.great_people_points.insert(class.key().into(), 2500);
+        player.great_people_points.insert_class(class, 2500);
         player.gold.set_cents(3000);
         player.faith = 4000.into();
         add_empire(&mut game, ARABIA, EmpireBonusKind::FreePeoplePoints, 100);
@@ -271,21 +271,18 @@ mod tests {
             .culture
             .people
             .iter()
-            .map(|p| (p.owner, p.definition.as_str()))
+            .map(|p| (p.owner, p.definition))
             .collect();
-        assert_eq!(
-            granted,
-            [(RIVAL, first.id.as_str()), (ARABIA, expected.id.as_str())]
-        );
+        assert_eq!(granted, [(RIVAL, first.id), (ARABIA, expected.id)]);
         assert_eq!(game.rng.gameplay, rng);
         assert!(active_race_candidate(&game, class).is_none());
         assert!(pending(&game).is_empty());
         let rival = game.players.get(RIVAL).unwrap();
-        assert_eq!(rival.great_people_points[class.key()], 0);
+        assert_eq!(rival.great_people_points[class], 0);
         let player = game.players.get(ARABIA).unwrap();
         assert_eq!(
             (
-                player.great_people_points[class.key()],
+                player.great_people_points[class],
                 player.gold.cents(),
                 player.faith.hundredths()
             ),
@@ -317,7 +314,7 @@ mod tests {
         let class = Class::Prophet;
         let current = active_race_candidate(&game, class).unwrap();
         let past = prophet_definitions().find(|d| d.id != current.id).unwrap();
-        game.systems.culture.skipped.insert(past.id.clone());
+        game.systems.culture.skipped.insert_id(past.id);
         let start = game
             .systems
             .culture
@@ -350,15 +347,12 @@ mod tests {
             .people_effects
             .starting_plots
             .insert(ARABIA, start);
-        let shared = active_race_candidate(&sim.game, class).unwrap().id.as_str();
+        let shared = active_race_candidate(&sim.game, class).unwrap().id;
 
         crate::systems::on_round(&rules, &mut sim.game);
 
         assert!(pending(&sim.game).is_empty());
-        assert_eq!(
-            sim.game.systems.culture.people[0].definition.as_str(),
-            shared
-        );
+        assert_eq!(sim.game.systems.culture.people[0].definition, shared);
         assert!(active_race_candidate(&sim.game, class).is_none());
     }
 
@@ -386,7 +380,7 @@ mod tests {
         game.systems.culture.skipped.extend(
             prophet_definitions()
                 .filter(|d| d.era == Era::Classical && d.id != first.id)
-                .map(|d| d.id.clone()),
+                .map(|d| d.id),
         );
         assert_eq!(stock_prophet_timeline_count(&game), 5);
         let rng = Rng::stock_gameplay(47);
@@ -412,7 +406,7 @@ mod tests {
 
         assert_eq!(pending(&sim.game), &BTreeSet::from([ARABIA]));
         assert_eq!(sim.game.rng.gameplay, expected);
-        assert!(!sim.game.systems.culture.claimed.contains(&first.id));
+        assert!(!sim.game.systems.culture.claimed.contains_id(first.id));
         sim.game
             .systems
             .culture
@@ -428,10 +422,7 @@ mod tests {
 
         assert_eq!(sim.game.rng.gameplay, expected);
         assert!(pending(&sim.game).is_empty());
-        assert_eq!(
-            sim.game.systems.culture.people[1].definition.as_str(),
-            first.id
-        );
+        assert_eq!(sim.game.systems.culture.people[1].definition, first.id);
         assert!(active_race_candidate(&sim.game, class).is_none());
         let snapshot = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
@@ -451,7 +442,7 @@ mod tests {
             prophet_definitions()
                 .filter(|d| d.id != current.id)
                 .take(capacity)
-                .map(|d| d.id.clone()),
+                .map(|d| d.id),
         );
         let rng = game.rng.gameplay.clone();
 
@@ -623,7 +614,7 @@ mod tests {
                 .apply(&rules, game);
             assert_eq!(person_position(game, 0).map(|(plot, _)| plot), expected);
             assert_eq!(
-                game.players.get(ARABIA).unwrap().great_people_points[class.key()],
+                game.players.get(ARABIA).unwrap().great_people_points[class],
                 0
             );
             assert!(pending(game).is_empty());
@@ -637,7 +628,7 @@ mod tests {
         let class = Class::Prophet;
         let current = active_race_candidate(&game, class).unwrap();
         let past = prophet_definitions().find(|d| d.id != current.id).unwrap();
-        game.systems.culture.skipped.insert(past.id.clone());
+        game.systems.culture.skipped.insert_id(past.id);
         let start = game.systems.culture.people_effects.starting_plots[&ARABIA];
         game.board.get_mut(start).unwrap().owner = Some(RIVAL);
         game.players
@@ -650,7 +641,7 @@ mod tests {
         check_last_prophet(&rules, &mut game);
 
         assert!(pending(&game).is_empty());
-        assert!(game.systems.culture.claimed.contains(&current.id));
+        assert!(game.systems.culture.claimed.contains_id(current.id));
         assert_eq!(
             game.systems.culture.people[0].location,
             PersonLocation::Unplaced

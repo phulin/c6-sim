@@ -434,7 +434,7 @@ fn add_raid_person(
 ) -> u32 {
     let id = game.systems.culture.people.len() as u32;
     game.systems.culture.people.push(Person {
-        definition: definition.into(),
+        definition: c6_sim::culture::PersonDefId::from_key(definition).unwrap(),
         owner,
         charges: 2,
         location,

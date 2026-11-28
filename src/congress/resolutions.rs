@@ -204,7 +204,7 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
         Resolution::Patronage => crate::culture::Class::ALL
             .into_iter()
             .filter(|class| crate::culture::candidate(game, *class).is_some())
-            .map(|class| Target::GreatPersonClass(class.key().into()))
+            .map(Target::GreatPersonClass)
             .collect(),
         Resolution::LuxuryPolicy => game
             .systems
@@ -387,9 +387,7 @@ pub(super) fn stored_target_valid(
         (Resolution::MercenaryCompanies, Target::Currency(key)) => {
             MERCENARY_CURRENCIES.contains(&key.as_str())
         }
-        (Resolution::Patronage, Target::GreatPersonClass(key)) => crate::culture::Class::ALL
-            .iter()
-            .any(|class| class.key() == key),
+        (Resolution::Patronage, Target::GreatPersonClass(_)) => true,
         (Resolution::LuxuryPolicy, Target::Resource(key)) => rules
             .resources
             .get(*key)
@@ -816,43 +814,35 @@ mod tests {
     #[test]
     fn patronage_and_world_religion_keep_live_candidates_in_core_order() {
         let (rules, mut game) = fixture();
-        let expected = [
-            "general",
-            "admiral",
-            "engineer",
-            "merchant",
-            "prophet",
-            "scientist",
-            "writer",
-            "artist",
-            "musician",
-        ];
-        let person_targets = |keys: &[&str]| {
-            keys.iter()
-                .map(|key| Target::GreatPersonClass((*key).into()))
+        use crate::culture::Class;
+        let person_targets = |classes: &[Class]| {
+            classes
+                .iter()
+                .copied()
+                .map(Target::GreatPersonClass)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
             targets(&rules, &game, Resolution::Patronage),
-            person_targets(&expected)
+            person_targets(&Class::ALL)
         );
         game.systems.culture.claimed.extend(
             crate::culture::roster()
                 .iter()
                 .filter(|person| person.class == crate::culture::Class::Prophet)
-                .map(|person| person.id.clone()),
+                .map(|person| person.id),
         );
         assert_eq!(
             targets(&rules, &game, Resolution::Patronage),
             person_targets(&[
-                "general",
-                "admiral",
-                "engineer",
-                "merchant",
-                "scientist",
-                "writer",
-                "artist",
-                "musician",
+                Class::General,
+                Class::Admiral,
+                Class::Engineer,
+                Class::Merchant,
+                Class::Scientist,
+                Class::Writer,
+                Class::Artist,
+                Class::Musician,
             ])
         );
 

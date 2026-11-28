@@ -4,40 +4,20 @@ use serde::{Deserializer, Serializer};
 use std::fmt;
 use std::sync::OnceLock;
 
-/// A dense index into the installed Great Person roster.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PersonDefId(u16);
-
 impl PersonDefId {
-    fn from_index(index: usize) -> Self {
-        Self(u16::try_from(index).expect("Great Person roster exceeds capacity"))
-    }
-
     pub fn from_key(key: &str) -> Option<Self> {
         static IDS: OnceLock<BTreeMap<&'static str, PersonDefId>> = OnceLock::new();
-        IDS.get_or_init(|| {
-            let mut ids = BTreeMap::new();
-            for (index, definition) in roster().iter().enumerate() {
-                let id = Self::from_index(index);
-                let previous = ids.insert(definition.id.as_str(), id);
-                assert!(
-                    previous.is_none(),
-                    "duplicate Great Person key: {}",
-                    definition.id
-                );
-            }
-            ids
-        })
-        .get(key)
-        .copied()
+        IDS.get_or_init(|| Self::ALL.iter().map(|&id| (id.key(), id)).collect())
+            .get(key)
+            .copied()
     }
 
     pub fn definition(self) -> &'static PersonDef {
-        &roster()[usize::from(self.0)]
+        &roster()[self as usize]
     }
 
     fn bit(self) -> (usize, u64) {
-        let index = usize::from(self.0);
+        let index = self as usize;
         (
             index / u64::BITS as usize,
             1 << (index % u64::BITS as usize),
@@ -45,77 +25,23 @@ impl PersonDefId {
     }
 }
 
-/// An installed Great Person identity or a lexical key retained from a snapshot.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PersonKey(PersonIdentity);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PersonIdentity {
-    Stock(PersonDefId),
-    Other(String),
-}
-
-impl PersonKey {
-    pub fn id(&self) -> Option<PersonDefId> {
-        match self.0 {
-            PersonIdentity::Stock(id) => Some(id),
-            PersonIdentity::Other(_) => None,
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match &self.0 {
-            PersonIdentity::Stock(id) => id.definition().id.as_str(),
-            PersonIdentity::Other(key) => key,
-        }
-    }
-}
-
-impl From<PersonDefId> for PersonKey {
-    fn from(id: PersonDefId) -> Self {
-        Self(PersonIdentity::Stock(id))
-    }
-}
-
-impl From<&str> for PersonKey {
-    fn from(key: &str) -> Self {
-        match PersonDefId::from_key(key) {
-            Some(id) => id.into(),
-            None => Self(PersonIdentity::Other(key.into())),
-        }
-    }
-}
-
-impl From<String> for PersonKey {
-    fn from(key: String) -> Self {
-        match PersonDefId::from_key(&key) {
-            Some(id) => id.into(),
-            None => Self(PersonIdentity::Other(key)),
-        }
-    }
-}
-
-impl PartialEq<PersonKey> for String {
-    fn eq(&self, other: &PersonKey) -> bool {
-        self == other.as_str()
-    }
-}
-
-impl fmt::Display for PersonKey {
+impl fmt::Display for PersonDefId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
+        formatter.write_str(self.key())
     }
 }
 
-impl Serialize for PersonKey {
+impl Serialize for PersonDefId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+        serializer.serialize_str(self.key())
     }
 }
 
-impl<'de> Deserialize<'de> for PersonKey {
+impl<'de> Deserialize<'de> for PersonDefId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer).map(Self::from)
+        let key = String::deserialize(deserializer)?;
+        Self::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown Great Person: {key}")))
     }
 }
 
@@ -123,7 +49,6 @@ impl<'de> Deserialize<'de> for PersonKey {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PersonSet {
     known: Vec<u64>,
-    other: BTreeSet<String>,
 }
 
 impl PersonSet {
@@ -143,39 +68,21 @@ impl PersonSet {
         inserted
     }
 
-    pub fn contains(&self, key: &str) -> bool {
-        match PersonDefId::from_key(key) {
-            Some(id) => self.contains_id(id),
-            None => self.contains_unknown(key),
-        }
-    }
-
-    pub(super) fn contains_unknown(&self, key: &str) -> bool {
-        self.other.contains(key)
-    }
-
-    pub fn insert(&mut self, key: String) -> bool {
-        match PersonDefId::from_key(&key) {
-            Some(id) => self.insert_id(id),
-            None => self.other.insert(key),
-        }
-    }
-
     pub fn is_empty(&self) -> bool {
-        self.known.is_empty() && self.other.is_empty()
+        self.known.is_empty()
     }
 }
 
-impl Extend<String> for PersonSet {
-    fn extend<T: IntoIterator<Item = String>>(&mut self, keys: T) {
+impl Extend<PersonDefId> for PersonSet {
+    fn extend<T: IntoIterator<Item = PersonDefId>>(&mut self, keys: T) {
         for key in keys {
-            self.insert(key);
+            self.insert_id(key);
         }
     }
 }
 
-impl FromIterator<String> for PersonSet {
-    fn from_iter<T: IntoIterator<Item = String>>(keys: T) -> Self {
+impl FromIterator<PersonDefId> for PersonSet {
+    fn from_iter<T: IntoIterator<Item = PersonDefId>>(keys: T) -> Self {
         let mut set = Self::default();
         set.extend(keys);
         set
@@ -192,13 +99,10 @@ impl Serialize for PersonSet {
                 }
                 let index = word * u64::BITS as usize + remaining.trailing_zeros() as usize;
                 remaining &= remaining - 1;
-                Some(PersonDefId::from_index(index))
+                Some(PersonDefId::ALL[index])
             })
         });
-        let mut keys: Vec<_> = known_ids
-            .map(|id| id.definition().id.as_str())
-            .chain(self.other.iter().map(String::as_str))
-            .collect();
+        let mut keys: Vec<_> = known_ids.map(|id| id.key()).collect();
         keys.sort_unstable();
         keys.serialize(serializer)
     }
@@ -206,30 +110,18 @@ impl Serialize for PersonSet {
 
 impl<'de> Deserialize<'de> for PersonSet {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::deserialize(deserializer).map(|keys| keys.into_iter().collect())
+        Vec::<PersonDefId>::deserialize(deserializer).map(|keys| keys.into_iter().collect())
     }
 }
 
 pub(super) fn roster_ids() -> impl Iterator<Item = PersonDefId> + Clone {
-    (0..roster().len()).map(PersonDefId::from_index)
+    PersonDefId::ALL.iter().copied()
 }
 
 /// Eligible stock individuals in era order and in definition order within each era.
 /// Optional pack definitions remain available in the typed roster.
 pub(super) fn stock_timeline_ids(class: Class) -> impl Iterator<Item = PersonDefId> {
-    static TIMELINE: OnceLock<[Vec<PersonDefId>; Class::ALL.len()]> = OnceLock::new();
-    let timeline = TIMELINE.get_or_init(|| {
-        Class::ALL.map(|class| {
-            stock_timeline_keys(class)
-                .iter()
-                .map(|key| {
-                    PersonDefId::from_key(key)
-                        .unwrap_or_else(|| panic!("missing Great Person timeline key: {key}"))
-                })
-                .collect()
-        })
-    });
-    timeline[class as usize].iter().copied()
+    stock_timeline(class).iter().copied()
 }
 
 #[cfg(test)]
@@ -237,258 +129,484 @@ pub(super) fn stock_timeline_definitions(class: Class) -> impl Iterator<Item = &
     stock_timeline_ids(class).map(PersonDefId::definition)
 }
 
-fn stock_timeline_keys(class: Class) -> &'static [&'static str] {
+fn stock_timeline(class: Class) -> &'static [PersonDefId] {
     match class {
         Class::General => &[
             // Classical
-            "boudica",
-            "hannibal_barca",
-            "sun_tzu",
+            PersonDefId::Boudica,
+            PersonDefId::HannibalBarca,
+            PersonDefId::SunTzu,
             // Medieval
-            "aethelflaed",
-            "el_cid",
-            "timur",
+            PersonDefId::Aethelflaed,
+            PersonDefId::ElCid,
+            PersonDefId::Timur,
             // Renaissance
-            "gustavus_adolphus",
-            "joan_of_arc",
-            "ana_nzinga",
+            PersonDefId::GustavusAdolphus,
+            PersonDefId::JoanOfArc,
+            PersonDefId::AnaNzinga,
             // Industrial
-            "napoleon_bonaparte",
-            "rani_lakshmibai",
-            "simon_bolivar",
+            PersonDefId::NapoleonBonaparte,
+            PersonDefId::RaniLakshmibai,
+            PersonDefId::SimonBolivar,
             // Modern
-            "john_monash",
-            "marina_raskova",
-            "samori_ture",
+            PersonDefId::JohnMonash,
+            PersonDefId::MarinaRaskova,
+            PersonDefId::SamoriTure,
             // Atomic
-            "dwight_eisenhower",
-            "georgy_zhukov",
-            "douglas_macarthur",
-            "sudirman",
+            PersonDefId::DwightEisenhower,
+            PersonDefId::GeorgyZhukov,
+            PersonDefId::DouglasMacarthur,
+            PersonDefId::Sudirman,
             // Information
-            "ahmad_shah_massoud",
-            "vijaya_wimalaratne",
+            PersonDefId::AhmadShahMassoud,
+            PersonDefId::VijayaWimalaratne,
         ],
         Class::Admiral => &[
             // Classical
-            "artemisia",
-            "gaius_duilius",
-            "themistocles",
+            PersonDefId::Artemisia,
+            PersonDefId::GaiusDuilius,
+            PersonDefId::Themistocles,
             // Medieval
-            "leif_erikson",
-            "rajendra_chola",
-            "zheng_he",
+            PersonDefId::LeifErikson,
+            PersonDefId::RajendraChola,
+            PersonDefId::ZhengHe,
             // Renaissance
-            "francis_drake",
-            "santa_cruz",
-            "yi_sun_sin",
-            "ferdinand_magellan",
+            PersonDefId::FrancisDrake,
+            PersonDefId::SantaCruz,
+            PersonDefId::YiSunSin,
+            PersonDefId::FerdinandMagellan,
             // Industrial
-            "ching_shih",
-            "horatio_nelson",
-            "laskarina_bouboulina",
+            PersonDefId::ChingShih,
+            PersonDefId::HoratioNelson,
+            PersonDefId::LaskarinaBouboulina,
             // Modern
-            "franz_von_hipper",
-            "joaquim_marques_lisboa",
-            "togo_heihachiro",
+            PersonDefId::FranzVonHipper,
+            PersonDefId::JoaquimMarquesLisboa,
+            PersonDefId::TogoHeihachiro,
             // Atomic
-            "chester_nimitz",
-            "grace_hopper",
-            "sergey_gorshkov",
+            PersonDefId::ChesterNimitz,
+            PersonDefId::GraceHopper,
+            PersonDefId::SergeyGorshkov,
             // Information
-            "clancy_fernando",
+            PersonDefId::ClancyFernando,
         ],
         Class::Engineer => &[
             // Medieval
-            "bi_sheng",
-            "isidore_of_miletus",
-            "james_of_st_george",
+            PersonDefId::BiSheng,
+            PersonDefId::IsidoreOfMiletus,
+            PersonDefId::JamesOfStGeorge,
             // Renaissance
-            "filippo_brunelleschi",
-            "leonardo_da_vinci",
-            "mimar_sinan",
+            PersonDefId::FilippoBrunelleschi,
+            PersonDefId::LeonardoDaVinci,
+            PersonDefId::MimarSinan,
             // Industrial
-            "ada_lovelace",
-            "gustave_eiffel",
-            "james_watt",
+            PersonDefId::AdaLovelace,
+            PersonDefId::GustaveEiffel,
+            PersonDefId::JamesWatt,
             // Modern
-            "alvar_aalto",
-            "nikola_tesla",
-            "robert_goddard",
+            PersonDefId::AlvarAalto,
+            PersonDefId::NikolaTesla,
+            PersonDefId::RobertGoddard,
             // Atomic
-            "john_a_roebling",
-            "jane_drew",
-            "sergei_korolev",
+            PersonDefId::JohnARoebling,
+            PersonDefId::JaneDrew,
+            PersonDefId::SergeiKorolev,
             // Information
-            "charles_correa",
-            "joseph_paxton",
-            "wernher_von_braun",
+            PersonDefId::CharlesCorrea,
+            PersonDefId::JosephPaxton,
+            PersonDefId::WernherVonBraun,
         ],
         Class::Merchant => &[
             // Classical
-            "colaeus",
-            "marcus_licinius_crassus",
-            "zhang_qian",
+            PersonDefId::Colaeus,
+            PersonDefId::MarcusLiciniusCrassus,
+            PersonDefId::ZhangQian,
             // Medieval
-            "marco_polo",
-            "piero_de_bardi",
-            "irene_of_athens",
+            PersonDefId::MarcoPolo,
+            PersonDefId::PieroDeBardi,
+            PersonDefId::IreneOfAthens,
             // Renaissance
-            "giovanni_de_medici",
-            "jakob_fugger",
-            "raja_todar_mal",
+            PersonDefId::GiovanniDeMedici,
+            PersonDefId::JakobFugger,
+            PersonDefId::RajaTodarMal,
             // Industrial
-            "adam_smith",
-            "john_spilsbury",
-            "john_jacob_astor",
+            PersonDefId::AdamSmith,
+            PersonDefId::JohnSpilsbury,
+            PersonDefId::JohnJacobAstor,
             // Modern
-            "mary_katherine_goddard",
-            "john_rockefeller",
-            "sarah_breedlove",
+            PersonDefId::MaryKatherineGoddard,
+            PersonDefId::JohnRockefeller,
+            PersonDefId::SarahBreedlove,
             // Atomic
-            "helena_rubinstein",
-            "melitta_bentz",
-            "levi_strauss",
+            PersonDefId::HelenaRubinstein,
+            PersonDefId::MelittaBentz,
+            PersonDefId::LeviStrauss,
             // Information
-            "estee_lauder",
-            "masaru_ibuka",
-            "jamsetji_tata",
+            PersonDefId::EsteeLauder,
+            PersonDefId::MasaruIbuka,
+            PersonDefId::JamsetjiTata,
         ],
         Class::Prophet => &[
             // Classical
-            "john_the_baptist",
-            "confucius",
-            "zoroaster",
-            "siddhartha_gautama",
-            "laozi",
-            "simon_peter",
+            PersonDefId::JohnTheBaptist,
+            PersonDefId::Confucius,
+            PersonDefId::Zoroaster,
+            PersonDefId::SiddharthaGautama,
+            PersonDefId::Laozi,
+            PersonDefId::SimonPeter,
             // Medieval
-            "bodhidharma",
-            "adi_shankara",
-            "songtsan_gampo",
-            "o_no_yasumaro",
-            "irenaeus",
+            PersonDefId::Bodhidharma,
+            PersonDefId::AdiShankara,
+            PersonDefId::SongtsanGampo,
+            PersonDefId::ONoYasumaro,
+            PersonDefId::Irenaeus,
             // Renaissance
-            "martin_luther",
-            "francis_of_assisi",
-            "madhva_acharya",
-            "thomas_aquinas",
-            "haji_huud",
+            PersonDefId::MartinLuther,
+            PersonDefId::FrancisOfAssisi,
+            PersonDefId::MadhvaAcharya,
+            PersonDefId::ThomasAquinas,
+            PersonDefId::HajiHuud,
         ],
         Class::Scientist => &[
             // Classical
-            "aryabhata",
-            "euclid",
-            "hypatia",
+            PersonDefId::Aryabhata,
+            PersonDefId::Euclid,
+            PersonDefId::Hypatia,
             // Medieval
-            "abu_al_qasim_al_zahrawi",
-            "hildegard_of_bingen",
-            "omar_khayyam",
+            PersonDefId::AbuAlQasimAlZahrawi,
+            PersonDefId::HildegardOfBingen,
+            PersonDefId::OmarKhayyam,
             // Renaissance
-            "galileo_galilei",
-            "isaac_newton",
-            "emilie_du_chatelet",
+            PersonDefId::GalileoGalilei,
+            PersonDefId::IsaacNewton,
+            PersonDefId::EmilieDuChatelet,
             // Industrial
-            "james_young",
-            "charles_darwin",
-            "dmitri_mendeleev",
+            PersonDefId::JamesYoung,
+            PersonDefId::CharlesDarwin,
+            PersonDefId::DmitriMendeleev,
             // Modern
-            "alan_turing",
-            "albert_einstein",
-            "alfred_nobel",
+            PersonDefId::AlanTuring,
+            PersonDefId::AlbertEinstein,
+            PersonDefId::AlfredNobel,
             // Atomic
-            "janaki_ammal",
-            "mary_leakey",
-            "erwin_schrodinger",
+            PersonDefId::JanakiAmmal,
+            PersonDefId::MaryLeakey,
+            PersonDefId::ErwinSchrodinger,
             // Information
-            "abdus_salam",
-            "carl_sagan",
-            "stephanie_kwolek",
+            PersonDefId::AbdusSalam,
+            PersonDefId::CarlSagan,
+            PersonDefId::StephanieKwolek,
         ],
         Class::Writer => &[
             // Classical
-            "bhasa",
-            "homer",
-            "ovid",
-            "qu_yuan",
+            PersonDefId::Bhasa,
+            PersonDefId::Homer,
+            PersonDefId::Ovid,
+            PersonDefId::QuYuan,
             // Medieval
-            "geoffrey_chaucer",
-            "li_bai",
-            "murasaki_shikibu",
+            PersonDefId::GeoffreyChaucer,
+            PersonDefId::LiBai,
+            PersonDefId::MurasakiShikibu,
             // Renaissance
-            "margaret_cavendish",
-            "miguel_de_cervantes",
-            "niccolo_machiavelli",
-            "william_shakespeare",
-            "marie_catherine_d_aulnoy",
+            PersonDefId::MargaretCavendish,
+            PersonDefId::MiguelDeCervantes,
+            PersonDefId::NiccoloMachiavelli,
+            PersonDefId::WilliamShakespeare,
+            PersonDefId::MarieCatherineDAulnoy,
             // Industrial
-            "alexander_pushkin",
-            "edgar_allen_poe",
-            "jane_austen",
-            "johann_wolfgang_von_goethe",
-            "mary_shelley",
+            PersonDefId::AlexanderPushkin,
+            PersonDefId::EdgarAllenPoe,
+            PersonDefId::JaneAusten,
+            PersonDefId::JohannWolfgangVonGoethe,
+            PersonDefId::MaryShelley,
             // Modern
-            "james_joyce",
-            "emily_dickinson",
-            "leo_tolstoy",
-            "mark_twain",
-            "f_scott_fitzgerald",
+            PersonDefId::JamesJoyce,
+            PersonDefId::EmilyDickinson,
+            PersonDefId::LeoTolstoy,
+            PersonDefId::MarkTwain,
+            PersonDefId::FScottFitzgerald,
             // Atomic
-            "hg_wells",
-            "rabindranath_tagore",
+            PersonDefId::HgWells,
+            PersonDefId::RabindranathTagore,
             // Information
-            "karel_capek",
+            PersonDefId::KarelCapek,
         ],
         Class::Artist => &[
             // Renaissance
-            "andrey_rublev",
-            "hieronymus_bosch",
-            "donatello",
-            "michelangelo",
+            PersonDefId::AndreyRublev,
+            PersonDefId::HieronymusBosch,
+            PersonDefId::Donatello,
+            PersonDefId::Michelangelo,
             // Industrial
-            "qiu_ying",
-            "titian",
-            "el_greco",
-            "rembrandt_van_rijn",
+            PersonDefId::QiuYing,
+            PersonDefId::Titian,
+            PersonDefId::ElGreco,
+            PersonDefId::RembrandtVanRijn,
             // Modern
-            "sofonisba_anguissola",
-            "angelica_kauffman",
-            "jang_seung_eop",
-            "katsushika_hokusai",
+            PersonDefId::SofonisbaAnguissola,
+            PersonDefId::AngelicaKauffman,
+            PersonDefId::JangSeungEop,
+            PersonDefId::KatsushikaHokusai,
             // Atomic
-            "vincent_van_gogh",
-            "edmonia_lewis",
-            "marie_anne_collot",
-            "claude_monet",
+            PersonDefId::VincentVanGogh,
+            PersonDefId::EdmoniaLewis,
+            PersonDefId::MarieAnneCollot,
+            PersonDefId::ClaudeMonet,
             // Information
-            "boris_orlovsky",
-            "gustav_klimt",
-            "amrita_sher_gil",
-            "mary_cassatt",
+            PersonDefId::BorisOrlovsky,
+            PersonDefId::GustavKlimt,
+            PersonDefId::AmritaSherGil,
+            PersonDefId::MaryCassatt,
         ],
         Class::Musician => &[
             // Industrial
-            "antonio_vivaldi",
-            "johann_sebastian_bach",
-            "ludwig_van_beethoven",
-            "wolfgang_amadeus_mozart",
-            "yatsuhashi_kengyo",
+            PersonDefId::AntonioVivaldi,
+            PersonDefId::JohannSebastianBach,
+            PersonDefId::LudwigVanBeethoven,
+            PersonDefId::WolfgangAmadeusMozart,
+            PersonDefId::YatsuhashiKengyo,
             // Modern
-            "antonio_carlos_gomez",
-            "franz_liszt",
-            "frederic_chopin",
-            "peter_ilyich_tchaikovsky",
-            "liu_tianhua",
+            PersonDefId::AntonioCarlosGomez,
+            PersonDefId::FranzLiszt,
+            PersonDefId::FredericChopin,
+            PersonDefId::PeterIlyichTchaikovsky,
+            PersonDefId::LiuTianhua,
             // Atomic
-            "antonin_dvorak",
-            "clara_schumann",
-            "juventino_rosas",
-            "liliuokalani",
+            PersonDefId::AntoninDvorak,
+            PersonDefId::ClaraSchumann,
+            PersonDefId::JuventinoRosas,
+            PersonDefId::Liliuokalani,
             // Information
-            "gauhar_jaan",
-            "mykola_leontovych",
+            PersonDefId::GauharJaan,
+            PersonDefId::MykolaLeontovych,
         ],
     }
+}
+
+macro_rules! define_person_ids {
+    ($($id:ident => $key:literal,)*) => {
+        /// The identity of an installed Great Person definition.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[repr(u16)]
+        pub enum PersonDefId {
+            $($id,)*
+        }
+
+        impl PersonDefId {
+            const ALL: &'static [Self] = &[$(Self::$id,)*];
+
+            pub const fn key(self) -> &'static str {
+                match self {
+                    $(Self::$id => $key,)*
+                }
+            }
+        }
+    };
+}
+
+define_person_ids! {
+    Artemisia => "artemisia",
+    Aryabhata => "aryabhata",
+    Bhasa => "bhasa",
+    Boudica => "boudica",
+    Colaeus => "colaeus",
+    Confucius => "confucius",
+    Euclid => "euclid",
+    GaiusDuilius => "gaius_duilius",
+    HannibalBarca => "hannibal_barca",
+    HannoTheNavigator => "hanno_the_navigator",
+    Homer => "homer",
+    Hypatia => "hypatia",
+    JohnTheBaptist => "john_the_baptist",
+    Laozi => "laozi",
+    MarcusLiciniusCrassus => "marcus_licinius_crassus",
+    Ovid => "ovid",
+    QuYuan => "qu_yuan",
+    SiddharthaGautama => "siddhartha_gautama",
+    SimonPeter => "simon_peter",
+    SunTzu => "sun_tzu",
+    Themistocles => "themistocles",
+    TrungTrac => "trung_trac",
+    Valmiki => "valmiki",
+    ZhangHeng => "zhang_heng",
+    ZhangQian => "zhang_qian",
+    Zoroaster => "zoroaster",
+    AbuAlQasimAlZahrawi => "abu_al_qasim_al_zahrawi",
+    AdiShankara => "adi_shankara",
+    Aethelflaed => "aethelflaed",
+    BiSheng => "bi_sheng",
+    Bodhidharma => "bodhidharma",
+    ElCid => "el_cid",
+    GeoffreyChaucer => "geoffrey_chaucer",
+    HildegardOfBingen => "hildegard_of_bingen",
+    Himerios => "himerios",
+    IbnFadlan => "ibn_fadlan",
+    Imhotep => "imhotep",
+    Irenaeus => "irenaeus",
+    IreneOfAthens => "irene_of_athens",
+    IsidoreOfMiletus => "isidore_of_miletus",
+    JamesOfStGeorge => "james_of_st_george",
+    LeifErikson => "leif_erikson",
+    LiBai => "li_bai",
+    MarcoPolo => "marco_polo",
+    MurasakiShikibu => "murasaki_shikibu",
+    ONoYasumaro => "o_no_yasumaro",
+    OmarKhayyam => "omar_khayyam",
+    PieroDeBardi => "piero_de_bardi",
+    RajendraChola => "rajendra_chola",
+    Rumi => "rumi",
+    SongtsanGampo => "songtsan_gampo",
+    Timur => "timur",
+    ZhengHe => "zheng_he",
+    AnaNzinga => "ana_nzinga",
+    AndreyRublev => "andrey_rublev",
+    Donatello => "donatello",
+    EmilieDuChatelet => "emilie_du_chatelet",
+    FerdinandMagellan => "ferdinand_magellan",
+    FilippoBrunelleschi => "filippo_brunelleschi",
+    FrancisDrake => "francis_drake",
+    FrancisOfAssisi => "francis_of_assisi",
+    GalileoGalilei => "galileo_galilei",
+    GiovanniDeMedici => "giovanni_de_medici",
+    GustavusAdolphus => "gustavus_adolphus",
+    HajiHuud => "haji_huud",
+    HieronymusBosch => "hieronymus_bosch",
+    IbnKhaldun => "ibn_khaldun",
+    IsaacNewton => "isaac_newton",
+    JakobFugger => "jakob_fugger",
+    JoanOfArc => "joan_of_arc",
+    KamalUdDinBehzad => "kamal_ud_din_behzad",
+    LeonardoDaVinci => "leonardo_da_vinci",
+    MadhvaAcharya => "madhva_acharya",
+    MargaretCavendish => "margaret_cavendish",
+    MarieCatherineDAulnoy => "marie_catherine_d_aulnoy",
+    MartinLuther => "martin_luther",
+    Michelangelo => "michelangelo",
+    MiguelDeCervantes => "miguel_de_cervantes",
+    MimarSinan => "mimar_sinan",
+    NiccoloMachiavelli => "niccolo_machiavelli",
+    RajaTodarMal => "raja_todar_mal",
+    SantaCruz => "santa_cruz",
+    ThomasAquinas => "thomas_aquinas",
+    WilliamShakespeare => "william_shakespeare",
+    YiSunSin => "yi_sun_sin",
+    ZhouDaguan => "zhou_daguan",
+    AdaLovelace => "ada_lovelace",
+    AdamSmith => "adam_smith",
+    AlexanderPushkin => "alexander_pushkin",
+    AntonioVivaldi => "antonio_vivaldi",
+    CharlesDarwin => "charles_darwin",
+    ChingShih => "ching_shih",
+    Dandara => "dandara",
+    DimitrieCantemir => "dimitrie_cantemir",
+    DmitriMendeleev => "dmitri_mendeleev",
+    EdgarAllenPoe => "edgar_allen_poe",
+    ElGreco => "el_greco",
+    GustaveEiffel => "gustave_eiffel",
+    HasegawaTohaku => "hasegawa_tohaku",
+    HoratioNelson => "horatio_nelson",
+    JamesWatt => "james_watt",
+    JamesYoung => "james_young",
+    JaneAusten => "jane_austen",
+    JohannSebastianBach => "johann_sebastian_bach",
+    JohannWolfgangVonGoethe => "johann_wolfgang_von_goethe",
+    JohnJacobAstor => "john_jacob_astor",
+    JohnSpilsbury => "john_spilsbury",
+    LaskarinaBouboulina => "laskarina_bouboulina",
+    LudwigVanBeethoven => "ludwig_van_beethoven",
+    MaryShelley => "mary_shelley",
+    NapoleonBonaparte => "napoleon_bonaparte",
+    QiuYing => "qiu_ying",
+    RaniLakshmibai => "rani_lakshmibai",
+    RembrandtVanRijn => "rembrandt_van_rijn",
+    SimonBolivar => "simon_bolivar",
+    Titian => "titian",
+    WolfgangAmadeusMozart => "wolfgang_amadeus_mozart",
+    YatsuhashiKengyo => "yatsuhashi_kengyo",
+    AlanTuring => "alan_turing",
+    AlbertEinstein => "albert_einstein",
+    AlfredNobel => "alfred_nobel",
+    AlvarAalto => "alvar_aalto",
+    AngelicaKauffman => "angelica_kauffman",
+    AntonioCarlosGomez => "antonio_carlos_gomez",
+    BeatrixPotter => "beatrix_potter",
+    EmilyDickinson => "emily_dickinson",
+    FScottFitzgerald => "f_scott_fitzgerald",
+    FranzLiszt => "franz_liszt",
+    FranzVonHipper => "franz_von_hipper",
+    FredericChopin => "frederic_chopin",
+    JamesJoyce => "james_joyce",
+    JangSeungEop => "jang_seung_eop",
+    JoaquimMarquesLisboa => "joaquim_marques_lisboa",
+    JohnMonash => "john_monash",
+    JohnRockefeller => "john_rockefeller",
+    KatsushikaHokusai => "katsushika_hokusai",
+    LeoTolstoy => "leo_tolstoy",
+    LiuTianhua => "liu_tianhua",
+    MarinaRaskova => "marina_raskova",
+    MarkTwain => "mark_twain",
+    MaryKatherineGoddard => "mary_katherine_goddard",
+    MatthewPerry => "matthew_perry",
+    NikolaTesla => "nikola_tesla",
+    PeterIlyichTchaikovsky => "peter_ilyich_tchaikovsky",
+    RobertGoddard => "robert_goddard",
+    SamoriTure => "samori_ture",
+    SarahBreedlove => "sarah_breedlove",
+    ScottJoplin => "scott_joplin",
+    ShahJahan => "shah_jahan",
+    SofonisbaAnguissola => "sofonisba_anguissola",
+    StamfordRaffles => "stamford_raffles",
+    TogoHeihachiro => "togo_heihachiro",
+    TupacAmaru => "tupac_amaru",
+    AntoninDvorak => "antonin_dvorak",
+    ChesterNimitz => "chester_nimitz",
+    ClaraSchumann => "clara_schumann",
+    ClaudeMonet => "claude_monet",
+    DouglasMacarthur => "douglas_macarthur",
+    DwightEisenhower => "dwight_eisenhower",
+    EdmoniaLewis => "edmonia_lewis",
+    ErwinSchrodinger => "erwin_schrodinger",
+    GeorgyZhukov => "georgy_zhukov",
+    GraceHopper => "grace_hopper",
+    HelenaRubinstein => "helena_rubinstein",
+    HgWells => "hg_wells",
+    JanakiAmmal => "janaki_ammal",
+    JaneDrew => "jane_drew",
+    JohnARoebling => "john_a_roebling",
+    JuventinoRosas => "juventino_rosas",
+    LeviStrauss => "levi_strauss",
+    Liliuokalani => "liliuokalani",
+    MargaretMead => "margaret_mead",
+    MarieAnneCollot => "marie_anne_collot",
+    MaryLeakey => "mary_leakey",
+    MelittaBentz => "melitta_bentz",
+    RabindranathTagore => "rabindranath_tagore",
+    SergeiKorolev => "sergei_korolev",
+    SergeyGorshkov => "sergey_gorshkov",
+    Sudirman => "sudirman",
+    VincentVanGogh => "vincent_van_gogh",
+    AbdusSalam => "abdus_salam",
+    AhmadShahMassoud => "ahmad_shah_massoud",
+    AmritaSherGil => "amrita_sher_gil",
+    BorisOrlovsky => "boris_orlovsky",
+    CarlSagan => "carl_sagan",
+    CharlesCorrea => "charles_correa",
+    ClancyFernando => "clancy_fernando",
+    EsteeLauder => "estee_lauder",
+    GabrielaMistral => "gabriela_mistral",
+    GauharJaan => "gauhar_jaan",
+    GustavKlimt => "gustav_klimt",
+    JamsetjiTata => "jamsetji_tata",
+    JosephPaxton => "joseph_paxton",
+    KarelCapek => "karel_capek",
+    KenzoTange => "kenzo_tange",
+    MaryCassatt => "mary_cassatt",
+    MasaruIbuka => "masaru_ibuka",
+    MykolaLeontovych => "mykola_leontovych",
+    StephanieKwolek => "stephanie_kwolek",
+    VijayaWimalaratne => "vijaya_wimalaratne",
+    WassilyKandinsky => "wassily_kandinsky",
+    WernherVonBraun => "wernher_von_braun",
 }
 
 pub fn roster() -> &'static [PersonDef] {
@@ -497,7 +615,7 @@ pub fn roster() -> &'static [PersonDef] {
         let mut definitions = vec![
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "artemisia".into(),
+                id: PersonDefId::Artemisia,
                 name: "Artemisia".into(),
                 class: Class::Admiral,
                 era: Era::Classical,
@@ -507,7 +625,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "aryabhata".into(),
+                id: PersonDefId::Aryabhata,
                 name: "Aryabhata".into(),
                 class: Class::Scientist,
                 era: Era::Classical,
@@ -517,7 +635,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "bhasa".into(),
+                id: PersonDefId::Bhasa,
                 name: "Bhasa".into(),
                 class: Class::Writer,
                 era: Era::Classical,
@@ -530,7 +648,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "boudica".into(),
+                id: PersonDefId::Boudica,
                 name: "Boudica".into(),
                 class: Class::General,
                 era: Era::Classical,
@@ -540,7 +658,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "colaeus".into(),
+                id: PersonDefId::Colaeus,
                 name: "Colaeus".into(),
                 class: Class::Merchant,
                 era: Era::Classical,
@@ -550,7 +668,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "confucius".into(),
+                id: PersonDefId::Confucius,
                 name: "Confucius".into(),
                 class: Class::Prophet,
                 era: Era::Classical,
@@ -560,7 +678,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "euclid".into(),
+                id: PersonDefId::Euclid,
                 name: "Euclid".into(),
                 class: Class::Scientist,
                 era: Era::Classical,
@@ -570,7 +688,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "gaius_duilius".into(),
+                id: PersonDefId::GaiusDuilius,
                 name: "Gaius Duilius".into(),
                 class: Class::Admiral,
                 era: Era::Classical,
@@ -580,7 +698,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "hannibal_barca".into(),
+                id: PersonDefId::HannibalBarca,
                 name: "Hannibal Barca".into(),
                 class: Class::General,
                 era: Era::Classical,
@@ -590,7 +708,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "hanno_the_navigator".into(),
+                id: PersonDefId::HannoTheNavigator,
                 name: "Hanno the Navigator".into(),
                 class: Class::Admiral,
                 era: Era::Classical,
@@ -600,7 +718,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "homer".into(),
+                id: PersonDefId::Homer,
                 name: "Homer".into(),
                 class: Class::Writer,
                 era: Era::Classical,
@@ -613,7 +731,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "hypatia".into(),
+                id: PersonDefId::Hypatia,
                 name: "Hypatia".into(),
                 class: Class::Scientist,
                 era: Era::Classical,
@@ -623,7 +741,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "john_the_baptist".into(),
+                id: PersonDefId::JohnTheBaptist,
                 name: "John the Baptist".into(),
                 class: Class::Prophet,
                 era: Era::Classical,
@@ -633,7 +751,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "laozi".into(),
+                id: PersonDefId::Laozi,
                 name: "Laozi".into(),
                 class: Class::Prophet,
                 era: Era::Classical,
@@ -643,7 +761,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "marcus_licinius_crassus".into(),
+                id: PersonDefId::MarcusLiciniusCrassus,
                 name: "Marcus Licinius Crassus".into(),
                 class: Class::Merchant,
                 era: Era::Classical,
@@ -653,7 +771,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ovid".into(),
+                id: PersonDefId::Ovid,
                 name: "Ovid".into(),
                 class: Class::Writer,
                 era: Era::Classical,
@@ -666,7 +784,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "qu_yuan".into(),
+                id: PersonDefId::QuYuan,
                 name: "Qu Yuan".into(),
                 class: Class::Writer,
                 era: Era::Classical,
@@ -679,7 +797,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "siddhartha_gautama".into(),
+                id: PersonDefId::SiddharthaGautama,
                 name: "Siddhartha Gautama".into(),
                 class: Class::Prophet,
                 era: Era::Classical,
@@ -689,7 +807,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "simon_peter".into(),
+                id: PersonDefId::SimonPeter,
                 name: "Simon Peter".into(),
                 class: Class::Prophet,
                 era: Era::Classical,
@@ -699,7 +817,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "sun_tzu".into(),
+                id: PersonDefId::SunTzu,
                 name: "Sun Tzu".into(),
                 class: Class::General,
                 era: Era::Classical,
@@ -709,7 +827,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "themistocles".into(),
+                id: PersonDefId::Themistocles,
                 name: "Themistocles".into(),
                 class: Class::Admiral,
                 era: Era::Classical,
@@ -719,7 +837,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "trung_trac".into(),
+                id: PersonDefId::TrungTrac,
                 name: "Trung Trac".into(),
                 class: Class::General,
                 era: Era::Classical,
@@ -729,7 +847,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "valmiki".into(),
+                id: PersonDefId::Valmiki,
                 name: "Valmiki".into(),
                 class: Class::Writer,
                 era: Era::Classical,
@@ -742,7 +860,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "zhang_heng".into(),
+                id: PersonDefId::ZhangHeng,
                 name: "Zhang Heng".into(),
                 class: Class::Scientist,
                 era: Era::Classical,
@@ -752,7 +870,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "zhang_qian".into(),
+                id: PersonDefId::ZhangQian,
                 name: "Zhang Qian".into(),
                 class: Class::Merchant,
                 era: Era::Classical,
@@ -762,7 +880,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "zoroaster".into(),
+                id: PersonDefId::Zoroaster,
                 name: "Zoroaster".into(),
                 class: Class::Prophet,
                 era: Era::Classical,
@@ -772,7 +890,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "abu_al_qasim_al_zahrawi".into(),
+                id: PersonDefId::AbuAlQasimAlZahrawi,
                 name: "Abu al-Qasim al-Zahrawi".into(),
                 class: Class::Scientist,
                 era: Era::Medieval,
@@ -782,7 +900,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "adi_shankara".into(),
+                id: PersonDefId::AdiShankara,
                 name: "Adi Shankara".into(),
                 class: Class::Prophet,
                 era: Era::Medieval,
@@ -792,7 +910,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "aethelflaed".into(),
+                id: PersonDefId::Aethelflaed,
                 name: "Æthelflæd".into(),
                 class: Class::General,
                 era: Era::Medieval,
@@ -802,7 +920,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "bi_sheng".into(),
+                id: PersonDefId::BiSheng,
                 name: "Bi Sheng".into(),
                 class: Class::Engineer,
                 era: Era::Medieval,
@@ -812,7 +930,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "bodhidharma".into(),
+                id: PersonDefId::Bodhidharma,
                 name: "Bodhidharma".into(),
                 class: Class::Prophet,
                 era: Era::Medieval,
@@ -822,7 +940,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "el_cid".into(),
+                id: PersonDefId::ElCid,
                 name: "El Cid".into(),
                 class: Class::General,
                 era: Era::Medieval,
@@ -832,7 +950,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "geoffrey_chaucer".into(),
+                id: PersonDefId::GeoffreyChaucer,
                 name: "Geoffrey Chaucer".into(),
                 class: Class::Writer,
                 era: Era::Medieval,
@@ -845,7 +963,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "hildegard_of_bingen".into(),
+                id: PersonDefId::HildegardOfBingen,
                 name: "Hildegard of Bingen".into(),
                 class: Class::Scientist,
                 era: Era::Medieval,
@@ -855,7 +973,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "himerios".into(),
+                id: PersonDefId::Himerios,
                 name: "Himerios".into(),
                 class: Class::Admiral,
                 era: Era::Medieval,
@@ -865,7 +983,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ibn_fadlan".into(),
+                id: PersonDefId::IbnFadlan,
                 name: "Ibn Fadlan".into(),
                 class: Class::Merchant,
                 era: Era::Medieval,
@@ -875,7 +993,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "imhotep".into(),
+                id: PersonDefId::Imhotep,
                 name: "Imhotep".into(),
                 class: Class::Engineer,
                 era: Era::Medieval,
@@ -885,7 +1003,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "irenaeus".into(),
+                id: PersonDefId::Irenaeus,
                 name: "Irenaeus".into(),
                 class: Class::Prophet,
                 era: Era::Medieval,
@@ -895,7 +1013,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "irene_of_athens".into(),
+                id: PersonDefId::IreneOfAthens,
                 name: "Irene of Athens".into(),
                 class: Class::Merchant,
                 era: Era::Medieval,
@@ -905,7 +1023,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "isidore_of_miletus".into(),
+                id: PersonDefId::IsidoreOfMiletus,
                 name: "Isidore of Miletus".into(),
                 class: Class::Engineer,
                 era: Era::Medieval,
@@ -915,7 +1033,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "james_of_st_george".into(),
+                id: PersonDefId::JamesOfStGeorge,
                 name: "James of St. George".into(),
                 class: Class::Engineer,
                 era: Era::Medieval,
@@ -925,7 +1043,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "leif_erikson".into(),
+                id: PersonDefId::LeifErikson,
                 name: "Leif Erikson".into(),
                 class: Class::Admiral,
                 era: Era::Medieval,
@@ -935,7 +1053,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "li_bai".into(),
+                id: PersonDefId::LiBai,
                 name: "Li Bai".into(),
                 class: Class::Writer,
                 era: Era::Medieval,
@@ -948,7 +1066,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "marco_polo".into(),
+                id: PersonDefId::MarcoPolo,
                 name: "Marco Polo".into(),
                 class: Class::Merchant,
                 era: Era::Medieval,
@@ -958,7 +1076,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "murasaki_shikibu".into(),
+                id: PersonDefId::MurasakiShikibu,
                 name: "Murasaki Shikibu".into(),
                 class: Class::Writer,
                 era: Era::Medieval,
@@ -971,7 +1089,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "o_no_yasumaro".into(),
+                id: PersonDefId::ONoYasumaro,
                 name: "O no Yasumaro".into(),
                 class: Class::Prophet,
                 era: Era::Medieval,
@@ -981,7 +1099,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "omar_khayyam".into(),
+                id: PersonDefId::OmarKhayyam,
                 name: "Omar Khayyam".into(),
                 class: Class::Scientist,
                 era: Era::Medieval,
@@ -991,7 +1109,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "piero_de_bardi".into(),
+                id: PersonDefId::PieroDeBardi,
                 name: "Piero de' Bardi".into(),
                 class: Class::Merchant,
                 era: Era::Medieval,
@@ -1001,7 +1119,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "rajendra_chola".into(),
+                id: PersonDefId::RajendraChola,
                 name: "Rajendra Chola".into(),
                 class: Class::Admiral,
                 era: Era::Medieval,
@@ -1011,7 +1129,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "rumi".into(),
+                id: PersonDefId::Rumi,
                 name: "Rumi".into(),
                 class: Class::Writer,
                 era: Era::Medieval,
@@ -1024,7 +1142,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "songtsan_gampo".into(),
+                id: PersonDefId::SongtsanGampo,
                 name: "Songtsan Gampo".into(),
                 class: Class::Prophet,
                 era: Era::Medieval,
@@ -1034,7 +1152,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "timur".into(),
+                id: PersonDefId::Timur,
                 name: "Timur".into(),
                 class: Class::General,
                 era: Era::Medieval,
@@ -1044,7 +1162,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "zheng_he".into(),
+                id: PersonDefId::ZhengHe,
                 name: "Zheng He".into(),
                 class: Class::Admiral,
                 era: Era::Medieval,
@@ -1054,7 +1172,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ana_nzinga".into(),
+                id: PersonDefId::AnaNzinga,
                 name: "Amina".into(),
                 class: Class::General,
                 era: Era::Renaissance,
@@ -1064,7 +1182,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "andrey_rublev".into(),
+                id: PersonDefId::AndreyRublev,
                 name: "Andrei Rublev".into(),
                 class: Class::Artist,
                 era: Era::Renaissance,
@@ -1081,7 +1199,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "donatello".into(),
+                id: PersonDefId::Donatello,
                 name: "Donatello".into(),
                 class: Class::Artist,
                 era: Era::Renaissance,
@@ -1101,7 +1219,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "emilie_du_chatelet".into(),
+                id: PersonDefId::EmilieDuChatelet,
                 name: "Emilie du Chatelet".into(),
                 class: Class::Scientist,
                 era: Era::Renaissance,
@@ -1111,7 +1229,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ferdinand_magellan".into(),
+                id: PersonDefId::FerdinandMagellan,
                 name: "Ferdinand Magellan".into(),
                 class: Class::Admiral,
                 era: Era::Renaissance,
@@ -1121,7 +1239,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "filippo_brunelleschi".into(),
+                id: PersonDefId::FilippoBrunelleschi,
                 name: "Filippo Brunelleschi".into(),
                 class: Class::Engineer,
                 era: Era::Renaissance,
@@ -1131,7 +1249,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "francis_drake".into(),
+                id: PersonDefId::FrancisDrake,
                 name: "Francis Drake".into(),
                 class: Class::Admiral,
                 era: Era::Renaissance,
@@ -1141,7 +1259,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "francis_of_assisi".into(),
+                id: PersonDefId::FrancisOfAssisi,
                 name: "Francis of Assisi".into(),
                 class: Class::Prophet,
                 era: Era::Renaissance,
@@ -1151,7 +1269,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "galileo_galilei".into(),
+                id: PersonDefId::GalileoGalilei,
                 name: "Galileo Galilei".into(),
                 class: Class::Scientist,
                 era: Era::Renaissance,
@@ -1161,7 +1279,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "giovanni_de_medici".into(),
+                id: PersonDefId::GiovanniDeMedici,
                 name: "Giovanni de' Medici".into(),
                 class: Class::Merchant,
                 era: Era::Renaissance,
@@ -1171,7 +1289,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "gustavus_adolphus".into(),
+                id: PersonDefId::GustavusAdolphus,
                 name: "Gustavus Adolphus".into(),
                 class: Class::General,
                 era: Era::Renaissance,
@@ -1181,7 +1299,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "haji_huud".into(),
+                id: PersonDefId::HajiHuud,
                 name: "Haji Huud".into(),
                 class: Class::Prophet,
                 era: Era::Renaissance,
@@ -1191,7 +1309,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "hieronymus_bosch".into(),
+                id: PersonDefId::HieronymusBosch,
                 name: "Hieronymus Bosch".into(),
                 class: Class::Artist,
                 era: Era::Renaissance,
@@ -1214,7 +1332,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ibn_khaldun".into(),
+                id: PersonDefId::IbnKhaldun,
                 name: "Ibn Khaldun".into(),
                 class: Class::Scientist,
                 era: Era::Renaissance,
@@ -1224,7 +1342,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "isaac_newton".into(),
+                id: PersonDefId::IsaacNewton,
                 name: "Isaac Newton".into(),
                 class: Class::Scientist,
                 era: Era::Renaissance,
@@ -1234,7 +1352,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "jakob_fugger".into(),
+                id: PersonDefId::JakobFugger,
                 name: "Jakob Fugger".into(),
                 class: Class::Merchant,
                 era: Era::Renaissance,
@@ -1244,7 +1362,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "joan_of_arc".into(),
+                id: PersonDefId::JoanOfArc,
                 name: "Jeanne d'Arc".into(),
                 class: Class::General,
                 era: Era::Renaissance,
@@ -1254,7 +1372,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "kamal_ud_din_behzad".into(),
+                id: PersonDefId::KamalUdDinBehzad,
                 name: "Kamāl ud-Dīn Behzād".into(),
                 class: Class::Artist,
                 era: Era::Renaissance,
@@ -1277,7 +1395,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "leonardo_da_vinci".into(),
+                id: PersonDefId::LeonardoDaVinci,
                 name: "Leonardo da Vinci".into(),
                 class: Class::Engineer,
                 era: Era::Renaissance,
@@ -1287,7 +1405,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "madhva_acharya".into(),
+                id: PersonDefId::MadhvaAcharya,
                 name: "Madhva Acharya".into(),
                 class: Class::Prophet,
                 era: Era::Renaissance,
@@ -1297,7 +1415,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "margaret_cavendish".into(),
+                id: PersonDefId::MargaretCavendish,
                 name: "Margaret Cavendish".into(),
                 class: Class::Writer,
                 era: Era::Renaissance,
@@ -1313,7 +1431,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "marie_catherine_d_aulnoy".into(),
+                id: PersonDefId::MarieCatherineDAulnoy,
                 name: "Marie-Catherine d'Aulnoy".into(),
                 class: Class::Writer,
                 era: Era::Renaissance,
@@ -1326,7 +1444,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "martin_luther".into(),
+                id: PersonDefId::MartinLuther,
                 name: "Martin Luther".into(),
                 class: Class::Prophet,
                 era: Era::Renaissance,
@@ -1336,7 +1454,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "michelangelo".into(),
+                id: PersonDefId::Michelangelo,
                 name: "Michelangelo".into(),
                 class: Class::Artist,
                 era: Era::Renaissance,
@@ -1353,7 +1471,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "miguel_de_cervantes".into(),
+                id: PersonDefId::MiguelDeCervantes,
                 name: "Miguel de Cervantes".into(),
                 class: Class::Writer,
                 era: Era::Renaissance,
@@ -1369,7 +1487,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "mimar_sinan".into(),
+                id: PersonDefId::MimarSinan,
                 name: "Mimar Sinan".into(),
                 class: Class::Engineer,
                 era: Era::Renaissance,
@@ -1379,7 +1497,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "niccolo_machiavelli".into(),
+                id: PersonDefId::NiccoloMachiavelli,
                 name: "Niccolò Machiavelli".into(),
                 class: Class::Writer,
                 era: Era::Renaissance,
@@ -1392,7 +1510,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "raja_todar_mal".into(),
+                id: PersonDefId::RajaTodarMal,
                 name: "Raja Todar Mal".into(),
                 class: Class::Merchant,
                 era: Era::Renaissance,
@@ -1402,7 +1520,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "santa_cruz".into(),
+                id: PersonDefId::SantaCruz,
                 name: "Santa Cruz".into(),
                 class: Class::Admiral,
                 era: Era::Renaissance,
@@ -1412,7 +1530,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "thomas_aquinas".into(),
+                id: PersonDefId::ThomasAquinas,
                 name: "Thomas Aquinas".into(),
                 class: Class::Prophet,
                 era: Era::Renaissance,
@@ -1422,7 +1540,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "william_shakespeare".into(),
+                id: PersonDefId::WilliamShakespeare,
                 name: "William Shakespeare".into(),
                 class: Class::Writer,
                 era: Era::Renaissance,
@@ -1435,7 +1553,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "yi_sun_sin".into(),
+                id: PersonDefId::YiSunSin,
                 name: "Yi Sun-sin".into(),
                 class: Class::Admiral,
                 era: Era::Renaissance,
@@ -1445,7 +1563,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "zhou_daguan".into(),
+                id: PersonDefId::ZhouDaguan,
                 name: "Zhou Daguan".into(),
                 class: Class::Merchant,
                 era: Era::Renaissance,
@@ -1455,7 +1573,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ada_lovelace".into(),
+                id: PersonDefId::AdaLovelace,
                 name: "Ada Lovelace".into(),
                 class: Class::Engineer,
                 era: Era::Industrial,
@@ -1465,7 +1583,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "adam_smith".into(),
+                id: PersonDefId::AdamSmith,
                 name: "Adam Smith".into(),
                 class: Class::Merchant,
                 era: Era::Industrial,
@@ -1475,7 +1593,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "alexander_pushkin".into(),
+                id: PersonDefId::AlexanderPushkin,
                 name: "Alexander Pushkin".into(),
                 class: Class::Writer,
                 era: Era::Industrial,
@@ -1488,7 +1606,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "antonio_vivaldi".into(),
+                id: PersonDefId::AntonioVivaldi,
                 name: "Antonio Vivaldi".into(),
                 class: Class::Musician,
                 era: Era::Industrial,
@@ -1501,7 +1619,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "charles_darwin".into(),
+                id: PersonDefId::CharlesDarwin,
                 name: "Charles Darwin".into(),
                 class: Class::Scientist,
                 era: Era::Industrial,
@@ -1511,7 +1629,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ching_shih".into(),
+                id: PersonDefId::ChingShih,
                 name: "Ching Shih".into(),
                 class: Class::Admiral,
                 era: Era::Industrial,
@@ -1521,7 +1639,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "dandara".into(),
+                id: PersonDefId::Dandara,
                 name: "Dandara".into(),
                 class: Class::General,
                 era: Era::Industrial,
@@ -1531,7 +1649,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "dimitrie_cantemir".into(),
+                id: PersonDefId::DimitrieCantemir,
                 name: "Dimitrie Cantemir".into(),
                 class: Class::Musician,
                 era: Era::Industrial,
@@ -1545,7 +1663,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "dmitri_mendeleev".into(),
+                id: PersonDefId::DmitriMendeleev,
                 name: "Dmitri Mendeleev".into(),
                 class: Class::Scientist,
                 era: Era::Industrial,
@@ -1555,7 +1673,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "edgar_allen_poe".into(),
+                id: PersonDefId::EdgarAllenPoe,
                 name: "Edgar Allan Poe".into(),
                 class: Class::Writer,
                 era: Era::Industrial,
@@ -1568,7 +1686,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "el_greco".into(),
+                id: PersonDefId::ElGreco,
                 name: "El Greco".into(),
                 class: Class::Artist,
                 era: Era::Industrial,
@@ -1588,7 +1706,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "gustave_eiffel".into(),
+                id: PersonDefId::GustaveEiffel,
                 name: "Gustave Eiffel".into(),
                 class: Class::Engineer,
                 era: Era::Industrial,
@@ -1598,7 +1716,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "hasegawa_tohaku".into(),
+                id: PersonDefId::HasegawaTohaku,
                 name: "Hasegawa Tōhaku".into(),
                 class: Class::Artist,
                 era: Era::Industrial,
@@ -1615,7 +1733,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "horatio_nelson".into(),
+                id: PersonDefId::HoratioNelson,
                 name: "Horatio Nelson".into(),
                 class: Class::Admiral,
                 era: Era::Industrial,
@@ -1625,7 +1743,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "james_watt".into(),
+                id: PersonDefId::JamesWatt,
                 name: "James Watt".into(),
                 class: Class::Engineer,
                 era: Era::Industrial,
@@ -1635,7 +1753,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "james_young".into(),
+                id: PersonDefId::JamesYoung,
                 name: "James Young".into(),
                 class: Class::Scientist,
                 era: Era::Industrial,
@@ -1645,7 +1763,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "jane_austen".into(),
+                id: PersonDefId::JaneAusten,
                 name: "Jane Austen".into(),
                 class: Class::Writer,
                 era: Era::Industrial,
@@ -1658,7 +1776,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "johann_sebastian_bach".into(),
+                id: PersonDefId::JohannSebastianBach,
                 name: "Johann Sebastian Bach".into(),
                 class: Class::Musician,
                 era: Era::Industrial,
@@ -1671,7 +1789,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "johann_wolfgang_von_goethe".into(),
+                id: PersonDefId::JohannWolfgangVonGoethe,
                 name: "Johann Wolfgang von Goethe".into(),
                 class: Class::Writer,
                 era: Era::Industrial,
@@ -1684,7 +1802,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "john_jacob_astor".into(),
+                id: PersonDefId::JohnJacobAstor,
                 name: "John Jacob Astor".into(),
                 class: Class::Merchant,
                 era: Era::Industrial,
@@ -1694,7 +1812,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "john_spilsbury".into(),
+                id: PersonDefId::JohnSpilsbury,
                 name: "John Spilsbury".into(),
                 class: Class::Merchant,
                 era: Era::Industrial,
@@ -1704,7 +1822,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "laskarina_bouboulina".into(),
+                id: PersonDefId::LaskarinaBouboulina,
                 name: "Laskarina Bouboulina".into(),
                 class: Class::Admiral,
                 era: Era::Industrial,
@@ -1714,7 +1832,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ludwig_van_beethoven".into(),
+                id: PersonDefId::LudwigVanBeethoven,
                 name: "Ludwig van Beethoven".into(),
                 class: Class::Musician,
                 era: Era::Industrial,
@@ -1730,7 +1848,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "mary_shelley".into(),
+                id: PersonDefId::MaryShelley,
                 name: "Mary Shelley".into(),
                 class: Class::Writer,
                 era: Era::Industrial,
@@ -1743,7 +1861,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "napoleon_bonaparte".into(),
+                id: PersonDefId::NapoleonBonaparte,
                 name: "Napoleon Bonaparte".into(),
                 class: Class::General,
                 era: Era::Industrial,
@@ -1753,7 +1871,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "qiu_ying".into(),
+                id: PersonDefId::QiuYing,
                 name: "Qiu Ying".into(),
                 class: Class::Artist,
                 era: Era::Industrial,
@@ -1773,7 +1891,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "rani_lakshmibai".into(),
+                id: PersonDefId::RaniLakshmibai,
                 name: "Rani Lakshmibai".into(),
                 class: Class::General,
                 era: Era::Industrial,
@@ -1783,7 +1901,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "rembrandt_van_rijn".into(),
+                id: PersonDefId::RembrandtVanRijn,
                 name: "Rembrandt van Rijn".into(),
                 class: Class::Artist,
                 era: Era::Industrial,
@@ -1797,7 +1915,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "simon_bolivar".into(),
+                id: PersonDefId::SimonBolivar,
                 name: "José de San Martín".into(),
                 class: Class::General,
                 era: Era::Industrial,
@@ -1807,7 +1925,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "titian".into(),
+                id: PersonDefId::Titian,
                 name: "Titian".into(),
                 class: Class::Artist,
                 era: Era::Industrial,
@@ -1827,7 +1945,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "wolfgang_amadeus_mozart".into(),
+                id: PersonDefId::WolfgangAmadeusMozart,
                 name: "Wolfgang Amadeus Mozart".into(),
                 class: Class::Musician,
                 era: Era::Industrial,
@@ -1840,7 +1958,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "yatsuhashi_kengyo".into(),
+                id: PersonDefId::YatsuhashiKengyo,
                 name: "Yatsuhashi Kengyo".into(),
                 class: Class::Musician,
                 era: Era::Industrial,
@@ -1853,7 +1971,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "alan_turing".into(),
+                id: PersonDefId::AlanTuring,
                 name: "Alan Turing".into(),
                 class: Class::Scientist,
                 era: Era::Modern,
@@ -1863,7 +1981,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "albert_einstein".into(),
+                id: PersonDefId::AlbertEinstein,
                 name: "Albert Einstein".into(),
                 class: Class::Scientist,
                 era: Era::Modern,
@@ -1873,7 +1991,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "alfred_nobel".into(),
+                id: PersonDefId::AlfredNobel,
                 name: "Alfred Nobel".into(),
                 class: Class::Scientist,
                 era: Era::Modern,
@@ -1883,7 +2001,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "alvar_aalto".into(),
+                id: PersonDefId::AlvarAalto,
                 name: "Alvar Aalto".into(),
                 class: Class::Engineer,
                 era: Era::Modern,
@@ -1893,7 +2011,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "angelica_kauffman".into(),
+                id: PersonDefId::AngelicaKauffman,
                 name: "Angelica Kauffman".into(),
                 class: Class::Artist,
                 era: Era::Modern,
@@ -1916,7 +2034,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "antonio_carlos_gomez".into(),
+                id: PersonDefId::AntonioCarlosGomez,
                 name: "Antônio Carlos Gomes".into(),
                 class: Class::Musician,
                 era: Era::Modern,
@@ -1929,7 +2047,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "beatrix_potter".into(),
+                id: PersonDefId::BeatrixPotter,
                 name: "Beatrix Potter".into(),
                 class: Class::Writer,
                 era: Era::Modern,
@@ -1942,7 +2060,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "emily_dickinson".into(),
+                id: PersonDefId::EmilyDickinson,
                 name: "Emily Dickinson".into(),
                 class: Class::Writer,
                 era: Era::Modern,
@@ -1955,7 +2073,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "f_scott_fitzgerald".into(),
+                id: PersonDefId::FScottFitzgerald,
                 name: "F. Scott Fitzgerald".into(),
                 class: Class::Writer,
                 era: Era::Modern,
@@ -1968,7 +2086,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "franz_liszt".into(),
+                id: PersonDefId::FranzLiszt,
                 name: "Franz Liszt".into(),
                 class: Class::Musician,
                 era: Era::Modern,
@@ -1984,7 +2102,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "franz_von_hipper".into(),
+                id: PersonDefId::FranzVonHipper,
                 name: "Franz von Hipper".into(),
                 class: Class::Admiral,
                 era: Era::Modern,
@@ -1994,7 +2112,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "frederic_chopin".into(),
+                id: PersonDefId::FredericChopin,
                 name: "Frederic Chopin".into(),
                 class: Class::Musician,
                 era: Era::Modern,
@@ -2007,7 +2125,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "james_joyce".into(),
+                id: PersonDefId::JamesJoyce,
                 name: "James Joyce".into(),
                 class: Class::Writer,
                 era: Era::Modern,
@@ -2020,7 +2138,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "jang_seung_eop".into(),
+                id: PersonDefId::JangSeungEop,
                 name: "Jang Seung-eop".into(),
                 class: Class::Artist,
                 era: Era::Modern,
@@ -2040,7 +2158,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "joaquim_marques_lisboa".into(),
+                id: PersonDefId::JoaquimMarquesLisboa,
                 name: "Joaquim Marques Lisboa".into(),
                 class: Class::Admiral,
                 era: Era::Modern,
@@ -2050,7 +2168,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "john_monash".into(),
+                id: PersonDefId::JohnMonash,
                 name: "John Monash".into(),
                 class: Class::General,
                 era: Era::Modern,
@@ -2060,7 +2178,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "john_rockefeller".into(),
+                id: PersonDefId::JohnRockefeller,
                 name: "John Rockefeller".into(),
                 class: Class::Merchant,
                 era: Era::Modern,
@@ -2070,7 +2188,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "katsushika_hokusai".into(),
+                id: PersonDefId::KatsushikaHokusai,
                 name: "Katsushika Hokusai".into(),
                 class: Class::Artist,
                 era: Era::Modern,
@@ -2093,7 +2211,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "leo_tolstoy".into(),
+                id: PersonDefId::LeoTolstoy,
                 name: "Leo Tolstoy".into(),
                 class: Class::Writer,
                 era: Era::Modern,
@@ -2106,7 +2224,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "liu_tianhua".into(),
+                id: PersonDefId::LiuTianhua,
                 name: "Liu Tianhua".into(),
                 class: Class::Musician,
                 era: Era::Modern,
@@ -2119,7 +2237,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "marina_raskova".into(),
+                id: PersonDefId::MarinaRaskova,
                 name: "Marina Raskova".into(),
                 class: Class::General,
                 era: Era::Modern,
@@ -2129,7 +2247,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "mark_twain".into(),
+                id: PersonDefId::MarkTwain,
                 name: "Mark Twain".into(),
                 class: Class::Writer,
                 era: Era::Modern,
@@ -2142,7 +2260,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "mary_katherine_goddard".into(),
+                id: PersonDefId::MaryKatherineGoddard,
                 name: "Mary Katherine Goddard".into(),
                 class: Class::Merchant,
                 era: Era::Modern,
@@ -2152,7 +2270,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "matthew_perry".into(),
+                id: PersonDefId::MatthewPerry,
                 name: "Matthew Perry".into(),
                 class: Class::Admiral,
                 era: Era::Modern,
@@ -2162,7 +2280,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "nikola_tesla".into(),
+                id: PersonDefId::NikolaTesla,
                 name: "Nikola Tesla".into(),
                 class: Class::Engineer,
                 era: Era::Modern,
@@ -2172,7 +2290,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "peter_ilyich_tchaikovsky".into(),
+                id: PersonDefId::PeterIlyichTchaikovsky,
                 name: "Peter Ilyich Tchaikovsky".into(),
                 class: Class::Musician,
                 era: Era::Modern,
@@ -2185,7 +2303,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "robert_goddard".into(),
+                id: PersonDefId::RobertGoddard,
                 name: "Robert Goddard".into(),
                 class: Class::Engineer,
                 era: Era::Modern,
@@ -2195,7 +2313,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "samori_ture".into(),
+                id: PersonDefId::SamoriTure,
                 name: "Samori Touré".into(),
                 class: Class::General,
                 era: Era::Modern,
@@ -2205,7 +2323,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "sarah_breedlove".into(),
+                id: PersonDefId::SarahBreedlove,
                 name: "Sarah Breedlove".into(),
                 class: Class::Merchant,
                 era: Era::Modern,
@@ -2215,7 +2333,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "scott_joplin".into(),
+                id: PersonDefId::ScottJoplin,
                 name: "Scott Joplin".into(),
                 class: Class::Musician,
                 era: Era::Modern,
@@ -2229,7 +2347,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "shah_jahan".into(),
+                id: PersonDefId::ShahJahan,
                 name: "Shah Jahān".into(),
                 class: Class::Engineer,
                 era: Era::Modern,
@@ -2239,7 +2357,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "sofonisba_anguissola".into(),
+                id: PersonDefId::SofonisbaAnguissola,
                 name: "Sofonisba Anguissola".into(),
                 class: Class::Artist,
                 era: Era::Modern,
@@ -2259,7 +2377,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "stamford_raffles".into(),
+                id: PersonDefId::StamfordRaffles,
                 name: "Stamford Raffles".into(),
                 class: Class::Merchant,
                 era: Era::Modern,
@@ -2269,7 +2387,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "togo_heihachiro".into(),
+                id: PersonDefId::TogoHeihachiro,
                 name: "Togo Heihachiro".into(),
                 class: Class::Admiral,
                 era: Era::Modern,
@@ -2279,7 +2397,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "tupac_amaru".into(),
+                id: PersonDefId::TupacAmaru,
                 name: "Tupac Amaru".into(),
                 class: Class::General,
                 era: Era::Modern,
@@ -2289,7 +2407,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "antonin_dvorak".into(),
+                id: PersonDefId::AntoninDvorak,
                 name: "Antonin Dvorak".into(),
                 class: Class::Musician,
                 era: Era::Atomic,
@@ -2308,7 +2426,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "chester_nimitz".into(),
+                id: PersonDefId::ChesterNimitz,
                 name: "Chester Nimitz".into(),
                 class: Class::Admiral,
                 era: Era::Atomic,
@@ -2318,7 +2436,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "clara_schumann".into(),
+                id: PersonDefId::ClaraSchumann,
                 name: "Clara Schumann".into(),
                 class: Class::Musician,
                 era: Era::Atomic,
@@ -2331,7 +2449,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "claude_monet".into(),
+                id: PersonDefId::ClaudeMonet,
                 name: "Claude Monet".into(),
                 class: Class::Artist,
                 era: Era::Atomic,
@@ -2351,7 +2469,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "douglas_macarthur".into(),
+                id: PersonDefId::DouglasMacarthur,
                 name: "Douglas MacArthur".into(),
                 class: Class::General,
                 era: Era::Atomic,
@@ -2361,7 +2479,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "dwight_eisenhower".into(),
+                id: PersonDefId::DwightEisenhower,
                 name: "Dwight Eisenhower".into(),
                 class: Class::General,
                 era: Era::Atomic,
@@ -2371,7 +2489,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "edmonia_lewis".into(),
+                id: PersonDefId::EdmoniaLewis,
                 name: "Edmonia Lewis".into(),
                 class: Class::Artist,
                 era: Era::Atomic,
@@ -2391,7 +2509,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "erwin_schrodinger".into(),
+                id: PersonDefId::ErwinSchrodinger,
                 name: "Erwin Schrödinger".into(),
                 class: Class::Scientist,
                 era: Era::Atomic,
@@ -2401,7 +2519,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "georgy_zhukov".into(),
+                id: PersonDefId::GeorgyZhukov,
                 name: "Georgy Zhukov".into(),
                 class: Class::General,
                 era: Era::Atomic,
@@ -2411,7 +2529,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "grace_hopper".into(),
+                id: PersonDefId::GraceHopper,
                 name: "Grace Hopper".into(),
                 class: Class::Admiral,
                 era: Era::Atomic,
@@ -2421,7 +2539,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "helena_rubinstein".into(),
+                id: PersonDefId::HelenaRubinstein,
                 name: "Helena Rubinstein".into(),
                 class: Class::Merchant,
                 era: Era::Atomic,
@@ -2431,7 +2549,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "hg_wells".into(),
+                id: PersonDefId::HgWells,
                 name: "H.G. Wells".into(),
                 class: Class::Writer,
                 era: Era::Atomic,
@@ -2444,7 +2562,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "janaki_ammal".into(),
+                id: PersonDefId::JanakiAmmal,
                 name: "Janaki Ammal".into(),
                 class: Class::Scientist,
                 era: Era::Atomic,
@@ -2454,7 +2572,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "jane_drew".into(),
+                id: PersonDefId::JaneDrew,
                 name: "Jane Drew".into(),
                 class: Class::Engineer,
                 era: Era::Atomic,
@@ -2464,7 +2582,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "john_a_roebling".into(),
+                id: PersonDefId::JohnARoebling,
                 name: "John Roebling".into(),
                 class: Class::Engineer,
                 era: Era::Atomic,
@@ -2474,7 +2592,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "juventino_rosas".into(),
+                id: PersonDefId::JuventinoRosas,
                 name: "Juventino Rosas".into(),
                 class: Class::Musician,
                 era: Era::Atomic,
@@ -2487,7 +2605,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "levi_strauss".into(),
+                id: PersonDefId::LeviStrauss,
                 name: "Levi Strauss".into(),
                 class: Class::Merchant,
                 era: Era::Atomic,
@@ -2497,7 +2615,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "liliuokalani".into(),
+                id: PersonDefId::Liliuokalani,
                 name: "Lili'uokalani".into(),
                 class: Class::Musician,
                 era: Era::Atomic,
@@ -2510,7 +2628,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "margaret_mead".into(),
+                id: PersonDefId::MargaretMead,
                 name: "Margaret Mead".into(),
                 class: Class::Scientist,
                 era: Era::Atomic,
@@ -2520,7 +2638,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "marie_anne_collot".into(),
+                id: PersonDefId::MarieAnneCollot,
                 name: "Marie-Anne Collot".into(),
                 class: Class::Artist,
                 era: Era::Atomic,
@@ -2543,7 +2661,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "mary_leakey".into(),
+                id: PersonDefId::MaryLeakey,
                 name: "Mary Leakey".into(),
                 class: Class::Scientist,
                 era: Era::Atomic,
@@ -2553,7 +2671,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "melitta_bentz".into(),
+                id: PersonDefId::MelittaBentz,
                 name: "Melitta Bentz".into(),
                 class: Class::Merchant,
                 era: Era::Atomic,
@@ -2563,7 +2681,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "rabindranath_tagore".into(),
+                id: PersonDefId::RabindranathTagore,
                 name: "Rabindranath Tagore".into(),
                 class: Class::Writer,
                 era: Era::Atomic,
@@ -2576,7 +2694,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "sergei_korolev".into(),
+                id: PersonDefId::SergeiKorolev,
                 name: "Sergei Korolev".into(),
                 class: Class::Engineer,
                 era: Era::Atomic,
@@ -2586,7 +2704,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "sergey_gorshkov".into(),
+                id: PersonDefId::SergeyGorshkov,
                 name: "Sergei Gorshkov".into(),
                 class: Class::Admiral,
                 era: Era::Atomic,
@@ -2596,7 +2714,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "sudirman".into(),
+                id: PersonDefId::Sudirman,
                 name: "Sudirman".into(),
                 class: Class::General,
                 era: Era::Atomic,
@@ -2606,7 +2724,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "vincent_van_gogh".into(),
+                id: PersonDefId::VincentVanGogh,
                 name: "Vincent van Gogh".into(),
                 class: Class::Artist,
                 era: Era::Atomic,
@@ -2623,7 +2741,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "abdus_salam".into(),
+                id: PersonDefId::AbdusSalam,
                 name: "Abdus Salam".into(),
                 class: Class::Scientist,
                 era: Era::Information,
@@ -2633,7 +2751,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "ahmad_shah_massoud".into(),
+                id: PersonDefId::AhmadShahMassoud,
                 name: "Ahmad Shah Massoud".into(),
                 class: Class::General,
                 era: Era::Information,
@@ -2643,7 +2761,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "amrita_sher_gil".into(),
+                id: PersonDefId::AmritaSherGil,
                 name: "Amrita Sher-Gil".into(),
                 class: Class::Artist,
                 era: Era::Information,
@@ -2657,7 +2775,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "boris_orlovsky".into(),
+                id: PersonDefId::BorisOrlovsky,
                 name: "Boris Orlovsky".into(),
                 class: Class::Artist,
                 era: Era::Information,
@@ -2674,7 +2792,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "carl_sagan".into(),
+                id: PersonDefId::CarlSagan,
                 name: "Carl Sagan".into(),
                 class: Class::Scientist,
                 era: Era::Information,
@@ -2684,7 +2802,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "charles_correa".into(),
+                id: PersonDefId::CharlesCorrea,
                 name: "Charles Correa".into(),
                 class: Class::Engineer,
                 era: Era::Information,
@@ -2694,7 +2812,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "clancy_fernando".into(),
+                id: PersonDefId::ClancyFernando,
                 name: "Clancy Fernando".into(),
                 class: Class::Admiral,
                 era: Era::Information,
@@ -2704,7 +2822,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "estee_lauder".into(),
+                id: PersonDefId::EsteeLauder,
                 name: "Estée Lauder".into(),
                 class: Class::Merchant,
                 era: Era::Information,
@@ -2714,7 +2832,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "gabriela_mistral".into(),
+                id: PersonDefId::GabrielaMistral,
                 name: "Gabriela Mistral".into(),
                 class: Class::Writer,
                 era: Era::Information,
@@ -2733,7 +2851,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "gauhar_jaan".into(),
+                id: PersonDefId::GauharJaan,
                 name: "Gauhar Jaan".into(),
                 class: Class::Musician,
                 era: Era::Information,
@@ -2746,7 +2864,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "gustav_klimt".into(),
+                id: PersonDefId::GustavKlimt,
                 name: "Gustav Klimt".into(),
                 class: Class::Artist,
                 era: Era::Information,
@@ -2766,7 +2884,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "jamsetji_tata".into(),
+                id: PersonDefId::JamsetjiTata,
                 name: "Jamsetji Tata".into(),
                 class: Class::Merchant,
                 era: Era::Information,
@@ -2776,7 +2894,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "joseph_paxton".into(),
+                id: PersonDefId::JosephPaxton,
                 name: "Joseph Paxton".into(),
                 class: Class::Engineer,
                 era: Era::Information,
@@ -2786,7 +2904,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "karel_capek".into(),
+                id: PersonDefId::KarelCapek,
                 name: "Karel Capek".into(),
                 class: Class::Writer,
                 era: Era::Information,
@@ -2802,7 +2920,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "kenzo_tange".into(),
+                id: PersonDefId::KenzoTange,
                 name: "Kenzo Tange".into(),
                 class: Class::Engineer,
                 era: Era::Information,
@@ -2812,7 +2930,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "mary_cassatt".into(),
+                id: PersonDefId::MaryCassatt,
                 name: "Mary Cassatt".into(),
                 class: Class::Artist,
                 era: Era::Information,
@@ -2829,7 +2947,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "masaru_ibuka".into(),
+                id: PersonDefId::MasaruIbuka,
                 name: "Masaru Ibuka".into(),
                 class: Class::Merchant,
                 era: Era::Information,
@@ -2839,7 +2957,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "mykola_leontovych".into(),
+                id: PersonDefId::MykolaLeontovych,
                 name: "Mykola Leontovych".into(),
                 class: Class::Musician,
                 era: Era::Information,
@@ -2852,7 +2970,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "stephanie_kwolek".into(),
+                id: PersonDefId::StephanieKwolek,
                 name: "Stephanie Kwolek".into(),
                 class: Class::Scientist,
                 era: Era::Information,
@@ -2862,7 +2980,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "vijaya_wimalaratne".into(),
+                id: PersonDefId::VijayaWimalaratne,
                 name: "Vijaya Wimalaratne".into(),
                 class: Class::General,
                 era: Era::Information,
@@ -2872,7 +2990,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "wassily_kandinsky".into(),
+                id: PersonDefId::WassilyKandinsky,
                 name: "Wassily Kandinsky".into(),
                 class: Class::Artist,
                 era: Era::Information,
@@ -2886,7 +3004,7 @@ pub fn roster() -> &'static [PersonDef] {
             },
             PersonDef {
                 activation_site: ActivationSite::Ordinary,
-                id: "wernher_von_braun".into(),
+                id: PersonDefId::WernherVonBraun,
                 name: "Wernher von Braun".into(),
                 class: Class::Engineer,
                 era: Era::Information,
@@ -2895,7 +3013,9 @@ pub fn roster() -> &'static [PersonDef] {
                 limitations: vec![],
             },
         ];
-        for d in &mut definitions {
+        assert_eq!(definitions.len(), PersonDefId::ALL.len());
+        for (expected, d) in PersonDefId::ALL.iter().zip(&mut definitions) {
+            assert_eq!(d.id, *expected, "Great Person roster order changed");
             super::people::complete_definition(d);
             assert!(
                 !matches!(&d.ability,Ability::Effects(e) if e.is_empty()),
@@ -2915,45 +3035,33 @@ mod tests {
     #[test]
     fn race_memberships_load_named_snapshots_and_save_lexically() {
         let mut snapshot = to_value(State::default()).unwrap();
-        snapshot["claimed"] = json!([
-            "wernher_von_braun",
-            "artemisia",
-            "authored_person",
-            "artemisia"
-        ]);
-        snapshot["skipped"] = json!(["hypatia", "older_snapshot_person"]);
-        snapshot["passed"] = json!({ "1": ["vijaya_wimalaratne", "boudica", "authored_person"] });
+        snapshot["claimed"] = json!(["wernher_von_braun", "artemisia", "artemisia"]);
+        snapshot["skipped"] = json!(["hypatia"]);
+        snapshot["passed"] = json!({ "1": ["vijaya_wimalaratne", "boudica"] });
 
+        let mut malformed = snapshot.clone();
+        malformed["claimed"] = json!(["authored_person"]);
+        assert!(serde_json::from_value::<State>(malformed).is_err());
         let mut state: State = serde_json::from_value(snapshot).unwrap();
         let artemisia = PersonDefId::from_key("artemisia").unwrap();
         let hypatia = PersonDefId::from_key("hypatia").unwrap();
         let boudica = PersonDefId::from_key("boudica").unwrap();
         assert!(state.claimed.contains_id(artemisia));
-        assert!(state.claimed.contains("authored_person"));
         assert!(state.skipped.contains_id(hypatia));
         assert!(!state.claimed.contains_id(hypatia));
         assert!(state.passed[&PlayerId(1)].contains_id(boudica));
-        assert!(state.passed[&PlayerId(1)].contains("authored_person"));
         assert!(!state.claimed.insert_id(artemisia));
         assert!(state.claimed.insert_id(hypatia));
 
         let saved = to_value(state).unwrap();
         assert_eq!(
             saved["claimed"],
-            json!([
-                "artemisia",
-                "authored_person",
-                "hypatia",
-                "wernher_von_braun"
-            ]),
+            json!(["artemisia", "hypatia", "wernher_von_braun"]),
         );
-        assert_eq!(
-            saved["skipped"],
-            json!(["hypatia", "older_snapshot_person"])
-        );
+        assert_eq!(saved["skipped"], json!(["hypatia"]));
         assert_eq!(
             saved["passed"],
-            json!({ "1": ["authored_person", "boudica", "vijaya_wimalaratne"] }),
+            json!({ "1": ["boudica", "vijaya_wimalaratne"] }),
         );
     }
 }

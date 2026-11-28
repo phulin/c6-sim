@@ -1642,7 +1642,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
             .get(actor)
             .unwrap()
             .great_people_points
-            .get("scientist"),
+            .get_class(c6_sim::culture::Class::Scientist),
         None
     );
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
@@ -1662,7 +1662,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         .get_mut(actor)
         .unwrap()
         .great_people_points
-        .insert("scientist".into(), bank);
+        .insert_class(c6_sim::culture::Class::Scientist, bank);
     let recruit = Command::System(SystemCommand::Culture(culture::Command::Recruit {
         class,
         payment: Payment::Points,
@@ -1674,7 +1674,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         Some(other)
     );
     assert_eq!(
-        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
+        sim.game.players.get(actor).unwrap().great_people_points[c6_sim::culture::Class::Scientist],
         bank
     );
     assert_eq!(
@@ -1682,7 +1682,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         Some(actor)
     );
     assert_eq!(
-        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
+        sim.game.players.get(actor).unwrap().great_people_points[c6_sim::culture::Class::Scientist],
         cost
     );
     assert!(sim.player_view().unwrap().allows(&recruit).unwrap());

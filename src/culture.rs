@@ -58,6 +58,26 @@ impl Class {
         Self::Artist,
         Self::Musician,
     ];
+    // Historical lowercase key order, used by save maps and legacy Congress ties.
+    pub(crate) const KEY_ORDER: [Self; Self::ALL.len()] = [
+        Self::Admiral,
+        Self::Artist,
+        Self::Engineer,
+        Self::General,
+        Self::Merchant,
+        Self::Musician,
+        Self::Prophet,
+        Self::Scientist,
+        Self::Writer,
+    ];
+
+    pub(crate) fn key_order(self) -> usize {
+        Self::KEY_ORDER
+            .iter()
+            .position(|&class| class == self)
+            .unwrap()
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Self::General => "general",
@@ -72,7 +92,7 @@ impl Class {
         }
     }
 
-    pub(crate) fn from_key(key: &str) -> Option<Self> {
+    fn from_key(key: &str) -> Option<Self> {
         Some(match key {
             "general" => Self::General,
             "admiral" => Self::Admiral,
@@ -87,6 +107,47 @@ impl Class {
         })
     }
 }
+// Project definitions, Patronage targets and point balances use lower-case save keys.
+pub(crate) mod class_key {
+    use super::Class;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(
+        class: &Class,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(class.key())
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Class, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        Class::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown Great Person class: {key}")))
+    }
+
+    #[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+    pub(super) struct SavedClass(#[serde(deserialize_with = "deserialize")] pub Class);
+
+    pub(crate) mod optional {
+        use super::*;
+
+        pub(crate) fn serialize<S: Serializer>(
+            class: &Option<Class>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            class.map(Class::key).serialize(serializer)
+        }
+
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Class>, D::Error> {
+            Option::<SavedClass>::deserialize(deserializer).map(|class| class.map(|saved| saved.0))
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArtKind {
     Unclassified,
@@ -118,7 +179,7 @@ pub enum ActivationSite {
 pub struct PersonDef {
     #[serde(default)]
     pub activation_site: ActivationSite,
-    pub id: String,
+    pub id: PersonDefId,
     pub name: String,
     pub class: Class,
     pub era: Era,
@@ -132,7 +193,7 @@ pub enum Ability {
     FoundReligion,
     Effects(Vec<PersonEffect>),
 }
-pub use roster::{PersonDefId, PersonKey, PersonSet, roster};
+pub use roster::{PersonDefId, PersonSet, roster};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     #[serde(default)]
@@ -217,7 +278,7 @@ pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Person {
-    pub definition: PersonKey,
+    pub definition: PersonDefId,
     pub owner: PlayerId,
     pub charges: u32,
     pub location: PersonLocation,
@@ -771,25 +832,6 @@ pub(crate) fn award_project_person_points(
     credit_person_points(rules, game, actor, class, amount);
 }
 
-/// Apply awards from the authored project field, which also accepts custom point keys.
-pub(crate) fn award_named_project_person_points(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    key: &str,
-    amount: i32,
-) {
-    if let Some(class) = Class::from_key(key) {
-        award_project_person_points(rules, game, actor, class, amount);
-    } else if amount > 0 && earns_great_people_points(game, actor) {
-        game.players
-            .get_mut(actor)
-            .unwrap()
-            .great_people_points
-            .credit_custom(key, amount);
-    }
-}
-
 fn credit_person_points(
     rules: &Ruleset,
     game: &mut Game,
@@ -824,11 +866,8 @@ struct RecruitmentQuote {
 
 impl RecruitmentQuote {
     fn for_candidate(game: &Game, actor: PlayerId, id: PersonDefId) -> Self {
-        Self::new(game, actor, id.definition(), Some(id))
-    }
-
-    fn new(game: &Game, actor: PlayerId, definition: &PersonDef, id: Option<PersonDefId>) -> Self {
-        let candidate_cost = people::stock_candidate_cost(game, definition, id);
+        let definition = id.definition();
+        let candidate_cost = people::stock_candidate_cost(game, id);
         Self {
             class: definition.class,
             points: candidate_cost
@@ -885,10 +924,10 @@ impl RecruitmentQuote {
 }
 
 pub fn patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
-    RecruitmentQuote::new(game, actor, d, PersonDefId::from_key(&d.id)).gold(game, actor)
+    RecruitmentQuote::for_candidate(game, actor, d.id).gold(game, actor)
 }
 pub fn faith_patronage_cost(rules: &Ruleset, game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
-    RecruitmentQuote::new(game, actor, d, PersonDefId::from_key(&d.id)).faith(rules, game, actor)
+    RecruitmentQuote::for_candidate(game, actor, d.id).faith(rules, game, actor)
 }
 
 const COMMAND_PREREQUISITES: &str = "culture command prerequisites unmet or ability unsupported";

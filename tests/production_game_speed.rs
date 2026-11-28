@@ -268,7 +268,10 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
         );
         assert_eq!(completed_city.production_bank.overflow, 7);
         let player = sim.game.players.get(actor).unwrap();
-        assert_eq!(player.great_people_points["scientist"], 1_000);
+        assert_eq!(
+            player.great_people_points[c6_sim::culture::Class::Scientist],
+            1_000
+        );
         select(sim, project.clone());
         assert_eq!(production::progress(&sim.game, city), 0);
         assert_eq!(

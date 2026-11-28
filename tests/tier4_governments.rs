@@ -390,7 +390,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .get(PlayerId(0))
             .unwrap()
             .great_people_points
-            .get("scientist")
+            .get_class(c6_sim::culture::Class::Scientist)
             .copied()
             .unwrap_or(0)
     };

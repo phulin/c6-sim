@@ -146,8 +146,8 @@ pub(crate) fn award_points(
 ) {
     if let Some(economy) = &project.district_economy {
         award_district_points(rules, game, actor, economy);
-    } else if let Some(class) = &project.great_person_class {
-        crate::culture::award_named_project_person_points(
+    } else if let Some(class) = project.great_person_class {
+        crate::culture::award_project_person_points(
             rules,
             game,
             actor,
@@ -171,7 +171,7 @@ fn award_district_points(
     ));
     for (&class, &base) in &economy.base_points {
         let base_award = i64::from(base) * (100 + 7 * progress) / 100;
-        let percent = (100 + crate::congress::great_person_percent(game, class.key())).max(0);
+        let percent = (100 + crate::congress::great_person_percent(game, class)).max(0);
         // A whole point becomes 100 fixed-point units. The percentage denominator cancels.
         let points = base_award
             .saturating_mul(i64::from(percent))

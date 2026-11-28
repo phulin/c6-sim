@@ -1,3 +1,4 @@
+use crate::culture::PersonDefId;
 use crate::ids::DistrictId;
 use crate::model::{BuildingKind, DistrictKind, ImprovementKind, ProjectKind, WonderKind};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -78,6 +79,7 @@ pub(super) enum StockMilestone {
     Building(BuildingMilestone, DistrictId, BuildingKind),
     Wonder(WonderKind),
     Project(ProjectKind),
+    GreatPerson(PersonDefId),
     Unique(InfrastructureKind),
 }
 
@@ -86,6 +88,7 @@ impl StockMilestone {
         let (prefix, value) = key.split_once(':')?;
         match prefix {
             "wonder" => value.parse().ok().map(Self::Wonder),
+            "great-person" => PersonDefId::from_key(value).map(Self::GreatPerson),
             "project" => value.parse().ok().map(Self::Project),
             "unique-infrastructure" => InfrastructureKind::from_wire(value).map(Self::Unique),
             _ => {
@@ -111,6 +114,7 @@ impl fmt::Display for StockMilestone {
             }
             Self::Wonder(kind) => write!(formatter, "wonder:{kind}"),
             Self::Project(kind) => write!(formatter, "project:{kind}"),
+            Self::GreatPerson(id) => write!(formatter, "great-person:{id}"),
             Self::Unique(kind) => write!(formatter, "unique-infrastructure:{kind}"),
         }
     }
@@ -141,6 +145,10 @@ impl MilestoneKey {
 
     pub(super) fn project(kind: ProjectKind) -> Self {
         Self::Stock(StockMilestone::Project(kind))
+    }
+
+    pub(super) fn great_person(id: PersonDefId) -> Self {
+        Self::Stock(StockMilestone::GreatPerson(id))
     }
 
     pub(super) fn other(key: String) -> Self {
@@ -234,6 +242,10 @@ impl<'de> Deserialize<'de> for Milestones {
         for key in BTreeSet::<String>::deserialize(deserializer)? {
             if let Some(kind) = StockMilestone::from_wire(&key) {
                 milestones.stock.insert(kind);
+            } else if key.starts_with("great-person:") {
+                return Err(serde::de::Error::custom(format!(
+                    "unknown Great Person milestone: {key}"
+                )));
             } else {
                 milestones.other.insert(key);
             }
@@ -248,7 +260,7 @@ mod tests {
 
     #[test]
     fn stock_milestones_keep_legacy_lexical_save_representation() {
-        let wire = r#"["eureka:pottery","project:launch_earth_satellite","science-building:2:library","unique-infrastructure:madrasa","unique-infrastructure:mission","wonder:great_library"]"#;
+        let wire = r#"["eureka:pottery","great-person:artemisia","project:launch_earth_satellite","science-building:2:library","unique-infrastructure:madrasa","unique-infrastructure:mission","wonder:great_library"]"#;
         let mut ledger: Milestones = serde_json::from_str(wire).unwrap();
         assert!(!ledger.insert(MilestoneKey::building(
             BuildingMilestone::Science,
@@ -267,6 +279,7 @@ mod tests {
         );
         assert!(!ledger.insert(MilestoneKey::wonder(WonderKind::GreatLibrary)));
         assert!(!ledger.insert(MilestoneKey::project(ProjectKind::LaunchEarthSatellite)));
+        assert!(!ledger.insert(MilestoneKey::great_person(PersonDefId::Artemisia)));
         assert!(ledger.contains("eureka:pottery"));
         assert_eq!(serde_json::to_string(&ledger).unwrap(), wire);
     }

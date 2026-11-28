@@ -695,22 +695,26 @@ pub(super) fn interrupted_envoy_levy(
             .map(|index| (index, former))
     })
 }
-pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i32 {
+pub fn citystate_great_people_bonus(
+    game: &Game,
+    city: CityId,
+    class: crate::culture::Class,
+) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
     if !has_suzerain_ability(game, c.owner, SuzerainAbility::Bologna) {
         return 0;
     }
+    use crate::culture::Class;
     let kind = match class {
-        "scientist" => DistrictKind::Campus,
-        "engineer" => DistrictKind::IndustrialZone,
-        "merchant" => DistrictKind::CommercialHub,
-        "prophet" => DistrictKind::HolySite,
-        "general" => DistrictKind::Encampment,
-        "admiral" => DistrictKind::Harbor,
-        "writer" | "artist" | "musician" => DistrictKind::TheaterSquare,
-        _ => return 0,
+        Class::Scientist => DistrictKind::Campus,
+        Class::Engineer => DistrictKind::IndustrialZone,
+        Class::Merchant => DistrictKind::CommercialHub,
+        Class::Prophet => DistrictKind::HolySite,
+        Class::General => DistrictKind::Encampment,
+        Class::Admiral => DistrictKind::Harbor,
+        Class::Writer | Class::Artist | Class::Musician => DistrictKind::TheaterSquare,
     };
     c.districts
         .iter()
@@ -744,12 +748,12 @@ pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i
                 return 100 * (1 + d.operating_buildings().count() as i32);
             }
             let buildings: &[BuildingKind] = match class {
-                "writer" => &[BuildingKind::Amphitheater],
-                "artist" => &[BuildingKind::ArtMuseum, BuildingKind::ArchaeologicalMuseum],
-                "musician" => &[BuildingKind::BroadcastCenter],
+                Class::Writer => &[BuildingKind::Amphitheater],
+                Class::Artist => &[BuildingKind::ArtMuseum, BuildingKind::ArchaeologicalMuseum],
+                Class::Musician => &[BuildingKind::BroadcastCenter],
                 _ => &[],
             };
-            100 * (i32::from(class == "writer")
+            100 * (i32::from(class == Class::Writer)
                 + d.operating_buildings()
                     .filter(|b| buildings.contains(b))
                     .count() as i32)

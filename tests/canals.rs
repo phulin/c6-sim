@@ -1081,11 +1081,11 @@ fn on_map_people_keep_land_canal_surface_and_admiral_maritime_passage() {
     for (key, position) in [("euclid", bank), ("gaius_duilius", ports[0])] {
         let d = c6_sim::culture::roster()
             .iter()
-            .find(|d| d.id == key)
+            .find(|d| d.id.key() == key)
             .unwrap();
         people.push(game.systems.culture.people.len() as u32);
         game.systems.culture.people.push(c6_sim::culture::Person {
-            definition: key.into(),
+            definition: d.id,
             owner: actor,
             charges: c6_sim::culture::definition_charges(d),
             location: c6_sim::culture::PersonLocation::OnMap {

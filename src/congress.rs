@@ -778,7 +778,16 @@ fn stock_ordinary_ballot_outcome(
         index.unwrap_or(usize::MAX)
     };
     let target = finalists
-        .min_by_key(|&target| (target_index(target), target))
+        .min_by(|&target, &other| {
+            target_index(target)
+                .cmp(&target_index(other))
+                .then_with(|| match (target, other) {
+                    (Target::GreatPersonClass(class), Target::GreatPersonClass(other)) => {
+                        class.key_order().cmp(&other.key_order())
+                    }
+                    _ => target.cmp(other),
+                })
+        })
         .unwrap();
     (side, target.clone())
 }

@@ -80,16 +80,16 @@ pub fn purchase_percent(game: &Game, currency: &str) -> i32 {
         .map(|e| if e.side == Side::A { 100 } else { -50 })
         .sum()
 }
-pub fn great_person_percent(game: &Game, class: &str) -> i32 {
+pub fn great_person_percent(game: &Game, class: crate::culture::Class) -> i32 {
     active(game, Resolution::Patronage)
-        .filter(|e| matches!(&e.target,Target::GreatPersonClass(c) if c==class))
+        .filter(|e| matches!(&e.target,Target::GreatPersonClass(c) if *c == class))
         .map(|e| if e.side == Side::A { 100 } else { -100 })
         .sum()
 }
 
 pub(crate) fn great_person_points_blocked(game: &Game, class: crate::culture::Class) -> bool {
     active(game, Resolution::Patronage).any(|e| {
-        e.side == Side::B && matches!(&e.target, Target::GreatPersonClass(c) if c == class.key())
+        e.side == Side::B && matches!(&e.target, Target::GreatPersonClass(c) if *c == class)
     })
 }
 pub fn trade_yields(game: &Game, destination_owner: PlayerId) -> Yields {

@@ -42,7 +42,7 @@ fn add_person(sim: &mut Simulator, class: Class, location: PersonLocation) -> u3
     let people = &mut sim.game.systems.culture.people;
     let id = people.len() as u32;
     people.push(Person {
-        definition: definition.id.as_str().into(),
+        definition: definition.id,
         owner: OWNER,
         charges: u32::from(matches!(location, PersonLocation::OnMap { .. })),
         location,
@@ -77,7 +77,7 @@ fn culture_command(command: culture::Command) -> Command {
 fn disbanding_a_standalone_great_person_preserves_recruitment_without_activation() {
     let mut sim = fixture();
     let class = Class::Writer;
-    let recruited = culture::candidate(&sim.game, class).unwrap().id.clone();
+    let recruited = culture::candidate(&sim.game, class).unwrap().id;
     culture::grant_person(&sim.rules, &mut sim.game, OWNER, class).unwrap();
     let person = 0;
     let (plot, _) = culture::person_position(&sim.game, person).unwrap();
@@ -111,8 +111,8 @@ fn disbanding_a_standalone_great_person_preserves_recruitment_without_activation
 
     let culture = &sim.game.systems.culture;
     let record = &culture.people[person as usize];
-    assert!(culture.claimed.contains(&recruited));
-    assert_eq!(record.definition.as_str(), recruited);
+    assert!(culture.claimed.contains_id(recruited));
+    assert_eq!(record.definition, recruited);
     assert_eq!(record.owner, OWNER);
     assert_eq!(record.location, PersonLocation::Retired);
     assert_eq!(record.charges, 0);
@@ -557,9 +557,7 @@ fn rival_reads_foreign_great_person_identity_and_hp_only_in_current_sight() {
             embarked: false,
         },
     );
-    let definition = sim.game.systems.culture.people[person as usize]
-        .definition
-        .clone();
+    let definition = sim.game.systems.culture.people[person as usize].definition;
     let tile = sim.game.board.get(PLOT).unwrap().clone();
     let rival = sim.game.players.get_mut(RIVAL).unwrap();
     rival.visible.insert(PLOT);
@@ -593,7 +591,7 @@ fn rival_reads_foreign_great_person_identity_and_hp_only_in_current_sight() {
         [VisibleGreatPerson {
             id: person,
             owner: OWNER,
-            definition: &definition,
+            definition,
             hp: 35,
         }]
     );

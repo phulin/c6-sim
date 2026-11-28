@@ -313,7 +313,7 @@ pub enum HistoricMoment {
         kind: DistrictKind,
     },
     GreatPerson {
-        person: String,
+        person: crate::culture::PersonDefId,
     },
     FirstUnit {
         class: String,
@@ -521,12 +521,14 @@ impl HistoricMoment {
             DistrictFullyDeveloped { kind, .. } => {
                 (format!("fully-developed-district:{kind}"), 3, None, 0)
             }
-            GreatPerson { person } => (
-                format!("great-person:{person}"),
-                1,
-                Some(Dedication::SkyAndStars),
-                1,
-            ),
+            GreatPerson { person } => {
+                return (
+                    MilestoneKey::great_person(*person),
+                    1,
+                    Some(Dedication::SkyAndStars),
+                    1,
+                );
+            }
             FirstUnit { class } => (
                 format!("first-unit:{class}"),
                 if class == "sea" {

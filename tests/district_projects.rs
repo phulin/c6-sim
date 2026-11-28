@@ -321,7 +321,7 @@ fn district_project_floors_research_before_quick_speed_and_awards_whole_points()
         &mut vec![]
     ));
     assert_eq!(
-        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
+        sim.game.players.get(actor).unwrap().great_people_points[c6_sim::culture::Class::Scientist],
         2_600
     );
 }
@@ -341,11 +341,14 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
         },
     )
     .unwrap();
-    for (class, side) in [("writer", Side::B), ("artist", Side::A)] {
+    for (class, side) in [
+        (c6_sim::culture::Class::Writer, Side::B),
+        (c6_sim::culture::Class::Artist, Side::A),
+    ] {
         sim.game.systems.congress.active.push(Enactment {
             resolution: Resolution::Patronage,
             side,
-            target: Target::GreatPersonClass(class.into()),
+            target: Target::GreatPersonClass(class),
             expires: sim.game.turn + 10,
         });
     }
@@ -359,9 +362,13 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
         &mut vec![]
     ));
     let p = sim.game.players.get(actor).unwrap();
-    assert_eq!(p.great_people_points.get("writer"), None);
-    assert_eq!(p.great_people_points["artist"], 1_000);
-    assert_eq!(p.great_people_points["musician"], 500);
+    assert_eq!(
+        p.great_people_points
+            .get_class(c6_sim::culture::Class::Writer),
+        None
+    );
+    assert_eq!(p.great_people_points[c6_sim::culture::Class::Artist], 1_000);
+    assert_eq!(p.great_people_points[c6_sim::culture::Class::Musician], 500);
     assert_eq!(p.faith.hundredths(), before_faith);
     assert_eq!(p.civic_research.invested("code_of_laws"), 0);
     let c = sim.game.cities.get(city).unwrap();

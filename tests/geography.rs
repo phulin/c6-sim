@@ -719,11 +719,11 @@ fn distinct_wonder_effects_city_scope_and_freshwater() {
     g.board.get_mut(a).unwrap().owner = Some(p);
     turn(&r, &mut g, p);
     assert_eq!(
-        g.players.get(p).unwrap().great_people_points["general"],
+        g.players.get(p).unwrap().great_people_points[c6_sim::culture::Class::General],
         200
     );
     assert_eq!(
-        g.players.get(p).unwrap().great_people_points["merchant"],
+        g.players.get(p).unwrap().great_people_points[c6_sim::culture::Class::Merchant],
         200
     );
     let (_, mut g, p) = fixture();

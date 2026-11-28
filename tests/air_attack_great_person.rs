@@ -155,7 +155,7 @@ fn stock_air_attack_reselects_and_damages_a_great_person_under_parked_aircraft()
             .systems
             .culture
             .claimed
-            .contains(lost.definition.as_str())
+            .contains_id(lost.definition)
     );
     assert!(
         !sim.game

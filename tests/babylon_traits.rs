@@ -354,7 +354,7 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
             .get(a)
             .unwrap()
             .great_people_points
-            .get("scientist"),
+            .get_class(c6_sim::culture::Class::Scientist),
         None
     );
     s.game.players.get_mut(a).unwrap().government_phase = GovernmentPhase::Anarchy {

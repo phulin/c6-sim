@@ -31,7 +31,7 @@ pub enum ProductionSource {
 pub enum GameEvent {
     GreatPersonRecruited {
         actor: PlayerId,
-        person: String,
+        person: crate::culture::PersonDefId,
         class: crate::culture::Class,
         points_cost: i32,
         /// Shared candidates absent when the stock recruitment was recorded.

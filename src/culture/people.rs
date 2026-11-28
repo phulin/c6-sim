@@ -221,11 +221,7 @@ pub enum PersonWaiting {
 }
 
 fn stock_standalone_person(_rules: &Ruleset, person: &Person) -> bool {
-    person.charges > 0
-        && person.on_map().is_some()
-        && person
-            .definition()
-            .is_some_and(|definition| definition.class != Class::Prophet)
+    person.charges > 0 && person.on_map().is_some() && person.definition().class != Class::Prophet
 }
 
 pub(super) struct PersonWaitPlan {
@@ -336,41 +332,23 @@ pub(crate) fn release_person_round_hold(game: &mut Game, owner: PlayerId) {
 
 /// Pass discounts use roster IDs in play and lexical keys in saved games.
 #[derive(Clone, Debug, Default)]
-pub struct PersonPassDiscounts {
-    known: BTreeMap<PersonDefId, i32>,
-    other: BTreeMap<String, i32>,
-}
+pub struct PersonPassDiscounts(BTreeMap<PersonDefId, i32>);
 
 impl PersonPassDiscounts {
-    pub fn get(&self, key: &str) -> Option<&i32> {
-        self.get_resolved(key, PersonDefId::from_key(key))
+    pub fn get(&self, id: PersonDefId) -> Option<&i32> {
+        self.0.get(&id)
     }
 
-    pub fn insert(&mut self, key: String, discount: i32) -> Option<i32> {
-        match PersonDefId::from_key(&key) {
-            Some(id) => self.known.insert(id, discount),
-            None => self.other.insert(key, discount),
-        }
-    }
-
-    fn get_resolved(&self, key: &str, id: Option<PersonDefId>) -> Option<&i32> {
-        match id {
-            Some(id) => self.known.get(&id),
-            None => self.other.get(key),
-        }
+    pub fn insert(&mut self, id: PersonDefId, discount: i32) -> Option<i32> {
+        self.0.insert(id, discount)
     }
 }
 
 impl Serialize for PersonPassDiscounts {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.known
+        self.0
             .iter()
-            .map(|(id, amount)| (id.definition().id.as_str(), amount))
-            .chain(
-                self.other
-                    .iter()
-                    .map(|(key, amount)| (key.as_str(), amount)),
-            )
+            .map(|(id, amount)| (id.key(), amount))
             .collect::<BTreeMap<_, _>>()
             .serialize(serializer)
     }
@@ -378,11 +356,7 @@ impl Serialize for PersonPassDiscounts {
 
 impl<'de> Deserialize<'de> for PersonPassDiscounts {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut discounts = Self::default();
-        for (key, amount) in BTreeMap::deserialize(deserializer)? {
-            discounts.insert(key, amount);
-        }
-        Ok(discounts)
+        BTreeMap::deserialize(deserializer).map(Self)
     }
 }
 
@@ -456,22 +430,13 @@ fn era_cost(era: Era) -> i32 {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Race {
-    pub definition: PersonKey,
+    pub definition: PersonDefId,
     pub cost: i32,
     pub appearance_era: Era,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reservation: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_turn: Option<u32>,
-}
-
-impl Race {
-    fn matches(&self, definition: &PersonDef, id: Option<PersonDefId>) -> bool {
-        match id {
-            Some(id) => self.definition.id() == Some(id),
-            None => self.definition.as_str() == definition.id,
-        }
-    }
 }
 
 fn unclaimed_person(game: &Game, id: PersonDefId) -> bool {
@@ -499,7 +464,7 @@ pub(super) fn stock_race_base_cost(game: &Game, definition: &PersonDef) -> i32 {
 
 fn active_race_candidate_id(game: &Game, class: Class) -> Option<PersonDefId> {
     let race = game.systems.culture.people_effects.races.get(&class)?;
-    let id = race.definition.id()?;
+    let id = race.definition;
     (id.definition().class == class && unclaimed_person(game, id)).then_some(id)
 }
 #[cfg(test)]
@@ -547,12 +512,11 @@ pub(super) fn points_convert_to_faith(
 }
 
 pub(super) fn has_received_prophet(game: &Game, actor: PlayerId) -> bool {
-    game.systems.culture.people.iter().any(|person| {
-        person.owner == actor
-            && person
-                .definition()
-                .is_some_and(|definition| definition.class == Class::Prophet)
-    })
+    game.systems
+        .culture
+        .people
+        .iter()
+        .any(|person| person.owner == actor && person.definition().class == Class::Prophet)
 }
 
 /// Draw each class's opening candidate once, in the same order as match setup.
@@ -635,7 +599,7 @@ fn replace_stock_candidate(rules: &Ruleset, game: &mut Game, removed: &PersonDef
 
 fn store_race(game: &mut Game, id: PersonDefId, cost: i32) {
     let race = Race {
-        definition: id.into(),
+        definition: id,
         cost,
         appearance_era: game.world.era,
         reservation: None,
@@ -650,28 +614,15 @@ fn store_race(game: &mut Game, id: PersonDefId, cost: i32) {
 /// The actor-adjusted points projection. Stock purchases use `RecruitmentQuote`
 /// to compare the shared standing price with the player's effective balance.
 pub fn recruitment_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
-    recruitment_cost_resolved(game, actor, d, PersonDefId::from_key(&d.id))
-}
-
-pub(super) fn recruitment_cost_resolved(
-    game: &Game,
-    actor: PlayerId,
-    d: &PersonDef,
-    id: Option<PersonDefId>,
-) -> i32 {
     let people = &game.systems.culture.people_effects;
     let cost = people
         .races
         .get(&d.class)
-        .filter(|race| race.matches(d, id))
+        .filter(|race| race.definition == d.id)
         .map(|r| r.cost)
         .unwrap_or_else(|| stock_race_base_cost(game, d));
     (cost
-        - people
-            .pass_discounts
-            .get_resolved(&d.id, id)
-            .copied()
-            .unwrap_or(0)
+        - people.pass_discounts.get(d.id).copied().unwrap_or(0)
         - empire_bonus(game, actor, EmpireBonusKind::FreePeoplePoints))
     .saturating_sub(crate::congress::great_person_cost_credit(game, actor))
     .max(0)
@@ -683,7 +634,7 @@ pub fn remaining_prophets(game: &Game) -> usize {
             .culture
             .people
             .iter()
-            .filter(|p| p.definition().is_some_and(|d| d.class == Class::Prophet))
+            .filter(|p| p.definition().class == Class::Prophet)
             .count(),
     )
 }
@@ -691,14 +642,14 @@ pub fn definition_charges(d: &PersonDef) -> u32 {
     if let Ability::Works(works) = &d.ability {
         return works.len() as u32;
     }
-    match d.id.as_str() {
-        "marcus_licinius_crassus" | "james_of_st_george" => 3,
-        "imhotep"
-        | "isidore_of_miletus"
-        | "filippo_brunelleschi"
-        | "gustave_eiffel"
-        | "dandara"
-        | "john_a_roebling" => 2,
+    match d.id {
+        PersonDefId::MarcusLiciniusCrassus | PersonDefId::JamesOfStGeorge => 3,
+        PersonDefId::Imhotep
+        | PersonDefId::IsidoreOfMiletus
+        | PersonDefId::FilippoBrunelleschi
+        | PersonDefId::GustaveEiffel
+        | PersonDefId::Dandara
+        | PersonDefId::JohnARoebling => 2,
         _ => 1,
     }
 }
@@ -713,7 +664,7 @@ pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points
         game,
         crate::engine::GameEvent::GreatPersonRecruited {
             actor,
-            person: d.id.clone(),
+            person: d.id,
             class: d.class,
             points_cost,
             stock_closed_classes,
@@ -722,9 +673,7 @@ pub(super) fn on_recruit(game: &mut Game, actor: PlayerId, d: &PersonDef, points
 }
 
 pub(crate) fn person_is_admiral(person: &Person) -> bool {
-    person
-        .definition()
-        .is_some_and(|definition| definition.class == Class::Admiral)
+    person.definition().class == Class::Admiral
 }
 pub(super) fn stock_submerged_coast(game: &Game, plot: PlotId, tile: &Plot) -> bool {
     tile.terrain == Terrain::Coast
@@ -1056,7 +1005,10 @@ impl PersonMove {
         if !step.terrain_allowed(game, actor, player, tile)
             || !tile.owner.is_none_or(|owner| {
                 owner == actor
-                    || matches!(p.definition.as_str(), "matthew_perry" | "zhou_daguan")
+                    || matches!(
+                        p.definition,
+                        PersonDefId::MatthewPerry | PersonDefId::ZhouDaguan
+                    )
                     || crate::diplomacy::has_open_borders(rules, game, owner, actor)
                     || crate::systems::is_at_war(game, actor, owner)
             })
@@ -1328,34 +1280,40 @@ pub(super) fn contextual_site_allows(
 }
 
 pub fn required_district(d: &PersonDef) -> Option<DistrictKind> {
-    match d.id.as_str() {
-        "joseph_paxton" => return Some(DistrictKind::EntertainmentComplex),
-        "horatio_nelson" => return Some(DistrictKind::Harbor),
-        "carl_sagan" | "stephanie_kwolek" => return Some(DistrictKind::Spaceport),
+    match d.id {
+        PersonDefId::JosephPaxton => return Some(DistrictKind::EntertainmentComplex),
+        PersonDefId::HoratioNelson => return Some(DistrictKind::Harbor),
+        PersonDefId::CarlSagan | PersonDefId::StephanieKwolek => {
+            return Some(DistrictKind::Spaceport);
+        }
         _ => {}
     }
     match d.class {
-        Class::Scientist => match d.id.as_str() {
-            "hildegard_of_bingen" => Some(DistrictKind::HolySite),
-            "galileo_galilei"
-            | "charles_darwin"
-            | "janaki_ammal"
-            | "mary_leakey"
-            | "margaret_mead"
-            | "abu_al_qasim_al_zahrawi" => None,
+        Class::Scientist => match d.id {
+            PersonDefId::HildegardOfBingen => Some(DistrictKind::HolySite),
+            PersonDefId::GalileoGalilei
+            | PersonDefId::CharlesDarwin
+            | PersonDefId::JanakiAmmal
+            | PersonDefId::MaryLeakey
+            | PersonDefId::MargaretMead
+            | PersonDefId::AbuAlQasimAlZahrawi => None,
             _ => Some(DistrictKind::Campus),
         },
-        Class::Engineer => match d.id.as_str() {
-            "leonardo_da_vinci" | "james_watt" | "mimar_sinan" | "nikola_tesla" => {
-                Some(DistrictKind::IndustrialZone)
-            }
-            "robert_goddard" | "sergei_korolev" | "wernher_von_braun" => {
-                Some(DistrictKind::Spaceport)
-            }
+        Class::Engineer => match d.id {
+            PersonDefId::LeonardoDaVinci
+            | PersonDefId::JamesWatt
+            | PersonDefId::MimarSinan
+            | PersonDefId::NikolaTesla => Some(DistrictKind::IndustrialZone),
+            PersonDefId::RobertGoddard
+            | PersonDefId::SergeiKorolev
+            | PersonDefId::WernherVonBraun => Some(DistrictKind::Spaceport),
             _ => None,
         },
-        Class::Merchant => match d.id.as_str() {
-            "colaeus" | "marcus_licinius_crassus" | "zhou_daguan" | "stamford_raffles" => None,
+        Class::Merchant => match d.id {
+            PersonDefId::Colaeus
+            | PersonDefId::MarcusLiciniusCrassus
+            | PersonDefId::ZhouDaguan
+            | PersonDefId::StamfordRaffles => None,
             _ => Some(DistrictKind::CommercialHub),
         },
         _ => None,
@@ -1408,7 +1366,7 @@ impl PersonActivation {
             .on_map()
             .filter(|(_, movement)| !movement.is_empty())
             .ok_or(COMMAND_PREREQUISITES)?;
-        let definition = ready.definition().ok_or(COMMAND_PREREQUISITES)?;
+        let definition = ready.definition();
 
         let site = if definition.activation_site == ActivationSite::Ordinary {
             None
@@ -1508,7 +1466,7 @@ impl PersonActivation {
                 game.systems.culture.works.push(Work {
                     name: name.clone(),
                     kind: *kind,
-                    creator: definition.id.clone(),
+                    creator: definition.id.key().into(),
                     era: definition.era,
                     origin: actor,
                     location: slot.into(),
@@ -1854,14 +1812,14 @@ impl EffectActivation {
                     crate::tactics::grant_free_promotion(rules, game, id, 1)
                         .expect("validated GP promotion");
                     use PermanentUnitAbility::*;
-                    let ability = match definition.id.as_str() {
-                        "himerios" => Some(HimeriosExperience),
-                        "timur" => Some(TimurExperience),
-                        "laskarina_bouboulina" => Some(LaskarinaBouboulinaExperience),
-                        "john_monash" => Some(JohnMonashExperience),
-                        "sergey_gorshkov" => Some(SergeyGorshkovExperience),
-                        "clancy_fernando" => Some(ClancyFernandoExperience),
-                        "vijaya_wimalaratne" => Some(VijayaWimalaratneExperience),
+                    let ability = match definition.id {
+                        PersonDefId::Himerios => Some(HimeriosExperience),
+                        PersonDefId::Timur => Some(TimurExperience),
+                        PersonDefId::LaskarinaBouboulina => Some(LaskarinaBouboulinaExperience),
+                        PersonDefId::JohnMonash => Some(JohnMonashExperience),
+                        PersonDefId::SergeyGorshkov => Some(SergeyGorshkovExperience),
+                        PersonDefId::ClancyFernando => Some(ClancyFernandoExperience),
+                        PersonDefId::VijayaWimalaratne => Some(VijayaWimalaratneExperience),
                         _ => None,
                     };
                     if let Some(ability) = ability {
@@ -2178,18 +2136,16 @@ pub fn military_aura(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32) {
             owner: person.owner,
             plot,
         };
+        let commander = person.definition();
         person.charges > 0
             && recipient.matches(game, source, None, &conditions)
-            && person.definition().is_some_and(|commander| {
-                commander
-                    .commander_recipient_domain()
-                    .is_some_and(|domain| {
-                        recipient
-                            .matches_unit_condition(None, &RecipientCondition::UnitDomain(domain))
-                    })
-                    && definition.era >= commander.era
-                    && definition.era as u32 <= commander.era as u32 + 1
-            })
+            && commander
+                .commander_recipient_domain()
+                .is_some_and(|domain| {
+                    recipient.matches_unit_condition(None, &RecipientCondition::UnitDomain(domain))
+                })
+            && definition.era >= commander.era
+            && definition.era as u32 <= commander.era as u32 + 1
     });
     if !has_commander {
         return (0, 0);
@@ -2297,13 +2253,13 @@ impl PersonMovementAllowances {
         }
     }
 
-    fn for_person(&self, class: Option<Class>, embarked: bool) -> MovementPoints {
-        let base = if embarked && class != Some(Class::Admiral) {
+    fn for_person(&self, class: Class, embarked: bool) -> MovementPoints {
+        let base = if embarked && class != Class::Admiral {
             self.embarked_base
         } else {
             PERSON_BASE_MOVEMENT
         };
-        let bonus = class.map_or(0, |class| self.policy_bonuses[class as usize]);
+        let bonus = self.policy_bonuses[class as usize];
         base.with_whole_bonus(bonus.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
     }
 
@@ -2315,7 +2271,7 @@ impl PersonMovementAllowances {
         plot: PlotId,
         embarked: bool,
     ) -> MovementPoints {
-        let allowance = self.for_person(person.definition().map(|d| d.class), embarked);
+        let allowance = self.for_person(person.definition().class, embarked);
         {
             allowance.with_whole_bonus(crate::modifier::territory_activation_movement_modifier(
                 rules,
@@ -2422,11 +2378,11 @@ pub fn merge_unit_effects(
 }
 pub(super) fn complete_definition(d: &mut PersonDef) {
     use PersonEffect::*;
-    d.activation_site = match d.id.as_str() {
-        "margaret_mead" => ActivationSite::FriendlyForeignCampus,
-        "mary_leakey" => ActivationSite::OwnedTheaterWithArtifacts,
-        "togo_heihachiro" => ActivationSite::OwnedHarbor,
-        "aethelflaed" | "sudirman" => ActivationSite::OwnedCityCenter,
+    d.activation_site = match d.id {
+        PersonDefId::MargaretMead => ActivationSite::FriendlyForeignCampus,
+        PersonDefId::MaryLeakey => ActivationSite::OwnedTheaterWithArtifacts,
+        PersonDefId::TogoHeihachiro => ActivationSite::OwnedHarbor,
+        PersonDefId::Aethelflaed | PersonDefId::Sudirman => ActivationSite::OwnedCityCenter,
         _ => ActivationSite::Ordinary,
     };
     let b = |k: &str| Boost {
@@ -2474,24 +2430,25 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
     if let Ability::Works(works) = &mut d.ability {
         if d.class == Class::Artist {
             use ArtKind::*;
-            let categories: &[ArtKind] = match d.id.as_str() {
-                "andrey_rublev" | "andrei_rublev" | "hieronymus_bosch" => {
+            let categories: &[ArtKind] = match d.id {
+                PersonDefId::AndreyRublev | PersonDefId::HieronymusBosch => {
                     &[Religious, Religious, Religious]
                 }
-                "michelangelo" => &[Religious, Sculpture, Sculpture],
-                "donatello" | "edmonia_lewis" | "marie_anne_collot" | "boris_orlovsky" => {
-                    &[Sculpture, Sculpture, Sculpture]
-                }
-                "kamal_ud_din_behzad" => &[Landscape, Landscape, Portrait],
-                "rembrandt_van_rijn" => &[Portrait, Portrait, Religious],
-                "el_greco" => &[Religious, Religious, Landscape],
-                "titian" => &[Religious, Religious, Portrait],
-                "gustav_klimt" => &[Portrait, Landscape, Landscape],
-                "wassily_kandinsky" => &[Landscape, Portrait, Landscape],
-                "sofonisba_anguissola"
-                | "angelica_kauffman"
-                | "amrita_sher_gil"
-                | "mary_cassatt" => &[Portrait, Portrait, Portrait],
+                PersonDefId::Michelangelo => &[Religious, Sculpture, Sculpture],
+                PersonDefId::Donatello
+                | PersonDefId::EdmoniaLewis
+                | PersonDefId::MarieAnneCollot
+                | PersonDefId::BorisOrlovsky => &[Sculpture, Sculpture, Sculpture],
+                PersonDefId::KamalUdDinBehzad => &[Landscape, Landscape, Portrait],
+                PersonDefId::RembrandtVanRijn => &[Portrait, Portrait, Religious],
+                PersonDefId::ElGreco => &[Religious, Religious, Landscape],
+                PersonDefId::Titian => &[Religious, Religious, Portrait],
+                PersonDefId::GustavKlimt => &[Portrait, Landscape, Landscape],
+                PersonDefId::WassilyKandinsky => &[Landscape, Portrait, Landscape],
+                PersonDefId::SofonisbaAnguissola
+                | PersonDefId::AngelicaKauffman
+                | PersonDefId::AmritaSherGil
+                | PersonDefId::MaryCassatt => &[Portrait, Portrait, Portrait],
                 _ => &[Landscape, Landscape, Landscape],
             };
             for ((_, kind), category) in works.iter_mut().zip(categories) {
@@ -2505,16 +2462,16 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         d.limitations.clear();
         return;
     }
-    let e = match d.id.as_str() {
-        "artemisia" => vec![promote(0)],
-        "aryabhata" => vec![random(3, Era::Classical, Era::Medieval)],
-        "boudica" => vec![ConvertBarbarians],
-        "colaeus" => vec![TileLuxury, faith(10000)],
-        "euclid" => vec![b("mathematics"), random(1, Era::Medieval, Era::Medieval)],
-        "gaius_duilius" => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
-        "hannibal_barca" => vec![promote(0)],
-        "hanno_the_navigator" => vec![NavalMelee],
-        "hypatia" => vec![
+    let e = match d.id {
+        PersonDefId::Artemisia => vec![promote(0)],
+        PersonDefId::Aryabhata => vec![random(3, Era::Classical, Era::Medieval)],
+        PersonDefId::Boudica => vec![ConvertBarbarians],
+        PersonDefId::Colaeus => vec![TileLuxury, faith(10000)],
+        PersonDefId::Euclid => vec![b("mathematics"), random(1, Era::Medieval, Era::Medieval)],
+        PersonDefId::GaiusDuilius => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
+        PersonDefId::HannibalBarca => vec![promote(0)],
+        PersonDefId::HannoTheNavigator => vec![NavalMelee],
+        PersonDefId::Hypatia => vec![
             building(BuildingKind::Library),
             by(
                 BuildingKind::Library,
@@ -2524,13 +2481,13 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
                 },
             ),
         ],
-        "marcus_licinius_crassus" => vec![AnnexTile, gold(6000)],
-        "themistocles" => vec![
+        PersonDefId::MarcusLiciniusCrassus => vec![AnnexTile, gold(6000)],
+        PersonDefId::Themistocles => vec![
             spawn("quadrireme", false),
             empire(EmpireBonusKind::NavalRangedProduction, 20),
         ],
-        "trung_trac" => vec![empire(EmpireBonusKind::WarWearinessReduction, 25)],
-        "zhang_heng" => vec![
+        PersonDefId::TrungTrac => vec![empire(EmpireBonusKind::WarWearinessReduction, 25)],
+        PersonDefId::ZhangHeng => vec![
             Boost {
                 technology: "celestial_navigation".into(),
                 complete_if_boosted: true,
@@ -2544,40 +2501,42 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
                 complete_if_boosted: true,
             },
         ],
-        "zhang_qian" => vec![TradeCapacity(1), city(CityBonusKind::ForeignTradeGold, 200)],
-        "abu_al_qasim_al_zahrawi" => vec![
+        PersonDefId::ZhangQian => {
+            vec![TradeCapacity(1), city(CityBonusKind::ForeignTradeGold, 200)]
+        }
+        PersonDefId::AbuAlQasimAlZahrawi => vec![
             random(1, Era::Medieval, Era::Renaissance),
             empire(EmpireBonusKind::LandHealing, 5),
         ],
-        "aethelflaed" => vec![city(CityBonusKind::AethelflaedLoyalty, 2)],
-        "bi_sheng" => vec![ExtraDistrict, b("printing")],
-        "el_cid" => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
-        "hildegard_of_bingen" => vec![
+        PersonDefId::Aethelflaed => vec![city(CityBonusKind::AethelflaedLoyalty, 2)],
+        PersonDefId::BiSheng => vec![ExtraDistrict, b("printing")],
+        PersonDefId::ElCid => vec![Formation(crate::tactics::Formation::CorpsOrFleet)],
+        PersonDefId::HildegardOfBingen => vec![
             district(DistrictBonusKind::FaithAdjacencyScience, 1),
             faith(10000),
         ],
-        "himerios" => vec![promote(25)],
-        "ibn_fadlan" => vec![
+        PersonDefId::Himerios => vec![promote(25)],
+        PersonDefId::IbnFadlan => vec![
             TradeCapacity(1),
             empire(EmpireBonusKind::CityStateTradeFaith, 200),
         ],
-        "imhotep" => vec![wonder(17500, true)],
-        "irene_of_athens" => vec![GovernorTitle],
-        "isidore_of_miletus" => vec![wonder(21500, false)],
-        "james_of_st_george" => vec![
+        PersonDefId::Imhotep => vec![wonder(17500, true)],
+        PersonDefId::IreneOfAthens => vec![GovernorTitle],
+        PersonDefId::IsidoreOfMiletus => vec![wonder(21500, false)],
+        PersonDefId::JamesOfStGeorge => vec![
             building(BuildingKind::AncientWalls),
             building(BuildingKind::MedievalWalls),
         ],
-        "leif_erikson" => vec![
+        PersonDefId::LeifErikson => vec![
             empire(EmpireBonusKind::NavalSight, 1),
             empire(EmpireBonusKind::NavalOcean, 1),
         ],
-        "marco_polo" => vec![
+        PersonDefId::MarcoPolo => vec![
             spawn("trader", false),
             TradeCapacity(1),
             city(CityBonusKind::ForeignTradeGold, 200),
         ],
-        "omar_khayyam" => vec![
+        PersonDefId::OmarKhayyam => vec![
             random(2, Era::Medieval, Era::Renaissance),
             RandomResearch {
                 count: 1,
@@ -2587,38 +2546,38 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
                 complete: false,
             },
         ],
-        "piero_de_bardi" => vec![gold(20000), Envoys(1)],
-        "rajendra_chola" => vec![empire(EmpireBonusKind::NavalStrength, 3)],
-        "timur" => vec![promote(25)],
-        "zheng_he" => vec![
+        PersonDefId::PieroDeBardi => vec![gold(20000), Envoys(1)],
+        PersonDefId::RajendraChola => vec![empire(EmpireBonusKind::NavalStrength, 3)],
+        PersonDefId::Timur => vec![promote(25)],
+        PersonDefId::ZhengHe => vec![
             spawn("trader", false),
             TradeCapacity(1),
             city(CityBonusKind::ForeignTradeGold, 200),
         ],
-        "ana_nzinga" => vec![Envoys(1)],
-        "emilie_du_chatelet" => vec![random(3, Era::Renaissance, Era::Industrial)],
-        "ferdinand_magellan" => vec![city(CityBonusKind::Loyalty, 4)],
-        "filippo_brunelleschi" => vec![wonder(31500, false)],
-        "francis_drake" => vec![
+        PersonDefId::AnaNzinga => vec![Envoys(1)],
+        PersonDefId::EmilieDuChatelet => vec![random(3, Era::Renaissance, Era::Industrial)],
+        PersonDefId::FerdinandMagellan => vec![city(CityBonusKind::Loyalty, 4)],
+        PersonDefId::FilippoBrunelleschi => vec![wonder(31500, false)],
+        PersonDefId::FrancisDrake => vec![
             spawn("privateer", true),
             empire(EmpireBonusKind::SeaPlunder, 50),
         ],
-        "galileo_galilei" => vec![AdjacentScience {
+        PersonDefId::GalileoGalilei => vec![AdjacentScience {
             feature: ScienceFeature::Mountain,
             amount: 25000,
         }],
-        "giovanni_de_medici" => vec![
+        PersonDefId::GiovanniDeMedici => vec![
             building(BuildingKind::Market),
             building(BuildingKind::Bank),
             city(CityBonusKind::MediciBankSlots, 2),
         ],
-        "gustavus_adolphus" => vec![spawn("bombard", true)],
-        "ibn_khaldun" => vec![
+        PersonDefId::GustavusAdolphus => vec![spawn("bombard", true)],
+        PersonDefId::IbnKhaldun => vec![
             Housing(2),
             Amenities(1),
             empire(EmpireBonusKind::HappinessYields, 40),
         ],
-        "isaac_newton" => vec![
+        PersonDefId::IsaacNewton => vec![
             building(BuildingKind::Library),
             building(BuildingKind::University),
             by(
@@ -2629,9 +2588,9 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
                 },
             ),
         ],
-        "jakob_fugger" => vec![gold(20000), Envoys(2)],
-        "joan_of_arc" => vec![Relic],
-        "leonardo_da_vinci" => vec![
+        PersonDefId::JakobFugger => vec![gold(20000), Envoys(2)],
+        PersonDefId::JoanOfArc => vec![Relic],
+        PersonDefId::LeonardoDaVinci => vec![
             by(
                 BuildingKind::Workshop,
                 Yields {
@@ -2641,33 +2600,37 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             ),
             random(1, Era::Modern, Era::Modern),
         ],
-        "mimar_sinan" => vec![empire(EmpireBonusKind::IndustrialCultureBomb, 1)],
-        "raja_todar_mal" => vec![Envoys(1), empire(EmpireBonusKind::DomesticDistrictGold, 50)],
-        "santa_cruz" => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
-        "yi_sun_sin" => vec![
+        PersonDefId::MimarSinan => vec![empire(EmpireBonusKind::IndustrialCultureBomb, 1)],
+        PersonDefId::RajaTodarMal => {
+            vec![Envoys(1), empire(EmpireBonusKind::DomesticDistrictGold, 50)]
+        }
+        PersonDefId::SantaCruz => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
+        PersonDefId::YiSunSin => vec![
             spawn("ironclad", true),
             ResourcePerTurn {
                 key: ResourceKind::Coal,
                 copies: 1,
             },
         ],
-        "zhou_daguan" => vec![CityStateEnvoys(3)],
-        "ada_lovelace" => vec![ExtraDistrict, b("computers")],
-        "adam_smith" => vec![GovernorTitle, gold(50000)],
-        "charles_darwin" => vec![AdjacentScience {
+        PersonDefId::ZhouDaguan => vec![CityStateEnvoys(3)],
+        PersonDefId::AdaLovelace => vec![ExtraDistrict, b("computers")],
+        PersonDefId::AdamSmith => vec![GovernorTitle, gold(50000)],
+        PersonDefId::CharlesDarwin => vec![AdjacentScience {
             feature: ScienceFeature::NaturalWonder,
             amount: 50000,
         }],
-        "ching_shih" => vec![gold(50000), empire(EmpireBonusKind::SeaPlunder, 60)],
-        "dandara" => vec![spawn("warrior_monk", true)],
-        "dmitri_mendeleev" => vec![b("chemistry"), random(1, Era::Industrial, Era::Industrial)],
-        "gustave_eiffel" => vec![wonder(48000, false)],
-        "horatio_nelson" => vec![
+        PersonDefId::ChingShih => vec![gold(50000), empire(EmpireBonusKind::SeaPlunder, 60)],
+        PersonDefId::Dandara => vec![spawn("warrior_monk", true)],
+        PersonDefId::DmitriMendeleev => {
+            vec![b("chemistry"), random(1, Era::Industrial, Era::Industrial)]
+        }
+        PersonDefId::GustaveEiffel => vec![wonder(48000, false)],
+        PersonDefId::HoratioNelson => vec![
             building(BuildingKind::Lighthouse),
             building(BuildingKind::Shipyard),
             empire(EmpireBonusKind::NavalFlanking, 50),
         ],
-        "james_watt" => vec![
+        PersonDefId::JamesWatt => vec![
             building(BuildingKind::Workshop),
             building(BuildingKind::Factory),
             by(
@@ -2678,18 +2641,18 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
                 },
             ),
         ],
-        "james_young" => vec![
+        PersonDefId::JamesYoung => vec![
             Reveal(ResourceKind::Oil),
             random(2, Era::Industrial, Era::Modern),
         ],
-        "john_jacob_astor" => vec![gold(50000), Envoys(2)],
-        "john_spilsbury" => vec![resources(ResourceKind::Toys, 1)],
-        "laskarina_bouboulina" => vec![promote(50)],
-        "napoleon_bonaparte" => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
-        "rani_lakshmibai" => vec![spawn("cavalry", true)],
-        "simon_bolivar" => vec![Envoys(4)],
-        "alan_turing" => vec![b("computers"), random(1, Era::Modern, Era::Modern)],
-        "albert_einstein" => vec![
+        PersonDefId::JohnJacobAstor => vec![gold(50000), Envoys(2)],
+        PersonDefId::JohnSpilsbury => vec![resources(ResourceKind::Toys, 1)],
+        PersonDefId::LaskarinaBouboulina => vec![promote(50)],
+        PersonDefId::NapoleonBonaparte => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
+        PersonDefId::RaniLakshmibai => vec![spawn("cavalry", true)],
+        PersonDefId::SimonBolivar => vec![Envoys(4)],
+        PersonDefId::AlanTuring => vec![b("computers"), random(1, Era::Modern, Era::Modern)],
+        PersonDefId::AlbertEinstein => vec![
             by(
                 BuildingKind::ResearchLab,
                 Yields {
@@ -2699,39 +2662,45 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             ),
             random(1, Era::Modern, Era::Atomic),
         ],
-        "alfred_nobel" => vec![random(1, Era::Modern, Era::Atomic), FreePeoplePoints(10000)],
-        "alvar_aalto" => vec![city(CityBonusKind::Appeal, 1)],
-        "franz_von_hipper" => vec![
+        PersonDefId::AlfredNobel => {
+            vec![random(1, Era::Modern, Era::Atomic), FreePeoplePoints(10000)]
+        }
+        PersonDefId::AlvarAalto => vec![city(CityBonusKind::Appeal, 1)],
+        PersonDefId::FranzVonHipper => vec![
             spawn("battleship", true),
             ResourcePerTurn {
                 key: ResourceKind::Coal,
                 copies: 1,
             },
         ],
-        "joaquim_marques_lisboa" => vec![empire(EmpireBonusKind::WarWearinessReduction, 25)],
-        "john_monash" => vec![promote(75)],
-        "john_rockefeller" => vec![
+        PersonDefId::JoaquimMarquesLisboa => {
+            vec![empire(EmpireBonusKind::WarWearinessReduction, 25)]
+        }
+        PersonDefId::JohnMonash => vec![promote(75)],
+        PersonDefId::JohnRockefeller => vec![
             ResourcePerTurn {
                 key: ResourceKind::Oil,
                 copies: 3,
             },
             empire(EmpireBonusKind::TradeStrategicGold, 200),
         ],
-        "marina_raskova" => vec![district(DistrictBonusKind::AirSlots, 1)],
-        "mary_katherine_goddard" => vec![empire(EmpireBonusKind::DiplomaticVisibility, 1)],
-        "matthew_perry" => vec![CityStateSuzerain],
-        "nikola_tesla" => vec![
+        PersonDefId::MarinaRaskova => vec![district(DistrictBonusKind::AirSlots, 1)],
+        PersonDefId::MaryKatherineGoddard => vec![empire(EmpireBonusKind::DiplomaticVisibility, 1)],
+        PersonDefId::MatthewPerry => vec![CityStateSuzerain],
+        PersonDefId::NikolaTesla => vec![
             district(DistrictBonusKind::RegionalRange, 3),
             district(DistrictBonusKind::RegionalProduction, 200),
         ],
-        "robert_goddard" => vec![empire(EmpireBonusKind::SpaceProduction, 20), b("rocketry")],
-        "samori_ture" => vec![SpawnWithPromotionExperience("spec_ops".into())],
-        "sarah_breedlove" => vec![empire(EmpireBonusKind::TradeTourism, 25)],
-        "shah_jahan" => vec![TreasuryWonder],
-        "stamford_raffles" => vec![AbsorbCityState],
-        "togo_heihachiro" => vec![city(CityBonusKind::Loyalty, 6)],
-        "tupac_amaru" => vec![Musketmen],
-        "chester_nimitz" => vec![
+        PersonDefId::RobertGoddard => {
+            vec![empire(EmpireBonusKind::SpaceProduction, 20), b("rocketry")]
+        }
+        PersonDefId::SamoriTure => vec![SpawnWithPromotionExperience("spec_ops".into())],
+        PersonDefId::SarahBreedlove => vec![empire(EmpireBonusKind::TradeTourism, 25)],
+        PersonDefId::ShahJahan => vec![TreasuryWonder],
+        PersonDefId::StamfordRaffles => vec![AbsorbCityState],
+        PersonDefId::TogoHeihachiro => vec![city(CityBonusKind::Loyalty, 6)],
+        PersonDefId::TupacAmaru => vec![Musketmen],
+        PersonDefId::ChesterNimitz => vec![
             spawn("submarine", true),
             ResourcePerTurn {
                 key: ResourceKind::Oil,
@@ -2739,63 +2708,65 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             },
             empire(EmpireBonusKind::NavalRaiderProduction, 20),
         ],
-        "douglas_macarthur" => vec![
+        PersonDefId::DouglasMacarthur => vec![
             spawn("tank", true),
             ResourcePerTurn {
                 key: ResourceKind::Oil,
                 copies: 1,
             },
         ],
-        "dwight_eisenhower" => vec![empire(EmpireBonusKind::MilitaryProduction, 5)],
-        "erwin_schrodinger" => vec![random(3, Era::Atomic, Era::Information)],
-        "georgy_zhukov" => vec![empire(EmpireBonusKind::LandFlanking, 50)],
-        "grace_hopper" => vec![RandomResearch {
+        PersonDefId::DwightEisenhower => vec![empire(EmpireBonusKind::MilitaryProduction, 5)],
+        PersonDefId::ErwinSchrodinger => vec![random(3, Era::Atomic, Era::Information)],
+        PersonDefId::GeorgyZhukov => vec![empire(EmpireBonusKind::LandFlanking, 50)],
+        PersonDefId::GraceHopper => vec![RandomResearch {
             count: 2,
             first: Era::Ancient,
             last: Era::Future,
             civic: false,
             complete: true,
         }],
-        "helena_rubinstein" => vec![resources(ResourceKind::Cosmetics, 2)],
-        "janaki_ammal" => vec![AdjacentScience {
+        PersonDefId::HelenaRubinstein => vec![resources(ResourceKind::Cosmetics, 2)],
+        PersonDefId::JanakiAmmal => vec![AdjacentScience {
             feature: ScienceFeature::Rainforest,
             amount: 40000,
         }],
-        "jane_drew" => vec![Housing(4), Amenities(3)],
-        "john_a_roebling" => vec![Housing(2), Amenities(1)],
-        "levi_strauss" => vec![resources(ResourceKind::Jeans, 2)],
-        "margaret_mead" => vec![Yield(Yields {
+        PersonDefId::JaneDrew => vec![Housing(4), Amenities(3)],
+        PersonDefId::JohnARoebling => vec![Housing(2), Amenities(1)],
+        PersonDefId::LeviStrauss => vec![resources(ResourceKind::Jeans, 2)],
+        PersonDefId::MargaretMead => vec![Yield(Yields {
             science: 100000,
             culture: 100000,
             ..Yields::ZERO
         })],
-        "mary_leakey" => vec![
+        PersonDefId::MaryLeakey => vec![
             empire(EmpireBonusKind::ArtifactTourism, 200),
             AdjacentScience {
                 feature: ScienceFeature::Artifact,
                 amount: 35000,
             },
         ],
-        "melitta_bentz" => vec![empire(EmpireBonusKind::TradeTourism, 25), TradeCapacity(1)],
-        "sergei_korolev" => vec![ProjectProduction(150000)],
-        "sergey_gorshkov" => vec![promote(100)],
-        "sudirman" => vec![city(CityBonusKind::Loyalty, 6)],
-        "abdus_salam" => vec![random(u32::MAX, Era::Information, Era::Information)],
-        "ahmad_shah_massoud" => vec![spawn("modern_at", true)],
-        "carl_sagan" => vec![ProjectProduction(300000)],
-        "charles_correa" => vec![city(CityBonusKind::Appeal, 2)],
-        "clancy_fernando" => vec![promote(200)],
-        "estee_lauder" => vec![resources(ResourceKind::Perfume, 2)],
-        "jamsetji_tata" => vec![empire(EmpireBonusKind::CampusTourism, 1000)],
-        "joseph_paxton" => vec![
+        PersonDefId::MelittaBentz => {
+            vec![empire(EmpireBonusKind::TradeTourism, 25), TradeCapacity(1)]
+        }
+        PersonDefId::SergeiKorolev => vec![ProjectProduction(150000)],
+        PersonDefId::SergeyGorshkov => vec![promote(100)],
+        PersonDefId::Sudirman => vec![city(CityBonusKind::Loyalty, 6)],
+        PersonDefId::AbdusSalam => vec![random(u32::MAX, Era::Information, Era::Information)],
+        PersonDefId::AhmadShahMassoud => vec![spawn("modern_at", true)],
+        PersonDefId::CarlSagan => vec![ProjectProduction(300000)],
+        PersonDefId::CharlesCorrea => vec![city(CityBonusKind::Appeal, 2)],
+        PersonDefId::ClancyFernando => vec![promote(200)],
+        PersonDefId::EsteeLauder => vec![resources(ResourceKind::Perfume, 2)],
+        PersonDefId::JamsetjiTata => vec![empire(EmpireBonusKind::CampusTourism, 1000)],
+        PersonDefId::JosephPaxton => vec![
             district(DistrictBonusKind::RegionalRange, 3),
             district(DistrictBonusKind::RegionalAmenities, 1),
         ],
-        "kenzo_tange" => vec![city(CityBonusKind::AdjacencyTourism, 1)],
-        "masaru_ibuka" => vec![empire(EmpireBonusKind::IndustrialTourism, 1000)],
-        "stephanie_kwolek" => vec![empire(EmpireBonusKind::SpaceProduction, 100)],
-        "vijaya_wimalaratne" => vec![promote(100)],
-        "wernher_von_braun" => vec![empire(EmpireBonusKind::SpaceProduction, 100)],
+        PersonDefId::KenzoTange => vec![city(CityBonusKind::AdjacencyTourism, 1)],
+        PersonDefId::MasaruIbuka => vec![empire(EmpireBonusKind::IndustrialTourism, 1000)],
+        PersonDefId::StephanieKwolek => vec![empire(EmpireBonusKind::SpaceProduction, 100)],
+        PersonDefId::VijayaWimalaratne => vec![promote(100)],
+        PersonDefId::WernherVonBraun => vec![empire(EmpireBonusKind::SpaceProduction, 100)],
         _ => return,
     };
     d.ability = Ability::Effects(e);
@@ -2932,22 +2903,17 @@ fn activation_plot(rules: &Ruleset, game: &Game, d: &PersonDef, target: &Target)
         _ => target_plot(game, target),
     }
 }
-pub fn patronage_available(game: &Game, actor: PlayerId, d: &PersonDef) -> bool {
-    can_patronize(game, actor, d, PersonDefId::from_key(&d.id))
+pub fn patronage_available(game: &Game, _actor: PlayerId, d: &PersonDef) -> bool {
+    can_patronize(game, d.id)
 }
 
-pub(super) fn can_patronize(
-    game: &Game,
-    _actor: PlayerId,
-    definition: &PersonDef,
-    id: Option<PersonDefId>,
-) -> bool {
+pub(super) fn can_patronize(game: &Game, id: PersonDefId) -> bool {
     game.systems
         .culture
         .people_effects
         .races
-        .get(&definition.class)
-        .is_some_and(|race| race.matches(definition, id) && race.reservation.is_none())
+        .get(&id.definition().class)
+        .is_some_and(|race| race.definition == id && race.reservation.is_none())
 }
 
 pub fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
@@ -2970,7 +2936,7 @@ pub(crate) fn healing_bonus_at(game: &Game, owner: PlayerId, plot: PlotId, land:
     if game.systems.culture.people.iter().any(|p| {
         p.owner == owner
             && p.charges > 0
-            && p.definition.as_str() == "abu_al_qasim_al_zahrawi"
+            && p.definition == PersonDefId::AbuAlQasimAlZahrawi
             && p.on_map()
                 .and_then(|(source, _)| game.board.distance(source, plot))
                 .is_some_and(|n| n <= 1)
@@ -3001,37 +2967,28 @@ fn stock_shared_cost(game: &Game, id: PersonDefId) -> i32 {
     let state = &game.systems.culture.people_effects;
     let definition = id.definition();
     let race = &state.races[&definition.class];
-    stock_cost_after_passes(state, race, definition, Some(id))
+    stock_cost_after_passes(state, race)
 }
 
-fn stock_cost_after_passes(
-    state: &PeopleState,
-    race: &Race,
-    definition: &PersonDef,
-    id: Option<PersonDefId>,
-) -> i32 {
+fn stock_cost_after_passes(state: &PeopleState, race: &Race) -> i32 {
     race.cost
         .saturating_sub(
             state
                 .pass_discounts
-                .get_resolved(&definition.id, id)
+                .get(race.definition)
                 .copied()
                 .unwrap_or(0),
         )
         .max(0)
 }
 
-pub(super) fn stock_candidate_cost(
-    game: &Game,
-    definition: &PersonDef,
-    id: Option<PersonDefId>,
-) -> Option<i32> {
+pub(super) fn stock_candidate_cost(game: &Game, id: PersonDefId) -> Option<i32> {
     let people = &game.systems.culture.people_effects;
     let race = people
         .races
-        .get(&definition.class)
-        .filter(|race| race.matches(definition, id))?;
-    Some(stock_cost_after_passes(people, race, definition, id))
+        .get(&id.definition().class)
+        .filter(|race| race.definition == id)?;
+    Some(stock_cost_after_passes(people, race))
 }
 
 pub(super) fn stock_person_points(
@@ -3230,12 +3187,7 @@ impl PersonPass {
             points.exact_balance(class)
                 - i64::from(sacrifice) * GreatPersonPoints::UNITS_PER_HUNDREDTH,
         );
-        *state
-            .people_effects
-            .pass_discounts
-            .known
-            .entry(id)
-            .or_default() += sacrifice;
+        *state.people_effects.pass_discounts.0.entry(id).or_default() += sacrifice;
         state.passed.entry(actor).or_default().insert_id(id);
         let next = best_stock_claimant(rules, game, id);
         reserve_stock_candidate(game, class, next);
@@ -3281,8 +3233,7 @@ pub(crate) fn prepare_recruitment(
     let available = match payment {
         Payment::Points => stock_can_recruit_with_points(game, actor, definition, &quote),
         Payment::Gold | Payment::Faith => {
-            can_patronize(game, actor, definition, Some(id))
-                && payment.can_afford(player, class, cost)
+            can_patronize(game, id) && payment.can_afford(player, class, cost)
         }
     };
     if !available {
@@ -3438,7 +3389,7 @@ fn record_person_grant(
         block_person_recovery(game, index);
     }
     game.systems.culture.people.push(Person {
-        definition: id.into(),
+        definition: id,
         owner: actor,
         charges,
         location,
@@ -3448,8 +3399,7 @@ fn record_person_grant(
     refresh_people_charge_grants(rules, game, actor);
     on_recruit(game, actor, definition, points_cost);
     if class != Class::Prophet {
-        let allowance =
-            PersonMovementAllowances::new(rules, game, actor).for_person(Some(class), false);
+        let allowance = PersonMovementAllowances::new(rules, game, actor).for_person(class, false);
         reset_person_movement(&mut game.systems.culture, index, allowance);
     }
 }
@@ -4092,7 +4042,7 @@ pub fn refresh_people_charge_grants(rules: &Ruleset, game: &mut Game, actor: Pla
         });
     let state = &mut game.systems.culture;
     for (index, p) in state.people.iter_mut().enumerate() {
-        if p.owner != actor || p.definition().is_none_or(|d| d.class != Class::Engineer) {
+        if p.owner != actor || p.definition().class != Class::Engineer {
             continue;
         }
         let active =
@@ -4154,9 +4104,7 @@ pub(crate) fn on_great_people_event_with_reports(
             crate::environment::historic_moment(
                 game,
                 *actor,
-                crate::environment::HistoricMoment::GreatPerson {
-                    person: person.clone(),
-                },
+                crate::environment::HistoricMoment::GreatPerson { person: *person },
             );
             use crate::research_boosts::{Event, Historical};
             let event = match class {
@@ -4226,8 +4174,8 @@ pub enum PersonLocation {
     Retired,
 }
 impl Person {
-    pub fn definition(&self) -> Option<&'static PersonDef> {
-        self.definition.id().map(PersonDefId::definition)
+    pub fn definition(&self) -> &'static PersonDef {
+        self.definition.definition()
     }
 
     pub fn embarked(&self, game: &Game) -> bool {
@@ -4469,7 +4417,7 @@ pub fn city_great_people_points(
     }
     for class in Class::ALL {
         *points.entry(class).or_default() +=
-            crate::diplomacy::citystate_great_people_bonus(game, city, class.key())
+            crate::diplomacy::citystate_great_people_bonus(game, city, class)
                 + crate::civilization::complete::gp_city_points(rules, game, city, class);
     }
     if game.systems.culture.corporations.enabled {
@@ -4526,7 +4474,7 @@ pub fn great_people_points_per_turn(
         }
         let class_percent =
             percent + crate::civilization::complete::gp_points_percent(game, actor, *class) - 100
-                + crate::congress::great_person_percent(game, class.key());
+                + crate::congress::great_person_percent(game, *class);
         *n = n.saturating_mul(class_percent.max(0)) / 100;
     }
     points
@@ -4554,7 +4502,19 @@ mod stock_timeline_tests {
     }
 
     fn opening_candidates(game: &Game) -> [Option<&'static str>; 9] {
-        Class::ALL.map(|class| race_candidate(game, class).map(|d| d.id.as_str()))
+        Class::ALL.map(|class| race_candidate(game, class).map(|d| d.id.key()))
+    }
+
+    #[test]
+    fn pass_discounts_keep_lexical_save_keys() {
+        let mut discounts = PersonPassDiscounts::default();
+        discounts.insert(PersonDefId::Hypatia, 1200);
+        discounts.insert(PersonDefId::Aethelflaed, 2400);
+        let wire = r#"{"aethelflaed":2400,"hypatia":1200}"#;
+        assert_eq!(serde_json::to_string(&discounts).unwrap(), wire);
+        let restored: PersonPassDiscounts = serde_json::from_str(wire).unwrap();
+        assert_eq!(restored.get(PersonDefId::Hypatia), Some(&1200));
+        assert!(serde_json::from_str::<PersonPassDiscounts>(r#"{"unknown_person":100}"#).is_err());
     }
 
     #[test]
@@ -4600,8 +4560,8 @@ mod stock_timeline_tests {
         game.systems
             .culture
             .claimed
-            .extend(["aryabhata".into(), "euclid".into()]);
-        game.systems.culture.skipped.insert("hypatia".into());
+            .extend([PersonDefId::Aryabhata, PersonDefId::Euclid]);
+        game.systems.culture.skipped.insert_id(PersonDefId::Hypatia);
         let mut expected = game.rng.gameplay.clone();
         for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
             expected.below(size).unwrap();
@@ -4628,13 +4588,10 @@ mod stock_timeline_tests {
         assert_eq!(race_candidate(&game, Class::Prophet).map(|d| d.era), None);
         assert!(!race_is_open(&game, Class::Prophet));
         assert_eq!(
-            people.races[&Class::Admiral].definition.as_str(),
-            "clancy_fernando"
+            people.races[&Class::Admiral].definition,
+            PersonDefId::ClancyFernando
         );
-        assert_eq!(
-            people.races[&Class::Writer].definition.as_str(),
-            "karel_capek"
-        );
+        assert_eq!(people.races[&Class::Writer].definition.key(), "karel_capek");
         assert!(Class::ALL.into_iter().all(|class| {
             race_candidate(&game, class).is_none_or(|d| d.era == Era::Information)
         }));
@@ -4687,10 +4644,7 @@ mod stock_timeline_tests {
     }
 
     fn person(key: &str) -> &'static PersonDef {
-        roster()
-            .iter()
-            .find(|definition| definition.id == key)
-            .unwrap()
+        PersonDefId::from_key(key).unwrap().definition()
     }
 
     fn system_command(command: Command) -> crate::Command {
@@ -4704,13 +4658,13 @@ mod stock_timeline_tests {
         let class = Class::Scientist;
         let actor = PlayerId(0);
         let removed = person("isaac_newton");
-        let removed_id = PersonDefId::from_key(&removed.id).unwrap();
+        let removed_id = removed.id;
         let removed_cost = stock_race_base_cost(&game, removed);
         store_race(&mut game, removed_id, removed_cost);
         game.systems
             .culture
             .claimed
-            .insert("galileo_galilei".into());
+            .insert_id(PersonDefId::GalileoGalilei);
         let cost = stock_shared_cost(&game, removed_id);
         add_empire(
             &mut game,
@@ -4722,7 +4676,7 @@ mod stock_timeline_tests {
             .get_mut(actor)
             .unwrap()
             .great_people_points
-            .insert(class.key().into(), 123);
+            .insert_class(class, 123);
         let mut expected_rng = game.rng.gameplay.clone();
         expected_rng.below(1).unwrap();
         let map = game.rng.map.clone();
@@ -4738,14 +4692,14 @@ mod stock_timeline_tests {
         )
         .unwrap();
 
-        assert!(sim.game.systems.culture.claimed.contains(&removed.id));
+        assert!(sim.game.systems.culture.claimed.contains_id(removed.id));
         assert_eq!(
             race_candidate(&sim.game, class).unwrap().id,
-            "emilie_du_chatelet"
+            PersonDefId::EmilieDuChatelet
         );
         assert_eq!(sim.game.rng.gameplay, expected_rng);
         assert_eq!(
-            sim.game.players.get(actor).unwrap().great_people_points[class.key()],
+            sim.game.players.get(actor).unwrap().great_people_points[class],
             0
         );
         assert_eq!(
@@ -4754,7 +4708,7 @@ mod stock_timeline_tests {
         );
         let snapshot = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
-        let next = PersonDefId::from_key("emilie_du_chatelet").unwrap();
+        let next = PersonDefId::EmilieDuChatelet;
         let retained_price = stock_shared_cost(&sim.game, next);
         sim.game.world.era = Era::Industrial;
         assert_eq!(race_candidate_id(&sim.game, class), Some(next));
@@ -4772,7 +4726,7 @@ mod stock_timeline_tests {
         )
         .unwrap();
 
-        assert_eq!(race_candidate(&sim.game, class).unwrap().id, selected);
+        assert_eq!(race_candidate(&sim.game, class).unwrap().id.key(), selected);
         assert_eq!(sim.game.rng.gameplay, expected_rng);
         assert_eq!(sim.game.rng.map, map);
         assert_eq!(sim.game.rng.policy, policy);
@@ -4830,7 +4784,7 @@ mod stock_timeline_tests {
         assert_eq!(sim.game.rng.gameplay, rng);
         assert!(sim.game.systems.culture.people.is_empty());
         assert_eq!(
-            sim.game.players.get(actor).unwrap().great_people_points[class.key()],
+            sim.game.players.get(actor).unwrap().great_people_points[class],
             0
         );
         assert_eq!(
@@ -4887,8 +4841,8 @@ mod stock_timeline_tests {
         let past = super::super::roster::stock_timeline_definitions(class)
             .find(|person| person.id != current.id)
             .unwrap();
-        game.systems.culture.claimed.insert(past.id.clone());
-        game.systems.culture.skipped.insert(past.id.clone());
+        game.systems.culture.claimed.insert_id(past.id);
+        game.systems.culture.skipped.insert_id(past.id);
         assert_eq!(stock_prophet_timeline_count(&game), 2);
         let cost = stock_shared_cost(&game, id);
         crate::culture::earn_person_points(&rules, &mut game, actor, class, cost);
@@ -4898,7 +4852,7 @@ mod stock_timeline_tests {
             .unwrap()
             .apply(&rules, &mut game);
 
-        assert!(game.systems.culture.skipped.contains(&current.id));
+        assert!(game.systems.culture.skipped.contains_id(current.id));
         assert!(race_candidate(&game, class).is_none());
         assert_eq!(stock_prophet_timeline_count(&game), 2);
         assert_eq!(game.rng.gameplay, rng);

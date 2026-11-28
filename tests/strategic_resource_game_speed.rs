@@ -471,7 +471,7 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
     let activate = |sim: &mut Simulator| {
         let person = sim.game.systems.culture.people.len() as u32;
         sim.game.systems.culture.people.push(Person {
-            definition: "james_young".into(),
+            definition: c6_sim::culture::PersonDefId::JamesYoung,
             owner: actor,
             charges: 1,
             location: PersonLocation::OnMap {

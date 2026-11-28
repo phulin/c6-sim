@@ -251,7 +251,7 @@ pub enum Target {
     UnitClass(String),
     District(DistrictKind),
     Currency(String),
-    GreatPersonClass(String),
+    GreatPersonClass(#[serde(with = "crate::culture::class_key")] crate::culture::Class),
     Resource(ResourceKind),
     Project(ProjectKind),
     Policy(crate::model::PolicyKind),

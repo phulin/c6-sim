@@ -425,7 +425,7 @@ fn paradrop_shares_friendly_great_person_slots_and_rejects_foreign_great_people(
 
     let prophet = add_unit(&mut sim, ACTOR, "great_prophet", prophet_landing);
     sim.game.systems.culture.people.push(Person {
-        definition: "confucius".into(),
+        definition: c6_sim::culture::PersonDefId::Confucius,
         owner: ACTOR,
         charges: 0,
         location: PersonLocation::Unit(prophet),
@@ -443,7 +443,7 @@ fn paradrop_shares_friendly_great_person_slots_and_rejects_foreign_great_people(
         ("homer", OTHER, foreign_landing),
     ] {
         sim.game.systems.culture.people.push(Person {
-            definition: definition.into(),
+            definition: c6_sim::culture::PersonDefId::from_key(definition).unwrap(),
             owner,
             charges: 1,
             location: PersonLocation::OnMap {

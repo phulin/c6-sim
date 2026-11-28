@@ -100,11 +100,11 @@ fn fixture() -> (Simulator, CityId, DistrictId, DistrictId) {
     (sim, city, ids[0], ids[1])
 }
 fn person(sim: &mut Simulator, key: &str, plot: PlotId) -> u32 {
-    let definition = culture::roster().iter().find(|p| p.id == key).unwrap();
+    let definition = culture::PersonDefId::from_key(key).unwrap().definition();
     let id = sim.game.systems.culture.people.len() as u32;
-    sim.game.systems.culture.claimed.insert(key.into());
+    sim.game.systems.culture.claimed.insert_id(definition.id);
     sim.game.systems.culture.people.push(Person {
-        definition: key.into(),
+        definition: definition.id,
         owner: sim.game.active_player,
         charges: culture::definition_charges(definition),
         location: PersonLocation::OnMap {

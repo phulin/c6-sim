@@ -312,11 +312,11 @@ fn manufactured_great_person_grant_is_independent_and_lease_safe() {
         .push(district);
     let def = culture::roster()
         .iter()
-        .find(|d| d.id == "helena_rubinstein")
+        .find(|d| d.id == c6_sim::culture::PersonDefId::HelenaRubinstein)
         .unwrap();
     let id = sim.game.systems.culture.people.len() as u32;
     sim.game.systems.culture.people.push(Person {
-        definition: def.id.as_str().into(),
+        definition: def.id,
         owner: PlayerId(0),
         charges: culture::definition_charges(def),
         location: PersonLocation::OnMap {

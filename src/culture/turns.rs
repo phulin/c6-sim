@@ -278,55 +278,49 @@ pub fn validate_state(game: &Game) -> Vec<String> {
         }
     }
     for person in &game.systems.culture.people {
+        let d = person.definition();
+        let max = person
+            .charge_grants
+            .values()
+            .filter(|state| **state == ChargeGrantState::Active)
+            .count() as u32
+            + definition_charges(d)
+            + crate::civilization::complete::gp_extra_charges(game, person.owner, d.class);
         let valid = game.players.contains(person.owner)
-            && roster()
-                .iter()
-                .find(|d| d.id == person.definition)
-                .is_some_and(|d| {
-                    let max = person
-                        .charge_grants
-                        .values()
-                        .filter(|state| **state == ChargeGrantState::Active)
-                        .count() as u32
-                        + definition_charges(d)
-                        + crate::civilization::complete::gp_extra_charges(
-                            game,
-                            person.owner,
-                            d.class,
-                        );
-                    person.charges <= max
-                        && (person.charge_grants.is_empty() || d.class == Class::Engineer)
-                        && match person.location {
-                            PersonLocation::OnMap { plot, embarked, .. } => {
-                                person.charges > 0
-                                    && game.board.get(plot).is_some_and(|tile| {
-                                        if d.class == Class::Admiral {
-                                            !embarked
-                                        } else if embarked {
-                                            crate::query::is_water(tile)
-                                        } else {
-                                            // Stock sea rise can leave a land unit in place when
-                                            // the terrain changes to Coast.
-                                            !crate::query::is_water(tile)
-                                                || stock_submerged_coast(game, plot, tile)
-                                                || game.world.wonder_sites.get(&plot).is_some_and(|site| {
-                                                    site.status == crate::production::ConstructionStatus::Complete
-                                                        && matches!(site.layout, WonderLayout::Bridge { .. })
-                                                })
-                                        }
+            && person.charges <= max
+            && (person.charge_grants.is_empty() || d.class == Class::Engineer)
+            && match person.location {
+                PersonLocation::OnMap { plot, embarked, .. } => {
+                    person.charges > 0
+                        && game.board.get(plot).is_some_and(|tile| {
+                            if d.class == Class::Admiral {
+                                !embarked
+                            } else if embarked {
+                                crate::query::is_water(tile)
+                            } else {
+                                // Stock sea rise can leave a land unit in place when
+                                // the terrain changes to Coast.
+                                !crate::query::is_water(tile)
+                                    || stock_submerged_coast(game, plot, tile)
+                                    || game.world.wonder_sites.get(&plot).is_some_and(|site| {
+                                        site.status
+                                            == crate::production::ConstructionStatus::Complete
+                                            && matches!(site.layout, WonderLayout::Bridge { .. })
                                     })
                             }
-                            PersonLocation::Unit(unit) => {
-                                d.class == Class::Prophet
-                                    && person.charges == 0
-                                    && game.units.get(unit).is_some_and(|u| {
-                                        u.owner == person.owner && u.kind == "great_prophet"
-                                    })
-                            }
-                            PersonLocation::Unplaced => d.class == Class::Prophet && person.charges == 0,
-                            PersonLocation::Retired => person.charges == 0,
-                        }
-                });
+                        })
+                }
+                PersonLocation::Unit(unit) => {
+                    d.class == Class::Prophet
+                        && person.charges == 0
+                        && game
+                            .units
+                            .get(unit)
+                            .is_some_and(|u| u.owner == person.owner && u.kind == "great_prophet")
+                }
+                PersonLocation::Unplaced => d.class == Class::Prophet && person.charges == 0,
+                PersonLocation::Retired => person.charges == 0,
+            };
         if !valid {
             errors.push("invalid great person identity or charges".into());
         }

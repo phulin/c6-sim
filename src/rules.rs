@@ -1056,7 +1056,8 @@ pub struct ProjectDef {
     pub district: Option<DistrictKind>,
     pub requirements: Requirements,
     pub completion_yields: Yields,
-    pub great_person_class: Option<Key>,
+    #[serde(default, with = "crate::culture::class_key::optional")]
+    pub great_person_class: Option<crate::culture::Class>,
     pub great_person_points: i32,
     /// Strategic payment for a new production investment.
     #[serde(default, skip_serializing_if = "Option::is_none")]

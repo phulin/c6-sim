@@ -75,18 +75,19 @@ fn fixture_in(config: GameConfig) -> (c6_sim::rules::Ruleset, Game, CityId) {
     (rules, g, city)
 }
 fn select(g: &mut Game, class: Class, id: &str) {
+    let id = culture::PersonDefId::from_key(id).unwrap();
     g.systems
         .culture
         .people_effects
         .races
         .get_mut(&class)
         .unwrap()
-        .definition = id.into();
+        .definition = id;
     for d in culture::roster()
         .iter()
         .filter(|d| d.class == class && d.id != id)
     {
-        g.systems.culture.claimed.insert(d.id.clone());
+        g.systems.culture.claimed.insert_id(d.id);
     }
 }
 fn execute(r: &c6_sim::rules::Ruleset, g: &mut Game, c: Command) {
@@ -117,7 +118,7 @@ fn points_are_independent_and_recruit_requires_targeted_activation() {
         .get_mut(PlayerId(0))
         .unwrap()
         .great_people_points
-        .insert("scientist".into(), 6000);
+        .insert_class(c6_sim::culture::Class::Scientist, 6000);
     assert!(
         culture::validate(
             &r,
@@ -134,7 +135,7 @@ fn points_are_independent_and_recruit_requires_targeted_activation() {
         .get_mut(PlayerId(0))
         .unwrap()
         .great_people_points
-        .insert("writer".into(), 6000);
+        .insert_class(c6_sim::culture::Class::Writer, 6000);
     execute(
         &r,
         &mut g,
@@ -172,7 +173,7 @@ fn points_are_independent_and_recruit_requires_targeted_activation() {
         .is_err()
     );
     assert_eq!(
-        g.players.get(PlayerId(0)).unwrap().great_people_points["scientist"],
+        g.players.get(PlayerId(0)).unwrap().great_people_points[c6_sim::culture::Class::Scientist],
         6000
     );
     assert_eq!(culture::city_yields(&r, &g, city).culture, 200);
@@ -453,7 +454,7 @@ fn great_writer_uses_a_pillaged_amphitheater_at_its_own_plot() {
         .buildings
         .set_pillaged(BuildingKind::Amphitheater, true);
     game.systems.culture.people.push(culture::Person {
-        definition: "homer".into(),
+        definition: c6_sim::culture::PersonDefId::Homer,
         owner: actor,
         charges: 2,
         location: culture::PersonLocation::OnMap {
@@ -534,7 +535,7 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
         .get_mut(PlayerId(0))
         .unwrap()
         .great_people_points
-        .insert("prophet".into(), 10000);
+        .insert_class(c6_sim::culture::Class::Prophet, 10000);
     execute(
         &r,
         &mut g,
@@ -570,7 +571,7 @@ fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
             .get_mut(PlayerId(0))
             .unwrap()
             .great_people_points
-            .insert(class.key().into(), cost);
+            .insert_class(class, cost);
         execute(
             &r,
             &mut g,

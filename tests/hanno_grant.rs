@@ -53,7 +53,7 @@ fn fixture(rules: Ruleset, norwegian: bool) -> Simulator {
         tile.terrain = Terrain::Coast;
     }
     game.systems.culture.people.push(Person {
-        definition: "hanno_the_navigator".into(),
+        definition: c6_sim::culture::PersonDefId::HannoTheNavigator,
         owner: A,
         charges: 1,
         location: PersonLocation::OnMap {

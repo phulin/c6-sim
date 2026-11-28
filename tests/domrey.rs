@@ -112,7 +112,7 @@ fn catapult_move_and_fire_follows_the_live_great_general_aura() {
             })
             .unwrap();
         sim.game.systems.culture.people.push(Person {
-            definition: "boudica".into(),
+            definition: c6_sim::culture::PersonDefId::Boudica,
             owner: ACTOR,
             charges: 1,
             location: PersonLocation::OnMap {

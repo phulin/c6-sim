@@ -389,13 +389,13 @@ fn great_person_offer(s: &Simulator, actor: PlayerId, class: Class) -> bool {
     offers_quest(s, actor, &Quest::RecruitGreatPerson(class))
 }
 
-fn keep_last_candidate(s: &mut Simulator, class: Class) -> String {
-    let last = culture::candidate(&s.game, class).unwrap().id.clone();
+fn keep_last_candidate(s: &mut Simulator, class: Class) -> culture::PersonDefId {
+    let last = culture::candidate(&s.game, class).unwrap().id;
     s.game.systems.culture.claimed.extend(
         culture::roster()
             .iter()
             .filter(|person| person.class == class && person.id != last)
-            .map(|person| person.id.clone()),
+            .map(|person| person.id),
     );
     last
 }
@@ -408,7 +408,7 @@ fn fund_candidate(s: &mut Simulator, actor: PlayerId, class: Class) {
         .get_mut(actor)
         .unwrap()
         .great_people_points
-        .insert(class.key().into(), points);
+        .insert_class(class, points);
 }
 
 fn reserve_candidate(s: &mut Simulator, actor: PlayerId, class: Class) {
@@ -516,7 +516,7 @@ fn stock_pass_leaves_the_quest_until_a_great_person_is_recruited() {
     reserve_candidate(&mut s, B, class);
     s.game.active_player = B;
     s.execute(B, pass).unwrap();
-    assert!(s.game.systems.culture.skipped.contains(&last));
+    assert!(s.game.systems.culture.skipped.contains_id(last));
     assert!(culture::candidate(&s.game, class).is_none());
     d::on_round(&s.rules, &mut s.game);
     assert_eq!(pending(&s, A), Some(&quest));

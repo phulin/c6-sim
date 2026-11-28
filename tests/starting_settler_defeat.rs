@@ -242,12 +242,12 @@ fn delete_person(sim: &mut Simulator, actor: PlayerId, person: u32) -> Report {
 }
 
 fn record_prophet(sim: &mut Simulator, owner: PlayerId, location: PersonLocation) -> usize {
-    let definition = "confucius";
+    let definition = culture::PersonDefId::Confucius;
     let state = &mut sim.game.systems.culture;
-    state.claimed.insert(definition.into());
+    state.claimed.insert_id(definition);
     let index = state.people.len();
     state.people.push(Person {
-        definition: definition.into(),
+        definition,
         owner,
         location,
         charges: 0,
@@ -282,7 +282,7 @@ fn a_great_person_is_a_living_reserve_until_their_last_unit_is_deleted() {
             .systems
             .culture
             .claimed
-            .contains(record.definition.as_str())
+            .contains_id(record.definition)
     );
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
@@ -310,11 +310,11 @@ fn an_unplaced_great_prophet_keeps_its_unfounded_owner_alive() {
 #[test]
 fn spending_the_last_great_person_charge_defeats_the_unfounded_owner() {
     let mut sim = fixture(Ruleset::stock());
-    let definition = "trung_trac";
+    let definition = culture::PersonDefId::TrungTrac;
     let state = &mut sim.game.systems.culture;
-    state.claimed.insert(definition.into());
+    state.claimed.insert_id(definition);
     state.people.push(Person {
-        definition: definition.into(),
+        definition,
         owner: ACTOR,
         charges: 1,
         location: PersonLocation::OnMap {
@@ -375,7 +375,7 @@ fn retired_dead_and_stale_great_person_records_do_not_prevent_defeat() {
                 .systems
                 .culture
                 .claimed
-                .contains(person.definition.as_str())
+                .contains_id(person.definition)
         );
     }
 }
@@ -413,7 +413,11 @@ fn a_defeated_former_city_owner_loses_its_unplaced_great_person_registration() {
     assert!(!sim.game.players.get(ACTOR).unwrap().alive);
     let culture = &sim.game.systems.culture;
     assert_eq!(culture.people[prophet].location, PersonLocation::Retired);
-    assert!(culture.claimed.contains("confucius"));
+    assert!(
+        culture
+            .claimed
+            .contains_id(c6_sim::culture::PersonDefId::Confucius)
+    );
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
 

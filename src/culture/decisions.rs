@@ -367,7 +367,7 @@ impl<'a> Decisions<'a> {
             .people
             .get(id as usize)
             .filter(|person| person.owner == self.actor)?;
-        let definition = person.definition()?;
+        let definition = person.definition();
         Some((person, definition))
     }
 
@@ -437,7 +437,7 @@ impl<'a> Decisions<'a> {
                     self.game, self.actor, definition, &quote,
                 ),
                 Payment::Gold | Payment::Faith => {
-                    !people::can_patronize(self.game, self.actor, definition, Some(id))
+                    !people::can_patronize(self.game, id)
                         || !payment.can_afford(
                             self.player,
                             class,

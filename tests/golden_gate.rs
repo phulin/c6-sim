@@ -1042,10 +1042,10 @@ fn add_person(game: &mut Game, owner: PlayerId, key: &str, plot: PlotId, embarke
     let index = game.systems.culture.people.len() as u32;
     let definition = c6_sim::culture::roster()
         .iter()
-        .find(|d| d.id == key)
+        .find(|d| d.id.key() == key)
         .unwrap();
     game.systems.culture.people.push(c6_sim::culture::Person {
-        definition: key.into(),
+        definition: definition.id,
         owner,
         charges: c6_sim::culture::definition_charges(definition),
         location: c6_sim::culture::PersonLocation::OnMap {

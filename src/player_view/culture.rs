@@ -3,7 +3,7 @@ use crate::{
     action_space::{ActionFamily, Availability, Family},
     culture::{
         self, ArtifactChoice, ArtifactProvenance, Command, DecisionChoice, DecisionScope,
-        Decisions, PersonKey, PersonLocation, Site,
+        Decisions, PersonDefId, PersonLocation, Site,
     },
     engine::{Command as EngineCommand, Obligation},
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -13,10 +13,10 @@ use crate::{
 
 /// Current public information about a standalone foreign Great Person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VisibleGreatPerson<'g> {
+pub struct VisibleGreatPerson {
     pub id: u32,
     pub owner: PlayerId,
-    pub definition: &'g PersonKey,
+    pub definition: PersonDefId,
     pub hp: i32,
 }
 
@@ -26,7 +26,7 @@ impl<'g> PlayerView<'g> {
     pub fn visible_foreign_great_people_at(
         &self,
         plot: PlotId,
-    ) -> impl Iterator<Item = VisibleGreatPerson<'g>> + use<'g> {
+    ) -> impl Iterator<Item = VisibleGreatPerson> + use<'g> {
         let (game, actor) = (self.game, self.actor);
         let people = if self.is_visible(plot) {
             game.systems.culture.people.as_slice()
@@ -45,7 +45,7 @@ impl<'g> PlayerView<'g> {
                 Some(VisibleGreatPerson {
                     id,
                     owner: person.owner,
-                    definition: &person.definition,
+                    definition: person.definition,
                     hp: culture::standalone_person_hp(game, id),
                 })
             })

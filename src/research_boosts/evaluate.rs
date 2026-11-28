@@ -697,9 +697,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .culture
             .people
             .iter()
-            .filter(|person| {
-                person.owner == actor && person.definition().is_some_and(|d| d.class == *class)
-            })
+            .filter(|person| person.owner == actor && person.definition().class == *class)
             .count() as u32,
         PowerPlants => evaluation.operating_buildings().power_plant_districts,
         GovernmentSlots => *evaluation.government_slots.get_or_init(|| {

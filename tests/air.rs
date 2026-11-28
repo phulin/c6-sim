@@ -3184,7 +3184,7 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
     unit(&mut game, 1, "missionary", 9);
     let prophet = unit(&mut game, 0, "great_prophet", 8);
     game.systems.culture.people.push(Person {
-        definition: "confucius".into(),
+        definition: c6_sim::culture::PersonDefId::Confucius,
         owner: actor,
         charges: 0,
         location: PersonLocation::Unit(prophet),
@@ -3215,7 +3215,7 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
 
     for (definition, owner, plot) in [("euclid", actor, 9), ("homer", PlayerId(1), 10)] {
         game.systems.culture.people.push(Person {
-            definition: definition.into(),
+            definition: c6_sim::culture::PersonDefId::from_key(definition).unwrap(),
             owner,
             charges: 1,
             location: PersonLocation::OnMap {

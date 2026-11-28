@@ -886,7 +886,7 @@ fn great_person_after_submergence(
         .or_default()
         .lowland = Some(1);
     game.systems.culture.people.push(Person {
-        definition: "zhang_qian".into(),
+        definition: c6_sim::culture::PersonDefId::ZhangQian,
         owner,
         charges: 1,
         location: PersonLocation::OnMap {
@@ -913,7 +913,7 @@ fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
     assert_eq!(restored.snapshot_json().unwrap(), saved);
     let person = &restored.game.systems.culture.people[0];
     assert_eq!(
-        (person.definition.as_str(), person.owner, person.charges),
+        (person.definition.key(), person.owner, person.charges),
         ("zhang_qian", owner, 1)
     );
     assert_eq!(person.on_map(), Some((plot, movement)));
@@ -1012,7 +1012,7 @@ fn great_people_refresh_from_their_embarkation_flag_and_owner_modifiers() {
             None
         };
         sim.game.systems.culture.people.push(culture::Person {
-            definition: definition.into(),
+            definition: c6_sim::culture::PersonDefId::from_key(definition).unwrap(),
             owner,
             charges: 1,
             location: culture::PersonLocation::OnMap {
@@ -1076,7 +1076,7 @@ fn a_stranded_great_person_uses_the_coast_for_movement_admission_and_price() {
         let remaining = MovementPoints::from_whole(start);
         let (mut sim, owner, from) = great_person_after_submergence(remaining);
         if general {
-            sim.game.systems.culture.people[0].definition = "boudica".into();
+            sim.game.systems.culture.people[0].definition = culture::PersonDefId::Boudica;
             equip_great_person_movement_policies(&mut sim, owner);
         }
         let to = sim

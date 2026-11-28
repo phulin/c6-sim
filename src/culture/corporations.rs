@@ -148,7 +148,7 @@ pub fn can_create_corporation(
                     && p.activations == 0
                     && p.on_map()
                         .is_some_and(|(current, movement)| current == plot && !movement.is_empty())
-                    && p.definition().is_some_and(|d| d.class == Class::Merchant)
+                    && p.definition().class == Class::Merchant
             })
         && game
             .board

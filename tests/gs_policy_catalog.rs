@@ -60,12 +60,12 @@ fn unlock_policy(s: &mut Simulator, actor: PlayerId, policy: PolicyKind) {
     s.game.players.get_mut(actor).unwrap().civics.insert(civic);
 }
 
-fn skip_people(s: &mut Simulator, class: Class, keep: Option<&str>) {
+fn skip_people(s: &mut Simulator, class: Class, keep: Option<culture::PersonDefId>) {
     s.game.systems.culture.skipped.extend(
         culture::roster()
             .iter()
-            .filter(|person| person.class == class && Some(person.id.as_str()) != keep)
-            .map(|person| person.id.clone()),
+            .filter(|person| person.class == class && Some(person.id) != keep)
+            .map(|person| person.id),
     );
 }
 
@@ -77,7 +77,7 @@ fn recruit(s: &mut Simulator, class: Class) {
         .get_mut(A)
         .unwrap()
         .great_people_points
-        .insert(class.key().into(), points);
+        .insert_class(class, points);
     s.execute(
         A,
         Command::System(SystemCommand::Culture(culture::Command::Recruit {
@@ -265,7 +265,7 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     end_turn(&mut s);
     end_turn(&mut s);
     let last = culture::candidate(&s.game, Class::General).unwrap();
-    skip_people(&mut s, Class::General, Some(&last.id));
+    skip_people(&mut s, Class::General, Some(last.id));
     let movement_effect = PolicyEffect::MovementGreatPerson(Class::General, 2);
     assert!(
         ordinary_content::active_policy_effects(&s.rules, &s.game, A)

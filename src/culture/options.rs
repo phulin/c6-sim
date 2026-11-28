@@ -377,7 +377,10 @@ pub(super) fn person_step_allowed(
     }
     tile.owner.is_none_or(|owner| {
         owner == actor
-            || matches!(definition.id.as_str(), "matthew_perry" | "zhou_daguan")
+            || matches!(
+                definition.id,
+                PersonDefId::MatthewPerry | PersonDefId::ZhouDaguan
+            )
             || player.met.contains(&owner)
                 && crate::visibility::known_player(rules, game, actor, owner)
                     .is_some_and(|contact| contact.open_borders || contact.at_war)

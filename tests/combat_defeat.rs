@@ -354,7 +354,7 @@ fn stock_plot_melee_resolves_an_exposed_standalone_great_person() {
         }
         let attacker = unit(&mut game, 0, "warrior", from, 53);
         game.systems.culture.people.push(Person {
-            definition: "timur".into(),
+            definition: c6_sim::culture::PersonDefId::Timur,
             owner: PlayerId(1),
             location: PersonLocation::OnMap {
                 plot: to,

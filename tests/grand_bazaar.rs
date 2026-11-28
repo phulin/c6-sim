@@ -337,7 +337,7 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
     let plot = sim.game.districts.get(district).unwrap().plot;
     let person = sim.game.systems.culture.people.len() as u32;
     sim.game.systems.culture.people.push(culture::Person {
-        definition: "john_rockefeller".into(),
+        definition: c6_sim::culture::PersonDefId::JohnRockefeller,
         owner: actor,
         charges: 1,
         location: culture::PersonLocation::OnMap {

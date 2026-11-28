@@ -195,7 +195,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         .get_mut(actor)
         .unwrap()
         .great_people_points
-        .insert(c6_sim::culture::Class::Writer.key().into(), 100000);
+        .insert_class(c6_sim::culture::Class::Writer, 100000);
     sim.game
         .systems
         .culture

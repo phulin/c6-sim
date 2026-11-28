@@ -108,7 +108,7 @@ fn fixture(key: &str, foreign: bool) -> (Simulator, CityId, DistrictId) {
         .insert(center);
     sim.game.players.get_mut(ACTOR).unwrap().met.insert(HOST);
     sim.game.systems.culture.people.push(Person {
-        definition: key.into(),
+        definition: c6_sim::culture::PersonDefId::from_key(key).unwrap(),
         owner: ACTOR,
         charges: 1,
         activations: 0,
