@@ -1,6 +1,5 @@
 //! Public-prose colonial policy profile, independently authored; no native parity claim.
-use c6_sim::city_economy::{FoodBank, HappinessLevel};
-use c6_sim::model::WonderKind;
+use c6_sim::city_economy::FoodBank;
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 

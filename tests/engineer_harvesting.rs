@@ -9,7 +9,6 @@ use c6_sim::{
     model::{District, Feature, Improvement, Plot, Production, Terrain},
     production::{self, QueueEdit},
     query,
-    rules::Ruleset,
     tactics::RepairTarget,
     visibility,
 };

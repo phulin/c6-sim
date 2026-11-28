@@ -1,5 +1,5 @@
 //! Independent approximate public-reference government profile; no native parity claim.
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]

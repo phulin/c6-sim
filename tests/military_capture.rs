@@ -1,4 +1,4 @@
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
 

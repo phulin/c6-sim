@@ -1,4 +1,3 @@
-use c6_sim::model::WonderKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     engine::complete_city_production,

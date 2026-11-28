@@ -2,7 +2,6 @@
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
-use c6_sim::model::WonderKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,

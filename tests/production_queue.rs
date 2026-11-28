@@ -1,5 +1,4 @@
 use super::owner_activation::next_activation;
-use c6_sim::action_space::resolves;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     engine::{Command, Simulator, complete_city_production, grant_research},

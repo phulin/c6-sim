@@ -1,4 +1,4 @@
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, GameConfig, Simulator,
     ids::{CityId, PlayerId, PlotId},

@@ -2,7 +2,6 @@
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
-use c6_sim::model::WonderKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,

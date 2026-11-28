@@ -1,8 +1,6 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
-use super::configuration_fixture;
-use super::owner_activation::next_activation;
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::WonderKind;
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::*,

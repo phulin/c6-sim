@@ -3,7 +3,7 @@ use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
-    engine::{Command, Simulator},
+    engine::Simulator,
     ids::{CityId, DistrictId, PlotId},
     model::{District, Production, Terrain},
     ordinary_content::{self, PolicyEffect, ProductionSelector},
