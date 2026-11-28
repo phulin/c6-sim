@@ -18,21 +18,23 @@ pub fn orders(kind: impl Into<UnitKind> + Clone) -> impl Iterator<Item = UnitOrd
     .map(move |formation| UnitOrder::new(kind.clone(), formation))
 }
 pub fn gate(rules: &Ruleset, game: &Game, city: CityId, order: &UnitOrder) -> Result<(), String> {
-    gate_with_city(rules, order, |domain| {
-        city_gate(rules, game, city, domain, order.formation)
-    })
+    gate_with_city(
+        order.formation,
+        || rules.units.get_kind(&order.kind),
+        |domain| city_gate(rules, game, city, domain, order.formation),
+    )
     .map_err(str::to_owned)
 }
 
-pub(crate) fn gate_with_city(
-    rules: &Ruleset,
-    order: &UnitOrder,
+pub(crate) fn gate_with_city<'a>(
+    formation: UnitFormation,
+    unit: impl FnOnce() -> Option<&'a UnitDef>,
     check_city: impl FnOnce(Domain) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
-    if order.formation == UnitFormation::Single {
+    if formation == UnitFormation::Single {
         return Ok(());
     }
-    let d = rules.units.get(order.as_str()).ok_or("unknown unit")?;
+    let d = unit().ok_or("unknown unit")?;
     if !eligible(d) {
         return Err("unit cannot form a military formation");
     }
@@ -165,12 +167,19 @@ pub(crate) fn city_formation_discount_percent(
 }
 
 pub(crate) fn needs_seaport_resource_fact(rules: &Ruleset, order: &UnitOrder) -> bool {
+    needs_seaport_resource_fact_with_unit(rules, order.formation, || {
+        rules.units.get_kind(&order.kind)
+    })
+}
+
+pub(crate) fn needs_seaport_resource_fact_with_unit<'a>(
+    rules: &Ruleset,
+    formation: UnitFormation,
+    unit: impl FnOnce() -> Option<&'a UnitDef>,
+) -> bool {
     rules.id == crate::content::STOCK_RULESET_ID
-        && order.formation != UnitFormation::Single
-        && rules
-            .units
-            .get(order.as_str())
-            .is_some_and(|def| def.domain == Domain::Sea)
+        && formation != UnitFormation::Single
+        && unit().is_some_and(|def| def.domain == Domain::Sea)
 }
 
 pub fn resource_cost(d: &UnitDef, order: &UnitOrder, retained: i32) -> Option<ResourcePayment> {

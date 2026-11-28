@@ -6,7 +6,9 @@ use crate::engine::Currency;
 use crate::environment::{
     RiverEdge, RiverNetwork, edges_sharing_river_vertex, flood_at, floodplain,
 };
-use crate::formation_production::{CityResourceTerms, needs_seaport_resource_fact};
+use crate::formation_production::{
+    CityResourceTerms, needs_seaport_resource_fact, needs_seaport_resource_fact_with_unit,
+};
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry, RiverRegistration};
 use crate::model::{BuildingKind, DistrictKind, Terrain as TileTerrain, WonderKind};
@@ -334,15 +336,13 @@ fn unit_gate(
     game: &Game,
     city: CityId,
     kind: &str,
+    unit: Option<&UnitDef>,
     air_training: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<(), RecruitmentDenial> {
     let deny = RecruitmentDenial::from_static;
     let c = game.cities.get(city).ok_or_else(|| deny("unknown city"))?;
     let owner = c.owner;
-    let required = rules
-        .units
-        .get(kind)
-        .and_then(|d| d.required_local_building.as_deref());
+    let required = unit.and_then(|d| d.required_local_building.as_deref());
     if kind == "military_engineer" && required == Some("armory") {
         // The stock prerequisite reads the Armory's own pillage state.
         let intact = c
@@ -373,11 +373,7 @@ fn unit_gate(
     } else if !crate::culture::unit_available(game, city, kind) {
         return Err(deny("unit requires its domain recruitment or building"));
     }
-    if rules
-        .units
-        .get(kind)
-        .is_some_and(|d| d.domain == Domain::Air)
-    {
+    if unit.is_some_and(|d| d.domain == Domain::Air) {
         air_training().map_err(deny)?;
     }
     Ok(())
@@ -586,7 +582,7 @@ fn city_order_facts<'a>(
     let mut project_restrictions = Vec::new();
     let mut prices = Vec::new();
     // The observation catalog groups all formations of each unit kind.
-    let mut last_unit_gate = None::<(&str, Result<(), RecruitmentDenial>)>;
+    let mut last_unit = None::<(&UnitKind, Option<&UnitDef>, Result<(), RecruitmentDenial>)>;
     let mut has_units = false;
     let mut needs_seaport = false;
     let mut unit_terms = None;
@@ -608,35 +604,37 @@ fn city_order_facts<'a>(
         match item {
             Production::Unit(k) => {
                 has_units = true;
-                needs_seaport = needs_seaport || needs_seaport_resource_fact(rules, k);
-                let kind = k.as_str();
-                let gate = match last_unit_gate {
-                    Some((previous, ref gate)) if previous == kind => gate,
+                let (kind, unit, gate) = match last_unit {
+                    Some(ref previous) if previous.0 == &k.kind => previous,
                     _ => {
                         unit_terms = None;
-                        &last_unit_gate
-                            .insert((
-                                kind,
-                                unit_gate(rules, game, city, kind, || {
-                                    *air_training.get_or_init(&checks.air_training)
-                                }),
-                            ))
-                            .1
+                        let unit = rules.units.get_kind(&k.kind);
+                        let gate = unit_gate(rules, game, city, k.as_str(), unit, || {
+                            *air_training.get_or_init(&checks.air_training)
+                        });
+                        last_unit.insert((&k.kind, unit, gate))
                     }
                 };
+                let unit = *unit;
+                needs_seaport = needs_seaport
+                    || needs_seaport_resource_fact_with_unit(rules, k.formation, || unit);
                 let recruitment = gate.clone().and_then(|()| {
-                    crate::formation_production::gate_with_city(rules, k, |domain| {
-                        checks
-                            .formation_gates
-                            .check(rules, game, city, domain, k.formation)
-                    })
+                    crate::formation_production::gate_with_city(
+                        k.formation,
+                        || unit,
+                        |domain| {
+                            checks
+                                .formation_gates
+                                .check(rules, game, city, domain, k.formation)
+                        },
+                    )
                     .map_err(RecruitmentDenial::from_static)
                 });
                 if recruitment.is_ok() && (gold_requested || faith_requested) {
                     let price = prequoted.unwrap_or_else(|| {
                         let [gold, faith] = unit_terms.get_or_insert_with(|| {
                             city_quotes.as_ref().map_or([None, None], |quotes| {
-                                let unit = rules.units.get_kind(&k.kind);
+                                let kind = kind.as_str();
                                 [
                                     gold_requested
                                         .then(|| quotes.unit_terms(kind, unit, false))
@@ -4339,6 +4337,39 @@ mod tests {
             "{command:?}"
         );
         assert_eq!(view.allows(command).unwrap(), known, "{command:?}");
+    }
+
+    #[test]
+    fn recruitment_facts_use_installed_definitions_for_foreign_unit_kinds() {
+        let (sim, actor, city) = founded_city(Ruleset::stock());
+        assert_ne!(sim.rules.units.keys().next().unwrap(), "galley");
+        let foreign = Ruleset {
+            units: ["galley", "missing_unit"]
+                .into_iter()
+                .map(|key| (key.into(), UnitDef::default()))
+                .collect(),
+            ..Ruleset::default()
+        };
+        let names = UnitTypeNames::new(&foreign);
+        let galley = UnitOrder::new(names.kind("galley"), UnitFormation::Single);
+        let fleet = UnitOrder::new("galley", UnitFormation::CorpsOrFleet);
+        let unknown = UnitOrder::new(names.kind("missing_unit"), UnitFormation::CorpsOrFleet);
+        let orders = [galley.clone(), fleet.clone(), unknown.clone()].map(Production::Unit);
+
+        let quotes = crate::query::PurchaseQuotes::new(&sim.rules, &sim.game, actor);
+        let facts = city_facts(&quotes, city, &orders).unwrap();
+        assert_eq!(facts.unit_recruitment[&galley], Ok(()));
+        assert_eq!(
+            facts.unit_recruitment[&fleet],
+            Err(RecruitmentDenial::from_static(
+                "formation civic not unlocked"
+            ))
+        );
+        assert_eq!(
+            facts.unit_recruitment[&unknown],
+            Err(RecruitmentDenial::from_static("unknown unit"))
+        );
+        assert!(facts.prices[&PurchaseItem::Unit(galley)].gold.is_some());
     }
 
     #[test]
