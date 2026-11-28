@@ -3284,10 +3284,7 @@ pub fn is_levied_unit(game: &Game, unit: UnitId) -> bool {
     game.systems.diplomacy.levies.iter().any(|l| {
         !l.returned
             && l.units.contains(&unit)
-            && game
-                .units
-                .get(unit)
-                .is_some_and(|u| u.owner == l.controller)
+            && game.units.registered_owner(unit) == Some(l.controller)
     })
 }
 pub fn levied_upgrade_discount(game: &Game, unit: UnitId) -> i32 {
@@ -3307,8 +3304,8 @@ pub fn levied_movement_bonus(game: &Game, unit: UnitId) -> i32 {
     if is_levied_unit(game, unit)
         && game
             .units
-            .get(unit)
-            .and_then(|u| game.players.get(u.owner))
+            .registered_owner(unit)
+            .and_then(|owner| game.players.get(owner))
             .is_some_and(|p| p.leader == "matthias_corvinus")
     {
         2

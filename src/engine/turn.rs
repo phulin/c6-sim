@@ -637,6 +637,25 @@ fn ready_player(
         }
     }
     if stock {
+        let unplaced: Vec<_> = game
+            .units
+            .unplaced_units_in_slot_order(actor)
+            .map(|(id, _)| id)
+            .collect();
+        for id in unplaced {
+            let unit = game.units.unplaced(id).unwrap();
+            let readiness = crate::model::UnplacedUnitReadiness {
+                movement: query::unplaced_movement_allowance(rules, game, id, unit),
+                attacks_remaining: crate::tactics::attacks_per_turn_with_promotions(
+                    game,
+                    unit.upgrade.as_ref().map(|progress| &progress.promotions),
+                ),
+            };
+            game.units
+                .unplaced_mut(id)
+                .unwrap()
+                .reset_readiness(readiness);
+        }
         crate::unit_orders::check_starting_orders(rules, game, actor);
         crate::tactics::on_player_turn(rules, game, actor);
     }

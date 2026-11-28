@@ -1385,17 +1385,19 @@ pub(crate) fn naval_movement_bonus_for(
     game: &Game,
     u: &crate::model::Unit,
 ) -> i32 {
-    if golden_dedication(game, u.owner, Dedication::HicSuntDracones)
-        && (u.embarked
+    naval_movement_dedication(
+        game,
+        u.owner,
+        u.embarked
             || rules
                 .units
                 .get(u.kind.as_str())
-                .is_some_and(|d| d.domain == crate::rules::Domain::Sea))
-    {
-        2
-    } else {
-        0
-    }
+                .is_some_and(|d| d.domain == crate::rules::Domain::Sea),
+    )
+}
+
+pub(crate) fn naval_movement_dedication(game: &Game, owner: PlayerId, at_sea: bool) -> i32 {
+    2 * i32::from(at_sea && golden_dedication(game, owner, Dedication::HicSuntDracones))
 }
 pub fn foreign_continent_loyalty(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

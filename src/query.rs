@@ -2025,6 +2025,40 @@ fn base_unit_movement(
     }
 }
 
+pub(crate) fn unplaced_movement_allowance(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &UnplacedUnit,
+) -> crate::MovementPoints {
+    let Some(definition) = rules.units.get_kind(&unit.kind) else {
+        return crate::MovementPoints::ZERO;
+    };
+    let owner = unit.owner;
+    let kind = unit.kind.as_str();
+    let modifier_movement = unit_modifier_effects_for(rules, game, owner, definition.class, None)
+        .filter_map(|effect| match *effect {
+            Effect::Movement(amount) => Some(amount),
+            _ => None,
+        })
+        .sum::<i32>();
+    let promotions = unit.upgrade.as_ref().map(|progress| &progress.promotions);
+    let movement = definition.movement
+        + modifier_movement
+        + unit.training_movement_bonus()
+        + crate::modifier::unit_movement_modifier_for(rules, game, owner, kind, definition)
+        + crate::tactics::intrinsic_movement_bonus(game, owner, Some(definition), promotions)
+        + crate::civilization::complete::owner_movement_bonus(game, owner)
+        + crate::environment::unit_movement_bonus(game, owner, kind)
+        + crate::environment::naval_movement_dedication(
+            game,
+            owner,
+            definition.domain == Domain::Sea,
+        )
+        + crate::diplomacy::levied_movement_bonus(game, id);
+    crate::MovementPoints::from_whole(movement.max(1))
+}
+
 /// These bonuses use the unit's own abilities and the immutable game state.
 #[derive(Clone, Copy)]
 struct FixedMovementBonuses {
@@ -3090,19 +3124,35 @@ pub(crate) fn unit_modifier_effects<'a>(
     unit: &Unit,
     class: UnitClass,
 ) -> impl Iterator<Item = &'a Effect> {
-    let context = unit_modifier_context(game, unit, class);
-    unit_modifiers(rules, game, unit.owner)
+    let terrain = game.board.get(unit.plot).map(|p| p.terrain);
+    unit_modifier_effects_for(rules, game, unit.owner, class, terrain)
+}
+
+fn unit_modifier_effects_for<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+    class: UnitClass,
+    terrain: Option<Terrain>,
+) -> impl Iterator<Item = &'a Effect> {
+    let context = unit_modifier_context(game, owner, class, terrain);
+    unit_modifiers(rules, game, owner)
         .filter(move |m| m.condition.matches(&context))
         .map(|m| &m.effect)
 }
 
-fn unit_modifier_context<'a>(game: &'a Game, unit: &Unit, class: UnitClass) -> Context<'a> {
-    let player = game.players.get(unit.owner);
+fn unit_modifier_context(
+    game: &Game,
+    owner: PlayerId,
+    class: UnitClass,
+    terrain: Option<Terrain>,
+) -> Context<'_> {
+    let player = game.players.get(owner);
     Context {
-        terrain: game.board.get(unit.plot).map(|p| p.terrain),
+        terrain,
         technologies: player.map(|p| &p.technologies),
         civics: player.map(|p| &p.civics),
-        at_war: game.players.ids().any(|id| at_war(game, unit.owner, id)),
+        at_war: game.players.ids().any(|id| at_war(game, owner, id)),
         unit_class: Some(class_key(class)),
         ..Context::default()
     }

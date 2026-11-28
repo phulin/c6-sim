@@ -432,18 +432,10 @@ pub fn movement_bonus(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
 }
 
 pub(crate) fn movement_bonus_for(r: &Ruleset, g: &Game, u: &Unit, tile: Option<&Plot>) -> i32 {
-    let mut n = 0;
+    let mut n = owner_movement_bonus(g, u.owner);
     if u.embarked
         && (owns(r, g, u.owner, Trait::Mana)
             || u.kind == "settler" && owns(r, g, u.owner, Trait::MediterraneanColonies))
-    {
-        n += 2;
-    }
-    if g.systems
-        .civilization
-        .players
-        .get(&u.owner)
-        .is_some_and(|s| s.movement_until > g.turn)
     {
         n += 2;
     }
@@ -462,6 +454,16 @@ pub(crate) fn movement_bonus_for(r: &Ruleset, g: &Game, u: &Unit, tile: Option<&
         };
     }
     n
+}
+
+pub(crate) fn owner_movement_bonus(g: &Game, owner: PlayerId) -> i32 {
+    2 * i32::from(
+        g.systems
+            .civilization
+            .players
+            .get(&owner)
+            .is_some_and(|s| s.movement_until > g.turn),
+    )
 }
 
 pub fn can_enter_ocean(r: &Ruleset, g: &Game, id: UnitId) -> bool {

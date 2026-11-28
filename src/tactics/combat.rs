@@ -319,7 +319,20 @@ fn has_id(game: &Game, id: UnitId, promotion: PromotionId) -> bool {
         .is_some_and(|u| u.promotions.contains_id(promotion))
 }
 pub fn movement_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
-    let gdr = i32::from(gdr_upgrade(rules, game, id, "cybernetics")) * 3;
+    let Some(unit) = game.units.get(id) else {
+        return 0;
+    };
+    let definition = rules.units.get_kind(&unit.kind);
+    intrinsic_movement_bonus(game, unit.owner, definition, Some(&unit.promotions))
+}
+
+pub(crate) fn intrinsic_movement_bonus(
+    game: &Game,
+    owner: PlayerId,
+    definition: Option<&UnitDef>,
+    promotions: Option<&PromotionSet>,
+) -> i32 {
+    let gdr = i32::from(gdr_has_technology(game, owner, definition, "cybernetics")) * 3;
     [
         Commando,
         Redeploy,
@@ -331,7 +344,7 @@ pub fn movement_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
         JangiMojeh,
     ]
     .into_iter()
-    .filter(|k| has_id(game, id, *k))
+    .filter(|&key| promotions.is_some_and(|set| set.contains_id(key)))
     .count() as i32
         + gdr
 }
@@ -393,9 +406,14 @@ pub(super) fn attack_ready(
 }
 
 pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
-    let Some(unit) = game.units.get(id) else {
-        return 1;
-    };
+    let promotions = game.units.get(id).map(|unit| &unit.promotions);
+    attacks_per_turn_with_promotions(game, promotions)
+}
+
+pub(crate) fn attacks_per_turn_with_promotions(
+    game: &Game,
+    promotions: Option<&PromotionSet>,
+) -> u32 {
     let mut bonuses = [
         EliteGuard,
         Breakthrough,
@@ -404,7 +422,7 @@ pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
         SweepingWind,
     ]
     .into_iter()
-    .filter(|promotion| unit.promotions.contains_id(*promotion));
+    .filter(|&key| promotions.is_some_and(|set| set.contains_id(key)));
     let extra = if game.ruleset_id == crate::content::STOCK_RULESET_ID {
         bonuses.count() as u32
     } else {
@@ -876,15 +894,21 @@ pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {
 
 pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: &str) -> bool {
     game.units.get(id).is_some_and(|u| {
-        rules
-            .units
-            .get_kind(&u.kind)
-            .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
-            && game
-                .players
-                .get(u.owner)
-                .is_some_and(|p| p.technologies.contains(technology))
+        gdr_has_technology(game, u.owner, rules.units.get_kind(&u.kind), technology)
     })
+}
+
+fn gdr_has_technology(
+    game: &Game,
+    owner: PlayerId,
+    definition: Option<&UnitDef>,
+    technology: &str,
+) -> bool {
+    definition.is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
+        && game
+            .players
+            .get(owner)
+            .is_some_and(|p| p.technologies.contains(technology))
 }
 
 pub fn anti_air_defense_bonus(game: &Game, id: UnitId) -> i32 {

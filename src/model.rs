@@ -1358,7 +1358,34 @@ pub(crate) struct UnplacedUnit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) upgrade: Option<UnitUpgradeProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) readiness: Option<UnplacedUnitReadiness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) original_owner: Option<PlayerId>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(crate) struct UnplacedUnitReadiness {
+    pub(crate) movement: crate::MovementPoints,
+    pub(crate) attacks_remaining: u32,
+}
+
+impl UnplacedUnit {
+    pub(crate) fn reset_readiness(&mut self, readiness: UnplacedUnitReadiness) {
+        self.readiness = Some(readiness);
+        if let Some(progress) = &mut self.upgrade {
+            progress.upgrade_finished_moves = false;
+        }
+    }
+
+    pub(crate) fn training_movement_bonus(&self) -> i32 {
+        self.upgrade.as_ref().map_or(0, |progress| {
+            permanent_ability_total(
+                &progress.permanent_abilities,
+                PermanentAbilityEffect::TrainingMovement,
+                0,
+            )
+        })
+    }
 }
 
 /// Progress retained by an upgrade even if its successor cannot enter the map.
@@ -1755,10 +1782,7 @@ impl UnitStore {
 
     /// The stock ID word for a unit's current registration when its allocator history is known.
     pub(crate) fn stock_owner_unit_id(&self, id: UnitId) -> Option<StockOwnerUnitId> {
-        let owner = self
-            .get(id)
-            .map(|unit| unit.owner)
-            .or_else(|| self.unplaced(id).map(|unit| unit.owner))?;
+        let owner = self.registered_owner(id)?;
         self.owner_rosters.get(&owner)?.stock_id(id)
     }
 
@@ -1789,6 +1813,16 @@ impl UnitStore {
 
     pub(crate) fn unplaced(&self, id: UnitId) -> Option<&UnplacedUnit> {
         self.unplaced.get(&id)
+    }
+
+    pub(crate) fn unplaced_mut(&mut self, id: UnitId) -> Option<&mut UnplacedUnit> {
+        self.unplaced.get_mut(&id)
+    }
+
+    pub(crate) fn registered_owner(&self, id: UnitId) -> Option<PlayerId> {
+        self.get(id)
+            .map(|unit| unit.owner)
+            .or_else(|| self.unplaced(id).map(|unit| unit.owner))
     }
 
     pub(crate) fn live_unplaced_units(
@@ -1835,6 +1869,17 @@ impl UnitStore {
                 Some(OwnerUnitSlot::Live(id)) => Some(*id),
                 _ => None,
             })
+    }
+
+    pub(crate) fn unplaced_units_in_slot_order(
+        &self,
+        owner: PlayerId,
+    ) -> impl Iterator<Item = (UnitId, &UnplacedUnit)> + '_ {
+        (!self.unplaced.is_empty())
+            .then_some(owner)
+            .into_iter()
+            .flat_map(move |owner| self.ids_for_owner_in_slot_order(owner))
+            .filter_map(|id| self.unplaced(id).map(|unit| (id, unit)))
     }
 
     pub(crate) fn owner_roster_count(&self, owner: PlayerId) -> usize {
@@ -2207,16 +2252,23 @@ impl UnitStore {
     }
 }
 
+fn permanent_ability_total(
+    abilities: &BTreeMap<PermanentUnitAbility, i32>,
+    effect: PermanentAbilityEffect,
+    base: i64,
+) -> i32 {
+    let total = abilities
+        .iter()
+        .filter(|(ability, _)| ability.effect() == effect)
+        .map(|(_, &value)| i64::from(value))
+        .sum::<i64>();
+    base.saturating_add(total)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 impl Unit {
     pub(crate) fn permanent_ability_total(&self, effect: PermanentAbilityEffect, base: i64) -> i32 {
-        let total = self
-            .permanent_abilities
-            .iter()
-            .filter(|(ability, _)| ability.effect() == effect)
-            .map(|(_, &value)| i64::from(value))
-            .sum::<i64>();
-        base.saturating_add(total)
-            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+        permanent_ability_total(&self.permanent_abilities, effect, base)
     }
 
     pub fn training_experience_bonus(&self) -> i32 {

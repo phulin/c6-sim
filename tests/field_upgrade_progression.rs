@@ -183,6 +183,23 @@ fn unfounded_maori_naval_upgrade_fixture(
     (sim, actor, ship, settler, landing)
 }
 
+fn prevent_upgrade_landing(sim: &mut Simulator, actor: PlayerId, warrior: UnitId) -> PlotId {
+    let current = sim.game.units.get(warrior).unwrap().plot;
+    let city_state = sim.game.board.get(current).unwrap().owner.unwrap();
+    let capital = sim.game.players.get(city_state).unwrap().capital.unwrap();
+    let origin = sim.game.cities.get(capital).unwrap().plot;
+    sim.game
+        .systems
+        .tactics
+        .strongest_melee
+        .insert(city_state, 20);
+    sim.game.units.get_mut(warrior).unwrap().plot = origin;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    // The defended City Center rejects placement. Leave no revealed fallback.
+    sim.game.players.get_mut(actor).unwrap().discovered = [origin].into_iter().collect();
+    origin
+}
+
 fn unlock(sim: &mut Simulator, actor: PlayerId, kinds: &[&str]) {
     for kind in kinds {
         let def = &sim.rules.units[*kind];
@@ -614,6 +631,71 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
             if defeat_owner { landing } else { origin }
         );
     }
+}
+
+#[test]
+fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+
+    let (mut sim, actor, warrior, _) = unfounded_maori_upgrade_fixture();
+    let source = sim.game.units.get_mut(warrior).unwrap();
+    for promotion in ["battlecry", "commando", "zweihander", "elite_guard"] {
+        source.promotions.insert(promotion.into());
+    }
+    sim.game.systems.tactics.promotion_levels.insert(warrior, 5);
+    let origin = prevent_upgrade_landing(&mut sim, actor, warrior);
+    let terrain = sim.game.board.get(origin).unwrap().terrain;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.modifiers.extend([
+        Modifier {
+            target: Target::Unit,
+            condition: Condition::Always,
+            effect: Effect::Movement(2),
+        },
+        Modifier {
+            target: Target::Unit,
+            condition: Condition::Terrain(terrain),
+            effect: Effect::Movement(5),
+        },
+    ]);
+    let report = sim
+        .execute(actor, Command::UpgradeUnit { unit: warrior })
+        .unwrap();
+    let prefix = format!("Unit {} upgraded to unit ", warrior.0);
+    let replacement = report
+        .events
+        .iter()
+        .find_map(|event| event.strip_prefix(&prefix))
+        .unwrap();
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let unit = &before["units"]["unplaced"][replacement];
+    assert_eq!(unit["kind"], "man_at_arms");
+    assert_eq!(unit["upgrade"]["upgrade_finished_moves"], true);
+    assert!(unit.get("readiness").is_none());
+
+    owner_activation::next_activation(&mut sim, actor);
+    let after = serde_json::to_value(&sim.game).unwrap();
+    let unit = &after["units"]["unplaced"][replacement];
+    assert!(unit.get("plot").is_none());
+    assert_eq!(unit["upgrade"]["upgrade_finished_moves"], false);
+    assert_eq!(unit["upgrade"]["hp"], 67);
+    assert_eq!(
+        unit["readiness"]["movement"],
+        sim.rules.units["man_at_arms"].movement + 3
+    );
+    assert_eq!(unit["readiness"]["attacks_remaining"], 2);
+    assert!(
+        !sim.game
+            .units
+            .contains(UnitId(replacement.parse().unwrap()))
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored.game).unwrap()["units"]["unplaced"][replacement],
+        *unit
+    );
 }
 
 #[test]

@@ -124,19 +124,26 @@ pub(crate) fn unit_movement_modifier(rules: &Ruleset, game: &Game, unit: UnitId)
     let Some(definition) = rules.units.get(unit.kind.as_str()) else {
         return 0;
     };
-    let recipient = UnitMovementRecipient {
-        kind: &unit.kind,
-        definition,
-    };
+    unit_movement_modifier_for(rules, game, unit.owner, unit.kind.as_str(), definition)
+}
+
+pub(crate) fn unit_movement_modifier_for(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    kind: &str,
+    definition: &UnitDef,
+) -> i32 {
+    let recipient = UnitMovementRecipient { kind, definition };
     let channel = MovementChannel::Continuous;
-    let policies = active_policy_effects(rules, game, unit.owner)
+    let policies = active_policy_effects(rules, game, owner)
         .flat_map(|effect| recipient.policy_operations(effect))
         .filter_map(|operation| channel.amount(operation))
         .sum::<i32>();
     if definition.domain != Domain::Sea {
         return policies;
     }
-    let wonders = owned_wonder_definitions(rules, game, unit.owner)
+    let wonders = owned_wonder_definitions(rules, game, owner)
         .flat_map(|(_, _, wonder)| {
             let legacy = wonder.effects.iter().filter_map(|effect| match effect {
                 WonderEffect::NavalMovement(amount) => {
