@@ -7,6 +7,7 @@ use crate::{
     hex::Hex,
     model::{MainPlotOccupant, Player, UnitFormation, UnitUpgradeProgress},
     modifier::UnitAcquisitionSource,
+    npc::city_state_assault_war_score::{self, DefendingDistrict, UnitValue},
     query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
     rock_bands,
@@ -2577,6 +2578,16 @@ fn combat(
         AttackTarget::Unit(t) => super::defeat::Killer::unit(game, t),
         _ => super::defeat::Killer::city(target_data(game, &target).unwrap().0),
     };
+    let score_combat = stock && !priority_target;
+    let attacker_value = score_combat.then(|| UnitValue::snapshot(rules, game, id, &attacker));
+    let defender_value = if score_combat {
+        defending_killer
+            .unit
+            .as_ref()
+            .map(|(id, unit)| UnitValue::snapshot(rules, game, *id, unit))
+    } else {
+        None
+    };
     let defender = defending_killer.unit.as_ref().map(|(_, u)| u.clone());
     let def = query::unit_stats(rules, game, id).unwrap();
     let ranged = method != crate::tactics::AttackMethod::Melee;
@@ -2909,6 +2920,7 @@ fn combat(
     let mut advance = false;
     let mut defender_killed = false;
     let mut final_damage = damage;
+    let mut defending_district = None;
     let defender_damage = match target {
         AttackTarget::Unit(t) => {
             let damage_result = CombatResultDamage::unit(defender.as_ref().unwrap().hp, damage);
@@ -2938,7 +2950,7 @@ fn combat(
                 let melee = !ranged && game.units.get(id).is_some_and(|u| u.hp > 0);
                 plan_site_damage(game, fortified_target.unwrap(), melee)
             });
-            let facts = &plan.site;
+            let facts = plan.site.clone();
             let (c, inner_max, inner_hp) = (facts.city, facts.inner_max, facts.inner_hp);
             let already_zero = inner_hp <= 0;
             let result = plan.apply(game);
@@ -3057,6 +3069,9 @@ fn combat(
                     events.push(format!("Captured city {}", c.0));
                 }
             }
+            if score_combat {
+                defending_district = DefendingDistrict::after_combat(rules, game, &facts);
+            }
             CombatResultDamage::inner(inner_max, inner_hp, result.inner_damage)
         }
     };
@@ -3128,6 +3143,16 @@ fn combat(
         && matches!(target, AttackTarget::City(_))
     {
         crate::lifecycle::eliminate_player(rules, game, owner);
+    }
+    if score_combat {
+        city_state_assault_war_score::record_combat(
+            game,
+            attacker.owner,
+            owner,
+            attacker_value.filter(|_| attacker_killed),
+            defender_value.filter(|_| defender_killed),
+            defending_district,
+        );
     }
     let attacker_damage = if ranged {
         CombatResultDamage::ZERO

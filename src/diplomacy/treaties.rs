@@ -1740,6 +1740,7 @@ fn start_war(
         follow_stock_team_war(rules, game, actor, target, events);
     }
     record_gossip(game, actor, GossipKind::WarDeclared { target }, 0);
+    crate::npc::city_state_assault_war_score::on_war_declared(game, actor, target);
     crate::engine::emit_game_event(
         game,
         crate::engine::GameEvent::WarDeclared { actor, target },

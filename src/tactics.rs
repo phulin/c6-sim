@@ -6,6 +6,7 @@ use crate::{
     fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
+    npc::city_state_assault_war_score::{self, UnitValue},
     query::{self, movement, movement::observed::Facts},
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
     visibility::{self, intelligence::PlayerEntityKnowledge},
@@ -409,6 +410,10 @@ impl DefensiveStrikePlan {
         let roll = roll_damage_base(&mut game.rng.gameplay);
         let damage = CombatDamageRoll::from_strengths(strength, defense, roll).against_unit();
         let lost = hp <= damage;
+        let defender_value = (rules.id == crate::content::STOCK_RULESET_ID && lost).then(|| {
+            let unit = game.units.get(target).unwrap();
+            UnitValue::snapshot(rules, game, target, unit)
+        });
         let location = match site {
             FortifiedSiteId::City(_) => crate::diplomacy::BattleLocation::CityCenter {
                 target_plot: plot,
@@ -459,6 +464,16 @@ impl DefensiveStrikePlan {
                     .unwrap()
                     .shots_used += 1;
             }
+        }
+        if let Some(value) = defender_value.filter(|_| killed) {
+            city_state_assault_war_score::record_combat(
+                game,
+                actor,
+                owner,
+                None,
+                Some(value),
+                None,
+            );
         }
         record_stock_combat(
             game,
