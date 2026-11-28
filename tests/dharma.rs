@@ -5,7 +5,7 @@ use c6_sim::{
     content::stock_ruleset,
     ids::*,
     model::*,
-    religion::{self},
+    religion::{self, BeliefId},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility,
@@ -106,11 +106,11 @@ fn fixture() -> (Ruleset, Game, CityId, CityId) {
     (rules, game, home, peer)
 }
 
-fn faith(game: &mut Game, founder: PlayerId, name: &str, beliefs: &[&str]) -> ReligionId {
+fn faith(game: &mut Game, founder: PlayerId, name: &str, beliefs: &[BeliefId]) -> ReligionId {
     game.world.religions.insert(Religion {
         founder,
         name: name.into(),
-        beliefs: beliefs.iter().map(|&key| key.into()).collect(),
+        beliefs: beliefs.iter().copied().collect(),
         holy_city: None,
     })
 }

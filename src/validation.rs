@@ -1974,14 +1974,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         validate_requirements(rules, &d.requirements)?;
     }
-    let catalog_beliefs = crate::religion::beliefs();
-    for (key, d) in &rules.beliefs {
+    for (key, d) in rules.beliefs.iter() {
         validate_modifiers(rules, &d.modifiers, format_args!("belief {key:?}"))?;
         if !d.founder_yield_modifiers.is_empty() {
             require(
-                catalog_beliefs.iter().any(|belief| {
-                    belief.key == key && belief.category == crate::religion::Category::Founder
-                }),
+                key.category() == crate::religion::Category::Founder,
                 format!("belief {key:?} founder yield modifiers require a catalog Founder Belief"),
             )?;
             for (index, modifier) in d.founder_yield_modifiers.iter().enumerate() {
@@ -1994,13 +1991,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             }
         }
         if !d.modifier_rules.is_empty() {
-            let category = catalog_beliefs
-                .iter()
-                .find(|belief| belief.key == key)
-                .map(|belief| belief.category);
-            let validate_modifier = match category {
-                Some(crate::religion::Category::Follower) => validate_follower_modifier,
-                Some(crate::religion::Category::Pantheon) => validate_pantheon_modifier,
+            let validate_modifier = match key.category() {
+                crate::religion::Category::Follower => validate_follower_modifier,
+                crate::religion::Category::Pantheon => validate_pantheon_modifier,
                 _ => {
                     return Err(format!(
                         "belief {key:?} modifier rules require a catalog Follower Belief or Pantheon"
@@ -2014,9 +2007,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         if !d.item_production_modifiers.is_empty() {
             require(
-                catalog_beliefs.iter().any(|belief| {
-                    belief.key == key && belief.category == crate::religion::Category::Pantheon
-                }),
+                key.category() == crate::religion::Category::Pantheon,
                 format!("belief {key:?} item production modifiers require a catalog Pantheon"),
             )?;
             for (index, modifier) in d.item_production_modifiers.iter().enumerate() {
@@ -2027,9 +2018,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         if !d.adjacency_modifiers.is_empty() {
             require(
-                catalog_beliefs.iter().any(|belief| {
-                    belief.key == key && belief.category == crate::religion::Category::Pantheon
-                }),
+                key.category() == crate::religion::Category::Pantheon,
                 format!("belief {key:?} adjacency modifiers require a catalog Pantheon"),
             )?;
             for (index, modifier) in d.adjacency_modifiers.iter().enumerate() {

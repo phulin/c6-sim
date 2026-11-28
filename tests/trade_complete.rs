@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::religion::BeliefId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use super::owner_activation::next_activation;
@@ -1277,7 +1278,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
 
     let faith = game.world.religions.insert(Religion {
         founder: neighbor,
-        beliefs: ["religious_community".into()].into(),
+        beliefs: [BeliefId::ReligiousCommunity].into(),
         ..Default::default()
     });
     game.players.get_mut(neighbor).unwrap().religion = Some(faith);

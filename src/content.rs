@@ -2624,117 +2624,118 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             ..ProjectDef::default()
         },
     );
+    use crate::religion::BeliefId;
     for (id, name, target, effect) in [
         (
-            "divine_spark",
+            BeliefId::DivineSpark,
             "Divine Spark",
             Target::City,
             Effect::FlatYields(yields(0, 0, 0, 1, 1, 1)),
         ),
         (
-            "religious_settlements",
+            BeliefId::ReligiousSettlements,
             "Religious Settlements",
             Target::City,
             Effect::FlatYields(yields(1, 0, 0, 0, 0, 0)),
         ),
         (
-            "god_of_the_forge",
+            BeliefId::GodOfTheForge,
             "God of the Forge",
             Target::City,
             Effect::ProductionPercent(15),
         ),
         (
-            "fertility_rites",
+            BeliefId::FertilityRites,
             "Fertility Rites",
             Target::City,
             Effect::FlatYields(yields(1, 0, 0, 0, 0, 0)),
         ),
         (
-            "god_of_the_sea",
+            BeliefId::GodOfTheSea,
             "God of the Sea",
             Target::City,
             Effect::FlatYields(yields(0, 1, 0, 0, 0, 0)),
         ),
         (
-            "desert_folklore",
+            BeliefId::DesertFolklore,
             "Desert Folklore",
             Target::City,
             Effect::FlatYields(yields(0, 0, 0, 0, 0, 2)),
         ),
         (
-            "work_ethic",
+            BeliefId::WorkEthic,
             "Work Ethic",
             Target::City,
             Effect::ProductionPercent(10),
         ),
         (
-            "choral_music",
+            BeliefId::ChoralMusic,
             "Choral Music",
             Target::City,
             Effect::FlatYields(yields(0, 0, 0, 0, 2, 0)),
         ),
         (
-            "jesuit_education",
+            BeliefId::JesuitEducation,
             "Jesuit Education",
             Target::City,
             Effect::FlatYields(yields(0, 0, 0, 2, 0, 0)),
         ),
         (
-            "religious_community",
+            BeliefId::ReligiousCommunity,
             "Religious Community",
             Target::City,
             Effect::Housing(2),
         ),
         (
-            "tithe",
+            BeliefId::Tithe,
             "Tithe",
             Target::City,
             Effect::FlatYields(yields(0, 0, 3, 0, 0, 0)),
         ),
         (
-            "world_church",
+            BeliefId::WorldChurch,
             "World Church",
             Target::City,
             Effect::FlatYields(yields(0, 0, 0, 0, 2, 0)),
         ),
         (
-            "cross_cultural_dialogue",
+            BeliefId::CrossCulturalDialogue,
             "Cross-Cultural Dialogue",
             Target::City,
             Effect::FlatYields(yields(0, 0, 0, 2, 0, 0)),
         ),
         (
-            "holy_order",
+            BeliefId::HolyOrder,
             "Holy Order",
             Target::City,
             Effect::FlatYields(yields(0, 0, 0, 0, 0, 2)),
         ),
         (
-            "crusade",
+            BeliefId::Crusade,
             "Crusade",
             Target::Unit,
             Effect::ReligiousStrength(10),
         ),
         (
-            "defender_of_the_faith",
+            BeliefId::DefenderOfTheFaith,
             "Defender of the Faith",
             Target::Unit,
             Effect::ReligiousStrength(5),
         ),
         (
-            "missionary_zeal",
+            BeliefId::MissionaryZeal,
             "Missionary Zeal",
             Target::Unit,
             Effect::Movement(1),
         ),
     ] {
-        let condition = if id == "desert_folklore" {
+        let condition = if id == BeliefId::DesertFolklore {
             Condition::Terrain(Terrain::Desert)
         } else {
             Condition::Always
         };
         r.beliefs.insert(
-            id.into(),
+            id,
             BeliefDef {
                 name: name.into(),
                 modifiers: vec![Modifier {

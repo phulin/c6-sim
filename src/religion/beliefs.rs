@@ -143,7 +143,7 @@ fn stock_pantheon_adjacency_modifier(
 
 pub(crate) fn pantheon_adjacency_modifiers<'a>(
     rules: &'a Ruleset,
-    pantheon: Option<&BeliefKey>,
+    pantheon: Option<BeliefId>,
     kind: DistrictKind,
     family: DistrictKind,
 ) -> impl Iterator<Item = &'a DistrictAdjacencyYieldModifier> {
@@ -151,12 +151,11 @@ pub(crate) fn pantheon_adjacency_modifiers<'a>(
         .map(|key| {
             rules
                 .beliefs
-                .get(key.as_str())
+                .get(key)
                 .map(|belief| belief.adjacency_modifiers.as_slice())
                 .filter(|modifiers| !modifiers.is_empty())
                 .unwrap_or_else(|| {
-                    key.id()
-                        .and_then(stock_pantheon_adjacency_modifier)
+                    stock_pantheon_adjacency_modifier(key)
                         .map(std::slice::from_ref)
                         .unwrap_or_default()
                 })
@@ -320,20 +319,7 @@ pub(super) fn stock_pantheon_production_modifier(
 }
 
 pub fn install_rules(rules: &mut Ruleset) {
-    // Remove legacy placeholder effects for choices this implementation rejects.
-    for belief in unsupported_beliefs() {
-        rules.beliefs.remove(belief.key);
-    }
-    for key in [
-        "church_property",
-        "burial_grounds",
-        "goddess_of_harvest",
-        "oral_tradition",
-        "goddess_of_protection",
-    ] {
-        rules.beliefs.remove(key);
-    }
-    for &id in BeliefId::ALL {
+    for &id in BeliefId::CHOICE_ORDER {
         let b = id.definition();
         let modifier_rules = if id == BeliefId::FeedTheWorld {
             [BuildingKind::Shrine, BuildingKind::Temple]
@@ -379,7 +365,7 @@ pub fn install_rules(rules: &mut Ruleset) {
                 .collect()
         };
         rules.beliefs.insert(
-            b.key.into(),
+            id,
             BeliefDef {
                 name: b.name.into(),
                 modifier_rules,
@@ -392,7 +378,7 @@ pub fn install_rules(rules: &mut Ruleset) {
                     .cloned()
                     .into_iter()
                     .collect(),
-                founder_yield_modifiers: crate::modifier::stock_founder_yield_modifiers(b.key)
+                founder_yield_modifiers: crate::modifier::stock_founder_yield_modifiers(id)
                     .iter()
                     .filter(|modifier| modifier.is_valid(rules))
                     .cloned()
@@ -484,6 +470,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     }
 }
 
+// Order determines precedence for a replacement chain with multiple Worship buildings.
 pub(super) const WORSHIP_BUILDINGS: [(BeliefId, BuildingKind); 9] = [
     (BeliefId::Gurdwara, BuildingKind::Gurdwara),
     (BeliefId::MeetingHouse, BuildingKind::MeetingHouse),
@@ -503,30 +490,26 @@ pub(crate) fn worship_building(id: BeliefId) -> Option<BuildingKind> {
 }
 
 pub(crate) fn is_worship_building(building: BuildingKind) -> bool {
-    worship_id(building).is_some()
+    worship_rank(building).is_some()
 }
 
-fn worship_id(kind: BuildingKind) -> Option<BeliefId> {
+fn worship_rank(kind: BuildingKind) -> Option<usize> {
     WORSHIP_BUILDINGS
-        .into_iter()
-        .find_map(|(id, building)| (building == kind).then_some(id))
+        .iter()
+        .position(|&(_, building)| building == kind)
 }
 
 pub(super) fn pantheon(game: &Game, owner: PlayerId, id: BeliefId) -> bool {
-    game.players
-        .get(owner)
-        .and_then(|player| player.pantheon.as_ref())
-        .and_then(BeliefKey::id)
-        == Some(id)
+    game.players.get(owner).and_then(|player| player.pantheon) == Some(id)
 }
 
-fn active_pantheon<'r, 'g>(
+fn active_pantheon<'r>(
     rules: &'r Ruleset,
-    game: &'g Game,
+    game: &Game,
     owner: PlayerId,
-) -> Option<(&'g BeliefKey, &'r BeliefDef)> {
-    let key = game.players.get(owner)?.pantheon.as_ref()?;
-    Some((key, rules.beliefs.get(key.as_str())?))
+) -> Option<(BeliefId, &'r BeliefDef)> {
+    let key = game.players.get(owner)?.pantheon?;
+    Some((key, rules.beliefs.get(key)?))
 }
 
 pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Yields {
@@ -535,7 +518,7 @@ pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: P
     };
     let modifiers = if belief.modifier_rules.is_empty() {
         // Older rulesets omit typed rules for the stock plot-yield Pantheons.
-        let Some(rule) = key.id().and_then(stock_pantheon_plot_rule) else {
+        let Some(rule) = stock_pantheon_plot_rule(key) else {
             return Yields::ZERO;
         };
         std::slice::from_ref(rule)
@@ -549,8 +532,8 @@ fn matching_city_belief_rules<'a: 'f, 'f>(
     rules: &'f Ruleset,
     game: &'f Game,
     city: CityId,
-    candidates: impl Iterator<Item = (&'static str, &'a Rule)> + 'f,
-) -> impl Iterator<Item = (&'static str, &'a Rule)> + 'f {
+    candidates: impl Iterator<Item = (BeliefId, &'a Rule)> + 'f,
+) -> impl Iterator<Item = (BeliefId, &'a Rule)> + 'f {
     let facts = std::cell::LazyCell::new(move || {
         RecipientFacts::resolve(rules, game, Recipient::City(city))
     });
@@ -584,16 +567,13 @@ fn pantheon_city_rules<'a>(
     game: &Game,
     owner: PlayerId,
     selects: fn(Operation) -> bool,
-) -> impl Iterator<Item = (&'static str, &'a Rule)> + use<'a> {
+) -> impl Iterator<Item = (BeliefId, &'a Rule)> + use<'a> {
     active_pantheon(rules, game, owner)
-        .and_then(|(key, belief)| {
-            let id = key.id().filter(|id| id.category() == Category::Pantheon)?;
-            Some((id, belief))
-        })
+        .filter(|(id, _)| id.category() == Category::Pantheon)
         .into_iter()
         .flat_map(move |(id, belief)| {
             selected_city_rules(id, belief, RecipientKind::City, selects)
-                .map(move |rule| (id.key(), rule))
+                .map(move |rule| (id, rule))
         })
 }
 
@@ -761,7 +741,7 @@ pub fn allows_building_faith_purchase(
     if let Some(belief) = worship_base(rules, building_key) {
         return city_has_worship_belief(game, city, belief);
     }
-    follower_belief_active(rules, game, city, "jesuit_education")
+    follower_belief_active(rules, game, city, BeliefId::JesuitEducation)
         && [
             BuildingKind::Library,
             BuildingKind::University,
@@ -785,7 +765,7 @@ pub(crate) fn righteousness_worship_discount(
         let belief = worship_base(rules, building)?;
         let id = majority(game.cities.get(city)?)?;
         let faith = game.world.religions.get(id)?;
-        faith.beliefs.contains_id(belief).then_some(())?;
+        faith.beliefs.contains(belief).then_some(())?;
         let founder = game.players.get(faith.founder)?;
         has_trait(rules, founder, Trait::Righteousness).then_some(90)
     };
@@ -793,13 +773,13 @@ pub(crate) fn righteousness_worship_discount(
 }
 
 fn worship_base(rules: &Ruleset, key: BuildingKind) -> Option<BeliefId> {
-    infrastructure::fold_building_ancestors(rules, key, None, |best, kind| {
-        if let Some(id) = worship_id(kind) {
-            *best = Some(best.map_or(id, |best: BeliefId| best.min(id)));
+    let (_, rank) = infrastructure::fold_building_ancestors(rules, key, None, |best, kind| {
+        if let Some(rank) = worship_rank(kind) {
+            *best = Some(best.map_or(rank, |best: usize| best.min(rank)));
         }
     })
-    .ok()?
-    .1
+    .ok()?;
+    Some(WORSHIP_BUILDINGS[rank?].0)
 }
 fn city_has_worship_belief(game: &Game, city: CityId, belief: BeliefId) -> bool {
     game.cities
@@ -871,17 +851,17 @@ impl<'a> FollowerBenefits<'a> {
         id.category() == Category::Follower
             && self
                 .active_religions()
-                .any(|religion| religion.beliefs.contains_id(id))
-            && self.rules.beliefs.contains_key(id.key())
+                .any(|religion| religion.beliefs.contains(id))
+            && self.rules.beliefs.contains_key(id)
     }
 
     fn active_definitions(&self) -> impl Iterator<Item = (BeliefId, &'a BeliefDef)> + Clone {
         let mut seen = BeliefSet::default();
         self.active_religions()
-            .flat_map(|religion| religion.beliefs.iter_ids())
+            .flat_map(|religion| religion.beliefs.iter())
             .filter(|id| id.category() == Category::Follower)
-            .filter(move |&id| !self.dharma || seen.insert_id(id))
-            .filter_map(|id| Some((id, self.rules.beliefs.get(id.key())?)))
+            .filter(move |&id| !self.dharma || seen.insert(id))
+            .filter_map(|id| Some((id, self.rules.beliefs.get(id)?)))
     }
 
     fn district_yield_modifiers(&self) -> impl Iterator<Item = DistrictYieldModifier> + Clone {
@@ -915,9 +895,9 @@ impl<'a> FollowerBenefits<'a> {
         &self,
         recipient: RecipientKind,
         selects: fn(Operation) -> bool,
-    ) -> impl Iterator<Item = (&'static str, &'a Rule)> {
+    ) -> impl Iterator<Item = (BeliefId, &'a Rule)> {
         self.active_definitions().flat_map(move |(id, installed)| {
-            selected_city_rules(id, installed, recipient, selects).map(move |rule| (id.key(), rule))
+            selected_city_rules(id, installed, recipient, selects).map(move |rule| (id, rule))
         })
     }
 
@@ -925,7 +905,7 @@ impl<'a> FollowerBenefits<'a> {
         &self,
         city: CityId,
         selects: fn(Operation) -> bool,
-    ) -> impl Iterator<Item = (&'a str, BuildingKind, Adjustments)> {
+    ) -> impl Iterator<Item = (BeliefId, BuildingKind, Adjustments)> {
         matching_city_belief_rules(
             self.rules,
             self.game,
@@ -989,10 +969,10 @@ impl<'a> FollowerBenefits<'a> {
 }
 
 /// Each installed follower belief contributes once from eligible religions.
-pub fn follower_belief_active(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
-    BeliefId::from_key(key)
-        .zip(game.cities.get(city))
-        .is_some_and(|(id, c)| FollowerBenefits::new(rules, game, c).includes(id))
+pub fn follower_belief_active(rules: &Ruleset, game: &Game, city: CityId, id: BeliefId) -> bool {
+    game.cities
+        .get(city)
+        .is_some_and(|c| FollowerBenefits::new(rules, game, c).includes(id))
 }
 
 #[cfg(test)]
@@ -1015,6 +995,15 @@ mod tests {
             leader: None,
             replaces: Some(parent.into()),
         };
+        rules
+            .unique_content
+            .buildings
+            .insert(BuildingKind::Mosque, replacement(BuildingKind::Cathedral));
+        assert_eq!(
+            worship_base(&rules, BuildingKind::Mosque),
+            Some(BeliefId::Mosque)
+        );
+
         rules
             .buildings
             .insert(BuildingKind::Shrine, BuildingDef::default());

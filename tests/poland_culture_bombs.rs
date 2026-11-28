@@ -10,7 +10,7 @@ use c6_sim::{
     ids::*,
     model::*,
     production::{self, ConstructionStatus, ProductionInvestment},
-    religion,
+    religion::{self, BeliefId},
     rules::Ruleset,
     setup::{self, GameConfig},
     systems::SystemCommand,
@@ -282,7 +282,7 @@ fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
                     .get_mut(faith)
                     .unwrap()
                     .beliefs
-                    .insert("warrior_monks".into());
+                    .insert(BeliefId::WarriorMonks);
             }
             _ => {}
         }
@@ -591,7 +591,7 @@ fn citystate_conversion_semantic_event_grants_quest_and_religious_unity_once() {
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("religious_unity".into());
+        .insert(BeliefId::ReligiousUnity);
     let mut restored =
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
     let territory = sim.game.cities.get(foreign).unwrap().territory.clone();

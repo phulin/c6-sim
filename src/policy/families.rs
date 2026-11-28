@@ -815,7 +815,7 @@ mod tests {
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let order = Command::System(SystemCommand::Religion(
             crate::religion::Command::SelectPantheon {
-                belief: "fertility_rites".into(),
+                belief: crate::religion::BeliefId::FertilityRites,
             },
         ));
         let patrol = Command::System(SystemCommand::Air(crate::air::Command::Patrol {

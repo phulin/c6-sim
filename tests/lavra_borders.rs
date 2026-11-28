@@ -1,6 +1,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::religion::BeliefId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -140,7 +141,7 @@ fn writing(sim: &mut Simulator, city: CityId, theater: DistrictId, key: &str) ->
 fn prophet_foundation_rewards_once_and_linked_removal_does_not_duplicate_it() {
     let (mut sim, city, lavra, _) = fixture();
     let actor = sim.game.active_player;
-    sim.game.players.get_mut(actor).unwrap().pantheon = Some("god_of_the_sea".into());
+    sim.game.players.get_mut(actor).unwrap().pantheon = Some(BeliefId::GodOfTheSea);
     let plot = sim.game.districts.get(lavra).unwrap().plot;
     let unit = sim.game.units.insert(Unit {
         owner: actor,
@@ -162,8 +163,8 @@ fn prophet_foundation_rewards_once_and_linked_removal_does_not_duplicate_it() {
             prophet: unit,
             city,
             name: "Faith".into(),
-            additional_belief: "tithe".into(),
-            follower: "choral_music".into(),
+            additional_belief: BeliefId::Tithe,
+            follower: BeliefId::ChoralMusic,
         })),
     )
     .unwrap();

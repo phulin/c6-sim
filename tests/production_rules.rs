@@ -698,13 +698,13 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
     mixed_eras.requirements.civic = Some("divine_right".into());
     rules.wonders.insert(WonderKind::Oracle, mixed_eras);
     let player = game.players.get_mut(actor).unwrap();
-    player.pantheon = Some("monument_to_the_gods".into());
+    player.pantheon = Some(BeliefId::MonumentToTheGods);
     player.civics.insert("state_workforce".into());
     player.policies.insert("corvee".into());
     let mut legacy = rules.clone();
     legacy
         .beliefs
-        .get_mut("monument_to_the_gods")
+        .get_mut(BeliefId::MonumentToTheGods)
         .unwrap()
         .item_production_modifiers
         .clear();
@@ -725,7 +725,7 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
             );
         }
     }
-    legacy.beliefs.remove("monument_to_the_gods");
+    legacy.beliefs.remove(BeliefId::MonumentToTheGods);
     assert_eq!(query::production_yield(&legacy, &game, city, 104), 119);
 
     game.cities.get_mut(city).unwrap().production =
@@ -742,7 +742,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     use c6_sim::{
         modifier::{CityItemProductionModifier, RecipientCondition},
         ordinary_content::CityCondition,
-        religion,
+        religion::{self, BeliefId},
         systems::SystemCommand,
     };
 
@@ -759,7 +759,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     };
     rules
         .beliefs
-        .get_mut("city_patron_goddess")
+        .get_mut(BeliefId::CityPatronGoddess)
         .unwrap()
         .item_production_modifiers = vec![rule];
     let rules = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
@@ -778,7 +778,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     }
     for command in [
         Command::System(SystemCommand::Religion(religion::Command::SelectPantheon {
-            belief: "city_patron_goddess".into(),
+            belief: BeliefId::CityPatronGoddess,
         })),
         Command::SetProduction {
             city,
@@ -823,7 +823,7 @@ fn pantheon_item_production_validation_rejects_unsupported_operations_and_condit
     };
 
     let (rules, game, _) = fixture(Ruleset::stock());
-    let stock = &rules.beliefs["city_patron_goddess"].item_production_modifiers[0];
+    let stock = &rules.beliefs[BeliefId::CityPatronGoddess].item_production_modifiers[0];
     for (selector, operation, conditions, expected_error) in [
         (
             ItemProductionSelector::Districts(vec![]),
@@ -855,7 +855,7 @@ fn pantheon_item_production_validation_rejects_unsupported_operations_and_condit
         let mut invalid = rules.clone();
         let modifier = &mut invalid
             .beliefs
-            .get_mut("city_patron_goddess")
+            .get_mut(BeliefId::CityPatronGoddess)
             .unwrap()
             .item_production_modifiers[0];
         modifier.item.selector = selector;
@@ -867,7 +867,7 @@ fn pantheon_item_production_validation_rejects_unsupported_operations_and_condit
     let mut invalid = rules.clone();
     invalid
         .beliefs
-        .get_mut("feed_the_world")
+        .get_mut(BeliefId::FeedTheWorld)
         .unwrap()
         .item_production_modifiers = vec![stock.clone()];
     assert!(

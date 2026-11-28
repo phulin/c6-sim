@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -271,7 +272,7 @@ fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order()
     game.players.get_mut(neighbor).unwrap().cities.push(target);
     game.players.get_mut(actor).unwrap().faith = 20_000.into();
     let pantheon = SystemCommand::Religion(c6_sim::religion::Command::SelectPantheon {
-        belief: "god_of_the_sea".into(),
+        belief: BeliefId::GodOfTheSea,
     });
     assert!(systems::validate(&rules, &game, actor, &pantheon).is_ok());
     systems::apply(&rules, &mut game, actor, pantheon);
@@ -287,8 +288,8 @@ fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order()
         prophet,
         city: holy,
         name: "Test faith".into(),
-        additional_belief: "tithe".into(),
-        follower: "choral_music".into(),
+        additional_belief: BeliefId::Tithe,
+        follower: BeliefId::ChoralMusic,
     });
     assert!(systems::validate(&rules, &game, actor, &command).is_ok());
     systems::apply(&rules, &mut game, actor, command);

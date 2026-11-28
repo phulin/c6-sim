@@ -3,6 +3,7 @@ use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     MovementPoints,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity},
@@ -608,7 +609,7 @@ fn god_of_war_scales_faith_on_unit_defeat() {
     ] {
         let (r, mut g, c) = scenario();
         g.systems.environment.speed_percent = speed_percent;
-        g.players.get_mut(A).unwrap().pantheon = Some("god_of_war".into());
+        g.players.get_mut(A).unwrap().pantheon = Some(BeliefId::GodOfWar);
         g.diplomacy.relation_mut(A, C).at_war = true;
         let [holy_site, attacker_plot, defender_plot, ..] =
             g.board.neighbors(g.cities.get(c[0]).unwrap().plot)[..]

@@ -57,7 +57,7 @@ fn fixture() -> Fixture {
     let religion = sim.game.world.religions.insert(Religion {
         founder: actor,
         name: "Local religion".into(),
-        beliefs: ["warrior_monks".into()].into(),
+        beliefs: [BeliefId::WarriorMonks].into(),
         holy_city: Some(city),
     });
     let owner = sim.game.players.get_mut(actor).unwrap();
@@ -70,7 +70,7 @@ fn fixture() -> Fixture {
         city,
         center,
         site,
-        religion,
+        religion::{self, BeliefId},
     }
 }
 

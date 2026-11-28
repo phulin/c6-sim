@@ -1,6 +1,7 @@
 //! Independent public-rules profile; these checks do not establish native parity.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::religion::BeliefId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -291,11 +292,11 @@ fn two_city_fractional_science_rounds_once_after_aggregation() {
         .invested_work("pottery");
     assert_eq!(after.raw_q8() - before.raw_q8(), expected);
 }
-fn founder(s: &mut Simulator, city: CityId, belief: &str) {
+fn founder(s: &mut Simulator, city: CityId, belief: BeliefId) {
     let religion = s.game.world.religions.insert(Religion {
         founder: PlayerId(0),
         name: "Test".into(),
-        beliefs: [belief.into()].into(),
+        beliefs: [belief].into(),
         holy_city: Some(city),
     });
     s.game.players.get_mut(PlayerId(0)).unwrap().religion = Some(religion);
@@ -305,7 +306,7 @@ fn founder(s: &mut Simulator, city: CityId, belief: &str) {
 fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_income() {
     let (mut s, city) = fixture();
     let a = PlayerId(0);
-    founder(&mut s, city, "stewardship");
+    founder(&mut s, city, BeliefId::Stewardship);
     c6_sim::engine::grant_research(&s.rules, &mut s.game, a, "writing", false).unwrap();
     let plot = s
         .game
@@ -1086,7 +1087,7 @@ fn shared_freshwater_lake_housing_distinguishes_inland_lake_from_sea() {
 fn cross_cultural_dialogue_is_included_in_the_recurring_preview_and_credit() {
     let (mut s, city) = fixture();
     let a = PlayerId(0);
-    founder(&mut s, city, "cross_cultural_dialogue");
+    founder(&mut s, city, BeliefId::CrossCulturalDialogue);
     let authored_city = s.game.cities.get_mut(city).unwrap();
     let old_population = authored_city.population;
     authored_city.workforce.as_mut().unwrap().unassigned += 4 - old_population;

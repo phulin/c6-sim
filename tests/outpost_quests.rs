@@ -3,6 +3,7 @@
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -427,7 +428,7 @@ fn initiation_rites_scales_faith_and_fully_heals_the_clearing_unit() {
     ] {
         let mut s = fixture();
         s.game.systems.environment.speed_percent = speed.percent();
-        s.game.players.get_mut(A).unwrap().pantheon = Some("initiation_rites".into());
+        s.game.players.get_mut(A).unwrap().pantheon = Some(BeliefId::InitiationRites);
         let plot = target(&s, 4);
         npc::place_camp(&mut s.game, plot).unwrap();
         let command = prepare_clear(&mut s, A, plot, coastal);
@@ -466,7 +467,7 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
         unreachable!()
     };
     let p = s.game.players.get_mut(A).unwrap();
-    p.pantheon = Some("initiation_rites".into());
+    p.pantheon = Some(BeliefId::InitiationRites);
     p.technologies.insert("pottery".into());
     p.civics.insert("code_of_laws".into());
     p.civics.insert("craftsmanship".into());

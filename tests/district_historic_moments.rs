@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::religion::BeliefId;
 
 use c6_sim::{
     engine::{self},
@@ -174,7 +175,7 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
     let (rules, mut game) = fixture();
     let (holy, holy_plot) = add_city(&mut game, A, 1);
     let (korea, korea_plot) = add_city(&mut game, B, 7);
-    game.players.get_mut(A).unwrap().pantheon = Some("desert_folklore".into());
+    game.players.get_mut(A).unwrap().pantheon = Some(BeliefId::DesertFolklore);
     set_adjacent_terrain(&mut game, holy_plot, 3, Terrain::Desert);
     build(
         &rules,

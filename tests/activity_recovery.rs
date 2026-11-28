@@ -1,7 +1,7 @@
 //! Public-description coverage for this independent approximate simulator.
-use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::religion::BeliefId;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -581,11 +581,11 @@ fn foreign_holy_sites_supply_god_of_healing_and_stack_holy_waters_by_site() {
     let faith = sim.game.world.religions.insert(c6_sim::model::Religion {
         name: "Holy Waters faith".into(),
         founder: OTHER,
-        beliefs: ["holy_waters".into()].into(),
+        beliefs: [BeliefId::HolyWaters].into(),
         ..Default::default()
     });
     sim.game.players.get_mut(OTHER).unwrap().religion = Some(faith);
-    sim.game.players.get_mut(OWNER).unwrap().pantheon = Some("god_of_healing".into());
+    sim.game.players.get_mut(OWNER).unwrap().pantheon = Some(BeliefId::GodOfHealing);
     let sites: Vec<_> = sim
         .game
         .board

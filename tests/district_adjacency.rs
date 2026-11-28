@@ -1,7 +1,7 @@
-use c6_sim::model::ResourceKind;
 use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::religion::BeliefId;
 use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
@@ -163,7 +163,7 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
             percent: 100,
         },
     ];
-    game.players.get_mut(OWNER).unwrap().pantheon = Some("sacred_path".into());
+    game.players.get_mut(OWNER).unwrap().pantheon = Some(BeliefId::SacredPath);
 
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite).faith,
@@ -179,7 +179,7 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
 fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     let (mut rules, mut game, city, plot, adjacent) = fixture();
     let player = game.players.get_mut(OWNER).unwrap();
-    player.pantheon = Some("sacred_path".into());
+    player.pantheon = Some(BeliefId::SacredPath);
     player.civics.insert("theology".into());
     player.policies.insert("scripture".into());
     game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
@@ -213,7 +213,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     assert_eq!(decoded, modifiers);
     rules
         .beliefs
-        .get_mut("sacred_path")
+        .get_mut(BeliefId::SacredPath)
         .unwrap()
         .adjacency_modifiers = decoded;
     c6_sim::validation::validate_game(&rules, &game).unwrap();
@@ -252,7 +252,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     let religion = game.world.religions.insert(Religion {
         founder: OWNER,
         name: "Test Faith".into(),
-        beliefs: ["work_ethic".into()].into(),
+        beliefs: [BeliefId::WorkEthic].into(),
         holy_city: Some(city),
     });
     c6_sim::religion::add_pressure(&mut game, city, religion, 10_000);
@@ -264,9 +264,11 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     // An authored effect in a different channel still leaves the stock adjacency copy active.
     legacy_rules
         .beliefs
-        .get_mut("work_ethic")
+        .get_mut(BeliefId::WorkEthic)
         .unwrap()
-        .modifier_rules = rules.beliefs["religious_community"].modifier_rules.clone();
+        .modifier_rules = rules.beliefs[BeliefId::ReligiousCommunity]
+        .modifier_rules
+        .clone();
     let encoded = serde_json::to_string(&rules).unwrap();
     let decoded: Ruleset = serde_json::from_str(&encoded).unwrap();
     for rulebook in [&rules, &legacy_rules, &decoded] {
@@ -484,7 +486,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         game.board.get_mut(id).unwrap().terrain = Terrain::Desert;
     }
     let player = game.players.get_mut(OWNER).unwrap();
-    player.pantheon = Some("desert_folklore".into());
+    player.pantheon = Some(BeliefId::DesertFolklore);
     player.civics.insert("theology".into());
     let baseline = query::city_yields(&rules, &game, city);
     assert!(baseline.faith > 301);

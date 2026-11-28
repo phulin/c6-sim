@@ -11,6 +11,7 @@ use crate::{
         Context, Effect, Modifier, Recipient, Target, WonderChannel, wonder_modifiers_in_channel,
     },
     ordinary_content::has_building,
+    religion::BeliefId,
     rules::Ruleset,
 };
 
@@ -42,9 +43,9 @@ pub enum HousingSource<'a> {
     TraitAtPlot(Trait, PlotId),
     CityState(SuzerainAbility),
     Governor(Promotion),
-    Pantheon(&'static str),
+    Pantheon(BeliefId),
     FollowerBelief {
-        belief: &'a str,
+        belief: BeliefId,
         building: BuildingKind,
     },
     Government(GovernmentKind),

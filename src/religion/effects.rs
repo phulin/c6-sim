@@ -4,11 +4,8 @@ use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::ordinary_content::{WonderEffect, WonderGrant};
 
-pub fn has_belief(game: &Game, religion: ReligionId, key: &str) -> bool {
-    game.world
-        .religions
-        .get(religion)
-        .is_some_and(|faith| faith.beliefs.contains(key))
+pub fn has_belief(game: &Game, religion: ReligionId, belief: BeliefId) -> bool {
+    has(game, religion, belief)
 }
 pub fn force_majority(game: &mut Game, city: CityId, religion: ReligionId) {
     force_majority_from(game, city, religion, None, ConversionSource::Passive);
@@ -74,18 +71,15 @@ pub fn production_bonus(
         .cities
         .get(city)
         .and_then(|city| game.players.get(city.owner))
-        .and_then(|player| player.pantheon.as_ref())
+        .and_then(|player| player.pantheon)
     else {
         return 0;
     };
-    let installed = rules.beliefs.get(key.as_str()).map_or(&[][..], |belief| {
+    let installed = rules.beliefs.get(key).map_or(&[][..], |belief| {
         belief.item_production_modifiers.as_slice()
     });
     let modifiers = if installed.is_empty() {
-        let Some(stock) = key
-            .id()
-            .and_then(beliefs::stock_pantheon_production_modifier)
-        else {
+        let Some(stock) = beliefs::stock_pantheon_production_modifier(key) else {
             return 0;
         };
         std::slice::from_ref(stock)
@@ -488,8 +482,8 @@ pub(crate) fn district_completed_with_reports(
         return Vec::new();
     };
     if !district_is(rules, d.kind, DistrictKind::HolySite)
-        || !(follower_belief_active(rules, game, city, "warrior_monks")
-            || (rules.beliefs.contains_key("warrior_monks")
+        || !(follower_belief_active(rules, game, city, BeliefId::WarriorMonks)
+            || (rules.beliefs.contains_key(BeliefId::WarriorMonks)
                 && effective_religion(game, owner)
                     .is_some_and(|r| has(game, r, BeliefId::WarriorMonks))))
     {

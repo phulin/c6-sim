@@ -50,7 +50,7 @@ pub(super) fn evangelize_category_open(religion: &Religion, category: Category) 
         Category::Founder | Category::Worship | Category::Enhancer
     ) && !religion
         .beliefs
-        .iter_ids()
+        .iter()
         .any(|belief| belief.category() == category)
 }
 
@@ -131,7 +131,7 @@ impl ApostleDecisionPlan {
         let effect = match command {
             Command::Evangelize { belief, .. } => {
                 let faith = faith.ok_or("unknown religion")?;
-                let belief = BeliefId::from_key(belief).ok_or("unsupported belief")?;
+                let belief = *belief;
                 if !founder_apostle_ready(game, actor, unit, faith, EVANGELIZE_CHARGES)
                     || !evangelize_category_open(faith, belief.category())
                     || !available(rules, game, belief, belief.category())
@@ -180,7 +180,7 @@ impl ApostleDecisionPlan {
                     .get_mut(religion)
                     .unwrap()
                     .beliefs
-                    .insert_id(belief);
+                    .insert(belief);
                 remove_unit(rules, game, apostle);
                 completed
             }

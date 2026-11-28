@@ -1,6 +1,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command, FoodBank, HappinessLevel},
     diplomacy::loyalty_breakdown,
@@ -541,7 +542,7 @@ fn legacy_snapshot_restores_border_culture_as_q8() {
 #[test]
 fn negative_border_credit_and_its_modifier_truncate_toward_zero() {
     let (rules, mut game, actor, city) = fixture();
-    game.players.get_mut(actor).unwrap().pantheon = Some("religious_settlements".into());
+    game.players.get_mut(actor).unwrap().pantheon = Some(BeliefId::ReligiousSettlements);
     let events = economy::advance_borders(&rules, &mut game, city, -225);
     assert!(events.is_empty());
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -1647,7 +1648,7 @@ fn specialty_capacity_and_cost_follow_population_and_research() {
 #[test]
 fn semantic_pantheon_and_wonder_bonuses_change_their_actual_growth_counters() {
     let (rules, mut game, actor, city) = fixture();
-    game.players.get_mut(actor).unwrap().pantheon = Some("religious_settlements".into());
+    game.players.get_mut(actor).unwrap().pantheon = Some(BeliefId::ReligiousSettlements);
     let state = game.systems.city_economy.cities.entry(city).or_default();
     state.border_culture = BorderCulture::from_hundredths(800);
     economy::advance_borders(&rules, &mut game, city, 225);
@@ -1657,7 +1658,7 @@ fn semantic_pantheon_and_wonder_bonuses_change_their_actual_growth_counters() {
     game.players.get_mut(actor).unwrap().pantheon = None;
     game.cities.get_mut(city).unwrap().housing_bonus = 20;
     let base = economy::growth_percent(&rules, &game, city);
-    game.players.get_mut(actor).unwrap().pantheon = Some("fertility_rites".into());
+    game.players.get_mut(actor).unwrap().pantheon = Some(BeliefId::FertilityRites);
     assert_eq!(
         economy::growth_percent(&rules, &game, city),
         base * 110 / 100
@@ -1714,7 +1715,7 @@ fn growth_quantizes_other_sources_separately_and_can_grow_during_unrest() {
     c.amenities_bonus += -5 - amenities;
     c.housing_bonus = 10;
     game.world.start_era = c6_sim::setup::StartEra::Classical;
-    game.players.get_mut(actor).unwrap().pantheon = Some("fertility_rites".into());
+    game.players.get_mut(actor).unwrap().pantheon = Some(BeliefId::FertilityRites);
     economy::advance_growth(&rules, &mut game, city, 300);
     // The two +10% sources contribute 25 raw each, after Unrest removes the base rate.
     assert_eq!(game.cities.get(city).unwrap().food.raw_q8(), 50);

@@ -7,7 +7,7 @@ use c6_sim::{
     content::stock_ruleset,
     ids::*,
     model::*,
-    religion::{self, Command},
+    religion::{self, BeliefId, Command},
     setup::{GameConfig, new_game},
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
@@ -96,7 +96,7 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
         g,
         PlayerId(0),
         Command::SelectPantheon {
-            belief: "god_of_the_sea".into(),
+            belief: BeliefId::GodOfTheSea,
         },
     );
     let prophet = add_unit(
@@ -111,8 +111,8 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
         prophet,
         city,
         name: "Chosen Faith".into(),
-        additional_belief: "tithe".into(),
-        follower: "choral_music".into(),
+        additional_belief: BeliefId::Tithe,
+        follower: BeliefId::ChoralMusic,
     };
     assert!(religion::validate(r, g, PlayerId(0), &cmd).is_ok());
     religion::apply(r, g, PlayerId(0), cmd);
@@ -313,12 +313,12 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
     let (r, mut g, a, b) = fixture();
     let faith = found(&r, &mut g, a);
     g.world.religions.get_mut(faith).unwrap().beliefs.extend([
-        "warrior_monks".into(),
-        "religious_colonization".into(),
-        "papal_primacy".into(),
-        "missionary_zeal".into(),
-        "crusade".into(),
-        "holy_waters".into(),
+        BeliefId::WarriorMonks,
+        BeliefId::ReligiousColonization,
+        BeliefId::PapalPrimacy,
+        BeliefId::MissionaryZeal,
+        BeliefId::Crusade,
+        BeliefId::HolyWaters,
     ]);
     g.board.get_mut(PlotId(10)).unwrap().district = Some(g.cities.get(a).unwrap().districts[0]);
     let id = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
@@ -381,7 +381,7 @@ fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("crusade".into());
+        .insert(BeliefId::Crusade);
     religion::force_majority(&mut game, foreign, faith);
     let foreign_center = game.cities.get(foreign).unwrap().plot;
     let plot = game
@@ -451,12 +451,12 @@ fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
     religion::recompute_followers(city);
     assert_eq!(bonus(&game), 10);
 
-    let set_enhancer = |game: &mut Game, previous: &str, next: &str| {
+    let set_enhancer = |game: &mut Game, previous: BeliefId, next: BeliefId| {
         let beliefs = &mut game.world.religions.get_mut(faith).unwrap().beliefs;
         beliefs.remove(previous);
-        beliefs.insert(next.into());
+        beliefs.insert(next);
     };
-    set_enhancer(&mut game, "crusade", "defender_of_the_faith");
+    set_enhancer(&mut game, BeliefId::Crusade, BeliefId::DefenderOfTheFaith);
     assert_eq!(
         bonus(&game),
         0,
@@ -477,11 +477,11 @@ fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
     assert_eq!(bonus(&game), 5, "an ally's converted city is friendly");
     game.turn += 1;
     assert_eq!(bonus(&game), 0, "the alliance is no longer active");
-    set_enhancer(&mut game, "defender_of_the_faith", "crusade");
+    set_enhancer(&mut game, BeliefId::DefenderOfTheFaith, BeliefId::Crusade);
 
     c6_sim::engine::transfer_city(&rules, &mut game, foreign, actor).unwrap();
     assert_eq!(bonus(&game), 0, "Crusade ends when the city changes hands");
-    set_enhancer(&mut game, "crusade", "defender_of_the_faith");
+    set_enhancer(&mut game, BeliefId::Crusade, BeliefId::DefenderOfTheFaith);
     assert_eq!(bonus(&game), 5, "the city is now friendly");
 }
 
@@ -558,7 +558,7 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
         .get_mut(crusade)
         .unwrap()
         .beliefs
-        .insert("crusade".into());
+        .insert(BeliefId::Crusade);
     religion::force_majority(&mut game, foreign, crusade);
     assert_eq!(
         damage(game.clone()),
@@ -577,7 +577,7 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
 
     let defender_faith = game.world.religions.insert(Religion {
         founder: rival,
-        beliefs: ["defender_of_the_faith".into()].into(),
+        beliefs: [BeliefId::DefenderOfTheFaith].into(),
         ..Default::default()
     });
     game.players.get_mut(rival).unwrap().religion = Some(defender_faith);
@@ -646,7 +646,7 @@ fn every_current_belief_category_is_selectable_through_its_actual_decision() {
                     &mut g,
                     PlayerId(0),
                     Command::SelectPantheon {
-                        belief: "god_of_the_sea".into(),
+                        belief: BeliefId::GodOfTheSea,
                     },
                 );
                 let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
@@ -655,20 +655,20 @@ fn every_current_belief_category_is_selectable_through_its_actual_decision() {
                     city: a,
                     name: "Test".into(),
                     additional_belief: if choice.category == religion::Category::Founder {
-                        choice.key.into()
+                        choice.id
                     } else {
-                        "tithe".into()
+                        BeliefId::Tithe
                     },
                     follower: if choice.category == religion::Category::Follower {
-                        choice.key.into()
+                        choice.id
                     } else {
-                        "choral_music".into()
+                        BeliefId::ChoralMusic
                     },
                 };
                 assert!(
                     religion::validate(&r, &g, PlayerId(0), &cmd).is_ok(),
                     "{}",
-                    choice.key
+                    choice.id
                 );
                 religion::apply(&r, &mut g, PlayerId(0), cmd);
             }
@@ -677,12 +677,12 @@ fn every_current_belief_category_is_selectable_through_its_actual_decision() {
                 let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
                 let cmd = Command::Evangelize {
                     apostle,
-                    belief: choice.key.into(),
+                    belief: choice.id,
                 };
                 assert!(
                     religion::validate(&r, &g, PlayerId(0), &cmd).is_ok(),
                     "{}",
-                    choice.key
+                    choice.id
                 );
                 religion::apply(&r, &mut g, PlayerId(0), cmd);
                 assert!(!g.units.contains(apostle));
@@ -696,7 +696,7 @@ fn every_current_belief_category_is_selectable_through_its_actual_decision() {
                 .get(faith)
                 .unwrap()
                 .beliefs
-                .contains(choice.key)
+                .contains(choice.id)
         );
     }
 }
@@ -937,14 +937,14 @@ fn papal_primacy_and_dharma_consume_real_pressure_and_minority_beliefs() {
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("papal_primacy".into());
+        .insert(BeliefId::PapalPrimacy);
     g.players.get_mut(PlayerId(1)).unwrap().kind = PlayerKind::CityState;
     religion::on_envoys_added(&mut g, PlayerId(0), PlayerId(1), 2);
     assert_eq!(g.cities.get(b).unwrap().religious_pressure[&faith], 400);
     let minority = g.world.religions.insert(Religion {
         founder: PlayerId(1),
         name: "Minority".into(),
-        beliefs: ["feed_the_world".into()].into(),
+        beliefs: [BeliefId::FeedTheWorld].into(),
         holy_city: Some(b),
     });
     g.cities
@@ -996,14 +996,14 @@ fn dar_e_mehr_survives_real_flood_damage_but_military_pillaging_removes_its_outp
 }
 #[test]
 fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
-    for additional in ["mosque", "holy_order"] {
+    for additional in [BeliefId::Mosque, BeliefId::HolyOrder] {
         let (r, mut g, a, _) = fixture();
         religion::apply(
             &r,
             &mut g,
             PlayerId(0),
             Command::SelectPantheon {
-                belief: "god_of_the_sea".into(),
+                belief: BeliefId::GodOfTheSea,
             },
         );
         let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
@@ -1011,13 +1011,13 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
             prophet,
             city: a,
             name: "Flexible religion".into(),
-            additional_belief: additional.into(),
-            follower: "choral_music".into(),
+            additional_belief: additional,
+            follower: BeliefId::ChoralMusic,
         };
         assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
         religion::apply(&r, &mut g, PlayerId(0), cmd);
         let faith = g.players.get(PlayerId(0)).unwrap().religion.unwrap();
-        if additional == "mosque" {
+        if additional == BeliefId::Mosque {
             let item = Production::Building(BuildingKind::Mosque);
             assert_eq!(
                 c6_sim::query::purchase_cost(&r, &g, PlayerId(0), a, &item, true),
@@ -1046,7 +1046,7 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
         let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
         let cmd = Command::Evangelize {
             apostle,
-            belief: "tithe".into(),
+            belief: BeliefId::Tithe,
         };
         assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
         religion::apply(&r, &mut g, PlayerId(0), cmd);
@@ -1056,7 +1056,7 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
                 .get(faith)
                 .unwrap()
                 .beliefs
-                .contains("tithe")
+                .contains(BeliefId::Tithe)
         );
         assert!(
             g.world
@@ -1242,7 +1242,7 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
         let faith = game.world.religions.insert(Religion {
             name: "Test Faith".into(),
             founder: owner,
-            beliefs: ["holy_waters".into()].into(),
+            beliefs: [BeliefId::HolyWaters].into(),
             ..Default::default()
         });
         game.players.get_mut(owner).unwrap().religion = Some(faith);
@@ -1266,7 +1266,7 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
 
         // An owned site needs no majority for God of Healing. Holy Waters can
         // come from a foreign city that follows the unit's religion.
-        game.players.get_mut(owner).unwrap().pantheon = Some("god_of_healing".into());
+        game.players.get_mut(owner).unwrap().pantheon = Some(BeliefId::GodOfHealing);
         assert_heal(&mut game, 36);
         religion::force_majority(&mut game, foreign_city, faith);
         assert_heal(&mut game, 46);
@@ -1328,8 +1328,8 @@ fn unique_temple_families_preserve_prerequisites_intrinsic_choir_and_feed_the_wo
             r.buildings[BuildingKind::Shrine].yields.faith + r.buildings[kind].yields.faith
         );
         let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
-        beliefs.remove("choral_music");
-        beliefs.insert("feed_the_world".into());
+        beliefs.remove(BeliefId::ChoralMusic);
+        beliefs.insert(BeliefId::FeedTheWorld);
         assert_eq!(religion::city_yields(&r, &g, a).food, 600);
         assert_eq!(religion::housing(&r, &g, a), 4);
     }
@@ -1375,7 +1375,7 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
         ))],
         operations: vec![Operation::Add(Value::Faith(731))],
     };
-    let choral = rules.beliefs.get_mut("choral_music").unwrap();
+    let choral = rules.beliefs.get_mut(BeliefId::ChoralMusic).unwrap();
     assert_eq!(choral.modifier_rules.len(), 2);
     choral.modifier_rules.push(unrelated.clone());
     let local = |rules: &_, game: &_| religion::city_yields(rules, game, city);
@@ -1387,7 +1387,7 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
     assert_eq!(local(&rules, &game), initial);
     assert_eq!(religion::city_yields(&rules, &game, other), Yields::ZERO);
     let mut no_choir = rules.clone();
-    no_choir.beliefs.remove("choral_music");
+    no_choir.beliefs.remove(BeliefId::ChoralMusic);
     let amenity_balance = query::amenities(&rules, &game, city);
     game.cities.get_mut(city).unwrap().amenities_bonus -= amenity_balance;
     let normal = query::city_yields(&no_choir, &game, city);
@@ -1411,15 +1411,15 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
     assert_eq!(local(&rules, &game), initial);
 
     let mut older = rules.clone();
-    let choral = older.beliefs.get_mut("choral_music").unwrap();
+    let choral = older.beliefs.get_mut(BeliefId::ChoralMusic).unwrap();
     choral.modifier_rules = vec![unrelated.clone()];
     let encoded = serde_json::to_string(choral).unwrap();
     *choral = serde_json::from_str(&encoded).unwrap();
     assert_eq!(local(&older, &game), initial);
-    older.beliefs.remove("choral_music");
+    older.beliefs.remove(BeliefId::ChoralMusic);
     assert_eq!(local(&older, &game), Yields::ZERO);
 
-    let choral = rules.beliefs.get_mut("choral_music").unwrap();
+    let choral = rules.beliefs.get_mut(BeliefId::ChoralMusic).unwrap();
     choral.modifier_rules = vec![
         unrelated,
         Rule {
@@ -1459,15 +1459,15 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     game.cities.get_mut(city).unwrap().loyalty = 100;
     let faith = found(&rules, &mut game, city);
     let beliefs = &mut game.world.religions.get_mut(faith).unwrap().beliefs;
-    beliefs.remove("choral_music");
-    beliefs.insert("feed_the_world".into());
+    beliefs.remove(BeliefId::ChoralMusic);
+    beliefs.insert(BeliefId::FeedTheWorld);
     let housing = |rules: &_, game: &_| {
         query::housing::breakdown(rules, game, city)
             .contributions
             .into_iter()
             .filter_map(|entry| match entry.source {
                 HousingSource::FollowerBelief {
-                    belief: "feed_the_world",
+                    belief: BeliefId::FeedTheWorld,
                     building,
                 } => Some((building.to_owned(), entry.hundredths)),
                 _ => None,
@@ -1504,7 +1504,7 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     assert_effects(&rules, &game, 0, 0, &[]);
     game.districts.get_mut(site).unwrap().pillaged = false;
 
-    let installed = rules.beliefs.get_mut("feed_the_world").unwrap();
+    let installed = rules.beliefs.get_mut(BeliefId::FeedTheWorld).unwrap();
     installed.modifier_rules[1].operations = vec![Add(Value::Food(435)), Add(Value::Housing(5))];
     installed.modifier_rules[1].conditions[0] =
         RecipientCondition::City(CityCondition::Building(BuildingKind::Prasat));
@@ -1527,12 +1527,12 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     assert_effects(&rules, &game, 435, 5, &[(BuildingKind::Prasat, 500)]);
 
     let mut older_rules = rules.clone();
-    older_rules.beliefs.insert("feed_the_world".into(), older);
+    older_rules.beliefs.insert(BeliefId::FeedTheWorld, older);
     assert!(religion::follower_belief_active(
         &older_rules,
         &game,
         city,
-        "feed_the_world"
+        BeliefId::FeedTheWorld
     ));
     assert_effects(&older_rules, &game, 0, 0, &[]);
     assert_eq!(
@@ -1542,7 +1542,7 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     );
     older_rules
         .beliefs
-        .get_mut("feed_the_world")
+        .get_mut(BeliefId::FeedTheWorld)
         .unwrap()
         .modifiers
         .clear();
@@ -1554,7 +1554,7 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
 
     let duplicate = game.world.religions.insert(Religion {
         founder: PlayerId(1),
-        beliefs: ["feed_the_world".into()].into(),
+        beliefs: [BeliefId::FeedTheWorld].into(),
         ..Default::default()
     });
     game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
@@ -1566,7 +1566,7 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     game.cities.get_mut(city).unwrap().owner = PlayerId(1);
     assert_effects(&rules, &game, 435, 5, &[(BuildingKind::Prasat, 500)]);
 
-    rules.beliefs.remove("feed_the_world");
+    rules.beliefs.remove(BeliefId::FeedTheWorld);
     assert_effects(&rules, &game, 0, 0, &[]);
 }
 
@@ -1580,7 +1580,7 @@ fn river_goddess_shares_a_live_riverside_district_across_housing_and_amenities()
     };
     let (mut rules, mut game, city, other) = fixture();
     game.players.get_mut(PlayerId(0)).unwrap().civilization = "russia".into();
-    game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("river_goddess".into());
+    game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some(BeliefId::RiverGoddess);
     let site = game.cities.get(city).unwrap().districts[0];
     let plot = game.board.neighbors(PlotId(10))[0];
     let district = game.districts.get_mut(site).unwrap();
@@ -1595,7 +1595,7 @@ fn river_goddess_shares_a_live_riverside_district_across_housing_and_amenities()
         let entries = query::housing::breakdown(rules, game, city).contributions;
         let pantheon = entries
             .iter()
-            .find(|entry| entry.source == HousingSource::Pantheon("river_goddess"));
+            .find(|entry| entry.source == HousingSource::Pantheon(BeliefId::RiverGoddess));
         assert_eq!(
             pantheon.map(|entry| entry.hundredths),
             (housing != 0).then_some(i64::from(housing) * 100)
@@ -1613,14 +1613,14 @@ fn river_goddess_shares_a_live_riverside_district_across_housing_and_amenities()
     game.districts.get_mut(site).unwrap().construction = ConstructionStatus::Complete;
 
     let mut older = rules.clone();
-    let definition = older.beliefs.get_mut("river_goddess").unwrap();
+    let definition = older.beliefs.get_mut(BeliefId::RiverGoddess).unwrap();
     let mut encoded = serde_json::to_value(&*definition).unwrap();
     encoded.as_object_mut().unwrap().remove("modifier_rules");
     *definition = serde_json::from_value(encoded).unwrap();
     assert_effects(&older, &game, city, 2, 2);
     rules
         .beliefs
-        .get_mut("river_goddess")
+        .get_mut(BeliefId::RiverGoddess)
         .unwrap()
         .modifier_rules[0]
         .operations = vec![Add(Value::Housing(4)), Add(Value::Amenities(3))];
@@ -1653,7 +1653,7 @@ fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties()
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("zen_meditation".into());
+        .insert(BeliefId::ZenMeditation);
     game.cities.get_mut(city).unwrap().religion_followers = [(faith, 4)].into();
     let extra = game.districts.insert(District {
         city,
@@ -1675,13 +1675,13 @@ fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties()
     let mut older = rules.clone();
     older
         .beliefs
-        .get_mut("zen_meditation")
+        .get_mut(BeliefId::ZenMeditation)
         .unwrap()
         .modifier_rules
         .clear();
     rules
         .beliefs
-        .get_mut("zen_meditation")
+        .get_mut(BeliefId::ZenMeditation)
         .unwrap()
         .modifier_rules[0]
         .operations = vec![Add(Value::Amenities(3))];
@@ -1689,7 +1689,7 @@ fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties()
     assert_eq!(religion::amenities(&rules, &game, city), 3);
     let duplicate = game.world.religions.insert(Religion {
         founder: PlayerId(1),
-        beliefs: ["zen_meditation".into()].into(),
+        beliefs: [BeliefId::ZenMeditation].into(),
         ..Default::default()
     });
     let state = game.cities.get_mut(city).unwrap();
@@ -1703,7 +1703,7 @@ fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties()
     let state = game.cities.get_mut(city).unwrap();
     state.religious_pressure.clear();
     religion::recompute_followers(state);
-    game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("zen_meditation".into());
+    game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some(BeliefId::ZenMeditation);
     assert_eq!(religion::amenities(&rules, &game, city), 0);
 }
 
@@ -1715,7 +1715,7 @@ fn divine_spark_adds_local_points_before_the_city_multiplier() {
     };
     let (mut rules, mut game, city, other) = fixture();
     let owner = PlayerId(0);
-    game.players.get_mut(owner).unwrap().pantheon = Some("divine_spark".into());
+    game.players.get_mut(owner).unwrap().pantheon = Some(BeliefId::DivineSpark);
     let points =
         |rules: &_, game: &_, class| religion::great_person_bonus(rules, game, city, class);
     assert_eq!(points(&rules, &game, "great_prophet"), 100);
@@ -1765,13 +1765,13 @@ fn divine_spark_adds_local_points_before_the_city_multiplier() {
     let mut older = rules.clone();
     older
         .beliefs
-        .get_mut("divine_spark")
+        .get_mut(BeliefId::DivineSpark)
         .unwrap()
         .modifier_rules
         .clear();
     rules
         .beliefs
-        .get_mut("divine_spark")
+        .get_mut(BeliefId::DivineSpark)
         .unwrap()
         .modifier_rules[1]
         .operations = vec![Add(Value::GreatPersonPoints {
@@ -1800,7 +1800,7 @@ fn divine_spark_adds_local_points_before_the_city_multiplier() {
 
     rules
         .beliefs
-        .get_mut("divine_spark")
+        .get_mut(BeliefId::DivineSpark)
         .unwrap()
         .modifier_rules[1]
         .operations = vec![Add(Value::GreatPersonPoints {
@@ -1827,28 +1827,28 @@ fn city_belief_modifiers_reject_unsupported_conditions_and_operations() {
     validate_game(&rules, &game).unwrap();
     for (key, condition, operation) in [
         (
-            "river_goddess",
+            BeliefId::RiverGoddess,
             // Removed from the ruleset below.
             RecipientCondition::CityOperatingDistrictOnRiver(DistrictKind::Observatory),
             Add(Value::Housing(2)),
         ),
         (
-            "river_goddess",
+            BeliefId::RiverGoddess,
             RecipientCondition::Freshwater,
             Add(Value::Housing(2)),
         ),
         (
-            "river_goddess",
+            BeliefId::RiverGoddess,
             RecipientCondition::CityOperatingDistrictOnRiver(DistrictKind::HolySite),
             AddPercent(Value::Amenities(25)),
         ),
         (
-            "zen_meditation",
+            BeliefId::ZenMeditation,
             RecipientCondition::CityPlacedSpecialtyDistricts(0),
             Add(Value::Amenities(1)),
         ),
         (
-            "zen_meditation",
+            BeliefId::ZenMeditation,
             RecipientCondition::CityPlacedSpecialtyDistricts(2),
             Add(Value::Housing(2)),
         ),
@@ -1858,7 +1858,11 @@ fn city_belief_modifiers_reject_unsupported_conditions_and_operations() {
         let rule = &mut invalid.beliefs.get_mut(key).unwrap().modifier_rules[0];
         rule.conditions = vec![condition];
         rule.operations = vec![operation];
-        assert!(validate_game(&invalid, &game).unwrap_err().contains(key));
+        assert!(
+            validate_game(&invalid, &game)
+                .unwrap_err()
+                .contains(key.as_str())
+        );
     }
 }
 
@@ -1876,12 +1880,12 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
         .insert(BuildingKind::Shrine, Default::default());
     religion::install_rules(&mut partial);
     assert_eq!(
-        partial.beliefs["feed_the_world"].modifier_rules,
-        rules.beliefs["feed_the_world"].modifier_rules[..1],
+        partial.beliefs[BeliefId::FeedTheWorld].modifier_rules,
+        rules.beliefs[BeliefId::FeedTheWorld].modifier_rules[..1],
     );
     assert_eq!(
-        partial.beliefs["choral_music"].modifier_rules,
-        rules.beliefs["choral_music"].modifier_rules[..1],
+        partial.beliefs[BeliefId::ChoralMusic].modifier_rules,
+        rules.beliefs[BeliefId::ChoralMusic].modifier_rules[..1],
     );
 
     let game = new_game(&rules, GameConfig::default()).unwrap();
@@ -1889,7 +1893,7 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
     let mut wrong_recipient = rules.clone();
     wrong_recipient
         .beliefs
-        .get_mut("feed_the_world")
+        .get_mut(BeliefId::FeedTheWorld)
         .unwrap()
         .modifier_rules[0]
         .recipient = RecipientKind::Plot;
@@ -1901,7 +1905,7 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
     let mut wrong_operation = rules.clone();
     wrong_operation
         .beliefs
-        .get_mut("feed_the_world")
+        .get_mut(BeliefId::FeedTheWorld)
         .unwrap()
         .modifier_rules[0]
         .operations[0] = Operation::AddPercent(Value::Food(50));
@@ -1913,21 +1917,25 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
 
     for (key, condition, operation) in [
         (
-            "choral_music",
+            BeliefId::ChoralMusic,
             Some(RecipientCondition::BuildingFamily(BuildingKind::Palace)),
             Operation::Add(Value::IntrinsicBuildingYield {
                 source: YieldChannel::Faith,
                 target: YieldChannel::Culture,
             }),
         ),
-        ("choral_music", None, Operation::Add(Value::Culture(200))),
         (
-            "divine_inspiration",
+            BeliefId::ChoralMusic,
+            None,
+            Operation::Add(Value::Culture(200)),
+        ),
+        (
+            BeliefId::DivineInspiration,
             Some(RecipientCondition::SameCity),
             Operation::Add(Value::Faith(400)),
         ),
         (
-            "divine_inspiration",
+            BeliefId::DivineInspiration,
             None,
             Operation::AddPercent(Value::Faith(50)),
         ),
@@ -1938,14 +1946,18 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
             rule.conditions = vec![condition];
         }
         rule.operations = vec![operation];
-        assert!(validate_game(&invalid, &game).unwrap_err().contains(key));
+        assert!(
+            validate_game(&invalid, &game)
+                .unwrap_err()
+                .contains(key.as_str())
+        );
     }
 
     let mut wrong_belief = rules;
-    let follower_rule = wrong_belief.beliefs["feed_the_world"].modifier_rules[0].clone();
+    let follower_rule = wrong_belief.beliefs[BeliefId::FeedTheWorld].modifier_rules[0].clone();
     wrong_belief
         .beliefs
-        .get_mut("tithe")
+        .get_mut(BeliefId::Tithe)
         .unwrap()
         .modifier_rules
         .push(follower_rule);
@@ -1982,10 +1994,10 @@ fn founder_follower_yields_include_partial_groups_in_non_majority_cities() {
     );
     assert_eq!(religion::majority(game.cities.get(foreign).unwrap()), None);
 
-    let set_belief = |game: &mut Game, key: &str| {
-        game.world.religions.get_mut(faith).unwrap().beliefs = [key.into()].into();
+    let set_belief = |game: &mut Game, key: BeliefId| {
+        game.world.religions.get_mut(faith).unwrap().beliefs = [key].into();
     };
-    set_belief(&mut game, "world_church");
+    set_belief(&mut game, BeliefId::WorldChurch);
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, actor),
         Yields {
@@ -1993,7 +2005,7 @@ fn founder_follower_yields_include_partial_groups_in_non_majority_cities() {
             ..Yields::ZERO
         }
     );
-    set_belief(&mut game, "cross_cultural_dialogue");
+    set_belief(&mut game, BeliefId::CrossCulturalDialogue);
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, actor),
         Yields {
@@ -2004,7 +2016,7 @@ fn founder_follower_yields_include_partial_groups_in_non_majority_cities() {
 
     let effect = &mut rules
         .beliefs
-        .get_mut("cross_cultural_dialogue")
+        .get_mut(BeliefId::CrossCulturalDialogue)
         .unwrap()
         .founder_yield_modifiers[0];
     effect.scope = FounderYieldScope::Followers {
@@ -2062,7 +2074,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
         600
     );
 
-    game.world.religions.get_mut(faith).unwrap().beliefs = ["pilgrimage".into()].into();
+    game.world.religions.get_mut(faith).unwrap().beliefs = [BeliefId::Pilgrimage].into();
     let founder_faith = game.players.get(founder).unwrap().faith.hundredths();
     religion::on_player_turn(&rules, &mut game, founder);
     assert_eq!(
@@ -2072,7 +2084,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
 
     rules
         .beliefs
-        .get_mut("pilgrimage")
+        .get_mut(BeliefId::Pilgrimage)
         .unwrap()
         .founder_yield_modifiers[0]
         .operations = vec![Operation::Add(Value::Faith(i32::MAX))];
@@ -2084,7 +2096,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
 
     rules
         .beliefs
-        .get_mut("pilgrimage")
+        .get_mut(BeliefId::Pilgrimage)
         .unwrap()
         .founder_yield_modifiers[0]
         .operations = vec![Operation::Add(Value::Faith(i32::MIN))];
@@ -2098,7 +2110,7 @@ fn sacred_places_counts_only_majority_cities_once_each() {
     let (rules, mut game, own, foreign) = fixture();
     let actor = PlayerId(0);
     let faith = found(&rules, &mut game, own);
-    game.world.religions.get_mut(faith).unwrap().beliefs = ["sacred_places".into()].into();
+    game.world.religions.get_mut(faith).unwrap().beliefs = [BeliefId::SacredPlaces].into();
     game.cities
         .get_mut(foreign)
         .unwrap()
@@ -2132,10 +2144,12 @@ fn founder_yield_modifiers_validate_scope_operations_and_belief_category() {
     };
     let mut rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let effects = rules.beliefs["tithe"].founder_yield_modifiers.clone();
+    let effects = rules.beliefs[BeliefId::Tithe]
+        .founder_yield_modifiers
+        .clone();
     let effect = &mut rules
         .beliefs
-        .get_mut("tithe")
+        .get_mut(BeliefId::Tithe)
         .unwrap()
         .founder_yield_modifiers[0];
     effect.operations[0] = Operation::AddPercent(Value::Gold(30));
@@ -2147,7 +2161,7 @@ fn founder_yield_modifiers_validate_scope_operations_and_belief_category() {
 
     let effect = &mut rules
         .beliefs
-        .get_mut("tithe")
+        .get_mut(BeliefId::Tithe)
         .unwrap()
         .founder_yield_modifiers[0];
     effect.operations[0] = Operation::Add(Value::Gold(30));
@@ -2164,12 +2178,12 @@ fn founder_yield_modifiers_validate_scope_operations_and_belief_category() {
 
     rules
         .beliefs
-        .get_mut("tithe")
+        .get_mut(BeliefId::Tithe)
         .unwrap()
         .founder_yield_modifiers = effects.clone();
     rules
         .beliefs
-        .get_mut("fertility_rites")
+        .get_mut(BeliefId::FertilityRites)
         .unwrap()
         .founder_yield_modifiers = effects;
     assert!(
@@ -2205,8 +2219,8 @@ fn unique_founder_districts_use_their_registered_base_families() {
         g.cities.get_mut(a).unwrap().districts.push(id);
     }
     let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
-    beliefs.remove("tithe");
-    beliefs.insert("stewardship".into());
+    beliefs.remove(BeliefId::Tithe);
+    beliefs.insert(BeliefId::Stewardship);
     let before = g.players.get(PlayerId(0)).unwrap().clone();
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     let p = g.players.get(PlayerId(0)).unwrap();
@@ -2219,8 +2233,8 @@ fn unique_founder_districts_use_their_registered_base_families() {
         100
     );
     let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
-    beliefs.remove("stewardship");
-    beliefs.insert("lay_ministry".into());
+    beliefs.remove(BeliefId::Stewardship);
+    beliefs.insert(BeliefId::LayMinistry);
     let before = g.players.get(PlayerId(0)).unwrap().clone();
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     let p = g.players.get(PlayerId(0)).unwrap();
@@ -2240,8 +2254,8 @@ fn unique_founder_districts_use_their_registered_base_families() {
     assert_eq!((lay_ministry.culture, lay_ministry.faith), (0, 100));
 
     let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
-    beliefs.remove("lay_ministry");
-    beliefs.insert("stewardship".into());
+    beliefs.remove(BeliefId::LayMinistry);
+    beliefs.insert(BeliefId::Stewardship);
     let stewardship = religion::founder_recurring_yields(&r, &g, PlayerId(0));
     assert_eq!((stewardship.science, stewardship.gold), (0, 100));
 }
@@ -2255,7 +2269,7 @@ fn founding_choices_expose_full_additional_categories_and_name_constraints() {
         &mut g,
         PlayerId(0),
         Command::SelectPantheon {
-            belief: "god_of_the_sea".into(),
+            belief: BeliefId::GodOfTheSea,
         },
     );
     let prophet = add_unit(&mut g, PlayerId(0), PlotId(10), "great_prophet", None, 0);
@@ -2268,13 +2282,13 @@ fn founding_choices_expose_full_additional_categories_and_name_constraints() {
     let ActionFamily::FoundReligion(options) = family.choices else {
         panic!("expected compound founding choices");
     };
-    for additional in ["tithe", "mosque", "holy_order"] {
+    for additional in [BeliefId::Tithe, BeliefId::Mosque, BeliefId::HolyOrder] {
         let cmd = Command::Found {
             prophet,
             city: a,
             name: "Policy chooses this name".into(),
-            additional_belief: additional.into(),
-            follower: "choral_music".into(),
+            additional_belief: additional,
+            follower: BeliefId::ChoralMusic,
         };
         assert!(options.contains(&cmd));
         assert!(religion::validate(&sim.rules, &sim.game, PlayerId(0), &cmd).is_ok());
@@ -2305,14 +2319,14 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
     game.world.wonders.insert(WonderKind::Stonehenge, holy_city);
     game.board.get_mut(prophet_plot).unwrap().wonder = Some(WonderKind::Stonehenge);
     let prophet = add_unit(&mut game, actor, prophet_plot, "great_prophet", None, 0);
-    game.players.get_mut(actor).unwrap().pantheon = Some("god_of_the_sea".into());
+    game.players.get_mut(actor).unwrap().pantheon = Some(BeliefId::GodOfTheSea);
 
     let command = SystemCommand::Religion(Command::Found {
         prophet,
         city: holy_city,
         name: "Chosen Faith".into(),
-        additional_belief: "mosque".into(),
-        follower: "choral_music".into(),
+        additional_belief: BeliefId::Mosque,
+        follower: BeliefId::ChoralMusic,
     });
     let mut standalone = game.clone();
     assert!(systems::validate(&rules, &standalone, actor, &command).is_ok());
@@ -2371,9 +2385,12 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
     assert_eq!(founded.name, "Chosen Faith");
     assert_eq!(
         founded.beliefs,
-        ["god_of_the_sea", "mosque", "choral_music"]
-            .map(str::to_owned)
-            .into()
+        [
+            BeliefId::GodOfTheSea,
+            BeliefId::Mosque,
+            BeliefId::ChoralMusic
+        ]
+        .into()
     );
     assert!(sim.game.systems.environment.historic_moments[&actor].contains("religion-founded"));
 }
@@ -2418,7 +2435,7 @@ fn unseen_remembered_deployment_owner_is_conditional() {
         game,
     };
     let command = c6_sim::Command::System(SystemCommand::Religion(Command::SelectPantheon {
-        belief: "fertility_rites".into(),
+        belief: BeliefId::FertilityRites,
     }));
     let availability = |sim: &Simulator| {
         let view = sim.player_view().unwrap();
@@ -2604,7 +2621,7 @@ fn borrowed_pantheon_matches_authored_air_reward_deployment() {
         game,
     };
     let command = c6_sim::Command::System(SystemCommand::Religion(Command::SelectPantheon {
-        belief: "fertility_rites".into(),
+        belief: BeliefId::FertilityRites,
     }));
     let assert_availability = |sim: &Simulator, expected: Option<Availability>| {
         let view = sim.player_view().unwrap();

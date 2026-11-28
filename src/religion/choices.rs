@@ -169,7 +169,7 @@ impl<'a> Choices<'a> {
                                 add(
                                     Command::Evangelize {
                                         apostle: id,
-                                        belief: belief.key().into(),
+                                        belief,
                                     },
                                     conditional,
                                 );
@@ -268,9 +268,7 @@ impl<'a> Choices<'a> {
             .filter_map(|belief| {
                 let conditional = self.pantheon_deployment(belief, construction)?;
                 Some(command_family(
-                    Command::SelectPantheon {
-                        belief: belief.key().into(),
-                    },
+                    Command::SelectPantheon { belief },
                     conditional,
                 ))
             })
@@ -294,14 +292,10 @@ impl<'a> Choices<'a> {
         if cities.is_empty() {
             return None;
         }
-        let followers: Vec<_> = self
-            .beliefs(Category::Follower)
-            .map(|belief| belief.key().into())
-            .collect();
+        let followers: Vec<_> = self.beliefs(Category::Follower).collect();
         let additional_beliefs: Vec<_> = ADDITIONAL_CATEGORIES
             .into_iter()
             .flat_map(|category| self.beliefs(category))
-            .map(|belief| belief.key().into())
             .collect();
         if followers.is_empty() || additional_beliefs.is_empty() {
             return None;
@@ -350,10 +344,8 @@ impl<'a> Choices<'a> {
                 }),
             Command::SelectPantheon { belief } => {
                 self.may_select_pantheon()
-                    && BeliefId::from_key(belief).is_some_and(|belief| {
-                        available(self.rules, self.game, belief, Category::Pantheon)
-                            && self.pantheon_deployment(belief, &construction()).is_some()
-                    })
+                    && available(self.rules, self.game, *belief, Category::Pantheon)
+                    && self.pantheon_deployment(*belief, &construction()).is_some()
             }
             Command::Found { .. } | Command::FoundWithSymbol { .. } => {
                 founding::validate_founding(self.rules, self.game, self.actor, command).is_ok()
@@ -362,10 +354,9 @@ impl<'a> Choices<'a> {
                 .owned_unit(*apostle)
                 .filter(|unit| unit.charges >= EVANGELIZE_CHARGES)
                 .and_then(|unit| self.founder_apostle(unit))
-                .zip(BeliefId::from_key(belief))
-                .is_some_and(|((_, faith, _), belief)| {
+                .is_some_and(|(_, faith, _)| {
                     evangelize_category_open(faith, belief.category())
-                        && available(self.rules, self.game, belief, belief.category())
+                        && available(self.rules, self.game, *belief, belief.category())
                 }),
             Command::LaunchInquisition { apostle } => self
                 .owned_unit(*apostle)
@@ -476,7 +467,7 @@ impl<'a> Choices<'a> {
     }
 
     fn beliefs(&self, category: Category) -> impl Iterator<Item = BeliefId> + '_ {
-        BeliefId::ALL
+        BeliefId::CHOICE_ORDER
             .iter()
             .copied()
             .filter(move |&belief| available(self.rules, self.game, belief, category))
@@ -744,8 +735,8 @@ fn command_family(command: Command, conditional: bool) -> crate::action_space::F
 fn founding_family(
     prophet: UnitId,
     cities: Vec<CityId>,
-    additional_beliefs: Vec<String>,
-    followers: Vec<String>,
+    additional_beliefs: Vec<BeliefId>,
+    followers: Vec<BeliefId>,
     excluded: Vec<String>,
     symbols: Vec<ReligionSymbol>,
 ) -> crate::action_space::Family {

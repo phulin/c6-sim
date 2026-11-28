@@ -116,7 +116,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
         City,
     ));
     out.push(rule(
-        Source::Pantheon("god_of_the_forge".into()),
+        Source::Pantheon(crate::religion::BeliefId::GodOfTheForge),
         UnitSelector::Military {
             through: Era::Classical,
         },

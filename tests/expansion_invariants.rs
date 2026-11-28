@@ -1,5 +1,6 @@
 //! Independent integration checks: immutable queries, legal commands, snapshots and rejections.
 use c6_sim::model::ImprovementKind;
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     action_space::Availability,
     civilization::CivilizationSelection,
@@ -129,7 +130,7 @@ fn rejected_expanded_commands_leave_complete_state_unchanged() {
     let actor = sim.game.active_player;
     let bad = [
         Command::System(SystemCommand::Religion(Religion::SelectPantheon {
-            belief: "unknown_belief".into(),
+            belief: BeliefId::WorkEthic,
         })),
         Command::System(SystemCommand::Environment(Environment::ChooseDedication {
             dedication: Dedication::Monumentality,
@@ -256,7 +257,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         .remaining_dedications = 1;
     for command in [
         Command::System(SystemCommand::Religion(Religion::SelectPantheon {
-            belief: "divine_spark".into(),
+            belief: BeliefId::DivineSpark,
         })),
         Command::System(SystemCommand::Environment(Environment::ChooseDedication {
             dedication: Dedication::FreeInquiry,
@@ -323,8 +324,8 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
     assert_eq!(snapshot, sim.snapshot_json().unwrap());
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(
-        resumed.game.players.get(actor).unwrap().pantheon.as_deref(),
-        Some("divine_spark")
+        resumed.game.players.get(actor).unwrap().pantheon,
+        Some(BeliefId::DivineSpark)
     );
     assert!(!resumed.game.systems.environment.eras[&actor].pending_dedication);
     assert!(!resumed.game.systems.culture.passed[&actor].is_empty());

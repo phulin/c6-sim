@@ -30,7 +30,7 @@ pub enum ProductionRuleSource {
     Wonder(WonderKind),
     District(DistrictKind),
     Building(crate::model::BuildingKind),
-    Pantheon(Key),
+    Pantheon(crate::religion::BeliefId),
     Industry(ResourceKind),
     Corporation(ResourceKind),
     Product(ResourceKind),
@@ -349,9 +349,7 @@ impl ProductionContext<'_> {
             ProductionRuleSource::CityStateLeader => i32::from(
                 crate::modifier::city_state_production::profile(self.rules, self.player).is_some(),
             ),
-            ProductionRuleSource::Pantheon(k) => {
-                i32::from(self.player.pantheon.as_deref() == Some(k.as_str()))
-            }
+            ProductionRuleSource::Pantheon(k) => i32::from(self.player.pantheon == Some(*k)),
             ProductionRuleSource::Mechanic(_) => 1,
             source => self
                 .activated

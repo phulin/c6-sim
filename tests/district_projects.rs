@@ -1,5 +1,6 @@
 use c6_sim::model::ProjectKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     congress::{Enactment, Resolution, Side, Target},
     diplomacy,
@@ -445,7 +446,7 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
         name: "Test Faith".into(),
         founder: actor,
         holy_city: Some(city),
-        beliefs: ["scripture".into()].into(),
+        beliefs: [BeliefId::Scripture].into(),
     });
     sim.game.players.get_mut(actor).unwrap().religion = Some(faith);
     let source = sim.game.cities.get_mut(city).unwrap();

@@ -193,7 +193,12 @@ fn work_yield_facts(
     })
 }
 fn reliquaries(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    if crate::religion::follower_belief_active(rules, game, city, "reliquaries") {
+    if crate::religion::follower_belief_active(
+        rules,
+        game,
+        city,
+        crate::religion::BeliefId::Reliquaries,
+    ) {
         3
     } else {
         1

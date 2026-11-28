@@ -2935,7 +2935,7 @@ fn district_adjacency_with_modifiers(
     let owned_by = tile
         .owner
         .and_then(|id| game.players.get(id).map(|player| (id, player)));
-    let pantheon = owned_by.and_then(|(_, player)| player.pantheon.as_ref());
+    let pantheon = owned_by.and_then(|(_, player)| player.pantheon);
     let pantheon_modifiers =
         crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
     let (sources, pantheon_yields) = district_adjacency::ordinary_adjacency(

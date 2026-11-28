@@ -56,11 +56,10 @@ impl PantheonPlan {
         rules: &Ruleset,
         game: &Game,
         actor: PlayerId,
-        belief: &str,
+        belief: BeliefId,
     ) -> Result<Self, String> {
         let player = living_major(game, actor)?;
-        let belief = BeliefId::from_key(belief);
-        let reward = if let Some(kind) = belief.and_then(pantheon_reward_kind) {
+        let reward = if let Some(kind) = pantheon_reward_kind(belief) {
             let city = player.capital.ok_or("pantheon reward requires a capital")?;
             let plot = crate::query::deployment_plot(rules, game, city, kind)
                 .ok_or("no legal capital deployment for pantheon reward")?;
@@ -69,16 +68,12 @@ impl PantheonPlan {
             None
         };
         let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
-        let belief = belief
-            .filter(|&belief| {
-                pantheon_ready(player, cost) && available(rules, game, belief, Category::Pantheon)
-            })
-            .ok_or_else(|| {
-                format!(
-                    "pantheon requires {} Faith and an unclaimed supported pantheon",
-                    cost / 100
-                )
-            })?;
+        if !pantheon_ready(player, cost) || !available(rules, game, belief, Category::Pantheon) {
+            return Err(format!(
+                "pantheon requires {} Faith and an unclaimed supported pantheon",
+                cost / 100
+            ));
+        }
         Ok(Self {
             actor,
             belief,
@@ -99,7 +94,7 @@ impl PantheonPlan {
         }
         let player = game.players.get_mut(actor).unwrap();
         player.faith.spend(cost);
-        player.pantheon = Some(belief.into());
+        player.pantheon = Some(belief);
         crate::engine::emit_game_event(game, GameEvent::PantheonFounded { actor });
         crate::environment::historic_moment(game, actor, HistoricMoment::PantheonFounded);
         vec!["religion command completed".into()]
@@ -112,7 +107,7 @@ struct FoundingSelection<'a> {
     city: CityId,
     name: &'a str,
     symbol: Option<ReligionSymbol>,
-    pantheon: &'a BeliefKey,
+    pantheon: BeliefId,
     additional_belief: BeliefId,
     follower: BeliefId,
 }
@@ -148,9 +143,9 @@ fn assess_founding<'a>(
         .filter(|city| city.owner == actor)
         .ok_or("owned city required")?;
     let requirements = "founding requires prophet at Holy Site, pantheon, religion slot, follower and an additional unclaimed founder/worship/enhancer belief";
-    let pantheon = player.pantheon.as_ref().ok_or(requirements)?;
-    let additional_belief = BeliefId::from_key(additional_belief).ok_or(requirements)?;
-    let follower = BeliefId::from_key(follower).ok_or(requirements)?;
+    let pantheon = player.pantheon.ok_or(requirements)?;
+    let additional_belief = *additional_belief;
+    let follower = *follower;
     if !can_found(rules, game, actor, player)
         || !on_founding_site(rules, game, *city, city_state, prophet_plot)
         || !matches!(
@@ -240,10 +235,12 @@ impl FoundReligionPlan {
                 })
                 .collect()
         };
-        let mut beliefs = BeliefSet::default();
-        beliefs.insert_key(selection.pantheon.clone());
-        beliefs.insert_id(selection.additional_belief);
-        beliefs.insert_id(selection.follower);
+        let beliefs = [
+            selection.pantheon,
+            selection.additional_belief,
+            selection.follower,
+        ]
+        .into();
         Ok(Self {
             actor,
             prophet: selection.prophet,

@@ -1,6 +1,7 @@
 //! Independent public-reference approximation, without native-parity claims.
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::DistrictKind;
+use c6_sim::religion::BeliefId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use crate::owner_activation::next_activation;
@@ -413,7 +414,7 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
     let religion = s.game.world.religions.insert(Religion {
         founder: A,
         name: "Fixture".into(),
-        beliefs: ["world_church".into()].into(),
+        beliefs: [BeliefId::WorldChurch].into(),
         holy_city: None,
     });
     s.game.players.get_mut(A).unwrap().religion = Some(religion);
@@ -782,7 +783,7 @@ fn lay_ministry_uses_national_culture_once_in_actual_settlement() {
     let religion = s.game.world.religions.insert(Religion {
         founder: A,
         name: "Fixture".into(),
-        beliefs: ["lay_ministry".into()].into(),
+        beliefs: [BeliefId::LayMinistry].into(),
         holy_city: Some(c),
     });
     s.game.players.get_mut(A).unwrap().religion = Some(religion);

@@ -9,7 +9,8 @@ use crate::{
     engine::Obligation,
     ids::*,
     religion::{
-        Command as ReligionCommand, CustomReligionSymbol, ReligionSymbol, ReligionSymbolChoice,
+        BeliefId, Command as ReligionCommand, CustomReligionSymbol, ReligionSymbol,
+        ReligionSymbolChoice,
     },
     rng::Rng,
     rules::PolicySlot,
@@ -617,8 +618,8 @@ impl DealOptions {
 pub struct ReligionFoundingOptions {
     pub prophet: UnitId,
     pub cities: Vec<CityId>,
-    pub additional_beliefs: Vec<String>,
-    pub followers: Vec<String>,
+    pub additional_beliefs: Vec<BeliefId>,
+    pub followers: Vec<BeliefId>,
     /// Available stock symbols in founding catalog order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbols: Vec<ReligionSymbol>,

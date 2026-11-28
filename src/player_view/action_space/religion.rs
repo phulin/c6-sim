@@ -23,7 +23,7 @@ mod tests {
         engine::{Command, Simulator},
         ids::PlayerId,
         model::{District, Religion, Unit},
-        religion::Command as ReligionCommand,
+        religion::{BeliefId, Command as ReligionCommand},
         rules::Ruleset,
         setup::{GameConfig, new_game},
         systems::SystemCommand,
@@ -43,7 +43,7 @@ mod tests {
             .unwrap();
         let player = sim.game.players.get_mut(actor).unwrap();
         let city = player.cities[0];
-        player.pantheon = Some("god_of_the_sea".into());
+        player.pantheon = Some(BeliefId::GodOfTheSea);
         let state = sim.game.cities.get_mut(city).unwrap();
         let plot = state.plot;
         state.districts.push(sim.game.districts.insert(District {
@@ -83,22 +83,22 @@ mod tests {
             unit: missionary,
             city,
         }));
-        let found = |name: &str, additional_belief: &str| {
+        let found = |name: &str, additional_belief: BeliefId| {
             Command::System(SystemCommand::Religion(ReligionCommand::Found {
                 prophet,
                 city,
                 name: name.into(),
-                additional_belief: additional_belief.into(),
-                follower: "choral_music".into(),
+                additional_belief,
+                follower: BeliefId::ChoralMusic,
             }))
         };
         assert_eq!(space.families.len(), 2);
         assert!(space.families[0].choices.contains(&spread));
-        let valid = found("A Chosen Name", "mosque");
+        let valid = found("A Chosen Name", BeliefId::Mosque);
         assert!(space.families[1].choices.contains(&valid));
         assert_eq!(space.availability(&valid), Some(&Availability::Known));
         assert!(view.allows(&valid).unwrap());
-        assert!(!space.contains(&found("Religion", "mosque")));
-        assert!(!space.contains(&found("A Chosen Name", "god_of_the_sea")));
+        assert!(!space.contains(&found("Religion", BeliefId::Mosque)));
+        assert!(!space.contains(&found("A Chosen Name", BeliefId::GodOfTheSea)));
     }
 }

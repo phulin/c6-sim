@@ -31,7 +31,7 @@ pub use choices::Scope as DecisionScope;
 pub use effects::*;
 pub use faith::FaithBalance;
 use founding::{FoundReligionPlan, PantheonPlan};
-pub use identity::{Belief, BeliefId, BeliefKey, BeliefSet, Category, beliefs};
+pub use identity::{Belief, BeliefId, BeliefSet, Category, beliefs};
 pub(crate) use promotions::unacquired_promotion_choices;
 use promotions::{
     APOSTLE_PROMOTIONS, ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn,
@@ -129,7 +129,7 @@ pub enum Command {
         religious: UnitId,
     },
     SelectPantheon {
-        belief: String,
+        belief: BeliefId,
     },
     Found {
         prophet: UnitId,
@@ -137,19 +137,19 @@ pub enum Command {
         name: String,
         /// Additional founding belief: founder, worship, or enhancer category.
         #[serde(alias = "founder")]
-        additional_belief: String,
-        follower: String,
+        additional_belief: BeliefId,
+        follower: BeliefId,
     },
     FoundWithSymbol {
         prophet: UnitId,
         city: CityId,
         choice: ReligionSymbolChoice,
-        additional_belief: String,
-        follower: String,
+        additional_belief: BeliefId,
+        follower: BeliefId,
     },
     Evangelize {
         apostle: UnitId,
-        belief: String,
+        belief: BeliefId,
     },
     LaunchInquisition {
         apostle: UnitId,
@@ -187,7 +187,7 @@ pub fn founded_worship_building(
         .find(|(_, religion)| religion.founder == founder)?
         .1
         .beliefs
-        .iter_ids()
+        .iter()
         .filter_map(beliefs::worship_building)
         .find(|&kind| rules.buildings.contains_key(kind))
 }
@@ -195,7 +195,7 @@ fn has(game: &Game, religion: ReligionId, belief: BeliefId) -> bool {
     game.world
         .religions
         .get(religion)
-        .is_some_and(|r| r.beliefs.contains_id(belief))
+        .is_some_and(|r| r.beliefs.contains(belief))
 }
 
 /// Pantheon founding cost in hundredths of Faith for a resolved Game Speed percentage.
@@ -206,16 +206,13 @@ pub fn pantheon_faith_cost(speed_percent: u32) -> i32 {
 
 fn available(rules: &Ruleset, game: &Game, belief: BeliefId, category: Category) -> bool {
     belief.category() == category
-        && rules.beliefs.contains_key(belief.key())
+        && rules.beliefs.contains_key(belief)
         && !game
             .world
             .religions
             .iter()
-            .any(|(_, r)| r.beliefs.contains_id(belief))
-        && !game
-            .players
-            .iter()
-            .any(|(_, p)| p.pantheon.as_ref().and_then(BeliefKey::id) == Some(belief))
+            .any(|(_, r)| r.beliefs.contains(belief))
+        && !game.players.iter().any(|(_, p)| p.pantheon == Some(belief))
 }
 pub fn majority(city: &City) -> Option<ReligionId> {
     majority_at_population(city, city.population)
@@ -647,7 +644,7 @@ pub(crate) fn prepare(
             religious,
         } => prepare_condemn(rules, game, actor, *military, *religious).map(Plan::Condemn),
         Command::SelectPantheon { belief } => {
-            PantheonPlan::prepare(rules, game, actor, belief).map(Plan::SelectPantheon)
+            PantheonPlan::prepare(rules, game, actor, *belief).map(Plan::SelectPantheon)
         }
         Command::Found { .. } | Command::FoundWithSymbol { .. } => {
             FoundReligionPlan::prepare(rules, game, actor, cmd).map(Plan::Found)
@@ -1613,7 +1610,7 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
     else {
         return false;
     };
-    let range = if faith.beliefs.contains_id(BeliefId::ItinerantPreachers) {
+    let range = if faith.beliefs.contains(BeliefId::ItinerantPreachers) {
         13
     } else {
         10
@@ -1894,23 +1891,23 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     {
         return Err("invalid persistent city pressure".into());
     }
-    let mut claimed = BTreeSet::new();
+    let mut claimed = BeliefSet::default();
     for (_, p) in game.players.iter() {
-        if let Some(b) = &p.pantheon
-            && !claimed.insert(b.as_str())
+        if let Some(belief) = p.pantheon
+            && !claimed.insert(belief)
         {
             return Err("duplicate pantheon".into());
         }
     }
-    let mut beliefs_claimed = BTreeSet::new();
+    let mut beliefs_claimed = BeliefSet::default();
     for (_, r) in game.world.religions.iter() {
         if !game.players.contains(r.founder)
             || r.holy_city.is_some_and(|id| !game.cities.contains(id))
         {
             return Err("religion has dangling founder/holy city".into());
         }
-        for key in r.beliefs.iter() {
-            if !beliefs_claimed.insert(key) {
+        for belief in r.beliefs.iter() {
+            if !beliefs_claimed.insert(belief) {
                 return Err("duplicate religion belief".into());
             }
         }

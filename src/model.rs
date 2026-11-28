@@ -295,7 +295,7 @@ pub struct Player {
     pub opening_traders: u32,
     /// Founded religion; current empire majority is derived from owned cities.
     pub religion: Option<ReligionId>,
-    pub pantheon: Option<crate::religion::BeliefKey>,
+    pub pantheon: Option<crate::religion::BeliefId>,
     pub great_people_points: crate::culture::GreatPersonPoints,
     pub governors: Vec<Governor>,
     /// Unspent Governor Titles available for appointments and promotions.

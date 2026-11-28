@@ -1,6 +1,7 @@
 use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     civilization::CivilizationSelection,
     culture::{self, CityBonusKind, Slot, Work, WorkKind},
@@ -178,7 +179,7 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
     let donor_religion = sim.game.world.religions.insert(Religion {
         founder: B,
         name: "Fixture".into(),
-        beliefs: ["lay_ministry".into()].into(),
+        beliefs: [BeliefId::LayMinistry].into(),
         holy_city: Some(b_cities[0]),
     });
     sim.game.players.get_mut(B).unwrap().religion = Some(donor_religion);

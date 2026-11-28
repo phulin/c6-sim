@@ -6,7 +6,7 @@ use c6_sim::{
     content::stock_ruleset,
     ids::*,
     model::*,
-    religion::{self, Command},
+    religion::{self, BeliefId, Command},
     setup::{GameConfig, new_game},
     systems,
     yields::Yields,
@@ -88,7 +88,7 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
         g,
         PlayerId(0),
         Command::SelectPantheon {
-            belief: "god_of_the_sea".into(),
+            belief: BeliefId::GodOfTheSea,
         },
     );
     let prophet = add_unit(
@@ -103,8 +103,8 @@ fn found(r: &c6_sim::rules::Ruleset, g: &mut Game, city: CityId) -> ReligionId {
         prophet,
         city,
         name: "Chosen Faith".into(),
-        additional_belief: "tithe".into(),
-        follower: "choral_music".into(),
+        additional_belief: BeliefId::Tithe,
+        follower: BeliefId::ChoralMusic,
     };
     assert!(religion::validate(r, g, PlayerId(0), &cmd).is_ok());
     religion::apply(r, g, PlayerId(0), cmd);
@@ -203,13 +203,11 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
         ..Default::default()
     };
     let before = query::tile_yields(&r, &g, plot);
-    for (player, key) in [(owner, "god_of_the_sea"), (rival, "god_of_the_open_sky")] {
-        religion::apply(
-            &r,
-            &mut g,
-            player,
-            Command::SelectPantheon { belief: key.into() },
-        );
+    for (player, key) in [
+        (owner, BeliefId::GodOfTheSea),
+        (rival, BeliefId::GodOfTheOpenSky),
+    ] {
+        religion::apply(&r, &mut g, player, Command::SelectPantheon { belief: key });
     }
     let yield_bonus = Yields {
         production: 100,
@@ -220,13 +218,16 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
 
     let mut legacy = r.clone();
     legacy.beliefs.insert(
-        "god_of_the_sea".into(),
+        BeliefId::GodOfTheSea,
         serde_json::from_str::<BeliefDef>(r#"{"name":"God of the Sea","modifiers":[]}"#).unwrap(),
     );
     assert_eq!(religion::plot_yields(&legacy, &g, owner, plot), yield_bonus);
 
-    r.beliefs.get_mut("god_of_the_sea").unwrap().modifier_rules[0].operations =
-        vec![Add(Value::Gold(175))];
+    r.beliefs
+        .get_mut(BeliefId::GodOfTheSea)
+        .unwrap()
+        .modifier_rules[0]
+        .operations = vec![Add(Value::Gold(175))];
     assert_eq!(
         query::tile_yields(&r, &g, plot),
         before
@@ -237,7 +238,7 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
     );
     let rival_rule = &mut r
         .beliefs
-        .get_mut("god_of_the_open_sky")
+        .get_mut(BeliefId::GodOfTheOpenSky)
         .unwrap()
         .modifier_rules[0];
     rival_rule.conditions = vec![OperatingImprovement(ImprovementKind::FishingBoats)];
@@ -249,14 +250,14 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
     let holy_site = g.cities.get(city).unwrap().districts[0];
     let holy_site_plot = g.districts.get(holy_site).unwrap().plot;
     g.board.get_mut(holy_site_plot).unwrap().river = true;
-    let plot_rule = r.beliefs["god_of_the_sea"].modifier_rules[0].clone();
-    let mut housing_rule = r.beliefs["river_goddess"].modifier_rules[0].clone();
+    let plot_rule = r.beliefs[BeliefId::GodOfTheSea].modifier_rules[0].clone();
+    let mut housing_rule = r.beliefs[BeliefId::RiverGoddess].modifier_rules[0].clone();
     housing_rule.operations = vec![Add(Value::Housing(4))];
-    for key in ["river_goddess", "divine_spark"] {
+    for key in [BeliefId::RiverGoddess, BeliefId::DivineSpark] {
         r.beliefs.get_mut(key).unwrap().modifier_rules = vec![plot_rule.clone()];
-        g.players.get_mut(owner).unwrap().pantheon = Some(key.into());
+        g.players.get_mut(owner).unwrap().pantheon = Some(key);
         assert_eq!(religion::plot_yields(&r, &g, owner, plot).gold, 175);
-        if key == "river_goddess" {
+        if key == BeliefId::RiverGoddess {
             assert_eq!(religion::housing(&r, &g, city), 2);
             assert_eq!(religion::amenities(&r, &g, city), 2);
             r.beliefs
@@ -286,7 +287,7 @@ fn pantheon_plot_rules_distinguish_resource_classes_and_live_appeal() {
         }),
         ..Default::default()
     };
-    g.players.get_mut(owner).unwrap().pantheon = Some("religious_idols".into());
+    g.players.get_mut(owner).unwrap().pantheon = Some(BeliefId::ReligiousIdols);
     let yields = |game: &_| religion::plot_yields(&r, game, owner, plot);
     for (resource, faith) in [
         (Some(ResourceKind::Copper), 200),
@@ -298,7 +299,7 @@ fn pantheon_plot_rules_distinguish_resource_classes_and_live_appeal() {
         assert_eq!(yields(&g).faith, faith);
     }
 
-    g.players.get_mut(owner).unwrap().pantheon = Some("earth_goddess".into());
+    g.players.get_mut(owner).unwrap().pantheon = Some(BeliefId::EarthGoddess);
     let current = c6_sim::geography::appeal_value(&g, plot);
     g.board.get_mut(plot).unwrap().appeal = 3 - current;
     assert_eq!(yields(&g).faith, 0);
@@ -321,7 +322,7 @@ fn pantheon_plot_validation_rejects_unsupported_declarations() {
         let mut rules = rules.clone();
         rules
             .beliefs
-            .get_mut("god_of_the_sea")
+            .get_mut(BeliefId::GodOfTheSea)
             .unwrap()
             .modifier_rules[0]
             .operations = vec![invalid];
@@ -332,7 +333,7 @@ fn pantheon_plot_validation_rejects_unsupported_declarations() {
         );
     }
     let mut rules = rules;
-    let definition = rules.beliefs.get_mut("god_of_the_sea").unwrap();
+    let definition = rules.beliefs.get_mut(BeliefId::GodOfTheSea).unwrap();
     definition.modifier_rules[0]
         .conditions
         .push(RecipientCondition::AnyOf(vec![vec![]]));
@@ -343,7 +344,7 @@ fn pantheon_plot_validation_rejects_unsupported_declarations() {
     );
     let rule = &mut rules
         .beliefs
-        .get_mut("god_of_the_sea")
+        .get_mut(BeliefId::GodOfTheSea)
         .unwrap()
         .modifier_rules[0];
     rule.conditions.pop();
@@ -357,14 +358,18 @@ fn pantheon_plot_validation_rejects_unsupported_declarations() {
 #[test]
 fn warrior_monks_purchase_gates_are_explicit() {
     let (r, mut g, a, _) = fixture();
-    assert!(religion::beliefs().iter().any(|b| b.key == "warrior_monks"));
+    assert!(
+        religion::beliefs()
+            .iter()
+            .any(|b| b.id == BeliefId::WarriorMonks)
+    );
     let faith = found(&r, &mut g, a);
     g.world
         .religions
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("warrior_monks".into());
+        .insert(BeliefId::WarriorMonks);
     assert!(religion::purchase_allowed(&r, &g, PlayerId(0), a, "warrior_monk").is_ok());
     let saved_faith = g.players.get(PlayerId(0)).unwrap().faith.hundredths();
     g.players.get_mut(PlayerId(0)).unwrap().faith = 0.into();
@@ -383,7 +388,7 @@ fn warrior_monks_purchase_gates_are_explicit() {
             &g,
             PlayerId(1),
             &Command::SelectPantheon {
-                belief: "fertility_rites".into()
+                belief: BeliefId::FertilityRites
             }
         )
         .is_err()
@@ -400,7 +405,7 @@ fn founder_benefits_and_worship_category_are_exclusive() {
         PlayerId(0),
         Command::Evangelize {
             apostle,
-            belief: "mosque".into(),
+            belief: BeliefId::Mosque,
         },
     );
     let second = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
@@ -411,7 +416,7 @@ fn founder_benefits_and_worship_category_are_exclusive() {
             PlayerId(0),
             &Command::Evangelize {
                 apostle: second,
-                belief: "wat".into()
+                belief: BeliefId::Wat
             }
         )
         .is_err()
@@ -445,7 +450,7 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("work_ethic".into());
+        .insert(BeliefId::WorkEthic);
     assert_eq!(religion::city_yields(&r, &g, a).production, base);
     g.cities.get_mut(a).unwrap().population = 40;
     g.cities
@@ -459,7 +464,7 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("feed_the_world".into());
+        .insert(BeliefId::FeedTheWorld);
     assert_eq!(religion::housing(&r, &g, a), 4);
     assert_eq!(religion::city_yields(&r, &g, a).food, 600);
     let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
@@ -480,9 +485,12 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("zen_meditation".into());
-    let building_rule = r.beliefs["feed_the_world"].modifier_rules[0].clone();
-    r.beliefs.get_mut("zen_meditation").unwrap().modifier_rules = vec![building_rule];
+        .insert(BeliefId::ZenMeditation);
+    let building_rule = r.beliefs[BeliefId::FeedTheWorld].modifier_rules[0].clone();
+    r.beliefs
+        .get_mut(BeliefId::ZenMeditation)
+        .unwrap()
+        .modifier_rules = vec![building_rule];
     assert_eq!(religion::amenities(&r, &g, a), 1);
     assert_eq!(religion::housing(&r, &g, a), 6);
     assert_eq!(religion::city_yields(&r, &g, a).food, 900);
@@ -513,7 +521,7 @@ fn work_ethic_uses_local_followers_after_capture_and_dharma_applies_once() {
         game.world.religions.insert(Religion {
             founder: captor,
             name: name.into(),
-            beliefs: ["work_ethic".into()].into(),
+            beliefs: [BeliefId::WorkEthic].into(),
             holy_city: None,
         })
     };
@@ -547,7 +555,7 @@ fn religious_community_grants_no_housing() {
         .get_mut(faith)
         .unwrap()
         .beliefs
-        .insert("religious_community".into());
+        .insert(BeliefId::ReligiousCommunity);
     assert_eq!(religion::housing(&r, &g, a), 0);
 }
 #[test]
@@ -555,7 +563,7 @@ fn pantheon_rewards_are_atomic_and_growth_hooks_are_bonuses() {
     let (r, mut g, a, _) = fixture();
     assert_eq!(religion::border_growth_percent(&g, PlayerId(0)), 0);
     let cmd = Command::SelectPantheon {
-        belief: "religious_settlements".into(),
+        belief: BeliefId::ReligiousSettlements,
     };
     let before = serde_json::to_string(&g).unwrap();
     assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_err());

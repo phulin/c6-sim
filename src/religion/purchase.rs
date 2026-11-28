@@ -159,7 +159,7 @@ fn stock_warrior_monks_available(rules: &Ruleset, game: &Game, city: &City) -> b
         .world
         .religions
         .iter()
-        .filter(|(_, religion)| religion.beliefs.contains_id(BeliefId::WarriorMonks))
+        .filter(|(_, religion)| religion.beliefs.contains(BeliefId::WarriorMonks))
         .peekable();
     enabling.peek().is_some()
         && enabling.all(|(id, _)| {

@@ -102,7 +102,7 @@ pub struct Ruleset {
     pub policies: PolicyCatalog,
     pub wonders: stock_kinds::KindMap<WonderKind, WonderDef>,
     pub projects: stock_kinds::KindMap<ProjectKind, ProjectDef>,
-    pub beliefs: BTreeMap<Key, BeliefDef>,
+    pub beliefs: stock_kinds::KindMap<crate::religion::BeliefId, BeliefDef>,
 }
 
 impl Ruleset {

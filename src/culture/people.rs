@@ -582,7 +582,7 @@ fn stock_prophet_limit(rules: &Ruleset, game: &Game) -> usize {
 fn prophet_belief_capacity(rules: &Ruleset) -> usize {
     let (followers, other) = crate::religion::beliefs()
         .iter()
-        .filter(|belief| rules.beliefs.contains_key(belief.key))
+        .filter(|belief| rules.beliefs.contains_key(belief.id))
         .fold((0, 0), |(followers, other), belief| {
             if belief.category == crate::religion::Category::Follower {
                 (followers + 1, other)

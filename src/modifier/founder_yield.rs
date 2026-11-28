@@ -6,7 +6,7 @@ use crate::{
     ids::PlayerId,
     model::Game,
     production::district_operational,
-    religion::{effective_religion, majority},
+    religion::{BeliefId, effective_religion, majority},
     research::ResearchWork,
     rules::Ruleset,
     yields::Yields,
@@ -76,10 +76,10 @@ fn yields_per_group(rate: Yields, count: i64) -> Yields {
     }
 }
 
-pub(crate) fn stock_modifiers(key: &str) -> &'static [FounderYieldModifier] {
+pub(crate) fn stock_modifiers(key: BeliefId) -> &'static [FounderYieldModifier] {
     use FounderYieldScope::*;
     use Value::{Culture, Faith, Gold, Science};
-    static RULES: LazyLock<BTreeMap<&str, Vec<FounderYieldModifier>>> = LazyLock::new(|| {
+    static RULES: LazyLock<BTreeMap<BeliefId, Vec<FounderYieldModifier>>> = LazyLock::new(|| {
         let effect = |scope, values: &[Value]| FounderYieldModifier {
             scope,
             operations: values.iter().copied().map(Operation::Add).collect(),
@@ -88,18 +88,21 @@ pub(crate) fn stock_modifiers(key: &str) -> &'static [FounderYieldModifier] {
             group_size: NonZeroU32::new(4).unwrap(),
         };
         BTreeMap::from([
-            ("tithe", vec![effect(MajorityCities, &[Gold(300)])]),
+            (BeliefId::Tithe, vec![effect(MajorityCities, &[Gold(300)])]),
             (
-                "cross_cultural_dialogue",
+                BeliefId::CrossCulturalDialogue,
                 vec![effect(four_followers(), &[Science(100)])],
             ),
             (
-                "world_church",
+                BeliefId::WorldChurch,
                 vec![effect(four_followers(), &[Culture(100)])],
             ),
-            ("pilgrimage", vec![effect(MajorityCities, &[Faith(200)])]),
             (
-                "stewardship",
+                BeliefId::Pilgrimage,
+                vec![effect(MajorityCities, &[Faith(200)])],
+            ),
+            (
+                BeliefId::Stewardship,
                 vec![
                     effect(MajorityCityDistricts(DistrictKind::Campus), &[Science(100)]),
                     effect(
@@ -109,7 +112,7 @@ pub(crate) fn stock_modifiers(key: &str) -> &'static [FounderYieldModifier] {
                 ],
             ),
             (
-                "lay_ministry",
+                BeliefId::LayMinistry,
                 vec![
                     effect(
                         MajorityCityDistricts(DistrictKind::TheaterSquare),
@@ -119,7 +122,7 @@ pub(crate) fn stock_modifiers(key: &str) -> &'static [FounderYieldModifier] {
                 ],
             ),
             (
-                "sacred_places",
+                BeliefId::SacredPlaces,
                 vec![effect(
                     MajorityCitiesWithWonder,
                     &[Gold(200), Science(200), Culture(200), Faith(200)],
@@ -127,7 +130,7 @@ pub(crate) fn stock_modifiers(key: &str) -> &'static [FounderYieldModifier] {
             ),
         ])
     });
-    RULES.get(key).map_or(&[], Vec::as_slice)
+    RULES.get(&key).map_or(&[], Vec::as_slice)
 }
 
 #[derive(Clone, Copy, Default)]

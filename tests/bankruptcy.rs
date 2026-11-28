@@ -3,6 +3,7 @@ use c6_sim::model::{ProjectKind, ResourceKind};
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
@@ -423,7 +424,7 @@ fn downstream_tithe_income_precedes_bankruptcy() {
     let religion = sim.game.world.religions.insert(c6_sim::model::Religion {
         founder: OWNER,
         name: "Test".into(),
-        beliefs: ["tithe".into()].into(),
+        beliefs: [BeliefId::Tithe].into(),
         holy_city: Some(city),
     });
     sim.game.players.get_mut(OWNER).unwrap().religion = Some(religion);

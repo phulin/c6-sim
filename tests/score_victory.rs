@@ -1,6 +1,7 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::religion::BeliefId;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -104,7 +105,7 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     let religion = game.world.religions.insert(Religion {
         founder: A,
         holy_city: Some(capital),
-        beliefs: ["work_ethic".into(), "tithe".into(), "mosque".into()].into(),
+        beliefs: [BeliefId::WorkEthic, BeliefId::Tithe, BeliefId::Mosque].into(),
         ..Religion::default()
     });
     for (city, followers) in [(capital, 4), (foreign_city, 2), (converted_city_state, 2)] {
