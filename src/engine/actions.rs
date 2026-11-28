@@ -232,10 +232,15 @@ pub(super) struct AppliedAction {
 pub(super) enum CompletionPlacement {
     Default,
     Unit {
-        deployment: Option<query::construction::UnitDeployment>,
+        deployment: UnitCompletionDeployment,
         defer_citizens: bool,
     },
     PurchasedDistrict(query::construction::DistrictPurchaseSite),
+}
+
+pub(super) enum UnitCompletionDeployment {
+    Recruitment(Option<query::construction::UnitDeployment>),
+    StockAircraft(crate::air::StockTrainingSite),
 }
 
 pub(super) fn validate(
@@ -575,7 +580,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                         "no room for purchased unit",
                     )?;
                     CompletionPlacement::Unit {
-                        deployment,
+                        deployment: UnitCompletionDeployment::Recruitment(deployment),
                         defer_citizens: false,
                     }
                 } else {
@@ -3305,6 +3310,16 @@ pub(super) fn complete_production(
             else {
                 unreachable!("unit completion requires a prepared deployment");
             };
+            let (deployment, unplaced_air_base) = match deployment {
+                UnitCompletionDeployment::Recruitment(deployment) => (deployment, None),
+                UnitCompletionDeployment::StockAircraft(site) => (
+                    site.plot.map(|plot| query::construction::UnitDeployment {
+                        plot,
+                        air_base: Some(site.base),
+                    }),
+                    site.plot.is_none().then_some(site.base),
+                ),
+            };
             let definition = &rules.units[k.as_str()];
             let stock_training = rules.id == STOCK_RULESET_ID
                 && matches!(
@@ -3370,11 +3385,18 @@ pub(super) fn complete_production(
                     "City {} completed {k} without a legal deployment slot",
                     city.0
                 ));
-                let id = if stock_trained_military {
+                let id = if stock_trained_military || unplaced_air_base.is_some() {
                     crate::lifecycle::create_trained_unplaced_unit(rules, game, actor, &k, city)
                 } else {
                     crate::lifecycle::create_unplaced_unit(rules, game, actor, &k)
                 };
+                if let Some(base) = unplaced_air_base {
+                    game.systems.air.pair_aircraft(
+                        rules,
+                        id,
+                        crate::air::Aircraft { base, patrol: None },
+                    );
+                }
                 if stock_training {
                     crate::tactics::award_stock_city_training_experience(rules, game, city, id);
                 }

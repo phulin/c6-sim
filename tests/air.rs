@@ -4491,14 +4491,23 @@ fn aircraft_training_drops_invalid_orders_on_production_update_and_keeps_banked_
 }
 
 #[test]
-fn ready_aircraft_work_resolves_when_the_aerodrome_cannot_deploy() {
+fn ready_aircraft_completion_selects_a_site_without_rechecking_capacity() {
     use c6_sim::{
         engine,
         production::{self, QueueEdit},
         query,
     };
 
-    for center_occupied in [false, true] {
+    enum AerodromeState {
+        Full,
+        Pillaged,
+        Removed,
+    }
+    for state in [
+        AerodromeState::Full,
+        AerodromeState::Pillaged,
+        AerodromeState::Removed,
+    ] {
         let (mut sim, home, plot) = recruitment_fixture();
         let actor = sim.game.active_player;
         let district = aerodrome(&mut sim.game, home, plot);
@@ -4516,17 +4525,31 @@ fn ready_aircraft_work_resolves_when_the_aerodrome_cannot_deploy() {
         let cost = query::production_cost_in_city(&sim.rules, &sim.game, home, &item).unwrap();
         production::add(&sim.rules, &mut sim.game, home, cost + 100).unwrap();
 
-        if center_occupied {
-            let parked = unit(&mut sim.game, actor.0, "biplane", 0);
-            sim.game.systems.air.aircraft.insert(
-                parked,
-                air::Aircraft {
-                    base: Base::City(home),
-                    patrol: None,
-                },
-            );
+        let (base, deployment_plot, occupied_slots) = match state {
+            AerodromeState::Full => {
+                let base = Base::Aerodrome(district);
+                let (_, _, slots) = air::base_info(&sim.rules, &sim.game, base).unwrap();
+                (base, plot, slots)
+            }
+            AerodromeState::Pillaged => {
+                sim.game.districts.get_mut(district).unwrap().pillaged = true;
+                (Base::City(home), PlotId(0), 1)
+            }
+            AerodromeState::Removed => {
+                sim.game.cities.get_mut(home).unwrap().districts.clear();
+                sim.game.districts.remove(district);
+                sim.game.board.get_mut(plot).unwrap().district = None;
+                (Base::City(home), PlotId(0), 0)
+            }
+        };
+        for _ in 0..occupied_slots {
+            let parked = unit(&mut sim.game, actor.0, "biplane", deployment_plot.0);
+            sim.game
+                .systems
+                .air
+                .aircraft
+                .insert(parked, air::Aircraft { base, patrol: None });
         }
-        sim.game.districts.get_mut(district).unwrap().pillaged = true;
         let mut events = Vec::new();
         assert!(engine::complete_city_production(
             &sim.rules,
@@ -4539,19 +4562,196 @@ fn ready_aircraft_work_resolves_when_the_aerodrome_cannot_deploy() {
         assert!(city.production_bank.investment(&item).is_none());
         assert_eq!(city.production_bank.invested(&next), 0);
         assert_eq!(city.production_bank.overflow, 100);
-        assert_eq!(sim.game.systems.air.aircraft.len(), 1);
-        assert_eq!(
-            sim.game.systems.air.aircraft.values().next().unwrap().base,
-            Base::City(home)
-        );
-        assert_eq!(
+        assert_eq!(sim.game.systems.air.aircraft.len(), occupied_slots + 1);
+        let trained = *sim.game.players.get(actor).unwrap().units.last().unwrap();
+        assert_eq!(sim.game.systems.air.aircraft[&trained].base, base);
+        assert_eq!(sim.game.units.get(trained).unwrap().plot, deployment_plot);
+        assert!(
             events
                 .iter()
-                .any(|event| event.contains("without a legal deployment slot")),
-            center_occupied
+                .any(|event| event.ends_with("completed biplane"))
         );
         air::validate_state(&sim.rules, &sim.game).unwrap();
     }
+}
+
+#[test]
+fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome() {
+    use c6_sim::{
+        production::{self, QueueEdit},
+        query,
+    };
+
+    let (mut sim, home, plot) = recruitment_fixture();
+    let actor = sim.game.active_player;
+    let rival = PlayerId(1);
+    let district = aerodrome(&mut sim.game, home, plot);
+    sim.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("hangar".into());
+    for (_, city) in sim.game.cities.iter_mut() {
+        city.loyalty = 100;
+    }
+    let (item, select, _) = biplane_recruitment(home);
+    let next = Production::Building("monument".into());
+    sim.execute(actor, select).unwrap();
+    sim.execute(
+        actor,
+        Core::EditProductionQueue {
+            city: home,
+            edit: QueueEdit::Append { item: next.clone() },
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, home, &item).unwrap();
+    production::add(&sim.rules, &mut sim.game, home, cost - 100).unwrap();
+    let oil_after_credit = sim.game.players.get(actor).unwrap().resources["oil"];
+    assert_eq!(oil_after_credit, 39);
+
+    // A peaceful visitor and a full City Center do not prevent Aerodrome deployment.
+    sim.game.diplomacy.relation_mut(actor, rival).at_war = false;
+    assert!(diplomacy::has_open_borders(
+        &sim.rules, &sim.game, actor, rival
+    ));
+    unit(&mut sim.game, rival.0, "builder", plot.0);
+    let center = PlotId(0);
+    let parked = unit(&mut sim.game, actor.0, "biplane", center.0);
+    sim.game.systems.air.aircraft.insert(
+        parked,
+        air::Aircraft {
+            base: Base::City(home),
+            patrol: None,
+        },
+    );
+    assert!(query::can_produce(&sim.rules, &sim.game, home, &item).is_ok());
+    assert_eq!(
+        query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
+        None
+    );
+
+    let quarry = sim.game.board.neighbors(center)[0];
+    let tile = sim.game.board.get_mut(quarry).unwrap();
+    tile.owner = Some(actor);
+    tile.resource = Some("stone".into());
+    sim.game
+        .cities
+        .get_mut(home)
+        .unwrap()
+        .territory
+        .insert(quarry);
+    let builder = unit(&mut sim.game, actor.0, "builder", quarry.0);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("masonry".into());
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let harvest = Core::HarvestResource {
+        builder,
+        city: Some(home),
+    };
+    assert!(recruitment_advertised(&sim, &harvest));
+    let mut blocked = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    // Exercise a refused Set at the chosen site with a deliberately impassable fixture.
+    let original_terrain = blocked.game.board.get(plot).unwrap().terrain;
+    blocked.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+    let report = sim.execute(actor, harvest.clone()).unwrap();
+    let blocked_report = blocked.execute(actor, harvest).unwrap();
+
+    for completed in [&sim, &blocked] {
+        let city = completed.game.cities.get(home).unwrap();
+        assert_eq!(city.production.as_ref(), Some(&next));
+        assert!(city.production_bank.investment(&item).is_none());
+        assert!(city.production_bank.overflow.hundredths() > 0);
+        assert_eq!(completed.game.systems.air.aircraft.len(), 2);
+        assert_eq!(
+            completed.game.players.get(actor).unwrap().resources["oil"],
+            oil_after_credit
+        );
+    }
+    let maintenance = c6_sim::unit_economy::total_gold_maintenance;
+    assert_eq!(
+        maintenance(&blocked.rules, &blocked.game, actor),
+        maintenance(&sim.rules, &sim.game, actor)
+    );
+    let trained = *sim.game.players.get(actor).unwrap().units.last().unwrap();
+    assert_eq!(
+        sim.game.systems.air.aircraft[&trained].base,
+        Base::Aerodrome(district)
+    );
+    assert_eq!(sim.game.units.get(trained).unwrap().plot, plot);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.ends_with("completed biplane"))
+    );
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+
+    assert_eq!(
+        blocked.game.systems.air.aircraft[&trained].base,
+        Base::Aerodrome(district)
+    );
+    assert!(blocked.game.units.get(trained).is_none());
+    let mut replay = replay_landlocked_aircraft_fixture(&mut blocked);
+    let view = replay.player_view().unwrap();
+    let registration = view.owned_unplaced_unit(trained).unwrap();
+    assert_eq!(registration.kind, "biplane");
+    assert!(
+        registration
+            .movement
+            .is_some_and(|movement| !movement.is_empty())
+    );
+    assert_eq!(registration.attacks_remaining, Some(1));
+    assert!(
+        blocked_report
+            .events
+            .iter()
+            .any(|event| event.contains("without a legal deployment slot"))
+    );
+
+    let destination = replay
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&id| id != quarry && replay.game.board.get(id).unwrap().city.is_none())
+        .unwrap();
+    replay.game.board.get_mut(destination).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut replay.game, actor.0, "aircraft_carrier", destination.0);
+    replay.game.board.get_mut(plot).unwrap().terrain = original_terrain;
+    owner_activation::next_activation(&mut replay, actor);
+    assert!(replay.game.units.get(trained).is_none());
+    assert_eq!(
+        replay.game.systems.air.aircraft[&trained].base,
+        Base::Aerodrome(district)
+    );
+    assert_eq!(
+        replay.game.players.get(actor).unwrap().resources["oil"],
+        oil_after_credit - 2
+    );
+
+    replay.game.districts.get_mut(district).unwrap().pillaged = true;
+    replay.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+    owner_activation::next_activation(&mut replay, actor);
+    assert_eq!(
+        replay.game.systems.air.aircraft[&trained].base,
+        Base::Carrier(carrier)
+    );
+    let recovered = replay.game.units.get(trained).unwrap();
+    assert_eq!(recovered.plot, destination);
+    assert_eq!(recovered.hp, 100);
+    assert!(recovered.movement.is_empty());
+    assert_eq!(recovered.attacks_remaining, 1);
+    assert_eq!(recovered.training_experience_bonus(), 25);
+    air::validate_state(&replay.rules, &replay.game).unwrap();
 }
 
 fn airlift_order(unit: UnitId, airport: DistrictId, plot: u32) -> Command {

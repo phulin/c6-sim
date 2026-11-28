@@ -565,6 +565,45 @@ pub(crate) fn recruitment_slots(
         })
 }
 
+pub(crate) struct StockTrainingSite {
+    pub(crate) base: Base,
+    pub(crate) plot: Option<PlotId>,
+}
+
+pub(crate) fn stock_training_site(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+) -> StockTrainingSite {
+    let city_state = game.cities.get(city).unwrap();
+    let owner = city_state.owner;
+    // The factory chooses one site. Training and purchase admission handle capacity.
+    let (base, plot) = completed_aerodrome(game, city)
+        .map(Base::Aerodrome)
+        .and_then(|base| {
+            let (_, plot, _) = base_info(rules, game, base)?;
+            (!fallout_at(game, plot) && !rebase::stock_occupied(rules, game, owner, plot))
+                .then_some((base, plot))
+        })
+        .unwrap_or((Base::City(city), city_state.plot));
+    // The initial placement has no location layer, so a resident does not block it.
+    let unit = Unit {
+        owner,
+        kind: game.units.kind_for_key(kind),
+        plot,
+        ..Unit::default()
+    };
+    let placed = crate::diplomacy::border_expulsion::stock_direct_unit_placement(
+        rules,
+        game,
+        &unit,
+        &rules.units[kind],
+    )
+    .map(|(plot, _)| plot);
+    StockTrainingSite { base, plot: placed }
+}
+
 fn ready_for_air_attack<'a>(
     rules: &Ruleset,
     game: &'a Game,
@@ -868,9 +907,7 @@ fn settle_plotless_stock_rebase(
     if rebase::unplaced_landing(rules, game, unit, plot) {
         // The stock path commits placement before accessing the missing origin.
         // Retain that committed placement and finish the move without origin effects.
-        let level = game
-            .units
-            .place_unplaced_aircraft_upgrade(id, plot, readiness);
+        let level = game.units.place_unplaced_aircraft(id, plot, readiness);
         game.players.get_mut(owner).unwrap().units.push(id);
         game.systems.tactics.promotion_levels.insert(id, level);
         crate::tactics::update_recovery_after_action(game, id);
@@ -1554,7 +1591,7 @@ pub(crate) fn reconcile_with_changes(
         match accessible_base {
             Some((_, p, capacity)) => {
                 let Some(u) = game.units.get(id) else {
-                    // The parent of a registered replacement still owns its
+                    // The parent of a plotless aircraft still owns its
                     // slot, but reconciliation cannot transport it on the map.
                     continue;
                 };
@@ -1794,7 +1831,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             && let Some(unit) = game
                 .units
                 .unplaced(id)
-                .filter(|unit| unit.upgrade.is_some())
+                .filter(|unit| unit.upgrade.is_some() || unit.readiness.is_some())
         {
             (unit.owner, &unit.kind, None)
         } else {

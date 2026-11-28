@@ -56,7 +56,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
         "invalid owner-local unit roster",
     )?;
     for owner in game.players.ids() {
-        for (_, unit) in game.units.owner_roster(owner) {
+        for (id, unit) in game.units.owner_roster(owner) {
             match unit {
                 OwnerRosterUnit::Placed(unit, Some(_)) => require(
                     rules.id == crate::content::STOCK_RULESET_ID
@@ -64,15 +64,19 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                         && game.board.get(unit.plot).is_some(),
                     "invalid held owner-local unit",
                 )?,
-                OwnerRosterUnit::Unplaced(unit, _) => {
+                OwnerRosterUnit::Unplaced(unit, held) => {
                     let kind = unit.kind.as_str();
-                    let air_upgrade = rules.id == crate::content::STOCK_RULESET_ID
-                        && unit.upgrade.is_some()
+                    let aircraft = rules.id == crate::content::STOCK_RULESET_ID
                         && unit.formation == UnitFormation::Single
                         && rules
                             .units
                             .get(kind)
                             .is_some_and(|def| def.domain == Domain::Air);
+                    let air_upgrade = aircraft && unit.upgrade.is_some();
+                    let air_training = aircraft
+                        && unit.upgrade.is_none()
+                        && unit.readiness.is_some()
+                        && (held || game.systems.air.aircraft.contains_key(&id));
                     let valid = if unit.religion.is_some() {
                         rules.id == crate::content::STOCK_RULESET_ID
                             && (crate::religion::religious_kind(kind) || kind == "warrior_monk")
@@ -80,6 +84,7 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                             && rules.units.contains_key(kind)
                     } else {
                         air_upgrade
+                            || air_training
                             || (crate::query::construction::uses_stock_surface_recruitment(
                                 rules, kind,
                             ) && (unit.formation == UnitFormation::Single
@@ -89,7 +94,8 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     require(
                         unit.training.is_empty()
                             || (unit.upgrade.is_none()
-                                && crate::formation_production::eligible(&rules.units[kind])
+                                && (air_training
+                                    || crate::formation_production::eligible(&rules.units[kind]))
                                 && (unit.religion.is_none()
                                     || (kind == "warrior_monk"
                                         && unit.training.experience_percent == 0

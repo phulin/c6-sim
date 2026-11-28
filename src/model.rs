@@ -1892,7 +1892,7 @@ impl UnitStore {
     }
 
     /// Enter the map without changing the registration or owner-local slot.
-    pub(crate) fn place_unplaced_aircraft_upgrade(
+    pub(crate) fn place_unplaced_aircraft(
         &mut self,
         id: UnitId,
         plot: PlotId,
@@ -1910,9 +1910,23 @@ impl UnitStore {
             attacks_remaining: readiness.attacks_remaining,
             ..Unit::default()
         };
-        let progress = registration.upgrade.expect("unplaced upgrade progress");
-        let level = progress.promotion_progress.promotion_level;
-        progress.apply_to(&mut unit);
+        let level = if let Some(progress) = registration.upgrade {
+            let level = progress.promotion_progress.promotion_level;
+            progress.apply_to(&mut unit);
+            level
+        } else {
+            let training = registration.training;
+            let progress = training.promotion_progress.unwrap_or_default();
+            unit.hp = 100;
+            unit.recovery_eligible = Some(false);
+            unit.training_experience_percent = training.experience_percent;
+            unit.training_movement_bonus = training.movement_bonus;
+            unit.permanent_abilities = training.permanent_abilities;
+            unit.experience = progress.experience;
+            unit.promotions = progress.promotions;
+            unit.promotion_ready = progress.promotion_ready;
+            progress.promotion_level
+        };
         let plot_entry = Some(self.next_plot_entry(plot));
         self.store.fill_reserved(
             id,

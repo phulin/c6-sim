@@ -982,23 +982,30 @@ fn resolve_city_production(
             return ProductionResolution::Unavailable;
         }
         // Training checks run when work arrives. A ready front still tries to deploy.
-        let deployment =
-            crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str());
-        let stock_surface =
-            crate::query::construction::uses_stock_surface_recruitment(rules, key.as_str());
-        if deployment.is_none()
-            && !stock_surface
-            && !rules
-                .units
-                .get(key.as_str())
-                .is_some_and(|unit| unit.domain == crate::rules::Domain::Air)
-        {
-            return ProductionResolution::DeploymentBlocked;
+        let aircraft = rules
+            .units
+            .get(key.as_str())
+            .is_some_and(|unit| unit.domain == crate::rules::Domain::Air);
+        if rules.id == crate::content::STOCK_RULESET_ID && aircraft {
+            Some(actions::CompletionPlacement::Unit {
+                deployment: actions::UnitCompletionDeployment::StockAircraft(
+                    crate::air::stock_training_site(rules, game, city, key.as_str()),
+                ),
+                defer_citizens,
+            })
+        } else {
+            let deployment =
+                crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str());
+            let stock_surface =
+                crate::query::construction::uses_stock_surface_recruitment(rules, key.as_str());
+            if deployment.is_none() && !stock_surface && !aircraft {
+                return ProductionResolution::DeploymentBlocked;
+            }
+            (deployment.is_some() || stock_surface).then_some(actions::CompletionPlacement::Unit {
+                deployment: actions::UnitCompletionDeployment::Recruitment(deployment),
+                defer_citizens,
+            })
         }
-        (deployment.is_some() || stock_surface).then_some(actions::CompletionPlacement::Unit {
-            deployment,
-            defer_citizens,
-        })
     } else {
         if crate::query::can_continue_production(rules, game, city, &item).is_err() {
             return ProductionResolution::Unavailable;
