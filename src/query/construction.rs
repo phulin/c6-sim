@@ -5454,7 +5454,7 @@ mod tests {
         }
         for (key, district) in [
             (matched, Some(branch)),
-            (missing, Some(undefined)),
+            (missing, None),
             (unrestricted, None),
         ] {
             rules.projects.insert(
@@ -5471,6 +5471,12 @@ mod tests {
             );
         }
         let (mut sim, actor, city) = founded_city(rules);
+        // Exercise a stale requirement in an independently authored catalog.
+        Arc::make_mut(&mut sim.rules)
+            .projects
+            .get_mut(missing)
+            .unwrap()
+            .district = Some(undefined.into());
         let rules = &sim.rules;
         let plot = sim
             .game
