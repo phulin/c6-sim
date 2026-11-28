@@ -71,8 +71,11 @@ impl<'r> CompiledProjects<'r> {
     }
 
     pub(super) fn definition_for(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {
-        let id = kind.0.id_for(&self.names)?;
-        Some(self.get(id)?.definition)
+        Some(self.entry_for(kind)?.definition)
+    }
+
+    pub(super) fn entry_for(&self, kind: &ProjectKind) -> Option<&ProjectType<'r>> {
+        self.get(kind.0.id_for(&self.names)?)
     }
 
     pub(super) fn get(&self, id: ProjectId) -> Option<&ProjectType<'r>> {

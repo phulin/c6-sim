@@ -13,7 +13,8 @@ use crate::model::{BuildingKind, DistrictKind, Terrain as TileTerrain, WonderKin
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
 use crate::rules::{
-    ProjectDef, ResourceDef, WonderDef, compiled_construction::ConstructionCatalog,
+    ProjectDef, ResourceDef, WonderDef,
+    compiled_construction::{AcquisitionPrerequisites, ConstructionCatalog},
     compiled_resources::CompiledResources,
 };
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
@@ -1649,31 +1650,23 @@ struct ConstructionContext<'a> {
 fn district_unlock(
     content: &ContentAccess<'_>,
     kind: &str,
-    requirements: &Requirements,
+    requirements: &AcquisitionPrerequisites<'_, '_>,
 ) -> Result<(), &'static str> {
     if !content.available(ContentKind::District, kind) {
         return Err("district unavailable to this civilization");
     }
     let (rules, player) = (content.rules, content.player);
-    // Mandate adds an earlier ordinary Canal technology route. Custom
-    // technologies and all other installed requirements retain authority.
-    let unlocked = if requirements.technology.as_deref() == Some("steam_power")
-        && civilization::is_kind(rules, civilization::ContentKind::District, kind, "canal")
-        && civilization::traits::has(rules, player, civilization::traits::Trait::MandateHeaven)
-    {
-        (player.technologies.contains("masonry") || player.technologies.contains("steam_power"))
-            && requirements
-                .civic
-                .as_ref()
-                .is_none_or(|key| player.civics.contains(key))
-            && requirements
-                .resource
-                .as_ref()
-                .is_none_or(|key| player.resources.get(key).is_some_and(|amount| *amount > 0))
-    } else {
-        super::requirements_met(player, requirements)
-    };
-    unlocked.then_some(()).ok_or("district prerequisites unmet")
+    requirements
+        .district_met(player, || {
+            civilization::is_kind(rules, ContentKind::District, kind, "canal")
+                && civilization::traits::has(
+                    rules,
+                    player,
+                    civilization::traits::Trait::MandateHeaven,
+                )
+        })
+        .then_some(())
+        .ok_or("district prerequisites unmet")
 }
 
 fn ordinary_district_site(
@@ -1788,8 +1781,15 @@ fn district_placement<'a>(
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let def = district_definition(rules, catalog, kind).ok_or("unknown district")?;
-    district_unlock(content, kind, &def.requirements)?;
+    let (def, requirements) = match catalog {
+        Some(catalog) => catalog.district_entry(kind),
+        None => rules
+            .districts
+            .get(kind.as_str())
+            .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
+    }
+    .ok_or("unknown district")?;
+    district_unlock(content, kind, &requirements)?;
     let distance = map.geometry.distance(c.plot, plot);
     if kind == "city_center" || !c.territory.contains(&plot) || distance.is_none_or(|d| d > 3) {
         return Err("invalid district plot".into());
@@ -2152,6 +2152,7 @@ fn wonder_placement(
     plot: PlotId,
     kind: &WonderKind,
     def: &WonderDef,
+    start_era_allowed: bool,
     continuing: bool,
     uncertain: &mut Option<String>,
     lake_boundary_unconfirmed: &mut bool,
@@ -2167,7 +2168,7 @@ fn wonder_placement(
     let (rules, player) = (content.rules, content.player);
     let kind = wonder_fact_kind(map.game, Cow::Borrowed(kind));
     let kind = kind.as_ref();
-    if !facts.start_era.allows_wonder(rules, def) {
+    if !start_era_allowed {
         return Err("wonder unavailable for the selected Start Era".into());
     }
     if facts.completed_wonders.contains(kind) {
@@ -2728,10 +2729,17 @@ fn eligibility(
             if !resource_met {
                 return Err("acquisition prerequisites unmet".into());
             }
-            &d.requirements
+            None
         }
         Production::Building(k) => {
-            let d = building_definition(rules, context.catalog, k).ok_or("unknown building")?;
+            let (d, requirements) = match context.catalog {
+                Some(catalog) => catalog.building_entry(k),
+                None => rules
+                    .buildings
+                    .get(k.as_str())
+                    .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
+            }
+            .ok_or("unknown building")?;
             let status = |buildings: &BuildingInventory| buildings.status_kind(k);
             gate(cf.building_restrictions.get(k), unknown)?;
             if !content.available(ContentKind::Building, k) {
@@ -2821,7 +2829,7 @@ fn eligibility(
             }) {
                 return Err("mutually exclusive building already present".into());
             }
-            &d.requirements
+            Some(requirements)
         }
         Production::District { kind, plot, layout } => {
             let (placed, def) = district_placement(
@@ -2898,12 +2906,29 @@ fn eligibility(
             {
                 return Err("city is already constructing this wonder on another plot".into());
             }
-            let def = wonder_definition(rules, context.catalog, kind).ok_or("unknown wonder")?;
+            let (def, requirements, start_era_allowed) = match context.catalog {
+                Some(catalog) => catalog.wonder_entry(kind).map(|wonder| {
+                    (
+                        wonder.definition,
+                        wonder.requirements,
+                        facts.start_era.allows_wonder_era(wonder.era),
+                    )
+                }),
+                None => rules.wonders.get(kind.as_str()).map(|def| {
+                    (
+                        def,
+                        AcquisitionPrerequisites::Named(&def.requirements),
+                        facts.start_era.allows_wonder(rules, def),
+                    )
+                }),
+            }
+            .ok_or("unknown wonder")?;
             wonder_placement(
                 context,
                 *plot,
                 kind,
                 def,
+                start_era_allowed,
                 matches!(method, AcquisitionMethod::Production)
                     && c.production.as_ref() == Some(item),
                 unknown,
@@ -2944,11 +2969,18 @@ fn eligibility(
             } else if !matches!(layout, WonderLayout::SinglePlot) {
                 return Err("wonder does not support the selected layout".into());
             }
-            &def.requirements
+            Some(requirements)
         }
         Production::Project(k) => {
             let kind = k.as_str();
-            let d = rules.projects.get(kind).ok_or("unknown project")?;
+            let (d, requirements) = match context.catalog {
+                Some(catalog) => catalog.project_entry(k),
+                None => rules
+                    .projects
+                    .get(kind)
+                    .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
+            }
+            .ok_or("unknown project")?;
             if facts.blocked_projects.contains(kind) {
                 return Err("production blocked by world congress".into());
             }
@@ -2988,7 +3020,7 @@ fn eligibility(
                     return Err(INSUFFICIENT_STRATEGIC_STOCK.into());
                 }
             }
-            &d.requirements
+            Some(requirements)
         }
         Production::Repair(target) => {
             use crate::tactics::RepairTarget;
@@ -3059,20 +3091,25 @@ fn eligibility(
                     if !buildings.is_pillaged(building) {
                         return Err("building is intact or not present".into());
                     }
-                    let def = rules
-                        .buildings
-                        .get(building)
-                        .ok_or("unknown repair building")?;
+                    let kind = BuildingKind::from(building);
+                    let (def, requirements) = match context.catalog {
+                        Some(catalog) => catalog.building_entry(&kind),
+                        None => rules
+                            .buildings
+                            .get(building)
+                            .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
+                    }
+                    .ok_or("unknown repair building")?;
                     if stock
                         && !crate::congress::production_allowed(
                             rules,
                             map.game,
-                            &Production::Building(building.into()),
+                            &Production::Building(kind),
                         )
                     {
                         return Err("production blocked by world congress".into());
                     }
-                    if stock && !super::research_requirements_met(player, &def.requirements) {
+                    if stock && !requirements.research_met(player) {
                         return Err("repair prerequisites unmet".into());
                     }
                     if stock && flood_at(map.game, district.plot) {
@@ -3087,7 +3124,7 @@ fn eligibility(
             return Ok(assessment);
         }
     };
-    if !matches!(item, Production::Unit(_)) && !super::requirements_met(player, requirements) {
+    if !requirements.is_none_or(|requirements| requirements.met(player)) {
         return Err("acquisition prerequisites unmet".into());
     }
     if let AcquisitionMethod::Purchase { faith } = method
@@ -3599,6 +3636,7 @@ pub(crate) fn truth_wonder_placement(
         plot,
         &kind.into(),
         def,
+        facts.start_era.allows_wonder(rules, def),
         false,
         &mut uncertain,
         &mut false,
@@ -3665,8 +3703,10 @@ pub(crate) fn truth_can_enqueue(
     game: &Game,
     city: CityId,
     item: &Production,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<(), String> {
-    truth_can_acquire(rules, game, city, item, AcquisitionMethod::Queue)
+    truth_acquisition_assessment(rules, game, city, item, AcquisitionMethod::Queue, catalog)
+        .map(|_| ())
 }
 
 pub(super) fn truth_purchase_assessment(
@@ -3675,6 +3715,7 @@ pub(super) fn truth_purchase_assessment(
     city: CityId,
     item: &Production,
     faith: bool,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<AcquisitionAssessment, String> {
     truth_acquisition_assessment(
         rules,
@@ -3682,7 +3723,7 @@ pub(super) fn truth_purchase_assessment(
         city,
         item,
         AcquisitionMethod::Purchase { faith },
-        None,
+        catalog,
     )
 }
 
@@ -5083,7 +5124,7 @@ mod tests {
         let expected_price = owner_cost * 4 / 500 * 500;
         assert_eq!(quote.purchase_cost, Some(expected_price));
         assert_eq!(quote.availability, Availability::Known);
-        let truth = truth_purchase_assessment(&sim.rules, &sim.game, city, &placed, false)
+        let truth = truth_purchase_assessment(&sim.rules, &sim.game, city, &placed, false, None)
             .unwrap()
             .district_purchase
             .unwrap();

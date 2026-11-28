@@ -2,10 +2,11 @@ use super::{
     BuildingDef, DecisionRules, DistrictDef, ProjectDef, Requirements, Ruleset, UnitDef, WonderDef,
     compiled_buildings::BuildingTypeId, compiled_projects::ProjectId,
     compiled_resources::CompiledResources, compiled_units::UnitTypeId,
+    compiled_wonders::WonderType,
 };
 use crate::{
     ids::{Id, PlayerId},
-    model::{BuildingKind, DistrictKind, Player, ProjectKind, UnitKind, WonderKind},
+    model::{BuildingKind, DistrictKind, Era, Player, ProjectKind, UnitKind, WonderKind},
     query::{self, construction::player::ConstructionCategory},
     research::membership::{
         CivicId, Domain, Domains, MembershipLookup, ResearchMembership, TechnologyId,
@@ -36,6 +37,14 @@ impl<'r, I: Id> ResearchRequirement<'r, I> {
             .map_or(Self::Named(key), |id| Self::Installed { id, key })
     }
 
+    fn same_key(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Installed { id, .. }, Self::Installed { id: other, .. }) => id == other,
+            (Self::Named(key), Self::Named(other)) => key == other,
+            _ => false,
+        }
+    }
+
     fn completed(&self, membership: &MembershipLookup<'_, I>) -> bool {
         match *self {
             Self::Installed { id, key } => membership.contains(id, || key),
@@ -52,13 +61,20 @@ pub(super) struct ResearchPrerequisites<'r> {
 
 impl ResearchPrerequisites<'_> {
     pub(super) fn met(&self, research: &ResearchCompletions<'_>) -> bool {
-        self.technology
+        self.met_with_alternate_technology(research, |_| false)
+    }
+
+    fn met_with_alternate_technology(
+        &self,
+        research: &ResearchCompletions<'_>,
+        alternate: impl FnOnce(&ResearchRequirement<'_, TechnologyId>) -> bool,
+    ) -> bool {
+        self.technology.as_ref().is_none_or(|requirement| {
+            requirement.completed(&research.technologies) || alternate(requirement)
+        }) && self
+            .civic
             .as_ref()
-            .is_none_or(|requirement| requirement.completed(&research.technologies))
-            && self
-                .civic
-                .as_ref()
-                .is_none_or(|requirement| requirement.completed(&research.civics))
+            .is_none_or(|requirement| requirement.completed(&research.civics))
     }
 
     pub(super) fn any_completed(&self, research: &ResearchCompletions<'_>) -> bool {
@@ -91,8 +107,84 @@ impl Prerequisites<'_> {
     }
 }
 
+pub(crate) enum AcquisitionPrerequisites<'a, 'r> {
+    Named(&'r Requirements),
+    Installed(InstalledPrerequisites<'a, 'r>),
+}
+
+pub(crate) struct InstalledPrerequisites<'a, 'r> {
+    construction: &'a CompiledConstruction<'r>,
+    prerequisites: &'a Prerequisites<'r>,
+}
+
+impl AcquisitionPrerequisites<'_, '_> {
+    pub(crate) fn met(&self, player: &Player) -> bool {
+        match self {
+            Self::Named(requirements) => query::requirements_met(player, requirements),
+            Self::Installed(InstalledPrerequisites {
+                construction,
+                prerequisites,
+            }) => construction.requirements_met(
+                prerequisites,
+                player,
+                &construction.research_completions(player),
+            ),
+        }
+    }
+
+    pub(crate) fn research_met(&self, player: &Player) -> bool {
+        match self {
+            Self::Named(requirements) => query::research_requirements_met(player, requirements),
+            Self::Installed(InstalledPrerequisites {
+                construction,
+                prerequisites,
+            }) => prerequisites
+                .research
+                .met(&construction.research_completions(player)),
+        }
+    }
+
+    /// Mandate of Heaven adds Masonry as an alternate to a Canal's Steam Power gate.
+    pub(crate) fn district_met(&self, player: &Player, early_canal: impl FnOnce() -> bool) -> bool {
+        match self {
+            Self::Named(requirements) => {
+                requirements.technology.as_deref().is_none_or(|key| {
+                    player.technologies.contains(key)
+                        || key == "steam_power"
+                            && early_canal()
+                            && player.technologies.contains("masonry")
+                }) && requirements
+                    .civic
+                    .as_deref()
+                    .is_none_or(|key| player.civics.contains(key))
+                    && requirements
+                        .resource
+                        .as_deref()
+                        .is_none_or(|key| query::has_resource(player, key))
+            }
+            Self::Installed(InstalledPrerequisites {
+                construction,
+                prerequisites,
+            }) => {
+                let research = construction.research_completions(player);
+                prerequisites
+                    .research
+                    .met_with_alternate_technology(&research, |requirement| {
+                        requirement.same_key(&construction.steam_power)
+                            && early_canal()
+                            && construction.masonry.completed(&research.technologies)
+                    })
+                    && construction
+                        .meets_resource_requirement(player, prerequisites.resource.as_ref())
+            }
+        }
+    }
+}
+
 pub(super) struct CompiledConstruction<'r> {
     research: Domains,
+    steam_power: ResearchRequirement<'static, TechnologyId>,
+    masonry: ResearchRequirement<'static, TechnologyId>,
     resources: CompiledResources<'r>,
     buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
     category_luxuries: [bool; ConstructionCategory::ALL.len()],
@@ -106,6 +198,8 @@ impl<'r> CompiledConstruction<'r> {
         resource_names: Arc<ResourceTypeNames>,
     ) -> Self {
         let mut compiled = Self {
+            steam_power: ResearchRequirement::new(&research.technologies, "steam_power"),
+            masonry: ResearchRequirement::new(&research.technologies, "masonry"),
             research,
             resources: CompiledResources::new(rules, resource_names),
             buildings: Vec::new(),
@@ -238,6 +332,12 @@ pub(crate) struct ConstructionCatalog<'a, 'r> {
     eligible_projects: OnceCell<Vec<ProjectId>>,
 }
 
+pub(crate) struct WonderConstruction<'a, 'r> {
+    pub(crate) definition: &'r WonderDef,
+    pub(crate) requirements: AcquisitionPrerequisites<'a, 'r>,
+    pub(crate) era: Era,
+}
+
 impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     pub(crate) fn improvements(
         &self,
@@ -358,33 +458,92 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             })
     }
 
+    fn installed_requirements<'b>(
+        &'b self,
+        prerequisites: &'b Prerequisites<'r>,
+    ) -> AcquisitionPrerequisites<'b, 'r> {
+        AcquisitionPrerequisites::Installed(InstalledPrerequisites {
+            construction: &self.rules.construction,
+            prerequisites,
+        })
+    }
+
     pub(crate) fn building_definition(&self, kind: &BuildingKind) -> Option<&'r BuildingDef> {
+        self.building_entry(kind).map(|(def, _)| def)
+    }
+
+    pub(crate) fn building_entry(
+        &self,
+        kind: &BuildingKind,
+    ) -> Option<(&'r BuildingDef, AcquisitionPrerequisites<'_, 'r>)> {
         let id = kind.id_for(&self.rules.building_names)?;
-        self.rules
-            .construction
-            .buildings
-            .get(id.index())
-            .map(|(definition, _)| *definition)
+        let (def, requirements) = self.rules.construction.buildings.get(id.index())?;
+        Some((*def, self.installed_requirements(requirements)))
     }
 
     pub(crate) fn district_definition(&self, kind: &DistrictKind) -> Option<&'r DistrictDef> {
-        self.rules.districts.definition_for(kind)
+        self.district_entry(kind).map(|(def, _)| def)
     }
 
-    pub(crate) fn districts(&self) -> impl Iterator<Item = (DistrictKind, &'r DistrictDef)> {
-        self.rules.districts.iter()
+    pub(crate) fn district_entry(
+        &self,
+        kind: &DistrictKind,
+    ) -> Option<(&'r DistrictDef, AcquisitionPrerequisites<'_, 'r>)> {
+        let (def, requirements) = self.rules.districts.entry_for(kind)?;
+        Some((def, self.installed_requirements(requirements)))
+    }
+
+    pub(crate) fn districts(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            DistrictKind,
+            &'r DistrictDef,
+            AcquisitionPrerequisites<'_, 'r>,
+        ),
+    > {
+        self.rules
+            .districts
+            .iter()
+            .map(|(kind, def, requirements)| (kind, def, self.installed_requirements(requirements)))
+    }
+
+    fn installed_wonder<'b>(&'b self, wonder: &'b WonderType<'r>) -> WonderConstruction<'b, 'r> {
+        WonderConstruction {
+            definition: wonder.definition,
+            requirements: self.installed_requirements(&wonder.requirements),
+            era: wonder.era,
+        }
     }
 
     pub(crate) fn wonder_definition(&self, kind: &WonderKind) -> Option<&'r WonderDef> {
-        self.rules.wonders.definition_for(kind)
+        Some(self.rules.wonders.entry_for(kind)?.definition)
     }
 
-    pub(crate) fn wonders(&self) -> impl Iterator<Item = (WonderKind, &'r WonderDef)> {
-        self.rules.wonders.iter()
+    pub(crate) fn wonder_entry(&self, kind: &WonderKind) -> Option<WonderConstruction<'_, 'r>> {
+        Some(self.installed_wonder(self.rules.wonders.entry_for(kind)?))
+    }
+
+    pub(crate) fn wonders(&self) -> impl Iterator<Item = (WonderKind, WonderConstruction<'_, 'r>)> {
+        self.rules
+            .wonders
+            .iter()
+            .map(|(kind, wonder)| (kind, self.installed_wonder(wonder)))
     }
 
     pub(crate) fn project_definition(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {
         self.rules.projects.definition_for(kind)
+    }
+
+    pub(crate) fn project_entry(
+        &self,
+        kind: &ProjectKind,
+    ) -> Option<(&'r ProjectDef, AcquisitionPrerequisites<'_, 'r>)> {
+        let project = self.rules.projects.entry_for(kind)?;
+        Some((
+            project.definition,
+            self.installed_requirements(&project.prerequisites),
+        ))
     }
 
     pub(crate) fn eligible_projects(

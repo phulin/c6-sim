@@ -481,6 +481,71 @@ fn paused_site_rechecks_early_unlock_and_preserves_investment_on_rejection() {
 }
 
 #[test]
+fn compiled_canal_discovery_and_admission_match_named_research() {
+    let (mut rules, mut game, actor, city, _, item) = arena();
+    let requirements = &mut rules.districts.get_mut("canal").unwrap().requirements;
+    requirements.civic = Some("custom_civic".into());
+    requirements.resource = Some("custom_resource".into());
+    for (technology, civic, stock, expected) in [
+        ("steam_power", true, 1, true),
+        ("steam_power", false, 1, false),
+        ("steam_power", true, 0, false),
+        ("custom_unlock", true, 1, false),
+    ] {
+        rules
+            .districts
+            .get_mut("canal")
+            .unwrap()
+            .requirements
+            .technology = Some(technology.into());
+        let player = game.players.get_mut(actor).unwrap();
+        if civic {
+            player.civics.insert("custom_civic".into());
+        } else {
+            player.civics.remove("custom_civic");
+        }
+        player.resources.insert("custom_resource".into(), stock);
+        let mut managed = simulator_with_custom_catalog(rules.clone(), game.clone());
+        let mut standalone = Simulator {
+            rules: managed.rules.clone(),
+            game: serde_json::from_slice(&serde_json::to_vec(&managed.game).unwrap()).unwrap(),
+        };
+        let named_candidates = standalone
+            .player_view()
+            .unwrap()
+            .construction_candidates(
+                city,
+                c6_sim::player_view::ConstructionCategory::Districts,
+                c6_sim::player_view::ConstructionMethod::Select,
+            )
+            .unwrap();
+        let mut session = managed.decision_session();
+        let compiled_candidates = session
+            .player_view()
+            .unwrap()
+            .construction_candidates(
+                city,
+                c6_sim::player_view::ConstructionCategory::Districts,
+                c6_sim::player_view::ConstructionMethod::Select,
+            )
+            .unwrap();
+        assert_eq!(compiled_candidates, named_candidates);
+        assert_eq!(
+            compiled_candidates
+                .iter()
+                .any(|(candidate, _)| candidate == &item),
+            expected,
+        );
+        let result = standalone.execute(actor, command(city, &item)).map(|_| ());
+        assert_eq!(result.is_ok(), expected, "{result:?}");
+        assert_eq!(
+            session.execute(actor, command(city, &item)).map(|_| ()),
+            result
+        );
+    }
+}
+
+#[test]
 fn masonry_route_still_requires_and_accepts_custom_civic_and_resource() {
     let (mut rules, mut game, actor, city, _, item) = arena();
     let requirements = &mut rules.districts.get_mut("canal").unwrap().requirements;

@@ -3072,8 +3072,9 @@ pub(crate) fn purchase_assessment(
     city: CityId,
     item: &Production,
     faith: bool,
+    catalog: Option<&crate::rules::compiled_construction::ConstructionCatalog<'_, '_>>,
 ) -> Result<construction::AcquisitionAssessment, String> {
-    construction::truth_purchase_assessment(rules, game, city, item, faith)
+    construction::truth_purchase_assessment(rules, game, city, item, faith, catalog)
 }
 
 fn can_acquire(

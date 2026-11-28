@@ -351,7 +351,7 @@ pub(crate) fn plan_queue_edit(
             item.bind_unit_kind(&game.units);
             item.bind_project_kind(game.systems.project_names.as_ref());
             item.bind_building_kind(game.systems.building_names.as_ref());
-            construction::truth_can_enqueue(rules, game, city, &item)?;
+            construction::truth_can_enqueue(rules, game, city, &item, catalog)?;
             Ok(QueuePlan::Append {
                 city,
                 entry: QueuedProduction::Order(item),

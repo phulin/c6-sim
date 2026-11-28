@@ -1,5 +1,9 @@
 //! Dense district identities scoped to one installed ruleset.
-use super::{DistrictDef, Ruleset, rule_keys::rule_kind};
+use super::{
+    DistrictDef, Ruleset,
+    compiled_construction::{CompiledConstruction, Prerequisites},
+    rule_keys::rule_kind,
+};
 use crate::ids::Id;
 use std::borrow::Borrow;
 use std::sync::Arc;
@@ -45,11 +49,15 @@ impl Borrow<str> for DistrictKind {
 
 pub(crate) struct CompiledDistricts<'r> {
     names: Arc<DistrictTypeNames>,
-    entries: Vec<&'r DistrictDef>,
+    entries: Vec<(&'r DistrictDef, Prerequisites<'r>)>,
 }
 
 impl<'r> CompiledDistricts<'r> {
-    pub(crate) fn new(rules: &'r Ruleset, names: Arc<DistrictTypeNames>) -> Self {
+    pub(super) fn new(
+        rules: &'r Ruleset,
+        names: Arc<DistrictTypeNames>,
+        construction: &CompiledConstruction<'r>,
+    ) -> Self {
         let names = if names.matches(rules) {
             names
         } else {
@@ -57,20 +65,37 @@ impl<'r> CompiledDistricts<'r> {
         };
         Self {
             names,
-            entries: rules.districts.values().collect(),
+            entries: rules
+                .districts
+                .values()
+                .map(|def| (def, construction.compile(&def.requirements)))
+                .collect(),
         }
     }
 
-    pub(crate) fn definition_for(&self, kind: &DistrictKind) -> Option<&'r DistrictDef> {
+    pub(super) fn entry_for(
+        &self,
+        kind: &DistrictKind,
+    ) -> Option<(&'r DistrictDef, &Prerequisites<'r>)> {
         let id = kind.0.id_for(&self.names)?;
-        self.entries.get(id.index()).copied()
+        self.entries
+            .get(id.index())
+            .map(|(def, requirements)| (*def, requirements))
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (DistrictKind, &'r DistrictDef)> {
+    pub(super) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (DistrictKind, &'r DistrictDef, &Prerequisites<'r>)> {
         self.entries
             .iter()
             .enumerate()
-            .map(|(index, &def)| (self.names.kind(DistrictTypeId::from_index(index)), def))
+            .map(|(index, (def, requirements))| {
+                (
+                    self.names.kind(DistrictTypeId::from_index(index)),
+                    *def,
+                    requirements,
+                )
+            })
     }
 }
 
@@ -82,6 +107,8 @@ mod tests {
         engine::{Command, Simulator},
         model::{District, DistrictLayout, Game, Production},
         production::{ConstructionStatus, QueueEdit},
+        research::membership::Domains,
+        resources::ResourceTypeNames,
         rules::rule_keys::RuleKey,
         setup::{GameConfig, new_game},
     };
@@ -104,22 +131,27 @@ mod tests {
         }
         let source_names = DistrictTypeNames::new(&source);
         let target_names = DistrictTypeNames::new(&target);
-        let compiled = CompiledDistricts::new(&target, Arc::clone(&source_names));
+        let construction = CompiledConstruction::new(
+            &target,
+            Domains::new(&target),
+            ResourceTypeNames::new(&target),
+        );
+        let compiled = CompiledDistricts::new(&target, Arc::clone(&source_names), &construction);
         let mut shared = source_names.kind(source_names.resolve("shared").unwrap());
         let mut zipped = source_names.kind(source_names.resolve("zipped").unwrap());
         assert_eq!(shared.0.bound_id(&source_names), Some(DistrictTypeId(0)));
-        assert_eq!(compiled.definition_for(&shared).unwrap().cost, 40);
-        assert!(compiled.definition_for(&zipped).is_none());
+        assert_eq!(compiled.entry_for(&shared).unwrap().0.cost, 40);
+        assert!(compiled.entry_for(&zipped).is_none());
 
         shared.bind(&target_names);
         zipped.bind(&target_names);
         assert_eq!(shared.0.bound_id(&target_names), Some(DistrictTypeId(1)));
         assert!(matches!(zipped.0, RuleKey::Named(_)));
-        let installed = CompiledDistricts::new(&target, Arc::clone(&target_names));
-        for (index, (kind, definition)) in installed.iter().enumerate() {
+        let installed = CompiledDistricts::new(&target, Arc::clone(&target_names), &construction);
+        for (index, (kind, definition, _)) in installed.iter().enumerate() {
             assert_eq!(kind.0.bound_id(&target_names), Some(DistrictTypeId(index)));
             assert!(std::ptr::eq(
-                installed.definition_for(&kind).unwrap(),
+                installed.entry_for(&kind).unwrap().0,
                 definition
             ));
         }

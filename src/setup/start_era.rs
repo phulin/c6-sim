@@ -126,26 +126,11 @@ impl StartEra {
 
     /// Ancient wonders expire in Medieval starts, Classical in Renaissance, and so on.
     pub(crate) fn allows_wonder(self, rules: &Ruleset, def: &crate::rules::WonderDef) -> bool {
-        let start = self.era() as u8;
-        if start < 2 {
-            return true;
-        }
-        let wonder = def
-            .requirements
-            .technology
-            .as_ref()
-            .and_then(|key| rules.technologies.get(key))
-            .into_iter()
-            .chain(
-                def.requirements
-                    .civic
-                    .as_ref()
-                    .and_then(|key| rules.civics.get(key)),
-            )
-            .map(|research| research.era)
-            .max()
-            .unwrap_or_default();
-        start <= wonder as u8 + 1
+        (self.era() as u8) < 2 || self.allows_wonder_era(wonder_era(rules, def))
+    }
+
+    pub(crate) fn allows_wonder_era(self, wonder_era: Era) -> bool {
+        self.era() as u8 <= wonder_era as u8 + 1
     }
 
     pub(super) fn starting_roster(self) -> &'static [(&'static str, u32)] {
@@ -273,6 +258,23 @@ impl StartEra {
             },
         }
     }
+}
+
+pub(crate) fn wonder_era(rules: &Ruleset, def: &crate::rules::WonderDef) -> Era {
+    def.requirements
+        .technology
+        .as_ref()
+        .and_then(|key| rules.technologies.get(key))
+        .into_iter()
+        .chain(
+            def.requirements
+                .civic
+                .as_ref()
+                .and_then(|key| rules.civics.get(key)),
+        )
+        .map(|research| research.era)
+        .max()
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy)]

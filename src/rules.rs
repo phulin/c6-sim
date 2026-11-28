@@ -71,12 +71,17 @@ impl<'r> DecisionRules<'r> {
                     || compiled_districts::DistrictTypeNames::new(rules),
                     std::sync::Arc::clone,
                 ),
+                &construction,
             ),
             improvements: compiled_improvements::CompiledImprovements::new(
                 rules,
                 systems.improvement_types.as_ref(),
             ),
-            wonders: compiled_wonders::CompiledWonders::new(rules, systems.wonder_types.as_ref()),
+            wonders: compiled_wonders::CompiledWonders::new(
+                rules,
+                systems.wonder_types.as_ref(),
+                &construction,
+            ),
             policies: compiled_policies::CompiledPolicies::new(&rules.policies, &construction),
             construction,
             building_names: if building_names.matches(rules) {

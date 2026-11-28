@@ -1,6 +1,10 @@
 //! Dense world wonder identities scoped to one installed ruleset.
-use super::{Ruleset, WonderDef, rule_keys::rule_kind};
-use crate::ids::Id;
+use super::{
+    Ruleset, WonderDef,
+    compiled_construction::{CompiledConstruction, Prerequisites},
+    rule_keys::rule_kind,
+};
+use crate::{ids::Id, model::Era, setup::start_era::wonder_era};
 use std::{borrow::Borrow, sync::Arc};
 
 rule_kind!(
@@ -48,29 +52,47 @@ impl Borrow<str> for WonderKind {
 
 pub(crate) struct CompiledWonders<'r> {
     names: Arc<WonderTypeNames>,
-    entries: Vec<&'r WonderDef>,
+    entries: Vec<WonderType<'r>>,
+}
+
+pub(super) struct WonderType<'r> {
+    pub(super) definition: &'r WonderDef,
+    pub(super) requirements: Prerequisites<'r>,
+    pub(super) era: Era,
 }
 
 impl<'r> CompiledWonders<'r> {
-    pub(crate) fn new(rules: &'r Ruleset, names: Option<&Arc<WonderTypeNames>>) -> Self {
+    pub(super) fn new(
+        rules: &'r Ruleset,
+        names: Option<&Arc<WonderTypeNames>>,
+        construction: &CompiledConstruction<'r>,
+    ) -> Self {
         Self {
             names: names
                 .filter(|names| names.matches(rules))
                 .map_or_else(|| WonderTypeNames::new(rules), Arc::clone),
-            entries: rules.wonders.values().collect(),
+            entries: rules
+                .wonders
+                .values()
+                .map(|definition| WonderType {
+                    definition,
+                    requirements: construction.compile(&definition.requirements),
+                    era: wonder_era(rules, definition),
+                })
+                .collect(),
         }
     }
 
-    pub(crate) fn definition_for(&self, kind: &WonderKind) -> Option<&'r WonderDef> {
+    pub(super) fn entry_for(&self, kind: &WonderKind) -> Option<&WonderType<'r>> {
         let id = kind.0.id_for(&self.names)?;
-        self.entries.get(id.index()).copied()
+        self.entries.get(id.index())
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (WonderKind, &'r WonderDef)> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (WonderKind, &WonderType<'r>)> {
         self.entries
             .iter()
             .enumerate()
-            .map(|(index, &def)| (self.names.kind(WonderTypeId::from_index(index)), def))
+            .map(|(index, wonder)| (self.names.kind(WonderTypeId::from_index(index)), wonder))
     }
 }
 
@@ -83,6 +105,8 @@ mod tests {
         ids::CityId,
         model::{Game, PlayerKind, Plot, Production, WonderLayout},
         production::{self, ConstructionStatus, QueueEdit},
+        research::membership::Domains,
+        resources::ResourceTypeNames,
         rules::rule_keys::RuleKey,
         setup::{GameConfig, new_game},
     };
@@ -106,11 +130,16 @@ mod tests {
         }
         let source_names = WonderTypeNames::new(&source);
         let target_names = WonderTypeNames::new(&target);
+        let construction = CompiledConstruction::new(
+            &target,
+            Domains::new(&target),
+            ResourceTypeNames::new(&target),
+        );
         let mut shared = source_names.kind(WonderTypeId(0));
         let mut removed = source_names.kind(WonderTypeId(1));
-        let compiled = CompiledWonders::new(&target, Some(&source_names));
-        assert_eq!(compiled.definition_for(&shared).unwrap().cost, 40);
-        assert!(compiled.definition_for(&removed).is_none());
+        let compiled = CompiledWonders::new(&target, Some(&source_names), &construction);
+        assert_eq!(compiled.entry_for(&shared).unwrap().definition.cost, 40);
+        assert!(compiled.entry_for(&removed).is_none());
 
         shared.bind(&target_names);
         removed.bind(&target_names);
@@ -118,12 +147,12 @@ mod tests {
         assert!(matches!(removed.0, RuleKey::Named(_)));
         assert_eq!(removed, "source_only");
 
-        let installed = CompiledWonders::new(&target, Some(&target_names));
-        for (index, (kind, definition)) in installed.iter().enumerate() {
+        let installed = CompiledWonders::new(&target, Some(&target_names), &construction);
+        for (index, (kind, wonder)) in installed.iter().enumerate() {
             assert_eq!(kind.0.bound_id(&target_names), Some(WonderTypeId(index)));
             assert!(std::ptr::eq(
-                installed.definition_for(&kind).unwrap(),
-                definition,
+                installed.entry_for(&kind).unwrap().definition,
+                wonder.definition,
             ));
         }
 

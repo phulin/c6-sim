@@ -1473,20 +1473,22 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             }
             ConstructionCategory::Districts => {
-                let eligible = |kind: &str, def: &DistrictDef| {
-                    kind != "city_center"
-                        && district_unlock(content, kind, &def.requirements).is_ok()
+                let eligible = |kind: &str, requirements: &AcquisitionPrerequisites<'_, '_>| {
+                    kind != "city_center" && district_unlock(content, kind, requirements).is_ok()
                 };
                 let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
                     catalog
                         .districts()
-                        .filter(|(kind, def)| eligible(kind, def))
+                        .filter(|(kind, _, requirements)| eligible(kind, requirements))
+                        .map(|(kind, def, _)| (kind, def))
                         .collect()
                 } else {
                     rules
                         .districts
                         .iter()
-                        .filter(|(kind, def)| eligible(kind, def))
+                        .filter(|(kind, def)| {
+                            eligible(kind, &AcquisitionPrerequisites::Named(&def.requirements))
+                        })
                         .map(|(kind, def)| (DistrictKind::from(kind), def))
                         .collect()
                 };
@@ -1527,22 +1529,27 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             ConstructionCategory::Wonders => {
                 let game = self.view.quotes.game;
                 let completed = self.view.completed_wonders();
-                let available = |kind: &WonderKind, def: &WonderDef| {
-                    !completed.contains(kind)
-                        && game.world.start_era.allows_wonder(rules, def)
-                        && super::super::requirements_met(content.player, &def.requirements)
-                };
+                let start_era = game.world.start_era;
                 let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
                     catalog
                         .wonders()
-                        .filter(|(kind, def)| available(kind, def))
+                        .filter(|(kind, wonder)| {
+                            !completed.contains(kind)
+                                && start_era.allows_wonder_era(wonder.era)
+                                && wonder.requirements.met(content.player)
+                        })
+                        .map(|(kind, wonder)| (kind, wonder.definition))
                         .collect()
                 } else {
                     rules
                         .wonders
                         .iter()
                         .map(|(key, def)| (WonderKind::from(key), def))
-                        .filter(|(kind, def)| available(kind, def))
+                        .filter(|(kind, def)| {
+                            !completed.contains(kind)
+                                && start_era.allows_wonder(rules, def)
+                                && super::super::requirements_met(content.player, &def.requirements)
+                        })
                         .collect()
                 };
                 for &plot in &self.city.territory {
@@ -2144,6 +2151,214 @@ mod tests {
             .requirements
             .resource = luxury();
         check(&mut sim, &[Units, Buildings, Projects, Wonders]);
+    }
+
+    #[test]
+    fn compiled_nonunit_requirements_match_standalone_options_and_admission() {
+        use crate::engine::Command;
+
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let key = "authored_research_gate";
+        let requirements = Requirements {
+            technology: Some("legacy_technology".into()),
+            civic: Some("code_of_laws".into()),
+            resource: Some("iron".into()),
+        };
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules.buildings.insert(
+            key.into(),
+            BuildingDef {
+                district: "city_center".into(),
+                cost: 60,
+                gold_cost: 60,
+                requirements: requirements.clone(),
+                ..BuildingDef::default()
+            },
+        );
+        rules.projects.insert(
+            key.into(),
+            ProjectDef {
+                cost: 60,
+                requirements: requirements.clone(),
+                ..ProjectDef::default()
+            },
+        );
+        rules.districts.insert(
+            key.into(),
+            DistrictDef {
+                cost: 60,
+                requirements: requirements.clone(),
+                ..DistrictDef::default()
+            },
+        );
+        rules.wonders.insert(
+            key.into(),
+            WonderDef {
+                cost: 60,
+                requirements,
+                ..WonderDef::default()
+            },
+        );
+        let items = [
+            Production::Building(key.into()),
+            Production::Project(key.into()),
+            Production::District {
+                kind: key.into(),
+                plot: PlotId(12),
+                layout: DistrictLayout::SinglePlot,
+            },
+            Production::Wonder {
+                kind: key.into(),
+                plot: PlotId(12),
+                layout: WonderLayout::SinglePlot,
+            },
+        ];
+
+        for (technology, civic, iron) in [
+            (true, true, 1),
+            (false, true, 1),
+            (true, false, 1),
+            (true, true, 0),
+        ] {
+            let player = sim.game.players.get_mut(actor).unwrap();
+            if technology {
+                player.technologies.insert("legacy_technology".into());
+            } else {
+                player.technologies.remove("legacy_technology");
+            }
+            if civic {
+                player.civics.insert("code_of_laws".into());
+            } else {
+                player.civics.remove("code_of_laws");
+            }
+            player.resources.insert("iron".into(), iron);
+            let available = technology && civic && iron > 0;
+
+            // The wire round trip provides standalone named research and item keys.
+            let wire = serde_json::to_vec(&sim.game).unwrap();
+            let standalone = Simulator {
+                rules: sim.rules.clone(),
+                game: serde_json::from_slice(&wire).unwrap(),
+            };
+            let named = standalone.player_view().unwrap();
+            let session = sim.decision_session();
+            let managed = session.player_view().unwrap();
+            for item in &items {
+                let category = category(item);
+                let method = ConstructionMethod::Select;
+                let candidates = managed
+                    .construction_candidates(city, category, method)
+                    .unwrap();
+                assert_eq!(
+                    candidates,
+                    named
+                        .construction_candidates(city, category, method)
+                        .unwrap(),
+                );
+                assert_eq!(
+                    candidates.iter().any(|(candidate, _)| candidate == item),
+                    available,
+                    "{item:?}",
+                );
+                let standalone_result = named.construction().assess(city, item, method);
+                let managed_result = managed.construction().assess(city, item, method);
+                assert_eq!(managed_result, standalone_result);
+                if !available {
+                    let reason = if matches!(item, Production::District { .. }) {
+                        "district prerequisites unmet"
+                    } else {
+                        "acquisition prerequisites unmet"
+                    };
+                    assert_eq!(managed_result.unwrap_err(), reason);
+                }
+            }
+            assert!(
+                managed
+                    .construction_candidates(
+                        city,
+                        ConstructionCategory::Districts,
+                        ConstructionMethod::Select,
+                    )
+                    .unwrap()
+                    .iter()
+                    .any(|(item, _)| matches!(item, Production::District { kind, .. } if kind == "campus"))
+            );
+            drop(session);
+
+            let building = &items[0];
+            let commands = [
+                Command::Purchase {
+                    city,
+                    item: building.clone(),
+                    currency: Currency::Gold,
+                },
+                Command::EditProductionQueue {
+                    city,
+                    edit: QueueEdit::Append {
+                        item: items[1].clone(),
+                    },
+                },
+            ];
+            for command in commands {
+                let mut direct = Simulator {
+                    rules: standalone.rules.clone(),
+                    game: standalone.game.clone(),
+                };
+                let mut managed = Simulator {
+                    rules: sim.rules.clone(),
+                    game: sim.game.clone(),
+                };
+                let result = direct.execute(actor, command.clone()).map(|_| ());
+                assert_eq!(result.is_ok(), available, "{command:?}, {result:?}");
+                assert_eq!(
+                    managed
+                        .decision_session()
+                        .execute(actor, command)
+                        .map(|_| ()),
+                    result,
+                );
+            }
+        }
+
+        let district = sim.game.cities.get(city).unwrap().districts[0];
+        let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
+        buildings.install(key.into());
+        buildings.set_pillaged(key, true);
+        let repair = Production::Repair(crate::tactics::RepairTarget::Building {
+            district,
+            building: key.into(),
+        });
+        let check_repair = |view: ConstructionView<'_, '_>| {
+            assert_eq!(
+                view.assess(city, &repair, ConstructionMethod::Select)
+                    .unwrap()
+                    .availability,
+                Availability::Known,
+            );
+        };
+        // The final case above has both research prerequisites and no Iron.
+        check_repair(ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap());
+        check_repair(sim.decision_session().player_view().unwrap().construction());
+
+        sim.game.world.start_era = crate::setup::StartEra::Medieval;
+        let check_expired_wonder = |view: ConstructionView<'_, '_>| {
+            assert!(
+                !view
+                    .city(city)
+                    .unwrap()
+                    .candidates(ConstructionCategory::Wonders, ConstructionMethod::Select)
+                    .iter()
+                    .any(|(item, _)| item == &items[3])
+            );
+            assert_eq!(
+                view.assess(city, &items[3], ConstructionMethod::Select)
+                    .unwrap_err(),
+                "wonder unavailable for the selected Start Era",
+            );
+        };
+        check_expired_wonder(ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap());
+        check_expired_wonder(sim.decision_session().player_view().unwrap().construction());
     }
 
     #[test]
