@@ -450,6 +450,14 @@ fn stock_zone_of_control_requires_entry_and_is_rechecked_when_an_adjacent_projec
         .find(|&plot| sim.game.board.distance(FROM, plot) == Some(1) && plot != FROM)
         .unwrap();
     let enemy = unit(&mut sim, UnitKind::Warrior, threatened, RIVAL, full);
+    let overlap = sim
+        .game
+        .board
+        .neighbors(TO)
+        .into_iter()
+        .find(|&plot| plot != FROM && plot != threatened)
+        .unwrap();
+    let second_enemy = unit(&mut sim, UnitKind::Warrior, overlap, RIVAL, full);
     let far = PlotId(sim.game.board.width * 3);
     unit(&mut sim, UnitKind::Warrior, far, RIVAL, full);
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
@@ -471,6 +479,12 @@ fn stock_zone_of_control_requires_entry_and_is_rechecked_when_an_adjacent_projec
     assert!(sim.validate(ACTOR, &retreat).is_err());
     sim.game.active_player = RIVAL;
     sim.execute(RIVAL, Command::DisbandUnit { unit: enemy })
+        .unwrap();
+    sim.game.active_player = ACTOR;
+    assert!(sim.validate(ACTOR, &retreat).is_err());
+
+    sim.game.active_player = RIVAL;
+    sim.execute(RIVAL, Command::DisbandUnit { unit: second_enemy })
         .unwrap();
     sim.game.active_player = ACTOR;
     assert_eq!(

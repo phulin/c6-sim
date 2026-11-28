@@ -5,7 +5,7 @@ pub use crate::rules::{
     compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
 };
 use crate::{
-    hex::Board,
+    hex::{Board, HexGeometry},
     ids::*,
     modifier::{Modifier, YieldChannel},
     resources::ResourceBalances,
@@ -2082,6 +2082,10 @@ impl UnitStore {
         self.presence.plots(self)
     }
 
+    pub(crate) fn adjacent_occupied_mask(&self, geometry: HexGeometry, plot: PlotId) -> u8 {
+        self.presence.adjacent_occupied_mask(self, geometry, plot)
+    }
+
     fn sync_plot_presence(&mut self) {
         let store = &self.store;
         self.presence
@@ -2539,6 +2543,13 @@ impl<'de> Deserialize<'de> for Game {
 impl Game {
     pub(crate) fn rebuild_bookkeeping(&mut self) {
         bookkeeping::GameBookkeeping::rebuild(self);
+        if let Some(geometry) =
+            HexGeometry::new(self.board.width, self.board.height, self.board.wrap_x)
+            && geometry.plot_count() == self.board.plots.len()
+        {
+            self.units.sync_plot_presence();
+            self.units.presence.rebuild_nearby(geometry);
+        }
     }
 
     pub(crate) fn plot_has_river(&self, plot: PlotId) -> bool {

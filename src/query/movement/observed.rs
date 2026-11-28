@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     model::{District, DistrictLayout, Player, PlayerKind, Terrain, WonderLayout, WonderSite},
     query::{self, GreatPersonOccupant, MovementCapabilities},
+    visibility::intelligence::{PlayerEntityKnowledge, PublicUnit},
 };
 
 #[derive(Clone, Copy)]
@@ -21,6 +22,20 @@ pub(crate) struct Occupant<'a> {
     pub hp: i32,
     pub patrolling: bool,
     pub grounded_at_airfield: bool,
+}
+
+impl<'a> From<(UnitId, &'a PublicUnit)> for Occupant<'a> {
+    fn from((id, unit): (UnitId, &'a PublicUnit)) -> Self {
+        Self {
+            id,
+            owner: unit.owner,
+            kind: &unit.kind,
+            hp: unit.hp,
+            embarked: unit.embarked,
+            patrolling: unit.patrolling,
+            grounded_at_airfield: unit.grounded_at_airfield,
+        }
+    }
 }
 
 impl Occupant<'_> {
@@ -445,18 +460,11 @@ impl<'a> Facts<'a> {
         if !self.visible(plot) {
             return false;
         }
-        if published && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
-            return knowledge.current_units_at(plot).any(|(id, unit)| {
-                predicate(Occupant {
-                    id,
-                    owner: unit.owner,
-                    kind: &unit.kind,
-                    hp: unit.hp,
-                    embarked: unit.embarked,
-                    patrolling: unit.patrolling,
-                    grounded_at_airfield: unit.grounded_at_airfield,
-                })
-            });
+        if let Some(knowledge) = self.published_units(published) {
+            return knowledge
+                .current_units_at(plot)
+                .map(Occupant::from)
+                .any(predicate);
         }
         // Authored Game values can predate their first visibility publication.
         occupants.iter().copied().any(|id| {
@@ -465,6 +473,13 @@ impl<'a> Facts<'a> {
                 && crate::visibility::unit_visible(rules, game, actor, id)
                 && predicate(live(id, unit))
         })
+    }
+
+    pub(super) fn published_units(self, published: bool) -> Option<&'a PlayerEntityKnowledge> {
+        if !published {
+            return None;
+        }
+        self.game.systems.entity_knowledge.for_player(self.actor)
     }
 
     pub fn movement_delta(self, owner: PlayerId, from: &Plot, to: &Plot) -> Option<i32> {
@@ -659,12 +674,7 @@ impl<'a> Navigation<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        engine::Command,
-        model::Plot,
-        setup::GameConfig,
-        visibility::refresh_visibility,
-    };
+    use crate::{engine::Command, model::Plot, setup::GameConfig, visibility::refresh_visibility};
 
     const ACTOR: PlayerId = PlayerId(0);
     const OTHER: PlayerId = PlayerId(1);
@@ -753,7 +763,7 @@ mod tests {
         let neighbors = geometry.neighbors(step);
         let first = neighbors[0];
         let destination = *neighbors.last().unwrap();
-        let controls_step = |plot| plot == first || plot == destination;
+        let controls_step = |plot, _| plot == first || plot == destination;
         assert!(!projectors_on_adjacent_plots(
             geometry,
             (step, Some(destination)),
@@ -772,6 +782,55 @@ mod tests {
             controls_step,
             || unreachable!()
         ));
+    }
+
+    #[test]
+    fn observed_zone_of_control_uses_the_published_source_location() {
+        let (rules, mut game, from, to) = fixture();
+        let mover = unit(&mut game, ACTOR, "warrior", from);
+        let source = game
+            .board
+            .neighbors(to)
+            .into_iter()
+            .find(|&plot| game.board.distance(from, plot) == Some(2))
+            .unwrap();
+        let enemy = unit(&mut game, OTHER, "warrior", source);
+        game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
+        game.rebuild_bookkeeping();
+        refresh_visibility(&rules, &mut game);
+
+        // The public occupant still projects from the disclosed location until
+        // the next visibility publication.
+        let distant = game
+            .board
+            .ids()
+            .find(|&plot| game.board.distance(plot, to).is_some_and(|d| d > 3))
+            .unwrap();
+        game.units.get_mut(enemy).unwrap().plot = distant;
+        let controlled = |game: &Game, published| {
+            let facts = Facts {
+                game,
+                actor: ACTOR,
+                player: game.players.get(ACTOR).unwrap(),
+            };
+            stock_fact_zone_of_control(
+                &rules,
+                facts,
+                published,
+                (mover, game.units.get(mover).unwrap()),
+                (to, None),
+                Domain::Land,
+            )
+        };
+        assert!(controlled(&game, true));
+        assert!(!controlled(&game, false));
+
+        // The converse must also use only actors' sightings. Live adjacency
+        // after the unit returns cannot appear until it is published.
+        refresh_visibility(&rules, &mut game);
+        game.units.get_mut(enemy).unwrap().plot = source;
+        assert!(!controlled(&game, true));
+        assert!(controlled(&game, false));
     }
 
     #[test]

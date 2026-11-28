@@ -291,10 +291,20 @@ pub(super) fn truth_zone_of_control(
     target: ZoneOfControlTarget,
     include: impl Fn(UnitId) -> bool,
 ) -> bool {
+    if game.board.get(to).is_none() {
+        return false;
+    }
+    let geometry = game.board.geometry();
+    let sources = game.units.adjacent_occupied_mask(geometry, to);
+    if sources == 0 {
+        return false;
+    }
     let mut buffer = [PlotId(0); 6];
-    game.board
+    geometry
         .neighbors_into(to, &mut buffer)
         .iter()
+        .enumerate()
+        .filter_map(|(index, plot)| (sources & (1 << index) != 0).then_some(plot))
         .flat_map(|&plot| game.units.units_at(plot))
         .any(|(id, unit)| {
             unit.owner != owner
@@ -425,13 +435,17 @@ fn current_control_domain(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Do
 fn projectors_on_adjacent_plots(
     geometry: HexGeometry,
     (to, exception): (PlotId, Option<PlotId>),
-    mut projects: impl FnMut(PlotId) -> bool,
+    mut projects: impl FnMut(PlotId, u8) -> bool,
     open: impl FnOnce() -> bool,
 ) -> bool {
     let mut neighbors = [PlotId(0); 6];
     let mut controlled = false;
-    for &plot in geometry.neighbors_into(to, &mut neighbors) {
-        if projects(plot) {
+    for (index, &plot) in geometry
+        .neighbors_into(to, &mut neighbors)
+        .iter()
+        .enumerate()
+    {
+        if projects(plot, 1 << index) {
             if exception == Some(plot) {
                 return !open();
             }
@@ -453,6 +467,7 @@ fn stock_zone_of_control(
     open: impl FnOnce() -> bool,
 ) -> bool {
     let geometry = game.board.geometry();
+    let sources = target.map_or(0, |_| game.units.adjacent_occupied_mask(geometry, to));
     let projects_from_unit = |plot| {
         target.is_some_and(|target| {
             (!game.board.is_river_crossing(plot, to)
@@ -477,7 +492,10 @@ fn stock_zone_of_control(
     projectors_on_adjacent_plots(
         geometry,
         (to, exception),
-        |plot| enemy_defensible_district(rules, game, owner, plot) || projects_from_unit(plot),
+        |plot, bit| {
+            enemy_defensible_district(rules, game, owner, plot)
+                || sources & bit != 0 && projects_from_unit(plot)
+        },
         open,
     )
 }
@@ -2029,23 +2047,40 @@ fn stock_fact_zone_of_control(
     let Some(geometry) = facts.geometry() else {
         return false;
     };
+    let knowledge = facts.published_units(published);
+    // A current sighting can still refer to a unit's last published plot.
+    let sources = target.map_or(0, |_| match knowledge {
+        Some(_) => u8::MAX,
+        None => facts.game.units.adjacent_occupied_mask(geometry, to),
+    });
+    let projects_from_unit = |plot| {
+        target.is_some_and(|target| {
+            let projects = |unit: Occupant<'_>| {
+                unit.owner != facts.actor()
+                    && unit.hp > 0
+                    && (!facts.river(plot, to)
+                        || facts.tile(plot).is_some_and(|tile| tile.city.is_some()))
+                    && rules
+                        .units
+                        .get(*unit.kind)
+                        .is_some_and(|definition| facts.projects_zoc(unit, definition, target))
+            };
+            if let Some(knowledge) = knowledge {
+                return knowledge
+                    .current_units_at(plot)
+                    .map(Occupant::from)
+                    .any(projects);
+            }
+            facts.units_at_with_publication(rules, plot, false, projects)
+        })
+    };
     projectors_on_adjacent_plots(
         geometry,
         (to, exception),
-        |plot| {
+        |plot, bit| {
             facts.visible(plot)
                 && (enemy_defensible_district(rules, facts.game, mover.owner, plot)
-                    || target.is_some_and(|target| {
-                        (!facts.river(plot, to)
-                            || facts.tile(plot).is_some_and(|tile| tile.city.is_some()))
-                            && facts.units_at_with_publication(rules, plot, published, |unit| {
-                                unit.owner != facts.actor()
-                                    && unit.hp > 0
-                                    && rules.units.get(*unit.kind).is_some_and(|definition| {
-                                        facts.projects_zoc(unit, definition, target)
-                                    })
-                            })
-                    }))
+                    || sources & bit != 0 && projects_from_unit(plot))
         },
         || {
             stock_control_destination_open(rules, facts.game, id, to, |foreign| {

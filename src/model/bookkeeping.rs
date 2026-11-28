@@ -693,14 +693,90 @@ impl GameBookkeeping {
 
 pub(crate) type UnitsByPlot = BTreeMap<PlotId, Shared<Vec<UnitId>>>;
 
+/// A bit for each occupied neighbor in geometry order. Multiple residents of
+/// the same source plot share the bit. Unit eligibility is evaluated by movement.
+#[derive(Clone, Debug)]
+struct NearbyUnitSources {
+    geometry: HexGeometry,
+    masks: Shared<Vec<u8>>,
+}
+
+impl NearbyUnitSources {
+    fn new(geometry: HexGeometry, plots: &UnitsByPlot) -> Self {
+        let mut sources = Self {
+            geometry,
+            masks: vec![0; geometry.plot_count()].into(),
+        };
+        for &source in plots.keys() {
+            sources.set(source, true);
+        }
+        sources
+    }
+
+    fn set(&mut self, source: PlotId, occupied: bool) {
+        let mut nearby = [PlotId(0); 6];
+        let mut reverse = [PlotId(0); 6];
+        let masks = self.masks.as_mut_slice();
+        for &target in self.geometry.neighbors_into(source, &mut nearby) {
+            let index = self
+                .geometry
+                .neighbors_into(target, &mut reverse)
+                .iter()
+                .position(|&plot| plot == source)
+                .expect("adjacent plots must be reciprocal");
+            let mask = &mut masks[target.index()];
+            let bit = 1 << index;
+            if occupied {
+                *mask |= bit;
+            } else {
+                *mask &= !bit;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct PresenceIndex {
+    plots: Shared<UnitsByPlot>,
+    nearby: Option<NearbyUnitSources>,
+}
+
+impl PresenceIndex {
+    fn insert(&mut self, id: UnitId, plot: PlotId) {
+        let ids = self.plots.entry(plot).or_default();
+        if let Err(index) = ids.binary_search(&id) {
+            if ids.is_empty()
+                && let Some(nearby) = &mut self.nearby
+            {
+                nearby.set(plot, true);
+            }
+            ids.insert(index, id);
+        }
+    }
+
+    fn remove(&mut self, id: UnitId, plot: PlotId) {
+        if let Some(ids) = self.plots.get_mut(&plot)
+            && let Ok(index) = ids.binary_search(&id)
+        {
+            ids.remove(index);
+            if ids.is_empty() {
+                self.plots.remove(&plot);
+                if let Some(nearby) = &mut self.nearby {
+                    nearby.set(plot, false);
+                }
+            }
+        }
+    }
+}
+
 /// Placed unit IDs in stable ID order. The index is derived from the unit store.
 #[derive(Clone, Debug, Default)]
 pub(super) struct UnitPresence {
-    plots: Shared<UnitsByPlot>,
+    index: PresenceIndex,
     // Raw mutable borrows can move units after returning from UnitStore. Remember
     // their old positions and reconcile just those IDs before the next lookup.
     pending: Vec<(UnitId, PlotId)>,
-    refreshed: OnceLock<Shared<UnitsByPlot>>,
+    refreshed: OnceLock<PresenceIndex>,
 }
 
 impl UnitPresence {
@@ -710,65 +786,72 @@ impl UnitPresence {
     }
 
     pub(super) fn adopt_refreshed(&mut self) {
-        if let Some(plots) = self.refreshed.take() {
-            self.plots = plots;
+        if let Some(index) = self.refreshed.take() {
+            self.index = index;
             self.pending.clear();
         }
     }
 
-    fn repair(&self, current: impl Fn(UnitId) -> PlotId) -> Shared<UnitsByPlot> {
-        let mut plots = self.plots.clone();
+    fn repair(&self, current: impl Fn(UnitId) -> PlotId) -> PresenceIndex {
+        let mut index = self.index.clone();
         for &(id, before) in &self.pending {
             let after = current(id);
             if before != after {
-                Self::remove_at(&mut plots, id, before);
-                Self::insert_at(&mut plots, id, after);
+                index.remove(id, before);
+                index.insert(id, after);
             }
         }
-        plots
+        index
     }
 
     pub(super) fn synchronize(&mut self, current: impl Fn(UnitId) -> PlotId) {
         self.adopt_refreshed();
         if !self.pending.is_empty() {
-            self.plots = self.repair(current);
+            self.index = self.repair(current);
             self.pending.clear();
         }
     }
 
-    pub(super) fn plots(&self, units: &UnitStore) -> &UnitsByPlot {
+    pub(super) fn rebuild_nearby(&mut self, geometry: HexGeometry) {
+        self.index.nearby = Some(NearbyUnitSources::new(geometry, &self.index.plots));
+    }
+
+    fn index(&self, units: &UnitStore) -> &PresenceIndex {
         if self.pending.is_empty() {
-            &self.plots
+            &self.index
         } else {
             self.refreshed
                 .get_or_init(|| self.repair(|id| units.get(id).unwrap().plot))
         }
     }
 
+    pub(super) fn plots(&self, units: &UnitStore) -> &UnitsByPlot {
+        &self.index(units).plots
+    }
+
+    pub(super) fn adjacent_occupied_mask(
+        &self,
+        units: &UnitStore,
+        geometry: HexGeometry,
+        plot: PlotId,
+    ) -> u8 {
+        // An authored game may replace the board or construct a standalone store.
+        // In either case movement can still use its ordinary per-plot index.
+        self.index(units)
+            .nearby
+            .as_ref()
+            .filter(|index| index.geometry == geometry)
+            .map_or(u8::MAX, |index| {
+                index.masks.get(plot.index()).copied().unwrap_or(0)
+            })
+    }
+
     pub(super) fn insert(&mut self, id: UnitId, plot: PlotId) {
-        Self::insert_at(&mut self.plots, id, plot);
+        self.index.insert(id, plot);
     }
 
     pub(super) fn remove(&mut self, id: UnitId, plot: PlotId) {
-        Self::remove_at(&mut self.plots, id, plot);
-    }
-
-    fn insert_at(plots: &mut UnitsByPlot, id: UnitId, plot: PlotId) {
-        let ids = plots.entry(plot).or_default();
-        if let Err(index) = ids.binary_search(&id) {
-            ids.insert(index, id);
-        }
-    }
-
-    fn remove_at(plots: &mut UnitsByPlot, id: UnitId, plot: PlotId) {
-        if let Some(ids) = plots.get_mut(&plot)
-            && let Ok(index) = ids.binary_search(&id)
-        {
-            ids.remove(index);
-            if ids.is_empty() {
-                plots.remove(&plot);
-            }
-        }
+        self.index.remove(id, plot);
     }
 }
 
@@ -1108,6 +1191,64 @@ mod tests {
         assert_eq!(plots(&restored, None, HolySite, Operating), [first_plot]);
         restored.districts = Default::default();
         assert!(plots(&restored, None, HolySite, Placed).is_empty());
+    }
+
+    #[test]
+    fn nearby_unit_sources_track_overlapping_placements_and_rebuild_on_load() {
+        let mut game = new_game(&Ruleset::stock(), GameConfig::default()).unwrap();
+        game.board = Board::new(2, 3, true, Default::default());
+        game.units = UnitStore::new();
+        game.rebuild_bookkeeping();
+        let geometry = game.board.geometry();
+        let [first, second, third, opposite] = [0, 1, 2, 5].map(PlotId);
+        let add = |game: &mut Game, plot| {
+            game.units.insert(Unit {
+                plot,
+                ..Default::default()
+            })
+        };
+        let a = add(&mut game, first);
+        let b = add(&mut game, first);
+        let c = add(&mut game, second);
+        let verify =
+            |game: &Game| {
+                for plot in game.board.ids() {
+                    let expected = geometry.neighbors(plot).iter().enumerate().fold(
+                        0,
+                        |mask, (index, source)| {
+                            let occupied = game.units.iter().any(|(_, unit)| unit.plot == *source);
+                            mask | (u8::from(occupied) << index)
+                        },
+                    );
+                    assert_eq!(game.units.adjacent_occupied_mask(geometry, plot), expected);
+                }
+            };
+        verify(&game);
+
+        let mut branch = game.clone();
+        branch.units.remove(a).unwrap();
+        verify(&branch);
+        branch.units.get_mut(b).unwrap().plot = third;
+        branch.units.get_mut(b).unwrap().plot = opposite;
+        branch.units.relocate(c, third).unwrap();
+        verify(&branch);
+        branch.units.remove(c).unwrap();
+        verify(&branch);
+        verify(&game);
+
+        let saved = serde_json::to_string(&branch).unwrap();
+        assert!(!saved.contains("\"nearby\""));
+        let restored: Game = serde_json::from_str(&saved).unwrap();
+        verify(&restored);
+        assert_eq!(serde_json::to_string(&restored).unwrap(), saved);
+
+        branch.board.wrap_x = false;
+        assert_eq!(
+            branch
+                .units
+                .adjacent_occupied_mask(branch.board.geometry(), first),
+            u8::MAX
+        );
     }
 
     #[test]
