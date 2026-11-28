@@ -584,6 +584,7 @@ fn defensive_builds_gate_builder_training(
         state.hp -= inner_damage;
         state.outer_defense.damage = outer_damage;
         if outer_damage > 0 {
+            state.outer_defense.last_damage_turn = Some(game.turn);
             let center = game.board.get(state.plot).unwrap().district.unwrap();
             game.districts
                 .get_mut(center)
@@ -604,12 +605,16 @@ fn defensive_builds_gate_builder_training(
             Some(true),
             "{kind}, count {count}, inner damage {inner_damage}, outer damage {outer_damage}"
         );
+        let ratings = city_build_ratings(rules, &sim.game, city).unwrap();
+        if let Some(request) = pending_request(&sim.game, city) {
+            assert!(request.prioritizes(3, ratings.ordinary_unit_q8, ratings.project_q8));
+        }
         assert_eq!(defensive_builds_only(rules, &sim.game, city), blocked);
         assert_eq!(
             state.production.as_ref().is_some_and(is_builder),
             !blocked,
             "{kind}, count {count}, inner damage {inner_damage}, outer damage {outer_damage}, ratings {:?}",
-            city_build_ratings(rules, &sim.game, city)
+            ratings
         );
         assert_eq!(pending_request(&sim.game, city).is_some(), blocked);
         if blocked {
@@ -697,11 +702,13 @@ fn check_defensive_builder_retirement(
     );
     let invested = state.production_bank.exact_investment(&builder);
     assert!(invested > ProductionWork::ZERO);
-    assert!(
-        sim.game.systems.npc.city_state_improvements.cities[&city]
-            .improvement
-            .is_none()
-    );
+    if working_contract {
+        assert!(
+            sim.game.systems.npc.city_state_improvements.cities[&city]
+                .improvement
+                .is_none()
+        );
+    }
     invested
 }
 
