@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::religion::BeliefId;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
@@ -70,7 +71,7 @@ fn fixture() -> Fixture {
         city,
         center,
         site,
-        religion::{self, BeliefId},
+        religion,
     }
 }
 
