@@ -4,7 +4,8 @@ use c6_sim::model::DistrictKind;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{
-        self as d, Alliance, AllianceKind, CasusBelli, Command, OfferOutcome, PromiseKind, Terms,
+        self as d, Alliance, AllianceKind, CasusBelli, Command, GovernorKind, OfferOutcome,
+        PromiseKind, Promotion, Terms,
     },
     engine::Simulator,
     ids::*,
