@@ -35,7 +35,9 @@ fn fixture() -> (Ruleset, Game) {
             .extend((0..game.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut game.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;
@@ -156,8 +158,8 @@ fn hybrid_range_two_and_unsupported_modes_reject_atomically() {
         "catapult",
     ] {
         let (mut s, a, b) = sim(kind, 2);
+        let before = serde_json::to_vec(&s.game).unwrap();
         for mode in [AttackMode::Melee, AttackMode::Ranged, AttackMode::Bombard] {
-            let before = s.snapshot_json().unwrap();
             let expected = s.rules.units[kind].attack_modes.contains(&mode)
                 && mode != AttackMode::Melee
                 && s.rules.units[kind].range >= 2;
@@ -167,10 +169,10 @@ fn hybrid_range_two_and_unsupported_modes_reject_atomically() {
                 expected,
                 "{kind} {mode:?}"
             );
-            assert_eq!(s.snapshot_json().unwrap(), before);
+            assert_eq!(serde_json::to_vec(&s.game).unwrap(), before);
             if !expected {
                 assert!(s.execute(PlayerId(0), command).is_err());
-                assert_eq!(s.snapshot_json().unwrap(), before);
+                assert_eq!(serde_json::to_vec(&s.game).unwrap(), before);
             }
         }
     }

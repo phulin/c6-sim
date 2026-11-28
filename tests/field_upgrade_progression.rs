@@ -2341,7 +2341,10 @@ fn stock_unplaced_upgrade_can_select_a_saved_pending_promotion() {
     );
 
     let opponent = PlayerId(1);
-    let mut foreign = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let mut foreign = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
     foreign.game.active_player = opponent;
     let view = foreign.player_view().unwrap();
     assert!(view.promotion_options(unit).next().is_none());
