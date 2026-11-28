@@ -180,14 +180,21 @@ pub(super) fn selection_items(
     if kind.completed(player, destination) {
         return None;
     }
+    let graphs = stock::Graphs::get(rules, game);
+    let stock_items = stock_path(&graphs, rules, game, kind, destination);
+    selection_with_stock_path(rules, game, player, kind, destination, stock_items)
+}
+
+pub(super) fn selection_with_stock_path(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    kind: ResearchKind,
+    destination: &str,
+    stock_items: Option<&[&'static str]>,
+) -> Option<Schedule> {
     let track = kind.track(player);
-    if let Some(items) = stock_path(
-        &stock::Graphs::get(rules, game),
-        rules,
-        game,
-        kind,
-        destination,
-    ) {
+    if let Some(items) = stock_items {
         let mut scheduled = Vec::new();
         for &key in items {
             if kind.completed(player, key) {
@@ -386,7 +393,7 @@ impl Compiled {
         }
     }
 
-    fn selection_items(
+    pub(super) fn selection_items(
         &self,
         player: &Player,
         kind: ResearchKind,

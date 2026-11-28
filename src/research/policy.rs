@@ -1,5 +1,5 @@
 //! Actor-scoped eligibility and candidates for the Technology and Civics Trees.
-use super::{ResearchKind, SelectionPlan, planning, planning::Compiled};
+use super::{ResearchKind, SelectionPlan, planning, planning::Compiled, scheduled_items, stock};
 use crate::{
     engine::{Command, Obligation, blocking_obligations},
     ids::PlayerId,
@@ -81,10 +81,7 @@ impl<'a> Choices<'a> {
     }
 
     pub(crate) fn track(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
-        self.direct(kind)
-            .chain(self.destinations(kind))
-            .chain(self.append_destinations(kind))
-            .chain(self.cancel(kind))
+        self.direct(kind).chain(self.destination_orders(kind))
     }
 
     fn reachable_destinations(&self, kind: ResearchKind) -> Vec<&str> {
@@ -95,27 +92,59 @@ impl<'a> Choices<'a> {
             })
     }
 
-    pub(crate) fn destinations(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
-        self.reachable_destinations(kind)
+    pub(crate) fn destination_orders(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
+        let mut replacements = Vec::new();
+        let mut appends = Vec::new();
+        if let Some(player) = self.player {
+            let track = kind.track(player);
+            let scheduled = scheduled_items(self.rules, self.game, player, kind);
+            let graphs = self
+                .compiled
+                .is_none()
+                .then(|| stock::Graphs::get(self.rules, self.game));
+            let graph = graphs.as_ref().and_then(|graphs| graphs.track(kind));
+            let changed = graph.map_or_else(Vec::new, |graph| {
+                graph.changed_definitions(self.rules, self.game, kind)
+            });
+            for key in self.reachable_destinations(kind) {
+                let plan = match self.compiled {
+                    Some(compiled) => compiled.selection_items(player, kind, key),
+                    None => {
+                        let stock_items = graph
+                            .and_then(|graph| graph.ordered_items(key))
+                            .filter(|items| !changed.iter().any(|changed| items.contains(changed)));
+                        planning::selection_with_stock_path(
+                            self.rules,
+                            self.game,
+                            player,
+                            kind,
+                            key,
+                            stock_items,
+                        )
+                    }
+                };
+                let Some(plan) = plan else { continue };
+                if SelectionPlan::changes_destination(track, &plan.items) {
+                    replacements.push(Command::ChooseResearchDestination {
+                        kind,
+                        destination: key.to_owned(),
+                    });
+                }
+                if plan.items.iter().any(|key| !scheduled.contains(key)) {
+                    appends.push(Command::AppendResearchDestination {
+                        kind,
+                        destination: key.to_owned(),
+                    });
+                }
+            }
+        }
+        replacements
             .into_iter()
-            .map(move |key| Command::ChooseResearchDestination {
-                kind,
-                destination: key.to_owned(),
-            })
-            .filter(|command| self.contains(command) == Some(true))
+            .chain(appends)
+            .chain(self.cancel(kind))
     }
 
-    pub(crate) fn append_destinations(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
-        self.reachable_destinations(kind)
-            .into_iter()
-            .map(move |key| Command::AppendResearchDestination {
-                kind,
-                destination: key.to_owned(),
-            })
-            .filter(|command| self.contains(command) == Some(true))
-    }
-
-    pub(crate) fn cancel(&self, kind: ResearchKind) -> Option<Command> {
+    fn cancel(&self, kind: ResearchKind) -> Option<Command> {
         let command = Command::CancelResearchDestination { kind };
         (self.contains(&command) == Some(true)).then_some(command)
     }

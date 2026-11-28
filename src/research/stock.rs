@@ -6,11 +6,7 @@ use crate::{
     rules::Ruleset,
     standard_rules::definition_order,
 };
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, VecDeque},
-    sync::Arc,
-};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Graphs {
@@ -177,6 +173,19 @@ impl Graph {
     pub(super) fn ordered_items(&self, destination: &str) -> Option<&[&'static str]> {
         Some(&self.paths[*self.ids.get(destination)?])
     }
+
+    pub(super) fn changed_definitions(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        kind: ResearchKind,
+    ) -> Vec<&'static str> {
+        self.keys
+            .iter()
+            .copied()
+            .filter(|key| !self.matches_path(rules, game, kind, &[*key]))
+            .collect()
+    }
 }
 
 fn path(
@@ -184,16 +193,32 @@ fn path(
     prerequisites: &[Vec<usize>],
     keys: &[&'static str],
 ) -> Vec<&'static str> {
-    let mut pending = VecDeque::from([destination]);
-    let mut result = Vec::new();
-    while let Some(id) = pending.pop_front() {
-        pending.extend(&prerequisites[id]);
-        if let Some(previous) = result.iter().position(|&earlier| earlier == id) {
-            result.remove(previous);
+    let mut layer = vec![destination];
+    let mut next = Vec::new();
+    let mut visited = vec![false; keys.len()];
+    let mut order = Vec::new();
+    while !layer.is_empty() {
+        order.extend(layer.iter().rev().copied());
+        visited.fill(false);
+        // Traverse each breadth-first layer in reverse to keep the last
+        // encounter of each node. Earlier duplicates would emit the same
+        // prerequisites earlier in the next layer and cannot change its order.
+        for &id in &layer {
+            for &parent in prerequisites[id].iter().rev() {
+                if !std::mem::replace(&mut visited[parent], true) {
+                    next.push(parent);
+                }
+            }
         }
-        result.push(id);
+        layer.clear();
+        std::mem::swap(&mut layer, &mut next);
     }
-    result.into_iter().rev().map(|id| keys[id]).collect()
+    visited.fill(false);
+    order
+        .into_iter()
+        .rev()
+        .filter_map(|id| (!std::mem::replace(&mut visited[id], true)).then_some(keys[id]))
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -256,6 +281,37 @@ mod tests {
         rng::Rng,
         setup::{GameConfig, new_game},
     };
+    use std::collections::VecDeque;
+
+    #[test]
+    fn stock_routes_keep_the_last_breadth_first_visit_of_each_prerequisite() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        for seed in [1, 39, 95, 917_431] {
+            game.research_layout =
+                layout::generate(&rules, &mut Rng::stock_gameplay(seed)).unwrap();
+            let graphs = Graphs::get(&rules, &game);
+            for kind in ResearchKind::ALL {
+                let graph = graphs.track(kind).unwrap();
+                for (destination, &key) in graph.keys.iter().enumerate() {
+                    let mut pending = VecDeque::from([destination]);
+                    let mut visits = Vec::new();
+                    while let Some(id) = pending.pop_front() {
+                        pending.extend(graph.prerequisites[id].iter().copied());
+                        visits.retain(|&earlier| earlier != id);
+                        visits.push(id);
+                    }
+                    assert!(
+                        graph.paths[destination]
+                            .iter()
+                            .copied()
+                            .eq(visits.into_iter().rev().map(|id| graph.keys[id])),
+                        "{kind:?} seed {seed}, destination {key}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn global_cost_sort_keeps_native_ties_even_behind_hidden_future_research() {

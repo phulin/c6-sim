@@ -135,12 +135,11 @@ fn add_primitives(
             .chain(citizen_orders)
             .chain(view.captured_city_options().into_iter().flatten())
             .chain(view.end_turn_option())
-            .chain(ResearchKind::ALL.into_iter().flat_map(|kind| {
-                research
-                    .destinations(kind)
-                    .chain(research.append_destinations(kind))
-                    .chain(research.cancel(kind))
-            }))
+            .chain(
+                ResearchKind::ALL
+                    .into_iter()
+                    .flat_map(|kind| research.destination_orders(kind)),
+            )
             .chain(ordinary_work),
         obligations,
     );

@@ -502,7 +502,7 @@ impl SelectionPlan {
         let track = kind.track(player);
         let mut items =
             planning::selection_items(rules, game, player, kind, destination, compiled)?.items;
-        if track.queue.is_some() && track.scheduled().eq(&items) {
+        if !Self::changes_destination(track, &items) {
             return None;
         }
         let key = items.remove(0);
@@ -515,6 +515,10 @@ impl SelectionPlan {
                 queue: Some(items),
             },
         })
+    }
+
+    fn changes_destination(track: &ResearchTrack, items: &[ResearchKey]) -> bool {
+        track.queue.is_none() || !track.scheduled().eq(items)
     }
 
     pub(crate) fn append(
