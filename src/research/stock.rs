@@ -6,12 +6,16 @@ use crate::{
     rules::Ruleset,
     standard_rules::definition_order,
 };
-use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Graphs {
-    technologies: Option<Graph>,
-    civics: Option<Graph>,
+    technologies: OnceLock<Option<Graph>>,
+    civics: OnceLock<Option<Graph>>,
     config: layout::Config,
     layout: layout::Layout,
 }
@@ -19,8 +23,8 @@ pub(crate) struct Graphs {
 impl Graphs {
     fn new(rules: &Ruleset, game: &Game) -> Self {
         Self {
-            technologies: Graph::new(rules, game, ResearchKind::Technology),
-            civics: Graph::new(rules, game, ResearchKind::Civic),
+            technologies: OnceLock::new(),
+            civics: OnceLock::new(),
             config: rules.future_layout.clone(),
             layout: game.research_layout.clone(),
         }
@@ -46,10 +50,13 @@ impl Graphs {
     }
 
     pub(super) fn track(&self, kind: ResearchKind) -> Option<&Graph> {
-        match kind {
-            ResearchKind::Technology => self.technologies.as_ref(),
-            ResearchKind::Civic => self.civics.as_ref(),
-        }
+        let graph = match kind {
+            ResearchKind::Technology => &self.technologies,
+            ResearchKind::Civic => &self.civics,
+        };
+        graph
+            .get_or_init(|| Graph::new(&self.layout, kind))
+            .as_ref()
     }
 }
 
@@ -59,11 +66,11 @@ pub(super) struct Graph {
     keys: &'static [&'static str],
     base_costs: Vec<i32>,
     prerequisites: Vec<Vec<usize>>,
-    paths: Vec<Vec<&'static str>>,
+    paths: Vec<OnceLock<Vec<&'static str>>>,
 }
 
 impl Graph {
-    pub(super) fn new(_rules: &Ruleset, game: &Game, kind: ResearchKind) -> Option<Self> {
+    fn new(layout: &layout::Layout, kind: ResearchKind) -> Option<Self> {
         let keys = match kind {
             ResearchKind::Technology => definition_order::TECHNOLOGIES,
             ResearchKind::Civic => definition_order::CIVICS,
@@ -81,7 +88,7 @@ impl Graph {
         for &(key, _, era, base_cost, parents) in crate::standard_rules::stock_tree_rows(kind) {
             let id = ids[key];
             let (cost, parents) = if era == Era::Future {
-                let node = game.research_layout.track(kind).get(key)?;
+                let node = layout.track(kind).get(key)?;
                 (
                     node.cost,
                     node.prerequisites
@@ -136,15 +143,12 @@ impl Graph {
                 prerequisites[child].push(parent.id);
             }
         }
-        let paths = (0..keys.len())
-            .map(|id| path(id, &prerequisites, keys))
-            .collect();
         Some(Self {
             ids,
             keys,
             base_costs,
             prerequisites,
-            paths,
+            paths: vec![OnceLock::new(); keys.len()],
         })
     }
 
@@ -171,7 +175,8 @@ impl Graph {
     }
 
     pub(super) fn ordered_items(&self, destination: &str) -> Option<&[&'static str]> {
-        Some(&self.paths[*self.ids.get(destination)?])
+        let id = *self.ids.get(destination)?;
+        Some(self.paths[id].get_or_init(|| path(id, &self.prerequisites, self.keys)))
     }
 
     pub(super) fn changed_definitions(
@@ -302,7 +307,9 @@ mod tests {
                         visits.push(id);
                     }
                     assert!(
-                        graph.paths[destination]
+                        graph
+                            .ordered_items(key)
+                            .unwrap()
                             .iter()
                             .copied()
                             .eq(visits.into_iter().rev().map(|id| graph.keys[id])),

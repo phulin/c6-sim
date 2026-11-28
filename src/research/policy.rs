@@ -6,6 +6,7 @@ use crate::{
     model::{Game, Phase, Player},
     rules::Ruleset,
 };
+use std::{borrow::Cow, cell::OnceCell};
 
 pub(crate) struct Choices<'a> {
     rules: &'a Ruleset,
@@ -13,6 +14,7 @@ pub(crate) struct Choices<'a> {
     player: Option<&'a Player>,
     direct_civic_player: Option<&'a Player>,
     compiled: Option<&'a Compiled>,
+    stock_graphs: OnceCell<Cow<'a, stock::Graphs>>,
 }
 
 impl<'a> Choices<'a> {
@@ -36,6 +38,7 @@ impl<'a> Choices<'a> {
             player,
             direct_civic_player,
             compiled,
+            stock_graphs: OnceCell::new(),
         }
     }
 
@@ -98,11 +101,14 @@ impl<'a> Choices<'a> {
         if let Some(player) = self.player {
             let track = kind.track(player);
             let scheduled = scheduled_items(self.rules, self.game, player, kind);
-            let graphs = self
+            let graph = self
                 .compiled
                 .is_none()
-                .then(|| stock::Graphs::get(self.rules, self.game));
-            let graph = graphs.as_ref().and_then(|graphs| graphs.track(kind));
+                .then(|| {
+                    self.stock_graphs
+                        .get_or_init(|| stock::Graphs::get(self.rules, self.game))
+                })
+                .and_then(|graphs| graphs.track(kind));
             let changed = graph.map_or_else(Vec::new, |graph| {
                 graph.changed_definitions(self.rules, self.game, kind)
             });
