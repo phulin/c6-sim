@@ -75,15 +75,19 @@ fn unit_created(game: &mut Game, owner: PlayerId, kind: UnitKind) {
 
 /// Economic/voluntary deletion has no combat callbacks; carrier cargo is lost too.
 pub(crate) fn remove_unit_with_cargo(rules: &Ruleset, game: &mut Game, unit: UnitId) -> bool {
-    let cargo: Vec<_> = game
-        .systems
-        .air
-        .aircraft
-        .iter()
-        .filter_map(|(id, state)| (state.base == crate::air::Base::Carrier(unit)).then_some(*id))
-        .collect();
-    for aircraft in cargo {
-        remove_unit(rules, game, aircraft);
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        let cargo: Vec<_> = game
+            .systems
+            .air
+            .aircraft
+            .iter()
+            .filter_map(|(id, state)| {
+                (state.base == crate::air::Base::Carrier(unit)).then_some(*id)
+            })
+            .collect();
+        for aircraft in cargo {
+            remove_unit(rules, game, aircraft);
+        }
     }
     destroy_unit(rules, game, unit)
 }
@@ -150,25 +154,8 @@ fn destroy_unit_core(
         })
 }
 
-/// Stock environmental casualties mark same-owner pairing children before their carrier.
+/// Stock environmental casualties hold their owner slot until round close.
 pub(crate) fn mark_environmental_casualty(rules: &Ruleset, game: &mut Game, unit: UnitId) {
-    let Some(owner) = game.units.get(unit).map(|unit| unit.owner) else {
-        return;
-    };
-    let cargo: Vec<_> = game
-        .systems
-        .air
-        .aircraft
-        .iter()
-        .filter_map(|(&id, aircraft)| {
-            (aircraft.base == crate::air::Base::Carrier(unit)
-                && game.units.get(id).is_some_and(|child| child.owner == owner))
-            .then_some(id)
-        })
-        .collect();
-    for child in cargo {
-        mark_environmental_casualty(rules, game, child);
-    }
     destroy_unit_with_delayed_owner_slot(rules, game, unit);
 }
 
@@ -194,6 +181,12 @@ fn remove_unit_core(
     held: Option<HeldUnitFacts>,
 ) -> Option<PlayerId> {
     game.systems.npc.free_city_defenders.remove(&unit);
+    if rules.id == crate::content::STOCK_RULESET_ID && !game.systems.air.aircraft.is_empty() {
+        // The carrier's own removal may be immediate, but its children are delayed.
+        for child in crate::air::stock_carrier_children(rules, game, unit) {
+            remove_unit_with_delayed_owner_slot(rules, game, child);
+        }
+    }
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         let owner = game.units.remove_unplaced(unit, held.is_some())?.owner;
         game.systems.air.unpair_aircraft(unit);
@@ -240,7 +233,7 @@ fn remove_unit_core(
             units.remove(&unit);
             !units.is_empty()
         });
-    // Carrier cargo follows the rules-aware air checkpoint, which reports its loss.
+    // Authored cargo outside voluntary deletion is handled by the air checkpoint.
     game.systems.air.unpair_aircraft(unit);
     crate::espionage::unit_removed(game, unit);
     Some(owner)

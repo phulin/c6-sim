@@ -1838,6 +1838,41 @@ impl UnitStore {
         self.unplaced.get_mut(&id)
     }
 
+    /// Enter the map without changing the registration or owner-local slot.
+    pub(crate) fn place_unplaced_aircraft_upgrade(
+        &mut self,
+        id: UnitId,
+        plot: PlotId,
+        readiness: UnplacedUnitReadiness,
+    ) -> u32 {
+        let registration = self.unplaced.remove(&id).expect("registered unplaced unit");
+        debug_assert_eq!(registration.formation, UnitFormation::Single);
+        let mut unit = Unit {
+            owner: registration.owner,
+            kind: registration.kind,
+            plot,
+            religion: registration.religion,
+            movement: readiness.movement,
+            movement_start: Some(readiness.movement),
+            attacks_remaining: readiness.attacks_remaining,
+            ..Unit::default()
+        };
+        let progress = registration.upgrade.expect("unplaced upgrade progress");
+        let level = progress.promotion_level;
+        progress.apply_to(&mut unit);
+        let plot_entry = Some(self.next_plot_entry(plot));
+        self.store.fill_reserved(
+            id,
+            StoredUnit {
+                unit,
+                plot_entry,
+                original_owner: registration.original_owner,
+            }
+            .into(),
+        );
+        level
+    }
+
     pub(crate) fn registered_owner(&self, id: UnitId) -> Option<PlayerId> {
         self.get(id)
             .map(|unit| unit.owner)

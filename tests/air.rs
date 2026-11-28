@@ -3237,6 +3237,277 @@ fn stock_fighter_upgrade_retains_parent_when_the_patrol_plot_refuses_placement()
     assert!(!restored.game.units.contains(id));
 }
 
+fn upgrade_plotless_fighter(sim: &mut Simulator, home: CityId, base: Base, plot: PlotId) -> UnitId {
+    let owner = PlayerId(0);
+    let patrol = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&plot| plot.0 > 4)
+        .unwrap();
+    let old = unit(&mut sim.game, owner.0, "fighter", plot.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.systems.air.aircraft[&old].base, base);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        Command::Patrol {
+            unit: old,
+            plot: patrol,
+        },
+    );
+    let tile = sim.game.board.get_mut(patrol).unwrap();
+    tile.terrain = Terrain::Mountain;
+    tile.owner = Some(owner);
+    sim.game
+        .cities
+        .get_mut(home)
+        .unwrap()
+        .territory
+        .insert(patrol);
+    let fighter = sim.game.units.get_mut(old).unwrap();
+    fighter.movement = c6_sim::MovementPoints::ONE;
+    fighter.hp = 67;
+    fighter.experience = 20;
+    fighter.promotions.insert("dogfighting".into());
+    unlock_aircraft_upgrade(sim, owner, "jet_fighter");
+    sim.execute(owner, Core::UpgradeUnit { unit: old }).unwrap();
+    let id = *sim.game.systems.air.attachment_order.last().unwrap();
+    assert_ne!(id, old);
+    assert!(!sim.game.units.contains(id));
+    assert_eq!(
+        sim.game.systems.air.aircraft[&id],
+        air::Aircraft {
+            base,
+            patrol: Some(patrol)
+        }
+    );
+    id
+}
+
+fn pillaged_aerodrome_with_plotless_fighter() -> (Simulator, CityId, UnitId) {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let field_plot = PlotId(1);
+    let field = aerodrome(&mut sim.game, home, field_plot);
+    unit(&mut sim.game, actor.0, "biplane", 0);
+    let id = upgrade_plotless_fighter(&mut sim, home, Base::Aerodrome(field), field_plot);
+    sim.game.districts.get_mut(field).unwrap().pillaged = true;
+    (sim, home, id)
+}
+
+#[test]
+fn stock_plotless_aircraft_without_an_evacuation_slot_is_lost_during_owner_activation() {
+    let (mut sim, _, id) = pillaged_aerodrome_with_plotless_fighter();
+    let mut replay = replay_landlocked_aircraft_fixture(&mut sim);
+
+    for sim in [&mut sim, &mut replay] {
+        recover_next_activation(sim);
+        assert!(!sim.game.systems.air.aircraft.contains_key(&id));
+        assert!(sim.player_view().unwrap().owned_unplaced_unit(id).is_none());
+        assert_held_plotless_fighter(sim, id);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
+fn replay_landlocked_aircraft_fixture(sim: &mut Simulator) -> Simulator {
+    for (_, city) in sim.game.cities.iter_mut() {
+        city.naval_access = Some(false);
+    }
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap()
+}
+
+fn assert_held_plotless_fighter(sim: &Simulator, id: UnitId) {
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    assert!(
+        units["owner_rosters"]["0"]["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|slot| slot["id"] == serde_json::json!(id)
+                && slot["unplaced"]["kind"] == "jet_fighter")
+    );
+}
+
+#[test]
+fn stock_plotless_aircraft_rebases_to_an_available_carrier_during_owner_activation() {
+    let (mut sim, _, id) = pillaged_aerodrome_with_plotless_fighter();
+    let destination = PlotId(3);
+    sim.game.board.get_mut(destination).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim.game, 0, "aircraft_carrier", destination.0);
+    let mut saved: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let registration = &mut saved["game"]["units"]["unplaced"][id.0.to_string()];
+    registration["original_owner"] = serde_json::json!(PlayerId(1));
+    let slot = saved["game"]["units"]["owner_rosters"]["0"]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|entry| *entry == serde_json::json!(id))
+        .unwrap();
+    let snapshot = serde_json::to_string(&saved).unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    recover_next_activation(&mut sim);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&id],
+        air::Aircraft {
+            base: Base::Carrier(carrier),
+            patrol: None
+        }
+    );
+    let view = sim.player_view().unwrap();
+    let unit = view.owned_unit(id).unwrap();
+    assert_eq!(unit.plot, destination);
+    assert_eq!(unit.hp, 67);
+    assert_eq!(unit.experience, 20);
+    assert!(unit.promotions.contains("dogfighting"));
+    assert!(unit.movement.is_empty());
+    assert_eq!(unit.attacks_remaining, 1);
+    assert_eq!(
+        unit.standing_order,
+        StandingOrder::Waiting {
+            activity: WaitingActivity::Heal,
+            operation: None,
+        }
+    );
+    assert!(sim.player_view().unwrap().owned_unplaced_unit(id).is_none());
+    assert_eq!(
+        sim.game.units.ids_at_plot_in_entry_order(destination),
+        [carrier, id]
+    );
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    assert_eq!(
+        units["owner_rosters"]["0"]["slots"][slot],
+        serde_json::json!(id)
+    );
+    assert_eq!(
+        units["slots"][id.index()]["original_owner"],
+        serde_json::json!(PlayerId(1))
+    );
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn stock_plotless_aircraft_keeps_the_first_pairing_when_rebase_placement_is_refused() {
+    let (mut sim, home, id) = pillaged_aerodrome_with_plotless_fighter();
+    let destination = PlotId(2);
+    let field = aerodrome(&mut sim.game, home, destination);
+    sim.game.board.get_mut(destination).unwrap().terrain = Terrain::Mountain;
+    let coast = PlotId(3);
+    sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    unit(&mut sim.game, 0, "aircraft_carrier", coast.0);
+    recover_next_activation(&mut sim);
+
+    assert_eq!(
+        sim.game.systems.air.aircraft[&id],
+        air::Aircraft {
+            base: Base::Aerodrome(field),
+            patrol: None
+        }
+    );
+    assert!(!sim.game.units.contains(id));
+    let view = sim.player_view().unwrap();
+    let registration = view.owned_unplaced_unit(id).unwrap();
+    assert_eq!(registration.movement, Some(c6_sim::MovementPoints::ZERO));
+    assert_eq!(registration.attacks_remaining, Some(1));
+    assert_eq!(registration.hp, 67);
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+    Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+#[test]
+fn stock_plotless_aircraft_can_rebase_onto_a_hostile_occupied_owned_aerodrome() {
+    let (mut sim, home, id) = pillaged_aerodrome_with_plotless_fighter();
+    let destination = PlotId(2);
+    let field = aerodrome(&mut sim.game, home, destination);
+    unit(&mut sim.game, 1, "warrior", destination.0);
+    recover_next_activation(&mut sim);
+
+    assert_eq!(
+        sim.game.systems.air.aircraft[&id].base,
+        Base::Aerodrome(field)
+    );
+    assert_eq!(sim.game.units.get(id).unwrap().plot, destination);
+    assert!(!air::base_access(
+        &sim.rules,
+        &sim.game,
+        PlayerId(0),
+        Base::Aerodrome(field)
+    ));
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn stock_city_transfer_evacuates_plotless_aircraft_for_the_former_owner() {
+    let (mut sim, home, _) = recovery_fixture();
+    let old_owner = PlayerId(0);
+    let recipient = PlayerId(1);
+    let origin = PlotId(1);
+    let district = aerodrome(&mut sim.game, home, origin);
+    let destination = PlotId(3);
+    let refuge = city(&mut sim.game, old_owner.0, destination.0);
+    let fighter = upgrade_plotless_fighter(&mut sim, home, Base::Aerodrome(district), origin);
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, home, recipient).unwrap();
+    assert_eq!(sim.game.cities.get(home).unwrap().owner, recipient);
+    let aircraft = &sim.game.systems.air.aircraft[&fighter];
+    assert_eq!(aircraft.base, Base::City(refuge));
+    assert_eq!(aircraft.patrol, None);
+    let unit = sim.game.units.get(fighter).unwrap();
+    assert_eq!(unit.owner, old_owner);
+    assert_eq!(unit.plot, destination);
+    assert_eq!(unit.hp, 67);
+    assert!(unit.movement.is_empty());
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn stock_plotless_aircraft_is_lost_with_its_carrier_even_with_an_open_base() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let coast = PlotId(2);
+    sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", coast.0);
+    let fighter = upgrade_plotless_fighter(&mut sim, home, Base::Carrier(carrier), coast);
+    let command = Core::DisbandUnit { unit: carrier };
+    let mut replay = replay_landlocked_aircraft_fixture(&mut sim);
+    let rng = sim.game.rng.clone();
+    let units = serde_json::to_value(&sim.game.units).unwrap();
+    let carrier_slot = units["owner_rosters"]["0"]["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|entry| *entry == serde_json::json!(carrier))
+        .unwrap();
+
+    for sim in [&mut sim, &mut replay] {
+        sim.execute(actor, command.clone()).unwrap();
+        assert!(!sim.game.units.contains(carrier));
+        assert!(!sim.game.units.contains(fighter));
+        assert!(!sim.game.systems.air.aircraft.contains_key(&fighter));
+        assert!(!sim.game.systems.air.attachment_order.contains(&fighter));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .owned_unplaced_unit(fighter)
+                .is_none()
+        );
+        assert!(air::can_deploy(&sim.rules, &sim.game, actor, PlotId(0)));
+        assert_held_plotless_fighter(sim, fighter);
+        let units = serde_json::to_value(&sim.game.units).unwrap();
+        assert!(units["owner_rosters"]["0"]["slots"][carrier_slot].is_null());
+        assert_eq!(sim.game.rng, rng);
+        air::validate_state(&sim.rules, &sim.game).unwrap();
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
 fn end_free_cities_turn(sim: &mut Simulator) -> c6_sim::engine::Report {
     let free_cities = sim.game.active_player;
     assert_eq!(

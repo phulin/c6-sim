@@ -19,7 +19,7 @@ pub(super) struct StockRebase<'a> {
     game: &'a Game,
     actor: PlayerId,
     player: &'a Player,
-    unit: &'a Unit,
+    position: Option<PlotId>,
     current: Option<&'a Aircraft>,
     origin: PlotId,
     excluded: Option<&'a BTreeMap<Base, PlotId>>,
@@ -33,8 +33,11 @@ impl<'a> StockRebase<'a> {
         actor: PlayerId,
         id: UnitId,
     ) -> Option<Self> {
-        let query = Self::for_aircraft(rules, game, actor, id)?;
-        (!query.unit.movement.is_empty()).then_some(query)
+        let unit = game
+            .units
+            .get(id)
+            .filter(|unit| !unit.movement.is_empty())?;
+        Self::for_aircraft(rules, game, actor, id, unit.plot)
     }
 
     pub(super) fn forced(
@@ -44,9 +47,8 @@ impl<'a> StockRebase<'a> {
         origin: PlotId,
         excluded: &'a BTreeMap<Base, PlotId>,
     ) -> Option<(Base, PlotId)> {
-        let actor = game.units.get(id)?.owner;
-        let mut query = Self::for_aircraft(rules, game, actor, id)?;
-        query.origin = origin;
+        let actor = game.units.registered_owner(id)?;
+        let mut query = Self::for_aircraft(rules, game, actor, id, origin)?;
         query.excluded = Some(excluded);
         query.first_forced_destination()
     }
@@ -56,7 +58,8 @@ impl<'a> StockRebase<'a> {
         game: &'a Game,
         id: UnitId,
     ) -> Option<(Base, PlotId)> {
-        Self::for_aircraft(rules, game, game.units.get(id)?.owner, id)?.first_forced_destination()
+        let unit = game.units.get(id)?;
+        Self::for_aircraft(rules, game, unit.owner, id, unit.plot)?.first_forced_destination()
     }
 
     fn first_forced_destination(&self) -> Option<(Base, PlotId)> {
@@ -159,25 +162,38 @@ impl<'a> StockRebase<'a> {
         game: &'a Game,
         actor: PlayerId,
         id: UnitId,
+        origin: PlotId,
     ) -> Option<Self> {
         let player = game.players.get(actor).filter(|player| player.alive)?;
-        let unit = game
-            .units
-            .get(id)
-            .filter(|u| u.owner == actor && u.hp > 0)?;
-        if rules.units.get_kind(&unit.kind)?.domain != Domain::Air {
-            return None;
-        }
+        let is_aircraft = |kind: &UnitKind| {
+            rules
+                .units
+                .get_kind(kind)
+                .is_some_and(|definition| definition.domain == Domain::Air)
+        };
+        let (position, range) = if let Some(unit) = game.units.get(id) {
+            if unit.owner != actor || unit.hp <= 0 || !is_aircraft(&unit.kind) {
+                return None;
+            }
+            (Some(unit.plot), stock_range(rules, game, id)?)
+        } else {
+            let unit = game
+                .units
+                .unplaced(id)
+                .filter(|unit| unit.owner == actor && unit.hp() > 0 && is_aircraft(&unit.kind))?;
+            let movement = crate::query::unplaced_movement_allowance(rules, game, id, unit);
+            (None, (movement.quarters() / 2) as u32)
+        };
         Some(Self {
             rules,
             game,
             actor,
             player,
-            unit,
+            position,
             current: game.systems.air.aircraft.get(&id),
-            origin: unit.plot,
+            origin,
             excluded: None,
-            range: stock_range(rules, game, id)?,
+            range,
         })
     }
 
@@ -211,7 +227,7 @@ impl<'a> StockRebase<'a> {
     }
 
     fn in_range(&self, plot: PlotId) -> bool {
-        (plot != self.unit.plot || self.intercepting())
+        (self.position != Some(plot) || self.intercepting())
             && self
                 .game
                 .board
@@ -270,9 +286,11 @@ impl<'a> StockRebase<'a> {
             })
             .map(Base::City)
             .or_else(|| tile.district.map(Base::Aerodrome));
+        // A forced Rebase without an origin plot binds to the district using
+        // the candidate search's occupation test at the departing base.
         if let Some(base) = district
             && has_room(base)
-            && !stock_occupied(self.rules, self.game, self.actor, plot)
+            && (self.position.is_none() || !stock_occupied(self.rules, self.game, self.actor, plot))
         {
             return Some(base);
         }
@@ -339,6 +357,23 @@ impl<'a> StockRebase<'a> {
                 offered.insert(resolved).then_some(resolved)
             })
     }
+}
+
+pub(super) fn unplaced_landing(
+    rules: &Ruleset,
+    game: &Game,
+    registration: &UnplacedUnit,
+    plot: PlotId,
+) -> bool {
+    let unit = Unit {
+        owner: registration.owner,
+        kind: registration.kind.clone(),
+        plot,
+        ..Unit::default()
+    };
+    let definition = rules.units.get_kind(&unit.kind).unwrap();
+    crate::diplomacy::border_expulsion::stock_direct_unit_placement(rules, game, &unit, definition)
+        .is_some()
 }
 
 pub(super) fn stock_occupied(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {

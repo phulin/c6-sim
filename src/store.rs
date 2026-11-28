@@ -59,6 +59,14 @@ impl<I: Id, T> Store<I, T> {
         id
     }
 
+    /// Place a registered record into its previously reserved slot.
+    pub(crate) fn fill_reserved(&mut self, id: I, value: T) {
+        let slot = &mut self.slots[id.index()];
+        assert!(slot.is_none(), "reserved slot is already filled");
+        *slot = Some(value);
+        self.live += 1;
+    }
+
     pub fn get(&self, id: I) -> Option<&T> {
         self.slots.get(id.index())?.as_ref()
     }

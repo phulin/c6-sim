@@ -316,11 +316,19 @@ pub(crate) fn deployed(game: &Game, id: UnitId) -> bool {
         .is_some_and(|aircraft| aircraft.patrol.is_some())
 }
 
-fn registered_aircraft_owner(game: &Game, id: UnitId) -> Option<PlayerId> {
-    game.units
-        .get(id)
-        .map(|unit| unit.owner)
-        .or_else(|| game.units.unplaced(id).map(|unit| unit.owner))
+pub(crate) fn stock_carrier_children(rules: &Ruleset, game: &Game, carrier: UnitId) -> Vec<UnitId> {
+    let Some((Some(owner), _, _)) = base_details(rules, game, Base::Carrier(carrier), true) else {
+        return Vec::new();
+    };
+    game.systems
+        .air
+        .aircraft_in_attachment_order()
+        .filter_map(|(id, aircraft)| {
+            (aircraft.base == Base::Carrier(carrier)
+                && game.units.registered_owner(id) == Some(owner))
+            .then_some(id)
+        })
+        .collect()
 }
 
 /// Stock Airstrip pairing uses the aircraft owner's installation at this plot.
@@ -334,7 +342,7 @@ fn matches_installed_base(game: &Game, id: UnitId, base: Base) -> bool {
             .board
             .get(plot)
             .filter(|tile| is_airstrip(tile))
-            .zip(registered_aircraft_owner(game, id))
+            .zip(game.units.registered_owner(id))
             .is_some_and(|(tile, owner)| {
                 game.improvement_owner_at(plot, tile)
                     .is_none_or(|installation_owner| installation_owner == owner)
@@ -827,13 +835,54 @@ fn settle_stock_rebase(
         crate::tactics::update_recovery_after_action(game, id);
         game.units.relocate(id, plot).unwrap().mark_activity();
     }
-    let unit = game.units.get_mut(id).unwrap();
+    finish_stock_rebase(game.units.get_mut(id).unwrap());
+    game.systems.air.pair_aircraft(rules, id, aircraft);
+}
+
+fn finish_stock_rebase(unit: &mut Unit) {
     unit.standing_order = StandingOrder::Waiting {
         activity: WaitingActivity::Heal,
         operation: None,
     };
     unit.movement = crate::MovementPoints::ZERO;
+}
+
+fn settle_plotless_stock_rebase(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    plot: PlotId,
+    aircraft: Aircraft,
+) {
     game.systems.air.pair_aircraft(rules, id, aircraft);
+    let unit = game.units.unplaced(id).unwrap();
+    let owner = unit.owner;
+    let readiness = unit.readiness.unwrap_or_else(|| UnplacedUnitReadiness {
+        movement: crate::query::unplaced_movement_allowance(rules, game, id, unit),
+        attacks_remaining: crate::tactics::attacks_per_turn_with_promotions(
+            game,
+            unit.upgrade.as_ref().map(|progress| &progress.promotions),
+        ),
+    });
+    if rebase::unplaced_landing(rules, game, unit, plot) {
+        // The stock path commits placement before accessing the missing origin.
+        // Retain that committed placement and finish the move without origin effects.
+        let level = game
+            .units
+            .place_unplaced_aircraft_upgrade(id, plot, readiness);
+        game.players.get_mut(owner).unwrap().units.push(id);
+        game.systems.tactics.promotion_levels.insert(id, level);
+        crate::tactics::update_recovery_after_action(game, id);
+        let unit = game.units.get_mut(id).unwrap();
+        unit.mark_activity();
+        finish_stock_rebase(unit);
+    } else {
+        // The pairing takes effect even when the destination declines placement.
+        game.units.unplaced_mut(id).unwrap().readiness = Some(UnplacedUnitReadiness {
+            movement: crate::MovementPoints::ZERO,
+            ..readiness
+        });
+    }
 }
 
 pub(crate) fn relocate_annexed_aircraft(
@@ -1479,7 +1528,7 @@ pub(crate) fn reconcile_with_changes(
     let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
-        let Some(owner) = registered_aircraft_owner(game, id) else {
+        let Some(owner) = game.units.registered_owner(id) else {
             game.systems.air.unpair_aircraft(id);
             changed = true;
             continue;
@@ -1945,11 +1994,7 @@ impl StockTransferAirBases {
             &excluded,
             ordered_parents,
             // A removed Airstrip is still the parent of its old owner's aircraft.
-            |game, id, _| {
-                game.units
-                    .get(id)
-                    .is_some_and(|unit| unit.owner == old_owner)
-            },
+            |game, id, _| game.units.registered_owner(id) == Some(old_owner),
             |_, _| {},
         );
     }
@@ -1981,7 +2026,7 @@ pub(crate) fn settle_stock_airfields(
         .aircraft
         .iter()
         .filter_map(|(&id, aircraft)| {
-            (game.units.get(id).is_some_and(|unit| unit.owner == actor)
+            (game.units.registered_owner(id) == Some(actor)
                 && matches_installed_base(game, id, aircraft.base))
             .then_some(aircraft.base)
         })
@@ -2083,14 +2128,20 @@ fn evacuate_stock_bases_in_order(
     let mut relocated = BTreeSet::new();
     for (base, origin) in ordered_parents {
         for id in aircraft.remove(&base).into_iter().flatten() {
-            if game.units.get(id).is_none() {
+            if game.units.registered_owner(id).is_none() {
                 continue;
             }
+            let placed = game.units.contains(id);
             ready(game, id);
             if let Some((base, plot)) =
                 rebase::StockRebase::forced(rules, game, id, origin, excluded)
             {
-                settle_stock_rebase(rules, game, id, plot, Aircraft { base, patrol: None });
+                let aircraft = Aircraft { base, patrol: None };
+                if placed {
+                    settle_stock_rebase(rules, game, id, plot, aircraft);
+                } else {
+                    settle_plotless_stock_rebase(rules, game, id, plot, aircraft);
+                }
                 relocated.insert(id);
             } else {
                 crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);

@@ -582,9 +582,9 @@ fn nearest_revealed_landing<T>(
     best.map(|(_, plot, landing)| (plot, landing))
 }
 
-/// A freshly created successor requests its predecessor's plot before it has a
-/// location layer. Existing occupants do not take part in this check.
-pub(crate) fn stock_direct_upgrade_landing(
+/// Check direct placement before a unit has a location layer. The defender
+/// lookup cannot see occupants through an unset layer.
+pub(crate) fn stock_direct_unit_placement(
     rules: &Ruleset,
     game: &Game,
     unit: &Unit,
@@ -1213,7 +1213,7 @@ mod tests {
             ..Default::default()
         };
         let landing = |game: &Game| {
-            stock_direct_upgrade_landing(&rules, game, &successor, &rules.units["caravel"])
+            stock_direct_unit_placement(&rules, game, &successor, &rules.units["caravel"])
         };
         assert_eq!(landing(&game), None);
 
@@ -1266,7 +1266,7 @@ mod tests {
             ..Default::default()
         };
         let landing = |game: &Game| {
-            stock_direct_upgrade_landing(&rules, game, &successor, &rules.units["jet_fighter"])
+            stock_direct_unit_placement(&rules, game, &successor, &rules.units["jet_fighter"])
         };
 
         assert_eq!(landing(&game), None);

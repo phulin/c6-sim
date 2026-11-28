@@ -405,8 +405,12 @@ fn begin_activation(
     let early_aircraft = if stock {
         let can_recover = game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
         crate::air::settle_stock_airfields(rules, game, actor, |game, id| {
-            let readiness = UnitReadiness::read(rules, game, id, 0, can_recover);
-            readiness.apply(game.units.get_mut(id).unwrap());
+            if game.units.contains(id) {
+                let readiness = UnitReadiness::read(rules, game, id, 0, can_recover);
+                readiness.apply(game.units.get_mut(id).unwrap());
+            } else {
+                ready_unplaced_unit(rules, game, id);
+            }
         })
     } else {
         BTreeSet::new()
@@ -640,21 +644,11 @@ fn ready_player(
         let unplaced: Vec<_> = game
             .units
             .unplaced_units_in_slot_order(actor)
+            .filter(|(id, _)| !early_aircraft.contains(id))
             .map(|(id, _)| id)
             .collect();
         for id in unplaced {
-            let unit = game.units.unplaced(id).unwrap();
-            let readiness = crate::model::UnplacedUnitReadiness {
-                movement: query::unplaced_movement_allowance(rules, game, id, unit),
-                attacks_remaining: crate::tactics::attacks_per_turn_with_promotions(
-                    game,
-                    unit.upgrade.as_ref().map(|progress| &progress.promotions),
-                ),
-            };
-            game.units
-                .unplaced_mut(id)
-                .unwrap()
-                .reset_readiness(readiness);
+            ready_unplaced_unit(rules, game, id);
         }
         crate::unit_orders::check_starting_orders(rules, game, actor);
         crate::tactics::on_player_turn(rules, game, actor);
@@ -670,6 +664,21 @@ fn ready_player(
         game.systems.npc.captive_influence =
             crate::npc::captive_safety::influence(rules, game, actor);
     }
+}
+
+fn ready_unplaced_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    let unit = game.units.unplaced(id).unwrap();
+    let readiness = crate::model::UnplacedUnitReadiness {
+        movement: query::unplaced_movement_allowance(rules, game, id, unit),
+        attacks_remaining: crate::tactics::attacks_per_turn_with_promotions(
+            game,
+            unit.upgrade.as_ref().map(|progress| &progress.promotions),
+        ),
+    };
+    game.units
+        .unplaced_mut(id)
+        .unwrap()
+        .reset_readiness(readiness);
 }
 
 struct UnitReadiness {
