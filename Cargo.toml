@@ -153,5 +153,5 @@ name = "unit_orders"
 path = "tests/unit_orders.rs"
 
 [profile.test]
-opt-level = 1
+opt-level = 0
 debug = "line-tables-only"
