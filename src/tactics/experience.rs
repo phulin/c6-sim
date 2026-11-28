@@ -220,40 +220,97 @@ fn experience_gain_inner(
         Experience::CityAttack { .. } => (3, false),
         Experience::CityDefense => return 2.min(room),
     };
-    // General effects, government and attacker-only bonuses contribute
-    // independently rounded increments to the fixed-point multiplier.
-    let quantize = |percent: i32| (percent as f32 * (0.01 * 256.0)).floor() as i128;
-    let mut multiplier = 256
-        + quantize(crate::setup::game_difficulty::modifiers(game, u.owner).experience)
-        + quantize(u.training_experience_bonus())
-        + quantize(crate::civilization::complete::experience_percent(
-            rules, game, id,
-        ))
-        + quantize(crate::culture::unit_retirement_bonuses(rules, game, id).2)
-        + quantize(
-            crate::government::abilities(rules, game, u.owner).map_or(0, |a| a.experience_percent),
-        )
-        + crate::ordinary_content::active_policy_effects(rules, game, u.owner)
-            .filter_map(|e| {
-                if let crate::ordinary_content::PolicyEffect::Experience { class, percent } = e {
-                    (class.is_none() || *class == Some(d.class)).then_some(quantize(*percent))
-                } else {
-                    None
-                }
-            })
-            .sum::<i128>();
+    let mut multiplier = general_experience_multiplier(rules, game, id, u, d);
     if initiated {
-        multiplier += quantize(crate::diplomacy::citystate_attack_experience_percent(
+        multiplier += experience_percent_q8(crate::diplomacy::citystate_attack_experience_percent(
             game, u.owner,
-        ));
-    }
-    if d.domain == Domain::Air {
-        multiplier +=
-            quantize(crate::environment::air_experience_percent(game, u.owner) as i32 - 100);
+        ) as f32);
     }
     let gain = (u128::from(base) * multiplier.max(0) as u128).div_ceil(256);
     let limit = if capped { room.min(8) } else { room };
     gain.min(u128::from(limit)) as u32
+}
+
+fn experience_percent_q8(percent: f32) -> i128 {
+    (percent * (0.01_f32 * 256.0)).floor() as i128
+}
+
+fn general_experience_multiplier(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> i128 {
+    use crate::ordinary_content::{PolicyEffect, active_policy_effects};
+
+    let q8 = |percent: i32| experience_percent_q8(percent as f32);
+    let owner = unit.owner;
+    let government = crate::government::abilities(rules, game, owner);
+    let policy_modifiers = active_policy_effects(rules, game, owner)
+        .filter_map(|effect| match effect {
+            PolicyEffect::Experience { class, percent }
+                if class.is_none() || *class == Some(definition.class) =>
+            {
+                Some(q8(*percent))
+            }
+            _ => None,
+        })
+        .sum::<i128>();
+    let dedication = if definition.domain == Domain::Air {
+        q8(crate::environment::air_experience_percent(game, owner) as i32 - 100)
+    } else {
+        0
+    };
+    let unit_modifiers = if rules.id == crate::content::STOCK_RULESET_ID {
+        use crate::model::PermanentAbilityEffect;
+
+        let named_modifiers = unit
+            .permanent_abilities
+            .iter()
+            .filter(|(ability, _)| {
+                ability.effect() != PermanentAbilityEffect::TrainingMovement
+                    && ability.eligible_for(unit.kind.as_str(), definition)
+            })
+            .map(|(_, &percent)| q8(percent))
+            .sum::<i128>();
+        let retirement = game
+            .systems
+            .culture
+            .people_effects
+            .unit_experience_percent
+            .get(&id)
+            .copied()
+            .unwrap_or(0);
+        i128::from(unit.upgrade_experience_modifier_q8)
+            + experience_percent_q8(unit.training_experience_percent as f32)
+            + q8(retirement)
+            + named_modifiers
+    } else {
+        q8(unit.training_experience_bonus())
+            + q8(crate::culture::unit_retirement_bonuses(rules, game, id).2)
+    };
+
+    256 + q8(crate::setup::game_difficulty::modifiers(game, owner).experience)
+        + q8(crate::civilization::complete::experience_percent(
+            rules, game, id,
+        ))
+        + q8(government.map_or(0, |abilities| abilities.experience_percent))
+        + policy_modifiers
+        + dedication
+        + unit_modifiers
+}
+
+/// The stock replacement adds the predecessor multiplier's whole part as a percentage.
+pub(crate) fn stock_upgrade_experience_modifier(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+) -> u64 {
+    let definition = &rules.units[unit.kind.as_str()];
+    let multiplier = general_experience_multiplier(rules, game, id, unit, definition);
+    experience_percent_q8((multiplier.max(0) >> 8) as f32) as u64
 }
 
 #[derive(Clone, Copy)]

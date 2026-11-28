@@ -305,6 +305,140 @@ fn reported_replacement(events: &[String], predecessor: UnitId) -> UnitId {
 }
 
 #[test]
+fn field_upgrade_applies_the_stock_baseline_experience_modifier_after_reload() {
+    let encounter = tactics::Experience::Unit {
+        own_strength: 20,
+        enemy_strength: 20,
+        ranged: false,
+        initiated: true,
+        defeated_enemy: false,
+        opponent: PlayerKind::Major,
+    };
+    let (mut stock, actor, old) = fixture();
+    unlock(&mut stock, actor, &["swordsman"]);
+    assert_eq!(
+        tactics::experience_gain(&stock.rules, &stock.game, old, encounter),
+        4
+    );
+    let mut authored = Simulator {
+        rules: stock.rules.clone(),
+        game: stock.game.clone(),
+    };
+    Arc::make_mut(&mut authored.rules).id = "authored-upgrade-fixture".into();
+    let replacement = upgrade_replacement::upgrade(&mut authored, actor, old);
+    assert_eq!(
+        authored
+            .game
+            .units
+            .get(replacement)
+            .unwrap()
+            .upgrade_experience_modifier_q8,
+        0
+    );
+    assert_eq!(
+        tactics::experience_gain(&authored.rules, &authored.game, replacement, encounter),
+        4
+    );
+
+    let replacement = upgrade_replacement::upgrade(&mut stock, actor, old);
+    let snapshot = stock.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(stock.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        restored
+            .game
+            .units
+            .get(replacement)
+            .unwrap()
+            .upgrade_experience_modifier_q8,
+        2
+    );
+    assert_eq!(
+        tactics::experience_gain(&restored.rules, &restored.game, replacement, encounter),
+        5
+    );
+
+    let mut legacy: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    legacy["game"]["units"]["slots"][replacement.0 as usize]
+        .as_object_mut()
+        .unwrap()
+        .remove("upgrade_experience_modifier_q8")
+        .unwrap();
+    let restored = Simulator::from_snapshot_json(stock.rules.clone(), &legacy.to_string()).unwrap();
+    assert_eq!(
+        restored
+            .game
+            .units
+            .get(replacement)
+            .unwrap()
+            .upgrade_experience_modifier_q8,
+        0
+    );
+}
+
+#[test]
+fn stock_recon_upgrade_snapshots_an_active_survey_policy() {
+    let (mut sim, actor, scout) = fixture();
+    sim.game.units.get_mut(scout).unwrap().kind = "scout".into();
+    unlock(&mut sim, actor, &["skirmisher"]);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("code_of_laws".into());
+    player.civic_research.selected = None;
+    configuration_fixture::select(&mut sim, actor, &["survey"]);
+    let successor = upgrade_replacement::upgrade(&mut sim, actor, scout);
+    let unit = sim.game.units.get(successor).unwrap();
+    assert_eq!(unit.kind, "skirmisher");
+    assert_eq!(unit.upgrade_experience_modifier_q8, 5);
+
+    configuration_fixture::select(&mut sim, actor, &[]);
+    let unit = sim.game.units.get(successor).unwrap();
+    assert_eq!(unit.upgrade_experience_modifier_q8, 5);
+    assert_eq!(
+        tactics::experience_gain(
+            &sim.rules,
+            &sim.game,
+            successor,
+            tactics::Experience::Unit {
+                own_strength: 20,
+                enemy_strength: 20,
+                ranged: true,
+                initiated: true,
+                defeated_enemy: false,
+                opponent: PlayerKind::Major,
+            },
+        ),
+        4
+    );
+}
+
+#[test]
+fn stock_field_upgrade_quantizes_independent_experience_sources_before_snapshot() {
+    let (mut sim, actor, old) = fixture();
+    unlock(&mut sim, actor, &["swordsman"]);
+    Arc::make_mut(&mut sim.rules)
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .abilities
+        .experience_percent = 20;
+    let source = sim.game.units.get_mut(old).unwrap();
+    source.training_experience_percent = 30;
+    source.permanent_abilities.extend([
+        (PermanentUnitAbility::BarracksExperience, 25),
+        (PermanentUnitAbility::TimurExperience, 25),
+    ]);
+
+    let successor = upgrade_replacement::upgrade(&mut sim, actor, old);
+    let unit = sim.game.units.get(successor).unwrap();
+    // The four bonuses sum to 100%, but their Q8 increments sum to 255.
+    assert_eq!(unit.upgrade_experience_modifier_q8, 2);
+    assert_eq!(unit.training_experience_bonus(), 25);
+    assert_eq!(
+        c6_sim::culture::unit_retirement_bonuses(&sim.rules, &sim.game, successor).2,
+        25
+    );
+}
+
+#[test]
 fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
     for (last_unit, closed_borders) in [(false, true), (true, false), (true, true)] {
         let (mut sim, actor, warrior, settler) = unfounded_maori_upgrade_fixture();
@@ -410,6 +544,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
             );
             assert!(successor.promotions.contains("battlecry"));
             assert_eq!(successor.training_experience_bonus(), 25);
+            assert_eq!(successor.upgrade_experience_modifier_q8, 2);
             assert_eq!(tactics::promotion_level(&sim.game, replacement), 2);
             assert_eq!(tactics::formation(&sim.game, replacement), 2);
         } else {
@@ -422,6 +557,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
             assert_eq!(successor["formation"], "CorpsOrFleet");
             assert_eq!(successor["upgrade"]["hp"], 67);
             assert_eq!(successor["upgrade"]["experience"], 7);
+            assert_eq!(successor["upgrade"]["upgrade_experience_modifier_q8"], 2);
             assert_eq!(
                 successor["upgrade"]["promotions"],
                 serde_json::json!(["battlecry"])
@@ -515,6 +651,7 @@ fn stock_naval_upgrade_remains_unplaced_with_adjacent_revealed_coast_after_owner
     assert_eq!(successor["kind"], "caravel");
     assert_eq!(successor["upgrade"]["hp"], 67);
     assert_eq!(successor["upgrade"]["experience"], 7);
+    assert_eq!(successor["upgrade"]["upgrade_experience_modifier_q8"], 2);
 }
 
 #[test]
@@ -1254,13 +1391,20 @@ fn freshly_upgraded_naval_raider_can_fire_without_moving() {
     );
     sim.execute(actor, attack.clone()).unwrap();
     assert!(sim.validate(actor, &attack).is_err());
+    assert_eq!(sim.game.units.get(unit).unwrap().experience, 4);
 }
 
 #[test]
 fn aircraft_upgrade_rekeys_its_carrier_base() {
-    use c6_sim::air::{Aircraft, Base};
+    use c6_sim::{
+        air::{Aircraft, Base},
+        environment::{Age, Dedication},
+    };
     let (mut sim, actor, warrior) = fixture();
     unlock(&mut sim, actor, &["jet_fighter"]);
+    let age = sim.game.systems.environment.eras.get_mut(&actor).unwrap();
+    age.age = Age::Golden;
+    age.dedications.insert(Dedication::SkyAndStars);
     let plot = sim
         .game
         .board
@@ -1287,6 +1431,14 @@ fn aircraft_upgrade_rekeys_its_carrier_base() {
     assert_eq!(sim.game.units.get(jet).unwrap().kind, "jet_fighter");
     assert_eq!(sim.game.units.get(jet).unwrap().plot, plot);
     assert_eq!(sim.game.units.get(jet).unwrap().attacks_remaining, 1);
+    assert_eq!(
+        sim.game
+            .units
+            .get(jet)
+            .unwrap()
+            .upgrade_experience_modifier_q8,
+        5
+    );
     assert!(!sim.game.systems.air.aircraft.contains_key(&fighter));
     assert_eq!(sim.game.systems.air.aircraft.get(&jet), Some(&basing));
     assert!(sim.game.units.contains(carrier));
@@ -1330,6 +1482,7 @@ fn naval_upgrade_transfers_named_experience_and_leaves_hannos_movement_attachmen
     let replacement = sim.game.units.get(nau).unwrap();
     assert_eq!(replacement.kind, "nau");
     assert_eq!(replacement.charges, 2);
+    assert_eq!(replacement.upgrade_experience_modifier_q8, 2);
     assert_eq!(tactics::free_promotion_count(&sim.game, nau), 1);
     assert_eq!(
         c6_sim::culture::unit_retirement_bonuses(&sim.rules, &sim.game, nau),
@@ -1500,6 +1653,7 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
             ),
             (sim.rules.units[&selected].charges, original.embarked, 0, 0)
         );
+        assert_eq!(upgraded.upgrade_experience_modifier_q8, 2);
         assert_eq!(
             upgraded.standing_order,
             StandingOrder::Waiting {

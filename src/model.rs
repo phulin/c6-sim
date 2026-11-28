@@ -377,6 +377,10 @@ fn is_zero_u8(n: &u8) -> bool {
     *n == 0
 }
 
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CityReligionStatus {
     pub majority: Option<ReligionId>,
@@ -1257,7 +1261,7 @@ impl PermanentUnitAbility {
         }
     }
 
-    fn effect(self) -> PermanentAbilityEffect {
+    pub(crate) fn effect(self) -> PermanentAbilityEffect {
         use PermanentAbilityEffect::*;
         match self {
             Self::BarracksExperience
@@ -1311,6 +1315,9 @@ pub struct Unit {
     /// Experience instruction without a named ability and legacy snapshot bonuses.
     #[serde(default)]
     pub training_experience_percent: i64,
+    /// Additional stock experience multiplier from a field upgrade, in units of 1/256.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub upgrade_experience_modifier_q8: u64,
     /// Construction-time instruction without a named ability and legacy snapshot bonuses.
     #[serde(default)]
     pub training_movement_bonus: i32,
@@ -1397,6 +1404,8 @@ impl UnplacedUnit {
 pub(crate) struct UnitUpgradeProgress {
     pub(crate) hp: i32,
     pub(crate) experience: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub(crate) upgrade_experience_modifier_q8: u64,
     pub(crate) promotions: crate::tactics::PromotionSet,
     pub(crate) promotion_level: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1416,6 +1425,7 @@ impl UnitUpgradeProgress {
         Self {
             hp: unit.hp,
             experience: unit.experience,
+            upgrade_experience_modifier_q8: 0,
             promotions: unit.promotions.clone(),
             promotion_level,
             promotion_ready: unit.promotion_ready,
@@ -1435,6 +1445,7 @@ impl UnitUpgradeProgress {
     pub(crate) fn apply_to(self, unit: &mut Unit) {
         unit.hp = self.hp;
         unit.experience = self.experience;
+        unit.upgrade_experience_modifier_q8 = self.upgrade_experience_modifier_q8;
         unit.promotions = self.promotions;
         unit.promotion_ready |= self.promotion_ready;
         for (ability, amount) in self.permanent_abilities {

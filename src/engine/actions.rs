@@ -2000,12 +2000,16 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         .filter(|&owner| owner != old.owner);
     let definition = &rules.units[target];
     let rank = crate::tactics::formation(game, old_id);
-    let progress = UnitUpgradeProgress::from_unit(
+    let mut progress = UnitUpgradeProgress::from_unit(
         &old,
         crate::tactics::promotion_level(game, old_id),
         target,
         definition,
     );
+    if rules.id == STOCK_RULESET_ID {
+        progress.upgrade_experience_modifier_q8 =
+            crate::tactics::stock_upgrade_experience_modifier(rules, game, old_id, &old);
+    }
     let level = progress.promotion_level;
     let levy_positions: Vec<_> = game
         .systems
