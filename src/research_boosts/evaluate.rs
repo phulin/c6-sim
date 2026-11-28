@@ -184,6 +184,7 @@ pub(super) struct Evaluation<'a> {
     player: &'a Player,
     history: Option<&'a History>,
     replacement_bases: Option<&'a ReplacementBases>,
+    government_slots: OnceCell<u32>,
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     district_slots: OnceCell<usize>,
     districts: OnceCell<Vec<&'a District>>,
@@ -210,6 +211,7 @@ impl<'a> Evaluation<'a> {
             player,
             history: game.systems.research_boosts.players.get(&actor),
             replacement_bases,
+            government_slots: OnceCell::new(),
             cities: OnceCell::new(),
             district_slots: OnceCell::new(),
             districts: OnceCell::new(),
@@ -691,11 +693,11 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             })
             .count() as u32,
         PowerPlants => evaluation.operating_buildings().power_plant_districts,
-        GovernmentSlots => rules
-            .governments
-            .get(p.government.as_str())
-            .map(|g| g.military_slots + g.economic_slots + g.diplomatic_slots + g.wildcard_slots)
-            .unwrap_or(0),
+        GovernmentSlots => *evaluation.government_slots.get_or_init(|| {
+            rules.governments.get(p.government.as_str()).map_or(0, |g| {
+                g.military_slots + g.economic_slots + g.diplomatic_slots + g.wildcard_slots
+            })
+        }),
         Artifacts => game
             .systems
             .culture
@@ -819,6 +821,64 @@ mod tests {
         production::ConstructionStatus,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn government_slot_thresholds_use_installed_definitions() {
+        let mut rules = stock_ruleset();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = PlayerId(0);
+        let government_slots = |rules: &Ruleset, game: &Game| {
+            let evaluation = Evaluation::new(
+                rules,
+                game,
+                actor,
+                game.players.get(actor).unwrap(),
+                PlotSources::Board,
+                None,
+            );
+            assert!(matches(
+                &evaluation,
+                &Condition::AtLeast(Metric::GovernmentSlots, 0)
+            ));
+            assert!(evaluation.government_slots.get().is_none());
+            let count = count(&evaluation, &Metric::GovernmentSlots);
+            assert_eq!(evaluation.government_slots.get(), Some(&count));
+            for minimum in [6, 8, 10] {
+                assert_eq!(
+                    matches(
+                        &evaluation,
+                        &Condition::AtLeast(Metric::GovernmentSlots, minimum)
+                    ),
+                    count >= minimum,
+                );
+            }
+            count
+        };
+
+        assert_eq!(government_slots(&rules, &game), 2);
+        rules
+            .governments
+            .get_mut("chiefdom")
+            .unwrap()
+            .wildcard_slots = 5;
+        assert_eq!(government_slots(&rules, &game), 7);
+
+        let player = game.players.get_mut(actor).unwrap();
+        player.government = "authored_government".into();
+        assert_eq!(government_slots(&rules, &game), 0);
+        rules.governments.insert(
+            "authored_government".into(),
+            crate::rules::GovernmentDef {
+                military_slots: 1,
+                economic_slots: 2,
+                diplomatic_slots: 3,
+                wildcard_slots: 4,
+                ..Default::default()
+            },
+        );
+        let restored = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert_eq!(government_slots(&rules, &restored), 10);
+    }
 
     #[test]
     fn operating_buildings_count_districts_and_share_university_candidates() {
