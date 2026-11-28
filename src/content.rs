@@ -540,6 +540,8 @@ pub fn stock_ruleset() -> Ruleset {
     install_resource_amenity_order(&mut rules);
     rules.unit_production_rules = crate::production_rules::catalog::compile(&rules);
     crate::unit_economy::install(&mut rules).expect("stock unit acquisition registry is valid");
+    let research_domains = crate::research::membership::Domains::new(&rules);
+    rules.policies.build_research_hints(&research_domains);
     rules
 }
 

@@ -247,7 +247,7 @@ impl<'a> PolicyAssessment<'a> {
         let (id, definition) = definition.ok_or(PolicyRejection::Message("unknown policy"))?;
         let requirements_met = match &self.prerequisites {
             Some(prerequisites) => prerequisites.requirements_met(id),
-            None => crate::query::requirements_met(p, &definition.requirements),
+            None => rules.policies.requirements_met(id, definition, p),
         };
         if !requirements_met {
             return Err(PolicyRejection::Message(
@@ -298,14 +298,7 @@ impl<'a> PolicyAssessment<'a> {
                 None => card
                     .obsolete_by
                     .iter()
-                    .filter_map(|k| rules.policies.get(k))
-                    .any(|successor| {
-                        successor
-                            .requirements
-                            .civic
-                            .as_ref()
-                            .is_some_and(|k| p.civics.contains(k))
-                    }),
+                    .any(|key| rules.policies.successor_civic_completed(key, p)),
             }
         {
             return Err(PolicyRejection::Message("policy is obsolete"));

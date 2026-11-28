@@ -6,6 +6,7 @@ use super::{
 use crate::{
     ids::Id,
     model::{Key, Player},
+    research::membership::{CivicId, Domains, TechnologyId},
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
 use std::{
@@ -46,9 +47,72 @@ impl PolicyNames {
 pub struct PolicyCatalog {
     names: Arc<PolicyNames>,
     definitions: Vec<PolicyDef>,
+    research_hints: Option<Arc<[PolicyResearchHints]>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PolicyResearchHints {
+    technology: Option<TechnologyId>,
+    civic: Option<CivicId>,
 }
 
 impl PolicyCatalog {
+    pub(crate) fn build_research_hints(&mut self, domains: &Domains) {
+        self.research_hints = Some(
+            self.values()
+                .map(|definition| PolicyResearchHints {
+                    technology: definition
+                        .requirements
+                        .technology
+                        .as_ref()
+                        .and_then(|key| domains.technologies.id(key)),
+                    civic: definition
+                        .requirements
+                        .civic
+                        .as_ref()
+                        .and_then(|key| domains.civics.id(key)),
+                })
+                .collect(),
+        );
+    }
+
+    pub(crate) fn requirements_met(
+        &self,
+        id: PolicyId,
+        definition: &PolicyDef,
+        player: &Player,
+    ) -> bool {
+        let requirements = &definition.requirements;
+        let Some(hints) = &self.research_hints else {
+            return crate::query::requirements_met(player, requirements);
+        };
+        let hints = hints[id.index()];
+        requirements.technology.as_deref().is_none_or(|key| {
+            player
+                .technologies
+                .contains_with_hint(hints.technology, key)
+        }) && requirements
+            .civic
+            .as_deref()
+            .is_none_or(|key| player.civics.contains_with_hint(hints.civic, key))
+            && requirements
+                .resource
+                .as_deref()
+                .is_none_or(|key| crate::query::has_resource(player, key))
+    }
+
+    pub(crate) fn successor_civic_completed(&self, key: &str, player: &Player) -> bool {
+        self.identified(key).is_some_and(|(id, successor)| {
+            successor.requirements.civic.as_deref().is_some_and(|key| {
+                let hint = self
+                    .research_hints
+                    .as_ref()
+                    .and_then(|hints| hints[id.index()].civic);
+                player.civics.contains_with_hint(hint, key)
+            })
+        })
+    }
+
     pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&PolicyDef>
     where
         Key: Borrow<Q>,
@@ -68,10 +132,9 @@ impl PolicyCatalog {
     where
         Key: Borrow<Q>,
     {
-        self.names
-            .search(key)
-            .ok()
-            .map(|i| &mut self.definitions[i])
+        let i = self.names.search(key).ok()?;
+        self.research_hints = None;
+        Some(&mut self.definitions[i])
     }
 
     pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
@@ -82,6 +145,7 @@ impl PolicyCatalog {
     }
 
     pub fn insert(&mut self, key: Key, definition: PolicyDef) -> Option<PolicyDef> {
+        self.research_hints = None;
         match self.names.search(&key) {
             Ok(i) => Some(std::mem::replace(&mut self.definitions[i], definition)),
             Err(i) => {
@@ -97,11 +161,13 @@ impl PolicyCatalog {
         Key: Borrow<Q>,
     {
         let i = self.names.search(key).ok()?;
+        self.research_hints = None;
         Arc::make_mut(&mut self.names).0.remove(i);
         Some(self.definitions.remove(i))
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&Key, &mut PolicyDef) -> bool) {
+        self.research_hints = None;
         let kept: Vec<_> = self
             .names
             .0
@@ -184,6 +250,7 @@ impl FromIterator<(Key, PolicyDef)> for PolicyCatalog {
         Self {
             names: Arc::new(PolicyNames(keys)),
             definitions,
+            research_hints: None,
         }
     }
 }
@@ -201,6 +268,7 @@ impl<'de> Deserialize<'de> for PolicyCatalog {
         Ok(Self {
             names: Arc::new(PolicyNames(keys)),
             definitions,
+            research_hints: None,
         })
     }
 }
@@ -774,6 +842,112 @@ mod tests {
         rules::{PolicySlot, Ruleset},
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn stock_research_hints_follow_policy_names_across_shifted_rules_and_saves() {
+        use crate::research::planning::Compiled;
+
+        let stock = Ruleset::stock();
+        let mut authored = stock.clone();
+        let domains = Domains::new(&stock);
+        let original = domains.civics.id("code_of_laws").unwrap();
+        authored
+            .civics
+            .insert("aaa_authored".into(), Default::default());
+        assert_eq!(stock.id, authored.id);
+        let shifted = Domains::new(&authored);
+        let collision = shifted
+            .civics
+            .entries()
+            .find_map(|(id, key)| (id == original).then_some(key.clone()))
+            .unwrap();
+        assert_ne!(collision, "code_of_laws");
+
+        let mut game = new_game(&stock, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let check = |rules: &Ruleset, game: &crate::model::Game, completed| {
+            let player = game.players.get(actor).unwrap();
+            let (id, definition) = rules.policies.identified("discipline").unwrap();
+            assert_eq!(
+                rules.policies.research_hints.as_ref().unwrap()[id.index()].civic,
+                Some(original)
+            );
+            assert_eq!(
+                rules.policies.requirements_met(id, definition, player),
+                completed
+            );
+            assert_eq!(
+                rules
+                    .policies
+                    .successor_civic_completed("discipline", player),
+                completed
+            );
+            assert_eq!(
+                crate::ordinary_content::policy_allowed(rules, game, actor, "discipline").is_ok(),
+                completed,
+            );
+        };
+        Compiled::new(&stock, &game).bind_membership(&mut game);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("code_of_laws".into());
+        check(&stock, &game, true);
+
+        let research = Compiled::new(&authored, &game);
+        research.bind_membership(&mut game);
+        let player = game.players.get_mut(actor).unwrap();
+        player.civics.clear();
+        player.civics.insert(collision);
+        check(&authored, &game, false);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("code_of_laws".into());
+        check(&authored, &game, true);
+
+        authored.civics.remove("code_of_laws");
+        Compiled::new(&authored, &game).bind_membership(&mut game);
+        check(&authored, &game, true);
+        let mut loaded = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        check(&authored, &loaded, true);
+        Compiled::new(&authored, &loaded).bind_membership(&mut loaded);
+        check(&authored, &loaded, true);
+    }
+
+    #[test]
+    fn edited_or_decoded_policy_catalogs_discard_stock_research_hints() {
+        let stock = Ruleset::stock();
+        let mut edited = stock.policies.clone();
+        edited.get_mut("discipline").unwrap().requirements.civic = Some("authored".into());
+        assert!(edited.research_hints.is_none());
+
+        let mut edited = stock.policies.clone();
+        edited.insert("discipline".into(), PolicyDef::default());
+        assert!(edited.research_hints.is_none());
+
+        let mut edited = stock.policies.clone();
+        edited.remove("discipline").unwrap();
+        assert!(edited.research_hints.is_none());
+
+        let mut edited = stock.policies.clone();
+        edited.retain(|_, definition| {
+            definition.requirements.civic = None;
+            true
+        });
+        assert!(edited.research_hints.is_none());
+
+        let mut edited = stock.policies.clone();
+        edited.clear();
+        assert!(edited.research_hints.is_none());
+
+        let wire = serde_json::to_vec(&stock.policies).unwrap();
+        let loaded: PolicyCatalog = serde_json::from_slice(&wire).unwrap();
+        assert!(loaded.research_hints.is_none());
+        assert_eq!(serde_json::to_vec(&loaded).unwrap(), wire);
+    }
 
     #[test]
     fn installed_ordinals_share_definitions_and_preserve_named_wire() {

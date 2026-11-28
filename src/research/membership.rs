@@ -190,6 +190,25 @@ impl<I: Id> ResearchMembership<I> {
         }
     }
 
+    /// A catalog hint can point into a different lexical domain after a rules edit.
+    pub(crate) fn contains_with_hint(&self, id: Option<I>, key: &str) -> bool {
+        if let Storage::Bound(set) = &self.0 {
+            if set.len == 0 {
+                return set.extra.contains(key);
+            }
+            if let Some(id) = id
+                && set
+                    .domain
+                    .keys
+                    .get(id.index())
+                    .is_some_and(|name| name == key)
+            {
+                return set.contains_id(id);
+            }
+        }
+        self.contains(key)
+    }
+
     pub fn insert(&mut self, key: Key) -> bool {
         self.insert_name(Cow::Owned(key))
     }
