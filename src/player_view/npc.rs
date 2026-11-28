@@ -44,6 +44,17 @@ impl PlayerView<'_> {
             && crate::npc::city_state_improvements::assigned_builder(self.game, unit)
     }
 
+    pub(crate) fn npc_free_city_worker(&self, unit: &Unit) -> bool {
+        self.rules.id == crate::content::STOCK_RULESET_ID
+            && self.kind() == PlayerKind::FreeCities
+            && self.rules.units.get_kind(&unit.kind).is_some_and(|def| {
+                def.class == crate::rules::UnitClass::Civilian
+                    && def.domain == crate::rules::Domain::Land
+                    && def.can_improve
+            })
+            && workers::capabilities(self.rules, unit).repair
+    }
+
     /// Whether the plot currently shows a Tribal Village.
     pub fn visible_tribal_village(&self, plot: PlotId) -> bool {
         self.movement_facts().visible_village(plot)

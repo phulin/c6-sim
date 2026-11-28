@@ -3,7 +3,7 @@ use crate::{
     action_space::{ActionFamily, Availability, Family},
     engine::{AttackTarget, Command, Error, Obligation},
     ids::{CityId, UnitId},
-    model::Unit,
+    model::{PlayerKind, Unit},
     player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
     rng::Rng,
@@ -58,6 +58,14 @@ impl NpcPolicy {
             {
                 return Ok(fixed(vec![wander]));
             }
+            if view.kind() == PlayerKind::FreeCities
+                && let Some(skip) =
+                    free_city_worker_skip(view, &view.npc_policy_facts(), |command| {
+                        self.activation.unused(command)
+                    })
+            {
+                return Ok(fixed(vec![skip]));
+            }
             return Ok(fixed(view.end_turn_option().into_iter().collect()));
         }
         Ok(self.borrowed_optional(view))
@@ -80,6 +88,7 @@ impl NpcPolicy {
             })
             .collect();
         units.sort_unstable_by_key(|(id, _)| *id);
+        units.retain(|&(_, unit)| !view.npc_free_city_worker(unit));
 
         // Follow the representative order across Base, Navigation, Attack and
         // Tactics families. Screen each group as it is added so both route
@@ -174,6 +183,14 @@ impl NpcPolicy {
             };
         }
         if highest <= 0 {
+            if view.kind() == PlayerKind::FreeCities
+                && let Some(skip) = free_city_worker_skip(view, &facts, &allowed)
+            {
+                return BorrowedChoices {
+                    commands: vec![skip],
+                    routes,
+                };
+            }
             // Primitive and domain choices at zero can tie even when all
             // positive orders have already been used during this activation.
             let mut ordered = residual_base_orders(view, &units);
@@ -193,6 +210,25 @@ impl NpcPolicy {
         commands.retain(|command| Self::score(&facts, command, &routes) == highest);
         BorrowedChoices { commands, routes }
     }
+}
+
+// Free City Builders have no improvement planner. Homeland skips them.
+fn free_city_worker_skip(
+    view: &PlayerView<'_>,
+    facts: &PolicyFacts<'_>,
+    allowed: impl Fn(&Command) -> bool,
+) -> Option<Command> {
+    view.owned_units()
+        .filter(|&(id, unit)| {
+            unit.hp > 0 && view.npc_free_city_worker(unit) && unit_ready(facts, id)
+        })
+        .filter_map(|(unit, _)| {
+            let skip = Command::SkipUnit { unit };
+            (allowed(&skip) && view.npc_unit_order_options(unit).any(|order| order == skip))
+                .then_some((unit, skip))
+        })
+        .min_by_key(|&(unit, _)| unit)
+        .map(|(_, skip)| skip)
 }
 
 fn city_ids(view: &PlayerView<'_>, select: impl Fn(CityId) -> bool) -> Vec<CityId> {

@@ -1141,6 +1141,121 @@ fn stock_free_cities_attempt_a_builder_for_foreign_repairs_without_drawing_a_cla
 }
 
 #[test]
+fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
+    use c6_sim::policy::{NpcPolicy, Policy};
+
+    for farm in [REINFORCEMENT_PLOT, PlotId(69)] {
+        let (mut sim, city, owner) = reinforcement_fixture();
+        let challenger_cities = sim.game.players.get(CHALLENGER).unwrap().cities.clone();
+        for city in challenger_cities {
+            production::select(
+                &sim.rules,
+                &mut sim.game,
+                city,
+                Production::Unit("warrior".into()),
+            )
+            .unwrap();
+        }
+        assert_eq!(sim.game.board.distance(REINFORCEMENT_CENTER, farm), Some(1));
+        for (_, state) in sim.game.cities.iter_mut() {
+            state.territory.remove(&farm);
+        }
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .insert(farm);
+        let tile = sim.game.board.get_mut(farm).unwrap();
+        tile.owner = Some(owner);
+        tile.improvement = Some(c6_sim::model::Improvement {
+            kind: "farm".into(),
+            pillaged: true,
+        });
+        for _ in 0..5 {
+            activate_free_cities(&mut sim, owner);
+        }
+        let (builder, kind, spawn) = defenders(&sim.game, city)[2];
+        assert_eq!((kind, spawn), ("builder", REINFORCEMENT_PLOT));
+        let player = sim.game.players.get_mut(owner).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        production::select(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            Production::Unit("warrior".into()),
+        )
+        .unwrap();
+        for unit in associated_defenders(&sim.game, city) {
+            if unit != builder {
+                sim.execute(owner, engine::Command::DisbandUnit { unit })
+                    .unwrap();
+            }
+        }
+
+        let repair = engine::Command::RepairTile { builder };
+        let skip = engine::Command::SkipUnit { unit: builder };
+        let mut policy = NpcPolicy::new(0);
+        let mut warrior = None;
+        for activation in 0..2 {
+            let view = sim.player_view().unwrap();
+            assert!(view.is_visible(farm));
+            if let Some(warrior) = warrior {
+                assert!(c6_sim::visibility::unit_visible(
+                    &sim.rules, &sim.game, owner, warrior
+                ));
+                assert!(c6_sim::systems::is_at_war(&sim.game, owner, CHALLENGER));
+            }
+            assert_eq!(view.allows(&repair).unwrap(), spawn == farm);
+            assert_eq!(policy.choose_view(&view).unwrap(), Some(skip.clone()));
+            sim.execute(owner, skip.clone()).unwrap();
+            let unit = sim.game.units.get(builder).unwrap();
+            assert_eq!(unit.plot, spawn);
+            assert_eq!(unit.charges, 3);
+            assert_eq!(unit.standing_order, c6_sim::model::StandingOrder::Hold);
+            assert!(
+                sim.game
+                    .board
+                    .get(farm)
+                    .unwrap()
+                    .improvement
+                    .as_ref()
+                    .unwrap()
+                    .pillaged
+            );
+            if activation == 0 {
+                let hostile_plot = PlotId(53);
+                assert_eq!(sim.game.board.distance(spawn, hostile_plot), Some(1));
+                warrior = Some(support::unit(
+                    &mut sim,
+                    CHALLENGER.0,
+                    "warrior",
+                    hostile_plot,
+                ));
+            }
+            for actor in [owner, CHALLENGER, OUTGOING] {
+                sim.execute(actor, engine::Command::EndTurn).unwrap();
+            }
+            assert_eq!(sim.game.active_player, owner);
+        }
+        if spawn == farm {
+            sim.execute(owner, repair).unwrap();
+            assert!(
+                !sim.game
+                    .board
+                    .get(farm)
+                    .unwrap()
+                    .improvement
+                    .as_ref()
+                    .unwrap()
+                    .pillaged
+            );
+        }
+    }
+}
+
+#[test]
 fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_plot() {
     for (seen_before_attempt, current, expected) in [
         (false, PlotId(70), "builder"),
