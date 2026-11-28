@@ -73,10 +73,6 @@ fn arena() -> (Ruleset, Game, PlayerId, CityId, PlotId, Production) {
         TechnologyId::Machinery.into(),
         rules.technologies[&ResearchKey::Technology(TechnologyId::Writing)].clone(),
     );
-    rules.civics.insert(
-        CivicId::FutureCivic.into(),
-        rules.civics[&ResearchKey::Civic(CivicId::CodeOfLaws)].clone(),
-    );
     rules.resources.insert(
         ResourceKind::Coal,
         rules.resources[ResourceKind::Iron].clone(),
