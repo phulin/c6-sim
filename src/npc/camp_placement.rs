@@ -644,6 +644,7 @@ mod tests {
                 },
             ],
             areas: [(area, Area { size: 431 })].into(),
+            plot_areas: None,
         });
         let mut candidates = Candidates::find(&game);
         assert_eq!(
@@ -701,6 +702,7 @@ mod tests {
                 (large_area, Area { size: 11 }),
             ]
             .into(),
+            plot_areas: None,
         });
 
         let small_site = PlotId(0);

@@ -41,13 +41,15 @@ impl RegionAnalysis {
             .zip(&self.areas.plot_areas)
             .map(|(tile, &area)| is_open_land(tile).then_some(area))
             .collect();
-        region_partition::build(
+        let mut partition = region_partition::build(
             board,
             &passable_land_areas,
             self.areas.areas,
             &self.chokepoints.lines,
             &self.chokepoints.active,
-        )
+        );
+        partition.plot_areas = Some(self.areas.plot_areas);
+        partition
     }
 }
 

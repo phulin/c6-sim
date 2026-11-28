@@ -1,5 +1,8 @@
 //! Map Regions and Area sizes recorded during map setup.
-use crate::{hex::Board, ids::PlotId};
+use crate::{
+    hex::{Board, HexGeometry},
+    ids::PlotId,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -31,6 +34,9 @@ pub struct Partition {
     /// Map analysis iteration order, independent of ID and plot order.
     pub regions: Vec<MapRegion>,
     pub areas: BTreeMap<AreaId, Area>,
+    /// Plot-indexed labels from the final setup Area analysis, absent in older saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plot_areas: Option<Vec<AreaId>>,
 }
 
 impl Partition {
@@ -74,6 +80,26 @@ impl Partition {
             }
             remaining -= area.size;
         }
+        if let Some(plot_areas) = &self.plot_areas {
+            let dimensions = HexGeometry::new(board.width, board.height, board.wrap_x);
+            if plot_areas.len() != board.plots.len()
+                || dimensions.is_none_or(|geometry| geometry.plot_count() != plot_areas.len())
+            {
+                return Err("Area assignment does not cover board".into());
+            }
+            let mut counts = BTreeMap::new();
+            for &area in plot_areas {
+                *counts.entry(area).or_default() += 1;
+            }
+            if counts.len() != self.areas.len()
+                || self
+                    .areas
+                    .iter()
+                    .any(|(id, area)| counts.get(id) != Some(&area.size))
+            {
+                return Err("Area assignment does not match Area records".into());
+            }
+        }
         Ok(())
     }
 }
@@ -98,6 +124,7 @@ mod tests {
                 area: Some(AREA),
             }],
             areas: [(AREA, Area { size: 3 })].into(),
+            plot_areas: Some(vec![AREA; 3]),
         };
         (board, partition)
     }
@@ -114,6 +141,15 @@ mod tests {
         let restored: State = serde_json::from_value(snapshot.clone()).unwrap();
         assert_eq!(restored.map_regions, Some(partition));
         assert!(restored.map_regions.unwrap().validate(&board).is_ok());
+
+        snapshot["map_regions"]
+            .as_object_mut()
+            .unwrap()
+            .remove("plot_areas");
+        let legacy: State = serde_json::from_value(snapshot.clone()).unwrap();
+        let partition = legacy.map_regions.unwrap();
+        assert!(partition.plot_areas.is_none());
+        assert!(partition.validate(&board).is_ok());
 
         snapshot.as_object_mut().unwrap().remove("map_regions");
         let legacy: State = serde_json::from_value(snapshot).unwrap();
@@ -151,8 +187,24 @@ mod tests {
         bad.areas.get_mut(&AREA).unwrap().size = 0;
         assert!(bad.validate(&board).is_err());
 
-        let mut bad = valid;
+        let mut bad = valid.clone();
         bad.areas.insert(AreaId(8), Area { size: 1 });
         assert!(bad.validate(&board).is_err());
+
+        let mut bad = valid.clone();
+        bad.plot_areas.as_mut().unwrap().pop();
+        assert!(bad.validate(&board).is_err());
+
+        let mut bad = valid.clone();
+        bad.plot_areas.as_mut().unwrap()[0] = AreaId(8);
+        assert!(bad.validate(&board).is_err());
+
+        let mut bad = valid.clone();
+        bad.areas.get_mut(&AREA).unwrap().size = 2;
+        assert!(bad.validate(&board).is_err());
+
+        let mut board = board;
+        board.height = 2;
+        assert!(valid.validate(&board).is_err());
     }
 }
