@@ -61,7 +61,7 @@ impl GovernmentKind {
     pub(crate) fn needs_binding(&self, names: &Arc<GovernmentNames>) -> bool {
         match &self.0 {
             super::rule_keys::RuleKey::Bound { .. } => self.0.bound_id(names).is_none(),
-            super::rule_keys::RuleKey::Named(key) => names.resolve(key.as_ref()).is_some(),
+            _ => names.resolve(self.as_str()).is_some(),
         }
     }
 

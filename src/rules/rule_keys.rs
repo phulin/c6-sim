@@ -72,6 +72,14 @@ impl<I: Id> RuleNames<I> {
 pub(super) enum RuleKey<I> {
     Named(Box<str>),
     Bound { names: Arc<RuleNames<I>>, id: I },
+    Missing(Arc<MissingRuleKey<I>>),
+}
+
+/// A name known to be absent from one installed table. The lexical key
+/// remains available for saves and lookups in other name tables.
+pub(super) struct MissingRuleKey<I> {
+    names: Arc<RuleNames<I>>,
+    key: Box<str>,
 }
 
 impl<I: Id> RuleKey<I> {
@@ -79,6 +87,7 @@ impl<I: Id> RuleKey<I> {
         match self {
             Self::Named(key) => key,
             Self::Bound { names, id } => names.key(*id),
+            Self::Missing(missing) => &missing.key,
         }
     }
 
@@ -94,6 +103,27 @@ impl<I: Id> RuleKey<I> {
             .or_else(|| names.resolve(self.as_str()))
     }
 
+    pub(super) fn id_for_remembering_missing(&self, names: &Arc<RuleNames<I>>) -> Option<I> {
+        match self {
+            Self::Bound { names: source, id } if Arc::ptr_eq(source, names) => Some(*id),
+            Self::Missing(missing) if Arc::ptr_eq(&missing.names, names) => None,
+            _ => names.resolve(self.as_str()),
+        }
+    }
+
+    pub(super) fn bind_remembering_missing(&mut self, names: &Arc<RuleNames<I>>) {
+        if matches!(self, Self::Missing(missing) if Arc::ptr_eq(&missing.names, names)) {
+            return;
+        }
+        self.bind(names);
+        if let Self::Named(key) = self {
+            *self = Self::Missing(Arc::new(MissingRuleKey {
+                names: Arc::clone(names),
+                key: std::mem::take(key),
+            }));
+        }
+    }
+
     pub(super) fn bind(&mut self, names: &Arc<RuleNames<I>>) {
         if self.bound_id(names).is_some() {
             return;
@@ -106,7 +136,7 @@ impl<I: Id> RuleKey<I> {
     }
 
     pub(super) fn unbind(&mut self) {
-        if matches!(self, Self::Bound { .. }) {
+        if !matches!(self, Self::Named(_)) {
             *self = Self::Named(self.as_str().into());
         }
     }
@@ -160,10 +190,10 @@ macro_rules! rule_kind {
     ($(#[$meta:meta])* $kind:ident, $id:ident, $names:ident) => {
         $crate::rules::rule_keys::rule_kind!(@id $(#[$meta])* $kind, pub(crate) $id, $names);
     };
-    ($(#[$meta:meta])* $kind:ident, pub $id:ident, $names:ident) => {
-        $crate::rules::rule_keys::rule_kind!(@id $(#[$meta])* $kind, pub $id, $names);
+    ($(#[$meta:meta])* $kind:ident, pub $id:ident, $names:ident $(, $bind:ident)?) => {
+        $crate::rules::rule_keys::rule_kind!(@id $(#[$meta])* $kind, pub $id, $names $(, $bind)?);
     };
-    (@id $(#[$meta:meta])* $kind:ident, $visibility:vis $id:ident, $names:ident) => {
+    (@id $(#[$meta:meta])* $kind:ident, $visibility:vis $id:ident, $names:ident $(, $bind:ident)?) => {
         /// An ordinal in an installed catalog's lexical key order.
         #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
         $visibility struct $id(usize);
@@ -178,9 +208,9 @@ macro_rules! rule_kind {
             }
         }
 
-        $crate::rules::rule_keys::rule_kind!(@with_id $(#[$meta])* $kind, $id, $names);
+        $crate::rules::rule_keys::rule_kind!(@with_id $(#[$meta])* $kind, $id, $names $(, $bind)?);
     };
-    (@with_id $(#[$meta:meta])* $kind:ident, $id:ident, $names:ident) => {
+    (@with_id $(#[$meta:meta])* $kind:ident, $id:ident, $names:ident $(, $bind:ident)?) => {
         pub(crate) type $names = $crate::rules::rule_keys::RuleNames<$id>;
 
         $(#[$meta])*
@@ -194,7 +224,7 @@ macro_rules! rule_kind {
             }
 
             pub(crate) fn bind(&mut self, names: &std::sync::Arc<$names>) {
-                self.0.bind(names);
+                $crate::rules::rule_keys::rule_kind!(@bind self.0, names $(, $bind)?);
             }
         }
 
@@ -253,6 +283,12 @@ macro_rules! rule_kind {
                 self.as_str() == other
             }
         }
+    };
+    (@bind $key:expr, $names:expr) => {
+        $key.bind($names)
+    };
+    (@bind $key:expr, $names:expr, $bind:ident) => {
+        $key.$bind($names)
     };
 }
 pub(super) use rule_kind;
