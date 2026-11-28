@@ -3,12 +3,12 @@ use crate::{
     civilization::{ContentKind, replacement_for},
     ids::*,
     model::*,
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset, UnitClass, compiled_buildings::BuildingNames},
 };
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet, HashMap},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 /// Replacement identity follows actual content regardless of the current owner's civilization.
@@ -41,12 +41,16 @@ pub(super) fn owns_world_wonder(game: &Game, actor: PlayerId) -> bool {
     })
 }
 /// Precompute replacement chains once for the installed trigger catalog.
-pub(super) struct ReplacementBases(HashMap<String, String>);
+pub(super) struct ReplacementBases {
+    by_key: HashMap<String, String>,
+    targets: BuildingTargets,
+    building_groups: OnceLock<Option<BuildingGroups>>,
+}
 
 impl ReplacementBases {
-    pub(super) fn new(rules: &Ruleset) -> Self {
-        Self(
-            rules
+    pub(super) fn new(rules: &Ruleset, targets: BuildingTargets) -> Self {
+        Self {
+            by_key: rules
                 .unique_content
                 .iter()
                 .filter_map(|(key, content)| {
@@ -54,7 +58,104 @@ impl ReplacementBases {
                     Some((key.clone(), base(rules, key).to_owned()))
                 })
                 .collect(),
-        )
+            targets,
+            building_groups: OnceLock::new(),
+        }
+    }
+
+    fn building_groups(&self, rules: &Ruleset, game: &Game) -> Option<&BuildingGroups> {
+        self.building_groups
+            .get_or_init(|| BuildingGroups::new(rules, game, self))
+            .as_ref()
+    }
+}
+
+const UNIVERSITY: u32 = 1;
+const POWER_PLANTS: u32 = 0b1110;
+
+/// Count only the building groups requested by this session's trigger catalog.
+#[derive(Clone)]
+pub(super) struct BuildingTargets(Vec<&'static str>);
+
+impl Default for BuildingTargets {
+    fn default() -> Self {
+        Self(vec![
+            "university",
+            "coal_power_plant",
+            "oil_power_plant",
+            "nuclear_power_plant",
+        ])
+    }
+}
+
+impl BuildingTargets {
+    fn index(&self, key: &str) -> Option<usize> {
+        self.0.iter().position(|&target| target == key)
+    }
+
+    pub(super) fn insert(&mut self, key: &'static str) -> usize {
+        self.index(key).unwrap_or_else(|| {
+            self.0.push(key);
+            self.0.len() - 1
+        })
+    }
+
+    pub(super) fn include_nested(&mut self, items: &[Condition]) {
+        for item in items {
+            match item {
+                Condition::AtLeast(Metric::Buildings(key), _) => {
+                    self.insert(key);
+                }
+                Condition::All(items) => self.include_nested(items),
+                _ => {}
+            }
+        }
+    }
+}
+
+struct BuildingGroups {
+    names: Arc<BuildingNames>,
+    by_id: Vec<u32>,
+}
+
+impl BuildingGroups {
+    fn new(rules: &Ruleset, game: &Game, bases: &ReplacementBases) -> Option<Self> {
+        let targets = &bases.targets;
+        let names = game.systems.building_names.as_ref()?;
+        // Named inventories can contain undefined keys. The typed inventory
+        // iterator omits them, including authored aliases of tracked targets.
+        if targets.0.len() > u32::BITS as usize
+            || !names.matches(rules)
+            || targets.0.iter().any(|&key| names.resolve(key).is_none())
+            || bases.by_key.iter().any(|(key, base)| {
+                targets.index(base).is_some() && names.resolve(key.as_str()).is_none()
+            })
+        {
+            return None;
+        }
+        let by_id = names
+            .keys()
+            .iter()
+            .map(|key| {
+                let base = bases
+                    .by_key
+                    .get(key.as_str())
+                    .map_or(key.as_str(), String::as_str);
+                targets.index(base).map_or(0, |index| 1 << index)
+            })
+            .collect();
+        Some(Self {
+            names: Arc::clone(names),
+            by_id,
+        })
+    }
+
+    fn operating<'a>(&'a self, district: &'a District) -> impl Iterator<Item = u32> + 'a {
+        district
+            .buildings
+            .installed_ids(&self.names)
+            .filter(|&(_, status)| status == BuildingStatus::Intact)
+            .map(|(id, _)| self.by_id[id.index()])
     }
 }
 
@@ -69,11 +170,15 @@ struct UnpillagedImprovementCounts<'a> {
     total: u32,
 }
 
-#[derive(Default)]
 struct OperatingBuildings<'a> {
-    by_kind: BTreeMap<&'a str, BuildingDistrictCount>,
+    tallies: BuildingTallies<'a>,
     power_plant_districts: u32,
     university_plots: Vec<PlotId>,
+}
+
+enum BuildingTallies<'a> {
+    Named(BTreeMap<&'a str, BuildingDistrictCount>),
+    Indexed([u32; u32::BITS as usize]),
 }
 
 struct BuildingDistrictCount {
@@ -266,25 +371,63 @@ impl<'a> Evaluation<'a> {
 
     fn base(&self, key: &'a str) -> &'a str {
         match self.replacement_bases {
-            Some(bases) => bases.0.get(key).map_or(key, String::as_str),
+            Some(bases) => bases.by_key.get(key).map_or(key, String::as_str),
             None => base(self.rules, key),
+        }
+    }
+
+    fn building_groups(&self) -> Option<&BuildingGroups> {
+        self.replacement_bases?
+            .building_groups(self.rules, self.game)
+    }
+
+    pub(super) fn operating_building_count(&self, key: &str, index: Option<usize>) -> u32 {
+        match &self.operating_buildings().tallies {
+            BuildingTallies::Named(tallies) => tallies.get(key).map_or(0, |tally| tally.count),
+            BuildingTallies::Indexed(tallies) => index
+                .or_else(|| self.replacement_bases?.targets.index(key))
+                .map_or(0, |index| tallies[index]),
         }
     }
 
     fn operating_buildings(&self) -> &OperatingBuildings<'a> {
         self.buildings.get_or_init(|| {
-            let mut buildings = OperatingBuildings::default();
+            if let Some(groups) = self.building_groups() {
+                let mut tallies = [0; u32::BITS as usize];
+                let mut power_plant_districts = 0;
+                let mut university_plots = Vec::new();
+                for district in self.districts() {
+                    let present = groups
+                        .operating(district)
+                        .fold(0, |mask, group| mask | group);
+                    power_plant_districts += u32::from(present & POWER_PLANTS != 0);
+                    if present & UNIVERSITY != 0 {
+                        university_plots.push(district.plot);
+                    }
+                    // A base building and its replacements set the same bit.
+                    let mut remaining = present;
+                    while remaining != 0 {
+                        tallies[remaining.trailing_zeros() as usize] += 1;
+                        remaining &= remaining - 1;
+                    }
+                }
+                return OperatingBuildings {
+                    tallies: BuildingTallies::Indexed(tallies),
+                    power_plant_districts,
+                    university_plots,
+                };
+            }
+            let mut tallies = BTreeMap::new();
+            let mut power_plant_districts = 0;
+            let mut university_plots = Vec::new();
             for (index, district) in self.districts().iter().enumerate() {
                 let mut has_power_plant = false;
                 for building in district.buildings.unpillaged() {
                     let kind = self.base(building);
-                    let tally = buildings
-                        .by_kind
-                        .entry(kind)
-                        .or_insert(BuildingDistrictCount {
-                            count: 0,
-                            last_district: usize::MAX,
-                        });
+                    let tally = tallies.entry(kind).or_insert(BuildingDistrictCount {
+                        count: 0,
+                        last_district: usize::MAX,
+                    });
                     // A base building and any of its replacements count as one in this district.
                     if tally.last_district == index {
                         continue;
@@ -295,13 +438,17 @@ impl<'a> Evaluation<'a> {
                         "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant" => {
                             has_power_plant = true;
                         }
-                        "university" => buildings.university_plots.push(district.plot),
+                        "university" => university_plots.push(district.plot),
                         _ => {}
                     }
                 }
-                buildings.power_plant_districts += u32::from(has_power_plant);
+                power_plant_districts += u32::from(has_power_plant);
             }
-            buildings
+            OperatingBuildings {
+                tallies: BuildingTallies::Named(tallies),
+                power_plant_districts,
+                university_plots,
+            }
         })
     }
 
@@ -318,6 +465,12 @@ impl<'a> Evaluation<'a> {
             return buildings.university_plots.iter().copied().any(by_mountain);
         }
         // This check can succeed before the rest of the player's buildings need to be read.
+        if let Some(groups) = self.building_groups() {
+            return self.districts().iter().any(|district| {
+                groups.operating(district).any(|group| group == UNIVERSITY)
+                    && by_mountain(district.plot)
+            });
+        }
         self.districts().iter().any(|district| {
             district
                 .buildings
@@ -522,11 +675,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .iter()
             .filter(|unit| unit.base_kind == *key)
             .count() as u32,
-        Buildings(key) => evaluation
-            .operating_buildings()
-            .by_kind
-            .get(key)
-            .map_or(0, |tally| tally.count),
+        Buildings(key) => evaluation.operating_building_count(key, None),
         Districts(key) => evaluation
             .districts()
             .iter()
@@ -957,8 +1106,15 @@ mod tests {
         let encoded = serde_json::to_string(&game).unwrap();
         let named: Game = serde_json::from_str(&encoded).unwrap();
         game.bind_building_types(&rules);
-        let bases = ReplacementBases::new(&rules);
-        for (game, bases) in [(&named, None), (&game, Some(&bases))] {
+        let mut targets = BuildingTargets::default();
+        targets.insert("installed_university");
+        let bases = ReplacementBases::new(&rules, targets);
+        assert!(bases.building_groups(&rules, &game).is_some());
+        for (game, bases) in [
+            (&named, None),
+            (&named, Some(&bases)),
+            (&game, Some(&bases)),
+        ] {
             let evaluation = Evaluation::new(
                 &rules,
                 game,
@@ -981,5 +1137,88 @@ mod tests {
             assert!(!threshold(Metric::PowerPlants, 2));
             assert!(matches(&evaluation, &Condition::UniversityByMountain));
         }
+    }
+
+    #[test]
+    fn building_groups_follow_research_replacements_in_authored_rules() {
+        let mut rules = stock_ruleset();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = PlayerId(0);
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let mut district = District {
+            city,
+            ..District::default()
+        };
+        district.buildings.install("authored_school".into());
+        let district = game.districts.insert(district);
+        game.cities.get_mut(city).unwrap().districts.push(district);
+
+        for (key, replaces) in [
+            ("authored_school", "undefined_school"),
+            ("undefined_school", "university"),
+        ] {
+            rules.unique_content.insert(
+                key.into(),
+                UniqueContent {
+                    constructible: true,
+                    kind: ContentKind::Unit,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(replaces.into()),
+                },
+            );
+        }
+        rules.buildings.insert(
+            "authored_school".into(),
+            rules.buildings["university"].clone(),
+        );
+        rules.buildings.insert(
+            "undefined_school".into(),
+            rules.buildings["university"].clone(),
+        );
+        game.bind_building_types(&rules);
+        let count = |rules: &Ruleset, game: &Game, bases: &ReplacementBases| {
+            let evaluation = Evaluation::new(
+                rules,
+                game,
+                actor,
+                game.players.get(actor).unwrap(),
+                PlotSources::Board,
+                Some(bases),
+            );
+            let university = bases.targets.index("university");
+            evaluation.operating_building_count("university", university)
+        };
+        let bases = ReplacementBases::new(&rules, BuildingTargets::default());
+        assert!(bases.building_groups(&rules, &game).is_some());
+        assert_eq!(count(&rules, &game, &bases), 1);
+
+        // An undefined intermediary still supplies a replacement base. An
+        // undefined installed alias is also legal in an unbound inventory.
+        rules.buildings.remove("undefined_school");
+        game.bind_building_types(&rules);
+        let bases = ReplacementBases::new(&rules, BuildingTargets::default());
+        assert!(bases.building_groups(&rules, &game).is_none());
+        assert_eq!(count(&rules, &game, &bases), 1);
+
+        let inventory = &mut game.districts.get_mut(district).unwrap().buildings;
+        inventory.set_pillaged("authored_school", true);
+        inventory.install("undefined_school".into());
+        game.bind_building_types(&rules);
+        assert_eq!(count(&rules, &game, &bases), 1);
+
+        // Even the count target itself may be absent from the building catalog.
+        rules.buildings.remove("university");
+        let inventory = &mut game.districts.get_mut(district).unwrap().buildings;
+        inventory.set_pillaged("undefined_school", true);
+        inventory.install("university".into());
+        game.bind_building_types(&rules);
+        let bases = ReplacementBases::new(&rules, BuildingTargets::default());
+        assert!(bases.building_groups(&rules, &game).is_none());
+        assert_eq!(count(&rules, &game, &bases), 1);
     }
 }
