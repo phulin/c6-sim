@@ -601,11 +601,16 @@ fn add_credit(
     if base < ProductionWork::ZERO {
         return Err("negative production credit".into());
     }
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let mut c = game.cities.get(city).ok_or("unknown production city")?;
-    if c.production
-        .as_ref()
-        .is_some_and(|item| unavailable_building_repair(rules, game, city, item))
-    {
+    if c.production.as_ref().is_some_and(|item| {
+        if stock && matches!(item, Production::Building(_)) {
+            crate::query::can_continue_production(rules, game, city, item).is_err()
+        } else {
+            unavailable_building_repair(rules, game, city, item)
+        }
+    }) {
+        // Preserve the supplied work, then apply the new front's production rate.
         retire_active(rules, game, city);
         super::advance_queue(rules, game, city);
         work = work.map(|work| ModifiedCredit::live(work.overflow_eligible));
@@ -631,7 +636,6 @@ fn add_credit(
         let cost = crate::query::production_cost_in_city(rules, game, city, selected?)?;
         Some((work, cost))
     });
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     // Authored rates use the pre-debit state. Stock factors see the debit.
     let authored_rate = priced_work
         .filter(|_| !stock)

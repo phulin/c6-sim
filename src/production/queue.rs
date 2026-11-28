@@ -498,7 +498,7 @@ fn start_head(rules: &Ruleset, game: &mut Game, city: CityId, selection: Selecti
     apply_selection(rules, game, selection);
 }
 
-/// Check each new front against current admission and skip invalid stock spatial orders.
+/// Check each new front against current admission, discarding rejected heads when required.
 pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
     loop {
         match plan_head(rules, game, city, None) {
@@ -515,6 +515,7 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                             || crate::fortifications::recovery(rules, item)
                                 && crate::fortifications::recovery_gate(rules, game, city).is_err()
                     }
+                    Some(Production::Building(_)) => rules.id == crate::content::STOCK_RULESET_ID,
                     Some(item) if stock_spatial_order(rules, item) => true,
                     Some(item) => unavailable_building_repair(rules, game, city, item),
                     None => false,

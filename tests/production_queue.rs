@@ -5,12 +5,13 @@ use c6_sim::{
         Command, Currency, Obligation, Simulator, complete_city_production, grant_research,
         transfer_city,
     },
-    ids::{CityId, PlayerId},
+    ids::{CityId, DistrictId, PlayerId},
     model::{City, OriginalVegetation, Production, Terrain},
     production::{self, ConstructionStatus, PRODUCTION_QUEUE_LIMIT, QueueEdit},
     query,
     rules::{ProjectDef, Ruleset},
     setup::{GameConfig, new_game},
+    tactics::RepairTarget,
     unit_economy::ResourcePayment,
     visibility,
 };
@@ -81,6 +82,203 @@ fn add_to_completion(sim: &mut Simulator, city: CityId, extra: i32) {
         (cost - progress + extra).max(0),
     )
     .unwrap();
+}
+
+fn finish_active(sim: &mut Simulator, city: CityId) {
+    add_to_completion(sim, city, 0);
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+}
+
+fn university_fixture(rules: Ruleset) -> (Simulator, PlayerId, CityId, DistrictId) {
+    let (mut sim, actor, city) = fixture(rules);
+    for tech in ["writing", "education"] {
+        grant_research(&sim.rules, &mut sim.game, actor, tech, false).unwrap();
+    }
+    let plot = current(&sim, city)
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            query::can_place_district(&sim.rules, &sim.game, city, plot, "campus").is_ok()
+        })
+        .unwrap();
+    let campus = Production::District {
+        kind: "campus".into(),
+        plot,
+        layout: Default::default(),
+    };
+    for item in [&campus, &building("library")] {
+        sim.execute(actor, append(city, item)).unwrap();
+        finish_active(&mut sim, city);
+    }
+    let district = sim.game.board.get(plot).unwrap().district.unwrap();
+    (sim, actor, city, district)
+}
+
+fn pillage_university_prerequisite(
+    sim: &mut Simulator,
+    district: DistrictId,
+    pillage_campus: bool,
+) -> Production {
+    let campus = sim.game.districts.get_mut(district).unwrap();
+    let repair = if pillage_campus {
+        campus.pillaged = true;
+        RepairTarget::District(district)
+    } else {
+        campus.buildings.set_pillaged("library", true);
+        RepairTarget::Building {
+            district,
+            building: "library".into(),
+        }
+    };
+    Production::Repair(repair)
+}
+
+#[test]
+fn stock_building_with_pillaged_prerequisite_is_skipped_and_keeps_its_work() {
+    for pillage_campus in [false, true] {
+        let (mut sim, actor, city, campus) = university_fixture(Ruleset::stock());
+        let university = building("university");
+        let scout = unit("scout");
+        sim.execute(actor, append(city, &university)).unwrap();
+        let work = 123;
+        production::add(&sim.rules, &mut sim.game, city, work).unwrap();
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: building("monument"),
+            },
+        )
+        .unwrap();
+        sim.execute(actor, append(city, &university)).unwrap();
+        sim.execute(actor, append(city, &scout)).unwrap();
+        let repair = pillage_university_prerequisite(&mut sim, campus, pillage_campus);
+        assert_eq!(
+            current(&sim, city).production_bank.queue,
+            [university.clone(), scout.clone()]
+        );
+
+        finish_active(&mut sim, city);
+        let c = current(&sim, city);
+        assert_eq!(c.production, Some(scout));
+        assert!(c.production_bank.queue.is_empty());
+        assert_eq!(c.production_bank.invested(&university), work);
+
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: repair,
+            },
+        )
+        .unwrap();
+        finish_active(&mut sim, city);
+        assert!(current(&sim, city).production.is_none());
+        sim.execute(actor, append(city, &university)).unwrap();
+        assert_eq!(current(&sim, city).production, Some(university));
+        assert_eq!(production::progress(&sim.game, city), work);
+    }
+}
+
+#[test]
+fn authored_building_with_pillaged_prerequisite_keeps_waiting_at_the_front() {
+    let mut rules = Ruleset::stock();
+    rules.id = "authored_building_queue".into();
+    let (mut sim, actor, city, campus) = university_fixture(rules);
+    let university = building("university");
+    let scout = unit("scout");
+    for item in [&building("monument"), &university, &scout] {
+        sim.execute(actor, append(city, item)).unwrap();
+    }
+    pillage_university_prerequisite(&mut sim, campus, false);
+
+    finish_active(&mut sim, city);
+    let c = current(&sim, city);
+    assert!(c.production.is_none());
+    assert_eq!(c.production_bank.queue, [university, scout]);
+    assert!(
+        production::queue_head_status(&sim.rules, &sim.game, city)
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn recurring_work_keeps_the_original_building_yield_and_uses_the_next_orders_rate() {
+    use c6_sim::{
+        diplomacy::{CityState, CityStateCategory, CityStateIdentity},
+        model::{Player, PlayerKind},
+    };
+
+    let (mut sim, actor, city, campus) = university_fixture(Ruleset::stock());
+    let state = sim.game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    sim.game.systems.diplomacy.city_states.insert(
+        state,
+        CityState {
+            identity: CityStateIdentity::Brussels,
+            category: CityStateCategory::Industrial,
+            quests: Default::default(),
+        },
+    );
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.envoys.insert(state, 1);
+    player
+        .civics
+        .extend(["code_of_laws".into(), "craftsmanship".into()]);
+    player.civic_research.selected = Some("foreign_trade".into());
+    player.policies = ["agoge".into(), "god_king".into()].into();
+    let university = building("university");
+    let warrior = unit("warrior");
+    sim.execute(actor, append(city, &university)).unwrap();
+    let prior_work = 123;
+    production::add(&sim.rules, &mut sim.game, city, prior_work).unwrap();
+    sim.execute(actor, append(city, &warrior)).unwrap();
+    pillage_university_prerequisite(&mut sim, campus, false);
+
+    let building_yield = query::city_yields(&sim.rules, &sim.game, city).production;
+    let mut replacement = sim.game.clone();
+    production::select(&sim.rules, &mut replacement, city, warrior.clone()).unwrap();
+    let unit_yield = query::city_yields(&sim.rules, &replacement, city).production;
+    assert_eq!(building_yield - unit_yield, 100);
+    let credited = query::production_yield(&sim.rules, &replacement, city, building_yield);
+    assert!(credited > building_yield);
+
+    next_activation(&mut sim, actor);
+    let c = current(&sim, city);
+    assert_eq!(c.production, Some(warrior));
+    assert!(c.production_bank.queue.is_empty());
+    assert_eq!(c.production_bank.invested(&university), prior_work);
+    assert_eq!(production::progress(&sim.game, city), credited);
+}
+
+#[test]
+fn direct_work_skips_an_invalid_active_building_and_preserves_its_investment() {
+    let (mut sim, actor, city, campus) = university_fixture(Ruleset::stock());
+    let university = building("university");
+    let monument = building("monument");
+    sim.execute(actor, append(city, &university)).unwrap();
+    let prior_work = 123;
+    production::add(&sim.rules, &mut sim.game, city, prior_work).unwrap();
+    sim.execute(actor, append(city, &monument)).unwrap();
+    pillage_university_prerequisite(&mut sim, campus, true);
+
+    let new_work = 465;
+    production::add(&sim.rules, &mut sim.game, city, new_work).unwrap();
+    let c = current(&sim, city);
+    assert_eq!(c.production, Some(monument));
+    assert!(c.production_bank.queue.is_empty());
+    assert_eq!(c.production_bank.invested(&university), prior_work);
+    assert_eq!(production::progress(&sim.game, city), new_work);
 }
 
 #[test]
