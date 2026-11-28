@@ -2160,12 +2160,16 @@ mod tests {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
         let key = "authored_research_gate";
+        let civic_key = "authored_civic";
         let requirements = Requirements {
             technology: Some("legacy_technology".into()),
-            civic: Some("code_of_laws".into()),
+            civic: Some(civic_key.into()),
             resource: Some("iron".into()),
         };
         let rules = Arc::make_mut(&mut sim.rules);
+        rules
+            .civics
+            .insert(civic_key.into(), ResearchDef::default());
         rules.buildings.insert(
             key.into(),
             BuildingDef {
@@ -2228,9 +2232,9 @@ mod tests {
                 player.technologies.remove("legacy_technology");
             }
             if civic {
-                player.civics.insert("code_of_laws".into());
+                player.civics.insert(civic_key.into());
             } else {
-                player.civics.remove("code_of_laws");
+                player.civics.remove(civic_key);
             }
             player.resources.insert("iron".into(), iron);
             let available = technology && civic && iron > 0;
