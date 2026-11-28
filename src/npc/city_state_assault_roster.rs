@@ -123,14 +123,21 @@ impl<'a> AssaultRoster<'a> {
         &self,
         eligible: impl FnMut(UnitId, &Unit, &UnitDef) -> bool,
     ) -> Result<Vec<LandRecruit>, MissingStockUnitId> {
+        self.in_stock_id_order(self.eligible_units(eligible).map(AssaultUnit::recruit))
+    }
+
+    pub(crate) fn in_stock_id_order(
+        &self,
+        recruits: impl IntoIterator<Item = LandRecruit>,
+    ) -> Result<Vec<LandRecruit>, MissingStockUnitId> {
         let mut ordered = Vec::new();
-        for unit in self.eligible_units(eligible) {
+        for recruit in recruits {
             let stock_id = self
                 .game
                 .units
-                .stock_owner_unit_id(unit.unit)
-                .ok_or(MissingStockUnitId(unit.unit))?;
-            ordered.push((stock_id.raw(), unit.recruit()));
+                .stock_owner_unit_id(recruit.unit)
+                .ok_or(MissingStockUnitId(recruit.unit))?;
+            ordered.push((stock_id.raw(), recruit));
         }
         ordered.sort_unstable_by_key(|&(stock_id, _)| stock_id);
         Ok(ordered.into_iter().map(|(_, recruit)| recruit).collect())

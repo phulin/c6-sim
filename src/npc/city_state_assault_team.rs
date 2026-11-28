@@ -248,8 +248,6 @@ pub(crate) struct NavalTeamCounts {
 }
 
 impl NavalTeamCounts {
-    const INITIAL_RECRUITMENT_RANGE: u32 = 10;
-
     pub(crate) fn from_roles(members: impl IntoIterator<Item = LandRoleMask>) -> Self {
         let mut team = Self::default();
         for roles in members {
@@ -302,13 +300,10 @@ impl NavalTeamCounts {
         candidates: &[LandRecruit],
         team_score: i64,
         minimum_qualifying_score: i64,
-        initial_recruitment: bool,
     ) -> Vec<UnitId> {
         let matching = candidates.iter().filter(|candidate| {
             candidate.roles.contains(LandRole::Naval)
                 && !(self.has_civilian_leader && candidate.roles.contains(LandRole::CivilianLeader))
-                && (!initial_recruitment
-                    || candidate.rally_distance <= Self::INITIAL_RECRUITMENT_RANGE)
         });
         let mut recruits = Vec::new();
         append_strength_recruits(
@@ -498,26 +493,22 @@ mod tests {
         let counts = NavalTeamCounts::default();
         let target_strength = 45;
         let near = recruit(1, Naval.mask(), 20, 2);
-        let at_initial_limit = recruit(2, Naval.mask(), 20, 10);
-        let outside_initial_limit = recruit(3, Naval.mask(), 40, 11);
-        let candidates = [at_initial_limit, outside_initial_limit, near];
+        let farther = recruit(2, Naval.mask(), 20, 10);
+        let farthest = recruit(3, Naval.mask(), 40, 11);
+        let candidates = [farther, farthest, near];
 
         assert!(counts.is_ready(0));
         assert_eq!(
-            counts.select_recruits(&candidates, 0, target_strength, true),
-            [near.unit, at_initial_limit.unit]
+            counts.select_recruits(&candidates, 0, target_strength),
+            [near.unit, farther.unit, farthest.unit]
         );
         assert_eq!(
-            counts.select_recruits(&candidates, 0, target_strength, false),
-            [near.unit, at_initial_limit.unit, outside_initial_limit.unit]
-        );
-        assert_eq!(
-            counts.select_recruits(&candidates, 25, target_strength, true),
+            counts.select_recruits(&candidates, 25, target_strength),
             [near.unit]
         );
         assert!(
             counts
-                .select_recruits(&candidates, 45, target_strength, true)
+                .select_recruits(&candidates, 45, target_strength)
                 .is_empty()
         );
     }
@@ -540,7 +531,7 @@ mod tests {
         let candidates = [embarked_melee, melee_ships[0], ranged_ship, melee_ships[1]];
 
         assert_eq!(
-            NavalTeamCounts::default().select_recruits(&candidates, 0, 45, true),
+            NavalTeamCounts::default().select_recruits(&candidates, 0, 45),
             [melee_ships[0].unit, melee_ships[1].unit, ranged_ship.unit]
         );
         let counts = NavalTeamCounts::from_roles([naval_melee, naval_ranged]);
@@ -560,13 +551,10 @@ mod tests {
         let candidates = [stronger_but_farther, first, ship, tied];
 
         assert_eq!(
-            NavalTeamCounts::default().select_recruits(&candidates, 0, 20, true),
+            NavalTeamCounts::default().select_recruits(&candidates, 0, 20),
             [first.unit, tied.unit, ship.unit]
         );
         let counts = NavalTeamCounts::from_roles([admiral]);
-        assert_eq!(
-            counts.select_recruits(&candidates, 0, 20, true),
-            [ship.unit]
-        );
+        assert_eq!(counts.select_recruits(&candidates, 0, 20), [ship.unit]);
     }
 }
