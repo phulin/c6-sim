@@ -1,5 +1,8 @@
 //! Dense resource identities shared by plot deposits and player balances.
-use super::{ResourceDef, Ruleset, rule_keys::rule_kind};
+use super::{
+    ResourceClass, ResourceDef, Ruleset, compiled_construction::ResearchRequirement,
+    rule_keys::rule_kind,
+};
 use crate::{
     ids::Id,
     model::{Key, Player},
@@ -34,29 +37,83 @@ impl ResourceKind {
     }
 }
 
-pub(crate) struct CompiledResources<'r> {
-    rules: &'r Ruleset,
-    pub(super) names: Arc<ResourceTypeNames>,
-    definitions: Option<Box<[&'r ResourceDef]>>,
+#[derive(Clone, Copy)]
+pub(crate) struct ResourceConstruction<'r> {
+    pub(crate) class: ResourceClass,
+    harvest: Option<ResearchRequirement<'r, TechnologyId>>,
+    reveal: Option<ResearchRequirement<'r, TechnologyId>>,
 }
 
-impl<'r> CompiledResources<'r> {
-    pub(super) fn new(rules: &'r Ruleset, names: Arc<ResourceTypeNames>) -> Self {
+impl<'r> ResourceConstruction<'r> {
+    fn new(
+        definition: &'r ResourceDef,
+        requirement: impl Fn(&'r str) -> ResearchRequirement<'r, TechnologyId>,
+    ) -> Self {
         Self {
-            rules,
-            definitions: names
-                .matches(rules)
-                .then(|| rules.resources.values().collect()),
-            names,
+            class: definition.class,
+            harvest: definition
+                .harvest
+                .as_ref()
+                .map(|harvest| requirement(&harvest.technology)),
+            reveal: definition.reveal_technology.as_deref().map(requirement),
         }
     }
 
-    pub(crate) fn definition(&self, kind: &ResourceKind) -> Option<&'r ResourceDef> {
-        let Some(definitions) = &self.definitions else {
-            return self.rules.resources.get(kind.as_str());
-        };
+    pub(crate) fn by_name(definition: &'r ResourceDef) -> Self {
+        Self::new(definition, ResearchRequirement::Named)
+    }
+
+    pub(crate) fn can_harvest(&self, technologies: &MembershipLookup<'_, TechnologyId>) -> bool {
+        self.harvest
+            .is_some_and(|requirement| requirement.completed(technologies))
+    }
+
+    pub(crate) fn hidden_by_technology(
+        &self,
+        technologies: &MembershipLookup<'_, TechnologyId>,
+    ) -> bool {
+        self.reveal
+            .is_some_and(|requirement| !requirement.completed(technologies))
+    }
+}
+
+pub(crate) struct CompiledResources<'r> {
+    pub(super) names: Arc<ResourceTypeNames>,
+    entries: Box<[ResourceConstruction<'r>]>,
+}
+
+impl<'r> CompiledResources<'r> {
+    pub(super) fn new(
+        rules: &'r Ruleset,
+        names: Arc<ResourceTypeNames>,
+        technologies: &Domain<TechnologyId>,
+    ) -> Self {
+        Self {
+            names: if names.matches(rules) {
+                names
+            } else {
+                ResourceTypeNames::new(rules)
+            },
+            entries: rules
+                .resources
+                .values()
+                .map(|definition| {
+                    ResourceConstruction::new(definition, |key| {
+                        ResearchRequirement::new(technologies, key)
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn construction(&self, kind: &ResourceKind) -> Option<ResourceConstruction<'r>> {
         let id = kind.id_for(&self.names)?;
-        definitions.get(id.index()).copied()
+        self.entries.get(id.index()).copied()
+    }
+
+    pub(crate) fn construction_by_key(&self, key: &str) -> Option<ResourceConstruction<'r>> {
+        let id = self.names.resolve(key)?;
+        self.entries.get(id.index()).copied()
     }
 }
 
@@ -70,8 +127,7 @@ pub(crate) struct ResourceRevealRequirements<'r> {
 struct ResourceRevealRequirement<'r> {
     name: &'r str,
     resource_id: Option<ResourceTypeId>,
-    technology: &'r str,
-    technology_id: Option<TechnologyId>,
+    technology: ResearchRequirement<'r, TechnologyId>,
 }
 
 #[derive(Default)]
@@ -108,10 +164,11 @@ impl<'r> ResourceRevealRequirements<'r> {
                     resource_id: resource_names
                         .as_ref()
                         .and_then(|names| names.resolve(resource)),
-                    technology,
-                    technology_id: technologies
+                    technology: technologies
                         .as_ref()
-                        .and_then(|domain| domain.id(technology)),
+                        .map_or(ResearchRequirement::Named(technology), |domain| {
+                            ResearchRequirement::new(domain, technology)
+                        }),
                 })
             })
             .collect();
@@ -143,11 +200,9 @@ impl<'r> ResourceRevealRequirements<'r> {
         hidden.by_id.fill(false);
         hidden.by_name.clear();
         for requirement in &self.requirements {
-            let completed = match requirement.technology_id {
-                Some(id) => membership.contains(id, || requirement.technology),
-                None => membership.contains_undefined(requirement.technology),
-            };
-            if !completed && !grants.is_some_and(|grants| grants.contains(requirement.name)) {
+            if !requirement.technology.completed(&membership)
+                && !grants.is_some_and(|grants| grants.contains(requirement.name))
+            {
                 hidden.by_name.push(requirement.name);
                 if let Some(id) = requirement.resource_id {
                     hidden.by_id[id.index()] = true;
@@ -290,17 +345,19 @@ mod tests {
         assert_ne!(shared, aluminum);
         assert_eq!(shared.0.bound_id(&source), aluminum.0.bound_id(&target));
 
+        let domains = crate::research::membership::Domains::new(&target_rules);
         for names in [&source, &target] {
-            let compiled = CompiledResources::new(&target_rules, Arc::clone(names));
+            let compiled =
+                CompiledResources::new(&target_rules, Arc::clone(names), &domains.technologies);
             assert_eq!(
-                compiled.definition(&shared).unwrap().class,
+                compiled.construction(&shared).unwrap().class,
                 ResourceClass::Luxury
             );
             assert_eq!(
-                compiled.definition(&aluminum).unwrap().class,
+                compiled.construction(&aluminum).unwrap().class,
                 ResourceClass::Strategic
             );
-            assert!(compiled.definition(&zinc).is_none());
+            assert!(compiled.construction(&zinc).is_none());
         }
 
         let mut balances = ResourceBalances::default();

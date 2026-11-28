@@ -8,25 +8,37 @@ pub(crate) struct Removal {
     pub production: i32,
 }
 
-pub(crate) fn definition(feature: Feature) -> Option<Removal> {
-    Some(match feature {
-        Feature::Woods => Removal {
+pub(crate) const DEFINITIONS: [(Feature, Removal); 3] = [
+    (
+        Feature::Woods,
+        Removal {
             technology: "mining",
             food: 0,
             production: 2000,
         },
-        Feature::Rainforest => Removal {
+    ),
+    (
+        Feature::Rainforest,
+        Removal {
             technology: "bronze_working",
             food: 1000,
             production: 1000,
         },
-        Feature::Marsh => Removal {
+    ),
+    (
+        Feature::Marsh,
+        Removal {
             technology: "irrigation",
             food: 2000,
             production: 0,
         },
-        _ => return None,
-    })
+    ),
+];
+
+pub(crate) fn definition(feature: Feature) -> Option<Removal> {
+    DEFINITIONS
+        .into_iter()
+        .find_map(|(kind, removal)| (feature == kind).then_some(removal))
 }
 
 pub(crate) fn assess_plot(player: &Player, tile: &Plot) -> Result<Removal, &'static str> {

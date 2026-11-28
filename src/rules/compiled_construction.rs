@@ -5,8 +5,9 @@ use super::{
     compiled_wonders::WonderType,
 };
 use crate::{
+    feature_removal,
     ids::{Id, PlayerId},
-    model::{BuildingKind, DistrictKind, Era, Player, ProjectKind, UnitKind, WonderKind},
+    model::{BuildingKind, DistrictKind, Era, Feature, Player, ProjectKind, UnitKind, WonderKind},
     query::{self, construction::player::ConstructionCategory},
     research::membership::{
         CivicId, Domain, Domains, MembershipLookup, ResearchMembership, TechnologyId,
@@ -25,13 +26,13 @@ pub(super) enum ResourceRequirement<'r> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ResearchRequirement<'r, I> {
+pub(super) enum ResearchRequirement<'r, I> {
     Installed { id: I, key: &'r str },
     Named(&'r str),
 }
 
 impl<'r, I: Id> ResearchRequirement<'r, I> {
-    fn new(domain: &Domain<I>, key: &'r str) -> Self {
+    pub(super) fn new(domain: &Domain<I>, key: &'r str) -> Self {
         domain
             .id(key)
             .map_or(Self::Named(key), |id| Self::Installed { id, key })
@@ -45,7 +46,7 @@ impl<'r, I: Id> ResearchRequirement<'r, I> {
         }
     }
 
-    fn completed(&self, membership: &MembershipLookup<'_, I>) -> bool {
+    pub(super) fn completed(&self, membership: &MembershipLookup<'_, I>) -> bool {
         match *self {
             Self::Installed { id, key } => membership.contains(id, || key),
             Self::Named(key) => membership.contains_undefined(key),
@@ -186,6 +187,8 @@ pub(super) struct CompiledConstruction<'r> {
     steam_power: ResearchRequirement<'static, TechnologyId>,
     masonry: ResearchRequirement<'static, TechnologyId>,
     resources: CompiledResources<'r>,
+    feature_removal:
+        [(Feature, ResearchRequirement<'static, TechnologyId>); feature_removal::DEFINITIONS.len()],
     buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
     category_luxuries: [bool; ConstructionCategory::ALL.len()],
     research_eligibility: RwLock<BTreeMap<PlayerId, Arc<ResearchEligibility>>>,
@@ -200,8 +203,14 @@ impl<'r> CompiledConstruction<'r> {
         let mut compiled = Self {
             steam_power: ResearchRequirement::new(&research.technologies, "steam_power"),
             masonry: ResearchRequirement::new(&research.technologies, "masonry"),
+            resources: CompiledResources::new(rules, resource_names, &research.technologies),
+            feature_removal: feature_removal::DEFINITIONS.map(|(feature, removal)| {
+                (
+                    feature,
+                    ResearchRequirement::new(&research.technologies, removal.technology),
+                )
+            }),
             research,
-            resources: CompiledResources::new(rules, resource_names),
             buildings: Vec::new(),
             category_luxuries: ConstructionCategory::ALL
                 .map(|category| category.needs_luxuries(rules)),
@@ -347,6 +356,28 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
 
     pub(crate) fn resources(&self) -> &'a CompiledResources<'r> {
         &self.rules.construction.resources
+    }
+
+    pub(crate) fn technology_completions<'p>(
+        &self,
+        player: &'p Player,
+    ) -> MembershipLookup<'p, TechnologyId> {
+        player
+            .technologies
+            .lookup(&self.rules.construction.research.technologies)
+    }
+
+    pub(crate) fn feature_removal_researched(
+        &self,
+        feature: Feature,
+        technologies: &MembershipLookup<'_, TechnologyId>,
+    ) -> bool {
+        self.rules
+            .construction
+            .feature_removal
+            .iter()
+            .find(|(kind, _)| *kind == feature)
+            .is_none_or(|(_, requirement)| requirement.completed(technologies))
     }
 
     pub(crate) fn infrastructure(
