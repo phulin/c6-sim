@@ -71,7 +71,7 @@ struct UnpillagedImprovementCounts<'a> {
 
 #[derive(Default)]
 struct OperatingBuildings<'a> {
-    by_kind: HashMap<&'a str, BuildingDistrictCount>,
+    by_kind: BTreeMap<&'a str, BuildingDistrictCount>,
     power_plant_districts: u32,
     university_plots: Vec<PlotId>,
 }
