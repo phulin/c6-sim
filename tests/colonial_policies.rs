@@ -299,6 +299,19 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
                 50
             ))
     );
+    let mut faith_rules = (*sim.rules).clone();
+    faith_rules
+        .projects
+        .get_mut("fixture_process")
+        .unwrap()
+        .process = Some(ProjectProcess::Faith);
+    // Halving the native work credits 742 hundredths. Quoting the city's rounded
+    // Production first would credit 741.
+    let faith_q8 = item_production_q8(colonial_production_q8(900), 50) / 2;
+    assert_eq!(
+        query::city_yields(&faith_rules, &sim.game, overseas).faith,
+        unconverted.faith + production_hundredths(faith_q8)
+    );
     let before = production::progress(&sim.game, overseas);
     let opening_gold = sim.game.players.get(A).unwrap().gold.cents();
     let total_gold = sim

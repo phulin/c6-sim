@@ -1182,33 +1182,30 @@ impl<'a> CityYieldInputs<'a> {
     ) -> (Yields, BuildProduction, StockCityYields) {
         let (mut y, mut build_production, mut stock_yields) =
             self.before_projects(rules, game, id, y, CityYieldScope::All);
+        let stock = rules.id == crate::content::STOCK_RULESET_ID;
         if let Some(project) = self.project {
             if let Some(process) = project.process {
-                let production = production_yield(rules, game, id, y.production);
                 match process {
-                    ProjectProcess::Food => y.food += production / 2,
-                    ProjectProcess::Faith => {
-                        if rules.id == crate::content::STOCK_RULESET_ID {
-                            let amount = production_work_rate(
-                                rules,
-                                game,
-                                id,
-                                production_percent(rules, game, id),
-                            )
+                    ProjectProcess::Food => {
+                        y.food += production_yield(rules, game, id, y.production) / 2;
+                    }
+                    ProjectProcess::Faith if stock => {
+                        let amount = stock_production_work_rate(rules, game, id)
                             .apply(build_production.category)
                             .raw_q8()
-                                / 2;
-                            stock_yields.faith_q8 = i64::from(stock_yields.faith_q8)
-                                .saturating_add(amount)
-                                .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-                                as i32;
-                            y.faith = crate::model::stock_q8_to_cents(stock_yields.faith_q8);
-                        } else {
-                            y.faith += production / 2;
-                        }
+                            / 2;
+                        stock_yields.faith_q8 = i64::from(stock_yields.faith_q8)
+                            .saturating_add(amount)
+                            .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                            as i32;
+                        y.faith = crate::model::stock_q8_to_cents(stock_yields.faith_q8);
+                    }
+                    ProjectProcess::Faith => {
+                        y.faith += production_yield(rules, game, id, y.production) / 2;
                     }
                     ProjectProcess::Gold => {
-                        if rules.id == crate::content::STOCK_RULESET_ID {
+                        let production = production_yield(rules, game, id, y.production);
+                        if stock {
                             let credit = crate::model::stock_q8_from_cents(i64::from(production));
                             stock_yields.gold_q8 = (i64::from(stock_yields.gold_q8) + credit)
                                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
@@ -1221,7 +1218,7 @@ impl<'a> CityYieldInputs<'a> {
                 }
                 y.production = 0;
                 build_production = BuildProduction::default();
-            } else if rules.id != crate::content::STOCK_RULESET_ID {
+            } else if !stock {
                 y += crate::production::district_projects::recurring_yield(
                     rules,
                     game,
@@ -1232,7 +1229,7 @@ impl<'a> CityYieldInputs<'a> {
             }
         }
         let final_yields = crate::civilization::complete::final_city_yields(rules, game, id, y);
-        if rules.id == crate::content::STOCK_RULESET_ID {
+        if stock {
             let apply_conversion = |raw, before, after| {
                 let conversion =
                     crate::model::stock_q8_from_cents(i64::from(after) - i64::from(before));
