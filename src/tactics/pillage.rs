@@ -4,12 +4,24 @@ use crate::model::DistrictKind;
 use crate::modifier::{PillageRewardChannel, pillage_reward_percent};
 pub use crate::rules::Plunder;
 use crate::yields::Yields;
+/// The district or improvement a pillage damages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PillageSource<'a> {
+    District(DistrictKind),
+    Improvement(&'a str),
+}
+
+impl PillageSource<'_> {
+    fn is_district(self) -> bool {
+        matches!(self, Self::District(_))
+    }
+}
+
 /// Base plunder amounts for installed stock districts and improvements.
-pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
-    if district {
-        DistrictKind::from_key(kind).and_then(district_plunder)
-    } else {
-        improvement_plunder(kind)
+pub fn plunder(source: PillageSource<'_>) -> Option<Plunder> {
+    match source {
+        PillageSource::District(kind) => district_plunder(kind),
+        PillageSource::Improvement(kind) => improvement_plunder(kind),
     }
 }
 
@@ -99,11 +111,10 @@ pub fn pillage_reward(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    kind: &str,
-    district: bool,
+    source: PillageSource<'_>,
 ) -> Option<(Yields, i32)> {
-    reward_for_kind(rules, kind, district)
-        .map(|reward| scale_reward(rules, game, actor, reward, district))
+    reward_for(rules, source)
+        .map(|reward| scale_reward(rules, game, actor, reward, source.is_district()))
 }
 
 pub(super) fn scale_reward(
@@ -133,34 +144,26 @@ pub(super) fn scale_reward(
     (yields, healing)
 }
 
-pub(super) fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Option<Plunder> {
-    if district {
-        if DistrictKind::from_key(kind) == Some(DistrictKind::Oppidum) {
-            return None;
-        }
-        plunder(kind, true)
-            .or_else(|| plunder(base_kind(rules, kind), true))
-            .or_else(|| {
-                DistrictKind::from_key(kind)
-                    .is_some_and(|k| crate::canals::is_canal(rules, k))
-                    .then_some(Plunder::Gold(50))
-            })
-    } else if kind == "route" {
-        Some(Plunder::None)
-    } else {
-        rules
+pub(super) fn reward_for(rules: &Ruleset, source: PillageSource<'_>) -> Option<Plunder> {
+    match source {
+        PillageSource::District(DistrictKind::Oppidum) => None,
+        PillageSource::District(kind) => district_plunder(kind)
+            .or_else(|| district_plunder(rules.district_base(kind)))
+            .or_else(|| crate::canals::is_canal(rules, kind).then_some(Plunder::Gold(50))),
+        PillageSource::Improvement("route") => Some(Plunder::None),
+        PillageSource::Improvement(kind) => rules
             .improvements
             .get(kind)
             .and_then(|d| d.pillage_reward)
-            .or_else(|| plunder(kind, false))
+            .or_else(|| improvement_plunder(kind))
             .or_else(|| {
-                let family = base_kind(rules, kind);
+                let family = improvement_base(rules, kind);
                 rules
                     .improvements
                     .get(family)
                     .and_then(|d| d.pillage_reward)
-                    .or_else(|| plunder(family, false))
-            })
+                    .or_else(|| improvement_plunder(family))
+            }),
     }
 }
 
@@ -203,7 +206,7 @@ fn district_reward(
     if construction != crate::production::ConstructionStatus::Complete || pillaged {
         return None;
     }
-    reward_for_kind(rules, kind.as_str(), true)
+    reward_for(rules, PillageSource::District(kind))
 }
 
 fn building_is_exposed<'a>(
@@ -214,8 +217,8 @@ fn building_is_exposed<'a>(
 ) -> bool {
     if kind == DistrictKind::Oppidum
         || matches!(
-            DistrictKind::from_key(base_kind(rules, kind.as_str())),
-            Some(DistrictKind::CityCenter | DistrictKind::Encampment)
+            rules.district_base(kind),
+            DistrictKind::CityCenter | DistrictKind::Encampment
         )
     {
         return false;
@@ -233,7 +236,8 @@ fn building_is_exposed<'a>(
     present
 }
 
-pub(super) fn base_kind<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
+/// The improvement a unique improvement replaces, or the improvement itself.
+pub(super) fn improvement_base<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
     rules
         .unique_content
         .get(kind)
@@ -246,7 +250,7 @@ fn improvement_target_reward(rules: &Ruleset, improvement: &Improvement) -> Opti
     if improvement.pillaged || rules.improvements.get(kind).is_none_or(|d| !d.can_pillage) {
         return None;
     }
-    reward_for_kind(rules, kind, false)
+    reward_for(rules, PillageSource::Improvement(kind))
 }
 
 pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
@@ -325,7 +329,7 @@ pub(super) fn prepare_for_player(
             }
             Operation::PillageRoute(u.plot, movement_cost)
         } else {
-            let (selected, kind) = direct_tile_target(rules, game, u.plot, tile)?;
+            let (selected, source) = direct_tile_target(rules, game, u.plot, tile)?;
             if selected != *target {
                 return None;
             }
@@ -333,14 +337,9 @@ pub(super) fn prepare_for_player(
                 .owner
                 .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, unit, enemy));
             let damage = InfrastructureDamage::on_tile(u.plot, tile, selected);
-            let reward =
-                reward_for_kind(rules, kind, damage.district_target()).unwrap_or(Plunder::None);
+            let reward = reward_for(rules, source).unwrap_or(Plunder::None);
             Operation::Pillage(
-                InfrastructurePillage {
-                    damage,
-                    family: base_kind(rules, kind).to_owned(),
-                    reward,
-                },
+                InfrastructurePillage::new(rules, damage, source, reward),
                 PillageEffects {
                     movement_cost,
                     shared,
@@ -491,7 +490,7 @@ pub(super) fn direct_tile_target<'a>(
     game: &'a Game,
     plot: PlotId,
     tile: &'a Plot,
-) -> Option<(PillageTarget, &'a str)> {
+) -> Option<(PillageTarget, PillageSource<'a>)> {
     let improvement = tile.improvement.as_ref().filter(|i| !i.pillaged);
     if (improvement.is_none() && tile.district.is_none())
         || tile.terrain == Terrain::Mountain
@@ -501,7 +500,10 @@ pub(super) fn direct_tile_target<'a>(
         return None;
     }
     if let Some(improvement) = improvement {
-        return Some((PillageTarget::Improvement, &improvement.kind));
+        return Some((
+            PillageTarget::Improvement,
+            PillageSource::Improvement(&improvement.kind),
+        ));
     }
     if tile.wonder.is_some() {
         return None;
@@ -515,7 +517,8 @@ pub(super) fn direct_tile_target<'a>(
     if district.plot != plot {
         return None;
     }
-    direct_district_target(rules, district).map(|target| (target, district.kind.as_str()))
+    direct_district_target(rules, district)
+        .map(|target| (target, PillageSource::District(district.kind)))
 }
 
 pub(super) fn direct_district_target(

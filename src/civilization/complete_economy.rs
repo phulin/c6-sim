@@ -45,13 +45,11 @@ pub(crate) fn plot_yields_for(
             })
             .count() as i32
     };
-    let adjacent_district = |kind: &str| {
+    let adjacent_district = |kind: DistrictKind| {
         neighbors()
             .filter_map(|t| t.district)
             .filter_map(|id| g.districts.get(id))
-            .filter(|d| {
-                crate::production::district_operational(d) && family(r, d.kind.as_str()) == kind
-            })
+            .filter(|d| crate::production::district_operational(d) && family(r, d.kind) == kind)
             .count() as i32
     };
     if has(Trait::ArrivalHapi) && t.feature == Some(Feature::Floodplains) && t.resource.is_some() {
@@ -75,7 +73,7 @@ pub(crate) fn plot_yields_for(
             .and_then(|k| r.resources.get(k))
             .is_some_and(|d| d.class == ResourceClass::Luxury)
         && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
-        && (adjacent_district(DistrictKind::TheaterSquare.as_str()) > 0
+        && (adjacent_district(DistrictKind::TheaterSquare) > 0
             || adjacent_improvement("chateau") > 0)
     {
         out.culture += 200;
@@ -103,12 +101,12 @@ pub(crate) fn plot_yields_for(
         }
         if has(Trait::GrandBarays) && i.kind == "farm" {
             out += y(
-                2 * i32::from(adjacent_district(DistrictKind::Aqueduct.as_str()) > 0),
+                2 * i32::from(adjacent_district(DistrictKind::Aqueduct) > 0),
                 0,
                 0,
                 0,
                 0,
-                i32::from(adjacent_district(DistrictKind::HolySite.as_str()) > 0),
+                i32::from(adjacent_district(DistrictKind::HolySite) > 0),
             );
         }
 
@@ -124,8 +122,8 @@ pub(crate) fn plot_yields_for(
                     0,
                     0,
                 );
-                let water = if adjacent_district(DistrictKind::Aqueduct.as_str()) > 0 {
-                    2 * adjacent_district(DistrictKind::Aqueduct.as_str())
+                let water = if adjacent_district(DistrictKind::Aqueduct) > 0 {
+                    2 * adjacent_district(DistrictKind::Aqueduct)
                 } else {
                     i32::from(t.river || neighbors().any(|t| t.terrain == Terrain::Coast))
                 };
@@ -286,7 +284,7 @@ pub(crate) fn plot_yields_for(
                     0,
                     0,
                     0,
-                    i32::from(adjacent_district(DistrictKind::HolySite.as_str()) > 0)
+                    i32::from(adjacent_district(DistrictKind::HolySite) > 0)
                         + i32::from(p.civics.contains("feudalism")),
                 );
             }
@@ -326,23 +324,23 @@ pub(crate) fn plot_yields_for(
             "nubian_pyramid" => {
                 out += y(
                     i32::from(neighbors().any(|t| t.city.is_some())),
-                    adjacent_district(DistrictKind::IndustrialZone.as_str()),
-                    adjacent_district(DistrictKind::CommercialHub.as_str())
-                        + adjacent_district(DistrictKind::Harbor.as_str()),
-                    adjacent_district(DistrictKind::Campus.as_str()),
-                    adjacent_district(DistrictKind::TheaterSquare.as_str()),
-                    adjacent_district(DistrictKind::HolySite.as_str()),
+                    adjacent_district(DistrictKind::IndustrialZone),
+                    adjacent_district(DistrictKind::CommercialHub)
+                        + adjacent_district(DistrictKind::Harbor),
+                    adjacent_district(DistrictKind::Campus),
+                    adjacent_district(DistrictKind::TheaterSquare),
+                    adjacent_district(DistrictKind::HolySite),
                 );
             }
             "pairidaeza" => {
                 out += y(
                     0,
                     0,
-                    adjacent_district(DistrictKind::CommercialHub.as_str())
-                        + adjacent_district(DistrictKind::CityCenter.as_str()),
+                    adjacent_district(DistrictKind::CommercialHub)
+                        + adjacent_district(DistrictKind::CityCenter),
                     0,
-                    adjacent_district(DistrictKind::HolySite.as_str())
-                        + adjacent_district(DistrictKind::TheaterSquare.as_str())
+                    adjacent_district(DistrictKind::HolySite)
+                        + adjacent_district(DistrictKind::TheaterSquare)
                         + i32::from(p.civics.contains("diplomatic_service")),
                     0,
                 );
@@ -353,8 +351,8 @@ pub(crate) fn plot_yields_for(
                     0,
                     0,
                     0,
-                    adjacent_district(DistrictKind::CityCenter.as_str())
-                        + adjacent_district(DistrictKind::EntertainmentComplex.as_str()),
+                    adjacent_district(DistrictKind::CityCenter)
+                        + adjacent_district(DistrictKind::EntertainmentComplex),
                     0,
                 );
             }
@@ -486,14 +484,14 @@ pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
         else {
             continue;
         };
-        let fam = family(r, d.kind.as_str());
-        if traits.has(Trait::GrandBarays) && fam == DistrictKind::Aqueduct.as_str() {
+        let fam = family(r, d.kind);
+        if traits.has(Trait::GrandBarays) && fam == DistrictKind::Aqueduct {
             out += y(0, 0, 0, 0, 0, c.population as i32);
         }
         if d.building_operational("madrasa") {
             out.faith += crate::query::district_adjacency(r, g, d.plot, d.kind).science;
         }
-        if traits.has(Trait::MonasteriesKing) && fam == DistrictKind::HolySite.as_str() {
+        if traits.has(Trait::MonasteriesKing) && fam == DistrictKind::HolySite {
             out.food += crate::query::district_adjacency(r, g, d.plot, d.kind).faith;
         }
         if d.building_operational("tsikhe") && golden(g, c.owner) {
@@ -733,14 +731,7 @@ pub(crate) fn validate_new_district_owner(
     kind: DistrictKind,
     religious_convert: bool,
 ) -> Result<(), &'static str> {
-    if religious_convert
-        && crate::civilization::is_kind(
-            rules,
-            ContentKind::District,
-            kind.as_str(),
-            DistrictKind::HolySite.as_str(),
-        )
-    {
+    if religious_convert && crate::civilization::is_district(rules, kind, DistrictKind::HolySite) {
         return Err("Mvemba cannot construct Holy Sites");
     }
     Ok(())
@@ -810,12 +801,12 @@ pub(crate) fn district_adjacency_with_sources(
     let Some(t) = g.board.get(plot) else {
         return base;
     };
-    let fam = family(r, kind.as_str());
+    let fam = family(r, kind);
     let mut out = base;
-    if has(Trait::MonasteriesKing) && fam == DistrictKind::HolySite.as_str() && t.river {
+    if has(Trait::MonasteriesKing) && fam == DistrictKind::HolySite && t.river {
         out.faith += 200;
     }
-    if fam == DistrictKind::HolySite.as_str()
+    if fam == DistrictKind::HolySite
         && t.district
             .and_then(|id| g.districts.get(id))
             .is_some_and(|d| {
@@ -835,8 +826,8 @@ pub(crate) fn district_adjacency_with_sources(
     }
     if has(Trait::Metanoia)
         && matches!(
-            DistrictKind::from_key(fam),
-            Some(DistrictKind::HolySite | DistrictKind::EntertainmentComplex)
+            fam,
+            DistrictKind::HolySite | DistrictKind::EntertainmentComplex
         )
     {
         let farms = g
@@ -851,14 +842,14 @@ pub(crate) fn district_adjacency_with_sources(
                 })
             })
             .count() as i32;
-        if fam == DistrictKind::HolySite.as_str() {
+        if fam == DistrictKind::HolySite {
             out.faith += farms * 100;
             out.culture += out.faith;
         } else {
             out.faith += farms * 100;
         }
     }
-    if has(Trait::LithuanianUnion) && fam == DistrictKind::HolySite.as_str() {
+    if has(Trait::LithuanianUnion) && fam == DistrictKind::HolySite {
         out.faith = out.faith.saturating_add(sources.map_or_else(
             || {
                 50 * g
@@ -928,9 +919,7 @@ pub(crate) fn district_adjacency_with_sources(
                         .get(**id)
                         .and_then(|t| t.district)
                         .and_then(|id| g.districts.get(id))
-                        .is_some_and(|d| {
-                            family(r, d.kind.as_str()) == DistrictKind::HolySite.as_str()
-                        })
+                        .is_some_and(|d| family(r, d.kind) == DistrictKind::HolySite)
                 })
                 .count() as i32;
     }
@@ -1007,7 +996,7 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
         n += 20;
     }
     if has(r, p, Trait::GroteRivieren)
-        && (matches!(item,Production::District{kind,..} if family(r,kind.as_str())==DistrictKind::Dam.as_str())
+        && (matches!(item,Production::District{kind,..} if family(r, *kind)==DistrictKind::Dam)
             || matches!(item, Production::Building(kind) if crate::civilization::is_kind(
                 r, ContentKind::Building, kind, "flood_barrier"
             )))
@@ -1048,7 +1037,7 @@ pub(crate) fn adjacent_city_river_production_percent(
             c.districts
                 .iter()
                 .filter_map(|id| g.districts.get(*id))
-                .find(|d| family(r, d.kind.as_str()) == b.district.as_str())
+                .find(|d| family(r, d.kind) == b.district)
                 .map(|d| d.plot)
         }),
         _ => None,
@@ -1088,7 +1077,7 @@ pub(crate) fn unique_housing_sources(
     };
     if has(r, p, Trait::MonasteriesKing) {
         for d in c.districts.iter().filter_map(|id| g.districts.get(*id)) {
-            if family(r, d.kind.as_str()) == DistrictKind::HolySite.as_str()
+            if family(r, d.kind) == DistrictKind::HolySite
                 && g.board.get(d.plot).is_some_and(|t| t.river)
             {
                 evaluation.add(
@@ -1134,7 +1123,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .filter_map(|id| g.districts.get(*id))
             .filter(|d| {
                 crate::production::district_operational(d)
-                    && family(r, d.kind.as_str()) == DistrictKind::IndustrialZone.as_str()
+                    && family(r, d.kind) == DistrictKind::IndustrialZone
             })
             .count() as i32;
     }
@@ -1148,7 +1137,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .filter_map(|id| g.districts.get(*id))
             .any(|d| {
                 crate::production::district_operational(d)
-                    && family(r, d.kind.as_str()) == DistrictKind::Aqueduct.as_str()
+                    && family(r, d.kind) == DistrictKind::Aqueduct
             })
     {
         n += 1;
@@ -1159,7 +1148,7 @@ pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .filter_map(|id| g.districts.get(*id))
             .any(|d| {
                 crate::production::district_operational(d)
-                    && family(r, d.kind.as_str()) == DistrictKind::EntertainmentComplex.as_str()
+                    && family(r, d.kind) == DistrictKind::EntertainmentComplex
                     && coastal(g, d.plot)
             })
     {

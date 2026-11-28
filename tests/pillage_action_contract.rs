@@ -3,7 +3,7 @@ use c6_sim::{
     MovementPoints, RouteTier,
     action_space::{ActionFamily, Availability},
     air::{self, Aircraft, Base},
-    civilization::{ContentKind, UniqueContent},
+    civilization::{ContentKind, UniqueContent, UniqueDistrict},
     content::stock_ruleset,
     culture::{Person, PersonLocation, move_person_step},
     engine::{Command as EngineCommand, Error, Simulator},
@@ -678,19 +678,21 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     player.policies = ["raid".into()].into();
     sim.game.systems.environment.speed_percent = 67;
 
-    let quote = |kind, district| {
-        tactics::pillage_reward(&sim.rules, &sim.game, ACTOR, kind, district).unwrap()
-    };
-    let (yields, healing) = quote("farm", false);
+    use tactics::PillageSource as Source;
+    let quote = |source| tactics::pillage_reward(&sim.rules, &sim.game, ACTOR, source).unwrap();
+    let (yields, healing) = quote(Source::Improvement("farm"));
     assert_eq!((yields.faith, healing), (1500, 75));
-    let (yields, _) = quote(DistrictKind::Aqueduct.as_str(), true);
+    let (yields, _) = quote(Source::District(DistrictKind::Aqueduct));
     assert!(yields.gold > 0);
     assert_eq!(yields.faith, 3000);
     assert_eq!(
-        quote(DistrictKind::Dam.as_str(), true),
+        quote(Source::District(DistrictKind::Dam)),
         (c6_sim::yields::Yields::ZERO, 0)
     );
-    assert_eq!(quote("fort", false), (c6_sim::yields::Yields::ZERO, 0));
+    assert_eq!(
+        quote(Source::Improvement("fort")),
+        (c6_sim::yields::Yields::ZERO, 0)
+    );
 
     let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
     sim.game.units.get_mut(unit).unwrap().hp = 21;
@@ -949,17 +951,20 @@ fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
     player.civics = ["military_training".into()].into();
     player.policies = ["raid".into()].into();
     sim.game.systems.environment.speed_percent = 67;
-    let (yields, _) =
-        tactics::pillage_reward(rules, &sim.game, ACTOR, DistrictKind::Campus.as_str(), true)
-            .unwrap();
+    let (yields, _) = tactics::pillage_reward(
+        rules,
+        &sim.game,
+        ACTOR,
+        tactics::PillageSource::District(DistrictKind::Campus),
+    )
+    .unwrap();
     assert_eq!(yields.science, 5500);
     assert!(
         tactics::pillage_reward(
             rules,
             &sim.game,
             ACTOR,
-            DistrictKind::Oppidum.as_str(),
-            true
+            tactics::PillageSource::District(DistrictKind::Oppidum)
         )
         .is_none()
     );
@@ -1020,8 +1025,13 @@ fn signed_tile_reward_percentages_stack_with_legacy_effects_and_apply_to_healing
             tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 100),
             expected
         );
-        let (yields, healing) = tactics::pillage_reward(rules, &sim.game, ACTOR, "farm", false)
-            .expect("Farm pillage reward");
+        let (yields, healing) = tactics::pillage_reward(
+            rules,
+            &sim.game,
+            ACTOR,
+            tactics::PillageSource::Improvement("farm"),
+        )
+        .expect("Farm pillage reward");
         assert_eq!(yields, c6_sim::yields::Yields::ZERO);
         assert_eq!(healing, expected_healing);
     }
@@ -1094,14 +1104,13 @@ fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_aw
         rules
             .districts
             .insert(replacement, rules.districts[DistrictKind::Canal].clone());
-        rules.unique_content.insert(
-            replacement.as_str().into(),
-            UniqueContent {
+        rules.unique_districts.insert(
+            replacement,
+            UniqueDistrict {
                 constructible: true,
-                kind: ContentKind::District,
                 civilization: None,
                 leader: None,
-                replaces: Some(family.as_str().into()),
+                replaces: Some(family),
             },
         );
         sim.game.players.get_mut(ACTOR).unwrap().leader = "gilgamesh".into();

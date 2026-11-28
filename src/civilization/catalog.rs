@@ -2,7 +2,9 @@
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
 use crate::model::DistrictKind;
 use crate::{
-    civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent},
+    civilization::{
+        Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent, UniqueDistrict,
+    },
     model::{Feature, Terrain},
     modifier::{
         Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
@@ -2598,13 +2600,14 @@ fn install_infrastructure(r: &mut Ruleset) {
             d.coastal = true;
         }
         r.districts.insert(id, d);
-        unique(
-            r,
-            id.as_str(),
-            ContentKind::District,
-            civ,
-            "",
-            base.as_str(),
+        r.unique_districts.insert(
+            id,
+            UniqueDistrict {
+                constructible: true,
+                civilization: opt(civ),
+                leader: None,
+                replaces: Some(base),
+            },
         );
     }
     for (

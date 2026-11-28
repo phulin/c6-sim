@@ -1170,7 +1170,7 @@ fn stock_religious_rest_and_repair_uses_raw_district_and_building_faith() {
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::HolySite.as_str(),
+        DistrictKind::HolySite,
         plot,
         true,
     );
@@ -1212,7 +1212,7 @@ fn religious_rest_and_repair_checks_full_health_during_automation() {
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::HolySite.as_str(),
+        DistrictKind::HolySite,
         site,
         true,
     );

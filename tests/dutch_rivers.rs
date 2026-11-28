@@ -6,7 +6,7 @@ mod configuration_fixture;
 mod owner_activation;
 use c6_sim::{
     Command, Simulator,
-    civilization::{Ability, ContentKind, UniqueContent, traits::Trait},
+    civilization::{Ability, ContentKind, UniqueContent, UniqueDistrict, traits::Trait},
     engine::{self, Currency},
     hex::Board,
     ids::*,
@@ -448,13 +448,12 @@ fn installed_trait_and_harbor_replacement_authority_not_leader_name() {
             DistrictKind::Ikanda,
             r.districts[DistrictKind::Harbor].clone(),
         );
-        r.unique_content.insert(
-            "ikanda".into(),
-            UniqueContent {
-                kind: ContentKind::District,
+        r.unique_districts.insert(
+            DistrictKind::Ikanda,
+            UniqueDistrict {
                 civilization: Some(if enabled { "rome" } else { "netherlands" }.into()),
                 leader: None,
-                replaces: Some(DistrictKind::Harbor.to_string()),
+                replaces: Some(DistrictKind::Harbor),
                 constructible: true,
             },
         );

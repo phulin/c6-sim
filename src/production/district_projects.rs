@@ -1,7 +1,7 @@
 //! Economy of ordinary repeatable district projects.
 use super::{ProductionBank, ProductionWork, mul_q8, percent_q8};
 use crate::{
-    civilization::{self, ContentKind},
+    civilization::{self},
     ids::{CityId, PlayerId},
     model::{Game, Player, Production},
     rules::{DistrictProjectEconomy, DistrictProjectYield, ProjectDef, Ruleset},
@@ -108,12 +108,7 @@ pub(super) fn can_continue(
                 game.districts.get(*id).is_some_and(|d| {
                     d.city == city
                         && super::district_completed(d)
-                        && civilization::is_kind(
-                            rules,
-                            ContentKind::District,
-                            d.kind.as_str(),
-                            family.as_str(),
-                        )
+                        && civilization::is_district(rules, d.kind, *family)
                 })
             })
         })

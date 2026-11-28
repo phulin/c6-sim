@@ -56,7 +56,7 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
         &rules,
         &mut game,
         enemy,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         PlotId(38),
         true,
     );
@@ -64,7 +64,7 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
         &rules,
         &mut game,
         enemy,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         PlotId(55),
         true,
     );
@@ -152,13 +152,13 @@ pub fn district(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    kind: &str,
+    kind: DistrictKind,
     plot: PlotId,
     complete: bool,
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
-        kind: DistrictKind::from_key(kind).expect("stock district key"),
+        kind,
         plot,
         construction: if complete {
             c6_sim::production::ConstructionStatus::Complete

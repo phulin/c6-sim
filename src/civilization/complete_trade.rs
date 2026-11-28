@@ -75,7 +75,7 @@ pub fn trade_allowed(
                     .districts
                     .iter()
                     .filter_map(|id| g.districts.get(*id))
-                    .any(|d| family(r, d.kind.as_str()) == DistrictKind::Harbor.as_str()))
+                    .any(|d| family(r, d.kind) == DistrictKind::Harbor))
     {
         return Err("Portuguese routes require an international coastal city or Harbor".into());
     }

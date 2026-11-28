@@ -1092,7 +1092,15 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
             assert_eq!(s.game.rng, rng);
             let mut removed = (*s.rules).clone();
             removed.improvements.get_mut(kind).unwrap().pillage_reward = None;
-            assert!(tactics::pillage_reward(&removed, &s.game, A, kind, false).is_none());
+            assert!(
+                tactics::pillage_reward(
+                    &removed,
+                    &s.game,
+                    A,
+                    tactics::PillageSource::Improvement(kind)
+                )
+                .is_none()
+            );
         }
     }
 }

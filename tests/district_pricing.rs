@@ -1452,11 +1452,13 @@ fn new_and_legacy_district_pricing_initialize_but_a_current_cache_is_preserved()
 fn cyclic_replacement_rules_reject_even_when_an_owner_has_a_cached_quote() {
     let (mut rules, game, actor, _) = fixture();
     let context = pricing::context(&rules, &game, actor).unwrap();
-    let mut replacement = rules.unique_content["seowon"].clone();
-    replacement.replaces = Some("seowon".into());
-    rules.unique_content.insert("campus".into(), replacement);
-    assert!(pricing::family(&rules, "campus").is_none());
-    assert!(pricing::family(&rules, "seowon").is_none());
+    let mut replacement = rules.unique_districts[DistrictKind::Seowon].clone();
+    replacement.replaces = Some(DistrictKind::Seowon);
+    rules
+        .unique_districts
+        .insert(DistrictKind::Campus, replacement);
+    assert!(pricing::family(&rules, DistrictKind::Campus).is_none());
+    assert!(pricing::family(&rules, DistrictKind::Seowon).is_none());
     assert!(
         pricing::quote(
             &rules,

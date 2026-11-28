@@ -172,8 +172,7 @@ fn ordinary_stock_adjacency_counts_operating_districts_from_the_same_owner() {
     let campus_science =
         |game: &Game| query::district_adjacency(&rules, game, campus, DistrictKind::Campus).science;
     let starting_science = |game: &Game| {
-        query::starting_district_adjacency(&rules, game, campus, DistrictKind::Campus.as_str())
-            .science
+        query::starting_district_adjacency(&rules, game, campus, DistrictKind::Campus).science
     };
     let check_science = |game: &Game, expected| {
         assert_eq!(campus_science(game), expected);

@@ -1,9 +1,9 @@
 //! Gathering Storm turn-limit scoring over authoritative game state.
 
 use crate::{
-    civilization::{self, ContentKind},
+    civilization::{self},
     ids::PlayerId,
-    model::{City, DistrictKind, Game, Player, PlayerKind},
+    model::{City, Game, Player, PlayerKind},
     research::ResearchKind,
     rules::Ruleset,
 };
@@ -162,20 +162,12 @@ impl ScoreBreakdown {
             );
             self.unique_districts += u64::from(
                 rules
-                    .unique_content
-                    .get(district.kind.as_str())
-                    .filter(|content| content.kind == ContentKind::District)
-                    .and_then(|content| content.replaces.as_deref())
+                    .unique_districts
+                    .get(district.kind)
+                    .and_then(|content| content.replaces)
                     .is_some_and(|base| {
-                        DistrictKind::from_key(base)
-                            .and_then(|base| rules.districts.get(base))
-                            .is_some_and(|def| def.specialty)
-                            && civilization::replacement_for(
-                                rules,
-                                owner,
-                                ContentKind::District,
-                                base,
-                            ) == district.kind.as_str()
+                        rules.districts.get(base).is_some_and(|def| def.specialty)
+                            && civilization::district_for(rules, owner, base) == district.kind
                     }),
             );
             self.buildings += district

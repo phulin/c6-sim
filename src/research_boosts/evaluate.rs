@@ -1,4 +1,5 @@
 use super::{Condition, Historical, History, Metric, incremental::ImprovementIndex};
+use crate::civilization::district_for;
 use crate::model::DistrictKind;
 use crate::{
     civilization::{ContentKind, replacement_for},
@@ -369,6 +370,10 @@ impl<'a> Evaluation<'a> {
         }
     }
 
+    fn district_base(&self, kind: DistrictKind) -> DistrictKind {
+        crate::civilization::infrastructure::district_root(self.rules, kind).unwrap_or(kind)
+    }
+
     fn base(&self, key: &'a str) -> &'a str {
         match self.replacement_bases {
             Some(bases) => bases.by_key.get(key).map_or(key, String::as_str),
@@ -679,13 +684,13 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         Districts(key) => evaluation
             .districts()
             .iter()
-            .filter(|d| evaluation.base(d.kind.as_str()) == key.as_str())
+            .filter(|d| evaluation.district_base(d.kind) == *key)
             .count() as u32,
         CompletedDistricts(key) => {
-            let kind = replacement_for(rules, p, ContentKind::District, key.as_str());
+            let kind = district_for(rules, p, *key);
             evaluation
                 .owned_districts()
-                .filter(|d| d.kind.as_str() == kind && crate::production::district_completed(d))
+                .filter(|d| d.kind == kind && crate::production::district_completed(d))
                 .count() as u32
         }
         Improvements(key) => evaluation
@@ -726,7 +731,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         SpecialtyKinds => evaluation
             .owned_districts()
             .filter(|d| crate::production::district_completed(d) && evaluation.is_specialty(d))
-            .map(|d| d.kind.as_str())
+            .map(|d| d.kind)
             .collect::<BTreeSet<_>>()
             .len() as u32,
 
@@ -922,7 +927,7 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
             .foreign_airfields_built
             .contains(&actor),
         Condition::BreathtakingNeighborhood => evaluation.districts().iter().any(|d| {
-            evaluation.base(d.kind.as_str()) == DistrictKind::Neighborhood.as_str()
+            evaluation.district_base(d.kind) == DistrictKind::Neighborhood
                 && crate::geography::appeal_value(game, d.plot) >= 4
         }),
         Condition::ThemedBuilding => evaluation.cities().iter().any(|(id, _)| {

@@ -1,7 +1,7 @@
 use super::{Operation, RecipientCondition, RecipientKind, Rule, Value, Values, YieldChannel};
 use crate::{
-    civilization::{ContentKind, infrastructure},
-    model::{City, Game},
+    civilization::infrastructure,
+    model::{City, DistrictKind, Game},
     production::district_completed,
     query::district_adjacency,
     rules::Ruleset,
@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::cell::LazyCell;
 
 #[derive(Clone, Copy)]
-pub(crate) enum DistrictYieldRecipient<'a> {
-    OperationalFamilies(&'static [&'static str]),
-    OperationalFamily(&'a str),
+pub(crate) enum DistrictYieldRecipient {
+    OperationalFamilies(&'static [DistrictKind]),
+    OperationalFamily(DistrictKind),
     /// Placed specialty districts count as soon as they are present in the city.
     UnpillagedSpecialty,
 }
@@ -77,15 +77,15 @@ pub(crate) fn operating_building_adjacency_yields(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct DistrictYieldModifier<'a> {
-    pub recipient: DistrictYieldRecipient<'a>,
+pub(crate) struct DistrictYieldModifier {
+    pub recipient: DistrictYieldRecipient,
     pub operation: DistrictYieldOperation,
 }
 
 impl Rule {
     pub(crate) fn follower_district_adjacency_copy(
         &self,
-    ) -> Option<(&str, DistrictAdjacencyYieldCopy)> {
+    ) -> Option<(DistrictKind, DistrictAdjacencyYieldCopy)> {
         match (
             self.recipient,
             self.conditions.as_slice(),
@@ -95,7 +95,7 @@ impl Rule {
                 RecipientKind::District,
                 [RecipientCondition::DistrictFamily(family)],
                 [Operation::Add(Value::DistrictAdjacencyYieldCopy(copy))],
-            ) => Some((family.as_str(), *copy)),
+            ) => Some((*family, *copy)),
             _ => None,
         }
     }
@@ -105,7 +105,7 @@ pub(crate) fn city_district_yields<'a>(
     rules: &Ruleset,
     game: &Game,
     city: &City,
-    modifiers: impl Iterator<Item = DistrictYieldModifier<'a>> + Clone,
+    modifiers: impl Iterator<Item = DistrictYieldModifier> + Clone,
 ) -> Yields {
     if modifiers.clone().next().is_none() {
         return Yields::ZERO;
@@ -117,9 +117,7 @@ pub(crate) fn city_district_yields<'a>(
         .filter_map(|&id| game.districts.get(id))
         .filter(|district| !district.pillaged)
     {
-        let family = LazyCell::new(|| {
-            infrastructure::root(rules, ContentKind::District, district.kind.as_str()).ok()
-        });
+        let family = LazyCell::new(|| infrastructure::district_root(rules, district.kind).ok());
         let adjacency =
             LazyCell::new(|| district_adjacency(rules, game, district.plot, district.kind));
         for modifier in modifiers.clone() {

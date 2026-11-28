@@ -1,3 +1,4 @@
+use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::{
     model::{Era, Key, Terrain},
@@ -217,22 +218,16 @@ impl ItemProductionSelector {
         keys: &[DistrictKind],
         include_buildings: bool,
     ) -> bool {
-        use crate::{
-            civilization::{ContentKind, is_kind},
-            model::Production,
-        };
+        use crate::model::Production;
         let district = match item {
-            Production::District { kind, .. } => Some(kind.as_str()),
+            Production::District { kind, .. } => Some(*kind),
             Production::Building(kind) if include_buildings => rules
                 .buildings
                 .get(kind.as_str())
-                .map(|building| building.district.as_str()),
+                .map(|building| building.district),
             _ => None,
         };
-        district.is_some_and(|kind| {
-            keys.iter()
-                .any(|base| is_kind(rules, ContentKind::District, kind, base.as_str()))
-        })
+        district.is_some_and(|kind| keys.iter().any(|&base| is_district(rules, kind, base)))
     }
 }
 

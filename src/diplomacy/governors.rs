@@ -1089,10 +1089,10 @@ pub(crate) fn governor_housing_sources(
                 game,
                 city,
                 &[
-                    DistrictKind::Neighborhood.as_str(),
-                    DistrictKind::Aqueduct.as_str(),
-                    DistrictKind::Bath.as_str(),
-                    DistrictKind::Mbanza.as_str(),
+                    DistrictKind::Neighborhood,
+                    DistrictKind::Aqueduct,
+                    DistrictKind::Bath,
+                    DistrictKind::Mbanza,
                 ],
             )),
         );
@@ -1105,19 +1105,15 @@ pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     if !governor_has(game, city, GovernorKind::Liang, Some(Promotion::WaterWorks)) {
         return 0;
     }
-    district_count(
-        game,
-        city,
-        &[DistrictKind::Canal.as_str(), DistrictKind::Dam.as_str()],
-    )
+    district_count(game, city, &[DistrictKind::Canal, DistrictKind::Dam])
 }
-fn district_count(game: &Game, city: CityId, kinds: &[&str]) -> i32 {
+fn district_count(game: &Game, city: CityId, kinds: &[DistrictKind]) -> i32 {
     game.cities.get(city).map_or(0, |c| {
         c.districts
             .iter()
             .filter(|&&id| {
                 game.districts.get(id).is_some_and(|d| {
-                    crate::production::district_operational(d) && kinds.contains(&d.kind.as_str())
+                    crate::production::district_operational(d) && kinds.contains(&d.kind)
                 })
             })
             .count() as i32
@@ -1326,16 +1322,15 @@ pub fn border_growth_percent(game: &Game, city: CityId) -> i32 {
 }
 
 /// Extra adjacency yields; caller adds this to the ordinary district adjacency.
-pub fn adjacency_bonus(game: &Game, city: CityId, kind: &str, base: Yields) -> Yields {
-    if matches!(
-        DistrictKind::from_key(kind),
-        Some(DistrictKind::CommercialHub | DistrictKind::Harbor)
-    ) && governor_has(
-        game,
-        city,
-        GovernorKind::Reyna,
-        Some(Promotion::Harbormaster),
-    ) {
+pub fn adjacency_bonus(game: &Game, city: CityId, kind: DistrictKind, base: Yields) -> Yields {
+    if matches!(kind, DistrictKind::CommercialHub | DistrictKind::Harbor)
+        && governor_has(
+            game,
+            city,
+            GovernorKind::Reyna,
+            Some(Promotion::Harbormaster),
+        )
+    {
         Yields {
             gold: base.gold,
             ..Yields::ZERO

@@ -3,7 +3,7 @@ use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    civilization::{ContentKind, UniqueContent},
+    civilization::{ContentKind, UniqueContent, UniqueDistrict},
     culture::{self, Slot, Work, WorkKind, WorkLocation},
     diplomacy,
     engine::{self, AttackMode, AttackTarget, Command, Simulator},
@@ -150,7 +150,8 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
 }
 #[test]
 fn surviving_sites_preserve_identity_damage_and_rng_but_clear_old_production() {
-    let (r, mut g, city, d) = configured_transfer_fixture("mongolia", "rome", DistrictKind::Encampment);
+    let (r, mut g, city, d) =
+        configured_transfer_fixture("mongolia", "rome", DistrictKind::Encampment);
     g.players
         .get_mut(NEW)
         .unwrap()
@@ -481,17 +482,17 @@ fn linked_canal_reservation_is_removed_on_capture() {
 
     let (mut rules, mut game, city, district) =
         configured_transfer_fixture("england", "rome", DistrictKind::Canal);
-    rules
-        .districts
-        .insert(DistrictKind::Ikanda, rules.districts[DistrictKind::Canal].clone());
-    rules.unique_content.insert(
-        "ikanda".into(),
-        UniqueContent {
+    rules.districts.insert(
+        DistrictKind::Ikanda,
+        rules.districts[DistrictKind::Canal].clone(),
+    );
+    rules.unique_districts.insert(
+        DistrictKind::Ikanda,
+        UniqueDistrict {
             constructible: true,
-            kind: ContentKind::District,
             civilization: Some("england".into()),
             leader: None,
-            replaces: Some(DistrictKind::Canal.as_str().into()),
+            replaces: Some(DistrictKind::Canal),
         },
     );
     game.systems.district_pricing = Default::default();
@@ -563,7 +564,8 @@ fn linked_canal_reservation_is_removed_on_capture() {
 #[test]
 fn invalid_graph_and_installed_inventory_collisions_reject_without_mutation() {
     for scenario in 0..3 {
-        let (mut r, mut g, city, d) = configured_transfer_fixture("mongolia", "rome", DistrictKind::Encampment);
+        let (mut r, mut g, city, d) =
+            configured_transfer_fixture("mongolia", "rome", DistrictKind::Encampment);
         match scenario {
             0 => {
                 r.unique_content.get_mut("ordu").unwrap().replaces = Some("ordu".into());
@@ -625,7 +627,8 @@ fn invalid_graph_and_installed_inventory_collisions_reject_without_mutation() {
 #[test]
 fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rewards() {
     for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
-        let (mut r, mut g, city, d) = configured_transfer_fixture("greece", "rome", DistrictKind::Acropolis);
+        let (mut r, mut g, city, d) =
+            configured_transfer_fixture("greece", "rome", DistrictKind::Acropolis);
         crate::disable_domination(&mut g);
         g.active_player = NEW;
         let state = g.cities.get_mut(city).unwrap();
@@ -765,14 +768,13 @@ fn court_accession_checks_recipient_infrastructure_before_transfer() {
         rules
             .districts
             .insert(key, rules.districts[DistrictKind::TheaterSquare].clone());
-        rules.unique_content.insert(
-            key.as_str().into(),
-            UniqueContent {
+        rules.unique_districts.insert(
+            key,
+            UniqueDistrict {
                 constructible: true,
-                kind: ContentKind::District,
                 civilization: Some("france".into()),
                 leader: Some("eleanor".into()),
-                replaces: Some(DistrictKind::TheaterSquare.as_str().into()),
+                replaces: Some(DistrictKind::TheaterSquare),
             },
         );
     }
@@ -792,7 +794,7 @@ fn court_accession_checks_recipient_infrastructure_before_transfer() {
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.unique_content.remove(DistrictKind::Canal.as_str());
+    rules.unique_districts.remove(DistrictKind::Canal);
     rules.districts.remove(DistrictKind::Canal);
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     assert_eq!(sim.game.cities.get(city).unwrap().owner, NEW);
@@ -822,14 +824,13 @@ fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
         DistrictKind::Aerodrome,
         r.districts[DistrictKind::TheaterSquare].clone(),
     );
-    r.unique_content.insert(
-        DistrictKind::Aerodrome.as_str().into(),
-        UniqueContent {
+    r.unique_districts.insert(
+        DistrictKind::Aerodrome,
+        UniqueDistrict {
             constructible: true,
-            kind: ContentKind::District,
             civilization: Some("rome".into()),
             leader: None,
-            replaces: Some(DistrictKind::TheaterSquare.as_str().into()),
+            replaces: Some(DistrictKind::TheaterSquare),
         },
     );
     g.districts
@@ -1041,14 +1042,13 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
         (DistrictKind::Aqueduct, DistrictKind::Aerodrome),
     ] {
         rules.districts.insert(key, rules.districts[parent].clone());
-        rules.unique_content.insert(
-            key.as_str().into(),
-            UniqueContent {
+        rules.unique_districts.insert(
+            key,
+            UniqueDistrict {
                 constructible: true,
-                kind: ContentKind::District,
                 civilization: Some("england".into()),
                 leader: None,
-                replaces: Some(parent.as_str().into()),
+                replaces: Some(parent),
             },
         );
     }
@@ -1166,11 +1166,11 @@ fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activati
         DistrictKind::Aerodrome,
         rules.districts[DistrictKind::RoyalNavyDockyard].clone(),
     );
-    rules.unique_content.insert(
-        DistrictKind::Aerodrome.as_str().into(),
-        UniqueContent {
-            replaces: Some(DistrictKind::RoyalNavyDockyard.as_str().into()),
-            ..rules.unique_content[DistrictKind::RoyalNavyDockyard.as_str()].clone()
+    rules.unique_districts.insert(
+        DistrictKind::Aerodrome,
+        UniqueDistrict {
+            replaces: Some(DistrictKind::RoyalNavyDockyard),
+            ..rules.unique_districts[DistrictKind::RoyalNavyDockyard].clone()
         },
     );
     let player = game.players.get_mut(NEW).unwrap();
@@ -1181,8 +1181,8 @@ fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activati
     let site = game.districts.get(district).unwrap();
     assert_eq!(site.kind, DistrictKind::Aerodrome);
     assert_eq!(
-        district_pricing::family(&rules, site.kind.as_str()),
-        Some(DistrictKind::Harbor.as_str())
+        district_pricing::family(&rules, site.kind),
+        Some(DistrictKind::Harbor)
     );
     let lighthouse = Production::Building("lighthouse".into());
     query::can_produce(&rules, &game, city, &lighthouse).unwrap();
@@ -1243,8 +1243,8 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
     player.gold.set_cents(1_000_000);
     player.technologies.insert("celestial_navigation".into());
     rules
-        .unique_content
-        .get_mut(DistrictKind::Cothon.as_str())
+        .unique_districts
+        .get_mut(DistrictKind::Cothon)
         .unwrap()
         .civilization = Some("england".into());
     let other_coast = PlotId(64);
@@ -1332,51 +1332,28 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
 }
 #[test]
 fn invalid_replacement_ancestry_rejects_queries_and_city_transfer() {
-    use c6_sim::{civilization::is_kind, district_pricing};
+    use c6_sim::{civilization::is_district, district_pricing};
 
     let district_key = DistrictKind::RoyalNavyDockyard;
     let (rules, game, city, _) = fixture("england", "rome", district_key);
+    // Thanh is removed below, so it stands in for a missing definition.
     for (parent, error) in [
-        ("missing_harbor", "missing district replacement definition"),
         (
-            DistrictKind::Cothon.as_str(),
-            "incompatible district replacement declaration",
+            DistrictKind::Thanh,
+            "missing district replacement definition",
         ),
-        (district_key.as_str(), "cyclic district replacement"),
+        (district_key, "cyclic district replacement"),
     ] {
         let (mut rules, mut game) = (rules.clone(), game.clone());
-        rules.districts.insert(
-            DistrictKind::Cothon,
-            rules.districts[DistrictKind::Harbor].clone(),
-        );
+        rules.districts.remove(DistrictKind::Thanh);
+        rules.unique_districts.remove(DistrictKind::Thanh);
         rules
-            .buildings
-            .insert("cothon".into(), rules.buildings["lighthouse"].clone());
-        rules.unique_content.insert(
-            "cothon".into(),
-            UniqueContent {
-                constructible: true,
-                kind: ContentKind::Building,
-                civilization: None,
-                leader: None,
-                replaces: None,
-            },
-        );
-        rules
-            .unique_content
-            .get_mut(district_key.as_str())
+            .unique_districts
+            .get_mut(district_key)
             .unwrap()
-            .replaces = Some(parent.into());
-        assert_eq!(
-            district_pricing::family(&rules, district_key.as_str()),
-            None
-        );
-        assert!(!is_kind(
-            &rules,
-            ContentKind::District,
-            district_key.as_str(),
-            district_key.as_str()
-        ));
+            .replaces = Some(parent);
+        assert_eq!(district_pricing::family(&rules, district_key), None);
+        assert!(!is_district(&rules, district_key, district_key));
         let before = serde_json::to_value(&game).unwrap();
         let rejected = engine::transfer_city(&rules, &mut game, city, NEW).unwrap_err();
         assert!(rejected.contains(error), "{rejected}");

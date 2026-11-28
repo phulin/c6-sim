@@ -652,7 +652,7 @@ fn mary_foreign_wrong_family_unbuilt_and_pillaged_sites_reject_but_pillaged_inve
 
 #[test]
 fn contextual_sites_follow_installed_custom_replacement_metadata() {
-    use c6_sim::civilization::{ContentKind, UniqueContent};
+    use c6_sim::civilization::UniqueDistrict;
     for (person, family, foreign) in [
         ("margaret_mead", DistrictKind::Campus, true),
         ("mary_leakey", DistrictKind::TheaterSquare, false),
@@ -668,14 +668,13 @@ fn contextual_sites_follow_installed_custom_replacement_metadata() {
         rules
             .districts
             .insert(actual, rules.districts[family].clone());
-        rules.unique_content.insert(
-            actual.as_str().into(),
-            UniqueContent {
-                kind: ContentKind::District,
+        rules.unique_districts.insert(
+            actual,
+            UniqueDistrict {
                 civilization: None,
                 leader: None,
                 constructible: true,
-                replaces: Some(family.to_string()),
+                replaces: Some(family),
             },
         );
         sim.game.districts.get_mut(district).unwrap().kind = actual;
@@ -687,17 +686,17 @@ fn contextual_sites_follow_installed_custom_replacement_metadata() {
         // The physical district key is unchanged: editing installed metadata alone
         // must immediately change observed options and authoritative admission.
         Arc::make_mut(&mut sim.rules)
-            .unique_content
-            .get_mut(actual.as_str())
+            .unique_districts
+            .get_mut(actual)
             .unwrap()
-            .replaces = Some(DistrictKind::CommercialHub.to_string());
+            .replaces = Some(DistrictKind::CommercialHub);
         assert!(options(&sim).is_empty());
         rejected(&mut sim, Target::District(district));
         Arc::make_mut(&mut sim.rules)
-            .unique_content
-            .get_mut(actual.as_str())
+            .unique_districts
+            .get_mut(actual)
             .unwrap()
-            .replaces = Some(family.to_string());
+            .replaces = Some(family);
         sim.execute(ACTOR, command(Target::District(district)))
             .unwrap();
         assert_eq!(sim.game.systems.culture.people[0].charges, 0);

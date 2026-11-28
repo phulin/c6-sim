@@ -108,6 +108,8 @@ pub struct Ruleset {
     pub civilizations: CivilizationCatalog,
     pub leaders: LeaderCatalog,
     pub unique_content: BTreeMap<Key, crate::civilization::UniqueContent>,
+    #[serde(default)]
+    pub unique_districts: stock_kinds::KindMap<DistrictKind, crate::civilization::UniqueDistrict>,
     pub name: String,
     pub units: UnitCatalog,
     pub technologies: BTreeMap<Key, ResearchDef>,
@@ -126,6 +128,14 @@ pub struct Ruleset {
 }
 
 impl Ruleset {
+    /// The district a unique district directly replaces, or the district itself.
+    pub fn district_base(&self, kind: DistrictKind) -> DistrictKind {
+        self.unique_districts
+            .get(kind)
+            .and_then(|unique| unique.replaces)
+            .unwrap_or(kind)
+    }
+
     pub(crate) fn stock_unit_location_layer(
         &self,
         kind: &compiled_units::UnitKind,

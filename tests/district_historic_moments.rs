@@ -189,8 +189,7 @@ fn splendid_campus_uses_unmultiplied_adjacency_when_construction_finishes() {
         district_order(DistrictKind::Campus, low_plot),
     );
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, low_plot, DistrictKind::Campus.as_str())
-            .science,
+        query::starting_district_adjacency(&rules, &game, low_plot, DistrictKind::Campus).science,
         200
     );
     assert_eq!(
@@ -270,8 +269,7 @@ fn purchasing_a_harbor_uses_starting_adjacency_before_harbormaster() {
         let Simulator { rules, game } = sim;
         let starting = 200 + 100 * resources as i32;
         assert_eq!(
-            query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Harbor.as_str())
-                .gold,
+            query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Harbor).gold,
             starting
         );
         assert_eq!(
@@ -333,13 +331,7 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
         district_order(DistrictKind::Seowon, korea_plot),
     );
     assert_eq!(
-        query::starting_district_adjacency(
-            &rules,
-            &game,
-            korea_plot,
-            DistrictKind::Seowon.as_str()
-        )
-        .science,
+        query::starting_district_adjacency(&rules, &game, korea_plot, DistrictKind::Seowon).science,
         400
     );
     assert_eq!(
@@ -483,13 +475,7 @@ fn all_four_district_families_award_on_their_first_full_buildout() {
         }
         assert_eq!(
             moments(&game, A),
-            [(
-                HistoricMoment::DistrictFullyDeveloped {
-                    city,
-                    kind: kind.to_string(),
-                },
-                3,
-            )]
+            [(HistoricMoment::DistrictFullyDeveloped { city, kind }, 3,)]
         );
     }
 }
@@ -519,7 +505,7 @@ fn alternative_and_replacement_tiers_count_even_when_pillaged() {
             moments(&game, A).contains(&(
                 HistoricMoment::DistrictFullyDeveloped {
                     city,
-                    kind: DistrictKind::Encampment.to_string(),
+                    kind: DistrictKind::Encampment,
                 },
                 3,
             )),
@@ -571,7 +557,7 @@ fn transfer_and_repairs_do_not_count_but_completing_the_acquired_district_does()
         [(
             HistoricMoment::DistrictFullyDeveloped {
                 city: partial,
-                kind: DistrictKind::Encampment.to_string(),
+                kind: DistrictKind::Encampment,
             },
             3,
         )]

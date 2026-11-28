@@ -2778,8 +2778,8 @@ mod tests {
         assert_eq!(r.technologies["future_tech"].era, Era::Future);
         for project in crate::space_race::SpaceProject::ALL {
             assert_eq!(
-                r.projects[project.key()].district.map(|kind| kind.as_str()),
-                Some(crate::space_race::SPACEPORT)
+                r.projects[project.key()].district,
+                Some(DistrictKind::Spaceport)
             );
         }
         assert!(r.units["settler"].can_found);

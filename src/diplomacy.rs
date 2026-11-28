@@ -443,7 +443,7 @@ fn eligible_quest_kind(
         Quest::ConstructDistrict(k) => game.players.get(*target).is_some_and(|player| {
             use civilization::traits::{Trait, has};
             *k != DistrictKind::CityCenter
-                && civilization::content_available(rules, player, ContentKind::District, k.as_str())
+                && civilization::district_available(rules, player, *k)
                 && civilization::complete::validate_new_district_owner(
                     rules,
                     *k,
@@ -1173,12 +1173,7 @@ fn owns_completed_district(
     game.districts.iter().any(|(_, d)| {
         crate::production::district_completed(d)
             && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-            && civilization::infrastructure::same_family(
-                rules,
-                ContentKind::District,
-                d.kind.as_str(),
-                kind.as_str(),
-            )
+            && civilization::infrastructure::same_district_family(rules, d.kind, kind)
     })
 }
 fn has_active_route_to(game: &Game, actor: PlayerId, target: PlayerId) -> bool {

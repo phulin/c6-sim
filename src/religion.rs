@@ -271,12 +271,7 @@ fn city_center_in_reach(actor: PlayerId, city_owner: PlayerId, distance: Option<
     distance == Some(1) || (distance == Some(0) && city_owner == actor)
 }
 fn district_is(rules: &Ruleset, key: DistrictKind, base: DistrictKind) -> bool {
-    crate::civilization::is_kind(
-        rules,
-        crate::civilization::ContentKind::District,
-        key.as_str(),
-        base.as_str(),
-    )
+    crate::civilization::is_district(rules, key, base)
 }
 fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {

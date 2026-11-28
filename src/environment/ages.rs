@@ -1,4 +1,5 @@
 use super::*;
+use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::modifier::{
     DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient, Operation,
@@ -10,13 +11,13 @@ use std::sync::LazyLock;
 
 pub(crate) const AUTOMATON_WARFARE_REWARD: &str = "giant_death_robot";
 
-const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier<'static>); 3] = [
+const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier); 3] = [
     (
         Dedication::FreeInquiry,
         DistrictYieldModifier {
             recipient: DistrictYieldRecipient::OperationalFamilies(&[
-                DistrictKind::CommercialHub.as_str(),
-                DistrictKind::Harbor.as_str(),
+                DistrictKind::CommercialHub,
+                DistrictKind::Harbor,
             ]),
             operation: DistrictYieldOperation::CopyAdjacency {
                 source: YieldChannel::Gold,
@@ -27,9 +28,7 @@ const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier<'static>); 3] 
     (
         Dedication::HeartbeatOfSteam,
         DistrictYieldModifier {
-            recipient: DistrictYieldRecipient::OperationalFamilies(
-                &[DistrictKind::Campus.as_str()],
-            ),
+            recipient: DistrictYieldRecipient::OperationalFamilies(&[DistrictKind::Campus]),
             operation: DistrictYieldOperation::CopyAdjacency {
                 source: YieldChannel::Science,
                 target: YieldChannel::Production,
@@ -308,7 +307,7 @@ pub enum HistoricMoment {
     },
     DistrictFullyDeveloped {
         city: CityId,
-        kind: String,
+        kind: DistrictKind,
     },
     GreatPerson {
         person: String,
@@ -897,13 +896,18 @@ pub fn dedication_chosen(
     }
 }
 
-fn splendid_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str) -> Option<i32> {
-    let yield_kind = match DistrictKind::from_key(kind) {
-        Some(DistrictKind::Campus) => |adj: Yields| adj.science,
-        Some(DistrictKind::HolySite) => |adj: Yields| adj.faith,
-        Some(DistrictKind::TheaterSquare) => |adj: Yields| adj.culture,
-        Some(DistrictKind::Harbor | DistrictKind::CommercialHub) => |adj: Yields| adj.gold,
-        Some(DistrictKind::IndustrialZone) => |adj: Yields| adj.production,
+fn splendid_adjacency(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    kind: DistrictKind,
+) -> Option<i32> {
+    let yield_kind = match kind {
+        DistrictKind::Campus => |adj: Yields| adj.science,
+        DistrictKind::HolySite => |adj: Yields| adj.faith,
+        DistrictKind::TheaterSquare => |adj: Yields| adj.culture,
+        DistrictKind::Harbor | DistrictKind::CommercialHub => |adj: Yields| adj.gold,
+        DistrictKind::IndustrialZone => |adj: Yields| adj.production,
         _ => return None,
     };
     let adjacency = crate::query::starting_district_adjacency(rules, game, plot, kind);
@@ -915,19 +919,16 @@ fn fully_developed_district<'a>(
     game: &Game,
     city: CityId,
     building: &str,
-) -> Option<&'a str> {
+) -> Option<DistrictKind> {
     use crate::civilization::{ContentKind, infrastructure, is_kind};
 
     let building_district = &rules.buildings.get(building)?.district;
-    let family =
-        infrastructure::root(rules, ContentKind::District, building_district.as_str()).ok()?;
-    let tiers: &[&[&str]] = match DistrictKind::from_key(family) {
-        Some(DistrictKind::Aerodrome) => &[&["hangar"], &["airport"]],
-        Some(DistrictKind::Encampment) => {
-            &[&["barracks", "stable"], &["armory"], &["military_academy"]]
-        }
-        Some(DistrictKind::EntertainmentComplex) => &[&["arena"], &["zoo"], &["stadium"]],
-        Some(DistrictKind::WaterPark) => &[&["ferris_wheel"], &["aquarium"], &["aquatic_center"]],
+    let family = infrastructure::district_root(rules, *building_district).ok()?;
+    let tiers: &[&[&str]] = match family {
+        DistrictKind::Aerodrome => &[&["hangar"], &["airport"]],
+        DistrictKind::Encampment => &[&["barracks", "stable"], &["armory"], &["military_academy"]],
+        DistrictKind::EntertainmentComplex => &[&["arena"], &["zoo"], &["stadium"]],
+        DistrictKind::WaterPark => &[&["ferris_wheel"], &["aquarium"], &["aquatic_center"]],
         _ => return None,
     };
     let district = game
@@ -939,12 +940,7 @@ fn fully_developed_district<'a>(
         .find(|district| {
             district.city == city
                 && crate::production::district_completed(district)
-                && is_kind(
-                    rules,
-                    ContentKind::District,
-                    district.kind.as_str(),
-                    building_district.as_str(),
-                )
+                && is_district(rules, district.kind, *building_district)
                 && district.buildings.is_installed(building)
         })?;
     // Completion is about installed structures, even if a lower tier is pillaged.
@@ -1098,10 +1094,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 if let Some(kind) = fully_developed_district(rules, game, *city, key) {
                     moments.push((
                         *actor,
-                        HistoricMoment::DistrictFullyDeveloped {
-                            city: *city,
-                            kind: kind.into(),
-                        },
+                        HistoricMoment::DistrictFullyDeveloped { city: *city, kind },
                     ));
                 }
             }
@@ -1109,7 +1102,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 if *kind == DistrictKind::Canal {
                     moments.push((*actor, HistoricMoment::Canal { plot: *plot }));
                 }
-                if rules.unique_content.contains_key(kind.as_str()) {
+                if rules.unique_districts.contains_key(*kind) {
                     moments.push((
                         *actor,
                         HistoricMoment::UniqueInfrastructure {
@@ -1124,9 +1117,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                             plot: *plot,
                         },
                     ));
-                } else if let Some(adjacency) =
-                    splendid_adjacency(rules, game, *plot, kind.as_str())
-                {
+                } else if let Some(adjacency) = splendid_adjacency(rules, game, *plot, *kind) {
                     moments.push((
                         *actor,
                         HistoricMoment::DistrictAdjacency {

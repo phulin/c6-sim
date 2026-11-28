@@ -150,15 +150,10 @@ pub(super) fn contribution_site(
 ) -> bool {
     match production {
         Production::District { kind, plot, .. } => {
-            let base = rules
-                .unique_content
-                .get(kind.as_str())
-                .and_then(|d| d.replaces.as_deref())
-                .unwrap_or(kind.as_str());
             (crate::canals::is_canal(rules, *kind)
                 || matches!(
-                    DistrictKind::from_key(base),
-                    Some(DistrictKind::Aqueduct | DistrictKind::Dam)
+                    rules.district_base(*kind),
+                    DistrictKind::Aqueduct | DistrictKind::Dam
                 ))
                 && distance_to(*plot).is_some_and(|d| d <= 1)
         }

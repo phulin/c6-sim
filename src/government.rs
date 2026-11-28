@@ -337,14 +337,9 @@ pub(crate) fn city_production_percent(rules: &Ruleset, game: &Game, city: CityId
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| {
             crate::production::district_operational(d)
-                && a.production_districts.iter().any(|kind| {
-                    crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        d.kind.as_str(),
-                        kind.as_str(),
-                    )
-                })
+                && a.production_districts
+                    .iter()
+                    .any(|kind| crate::civilization::is_district(rules, d.kind, *kind))
         })
         .count() as i32;
     a.production_percent_per_district.saturating_mul(count)

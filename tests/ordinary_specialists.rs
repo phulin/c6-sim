@@ -534,10 +534,10 @@ fn definitions_control_custom_capacity_baseline_and_bonuses_without_name_fallbac
         .specialist_yields = None;
     rules.buildings.get_mut("library").unwrap().specialist_slots = 0;
     rules
-        .unique_content
-        .get_mut(DistrictKind::Seowon.as_str())
+        .unique_districts
+        .get_mut(DistrictKind::Seowon)
         .unwrap()
-        .replaces = Some(DistrictKind::Harbor.as_str().into());
+        .replaces = Some(DistrictKind::Harbor);
     let d = district(
         &mut sim,
         city,

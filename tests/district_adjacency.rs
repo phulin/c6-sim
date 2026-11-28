@@ -170,8 +170,7 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
         -100
     );
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::HolySite.as_str())
-            .faith,
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::HolySite).faith,
         -100
     );
 }
@@ -183,9 +182,11 @@ fn stock_pantheons_add_one_faith_per_matching_tile_with_legacy_fallback() {
         DistrictKind::Ikanda,
         rules.districts[DistrictKind::Lavra].clone(),
     );
-    let mut replacement = rules.unique_content[DistrictKind::Lavra.as_str()].clone();
-    replacement.replaces = Some(DistrictKind::Lavra.as_str().into());
-    rules.unique_content.insert("ikanda".into(), replacement);
+    let mut replacement = rules.unique_districts[DistrictKind::Lavra].clone();
+    replacement.replaces = Some(DistrictKind::Lavra);
+    rules
+        .unique_districts
+        .insert(DistrictKind::Ikanda, replacement);
     game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
     for &id in &adjacent[1..3] {
         game.board.get_mut(id).unwrap().terrain = Terrain::Tundra;
@@ -225,7 +226,7 @@ fn stock_pantheons_add_one_faith_per_matching_tile_with_legacy_fallback() {
                 DistrictKind::Ikanda,
             ] {
                 assert_eq!(
-                    query::starting_district_adjacency(rulebook, &game, plot, kind.as_str()).faith,
+                    query::starting_district_adjacency(rulebook, &game, plot, kind).faith,
                     faith
                 );
             }
@@ -285,8 +286,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
         75
     );
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::HolySite.as_str())
-            .faith,
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::HolySite).faith,
         225
     );
     assert_eq!(
@@ -342,7 +342,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
             expected
         );
         assert_eq!(
-            query::starting_district_adjacency(rulebook, &game, plot, DistrictKind::Lavra.as_str()),
+            query::starting_district_adjacency(rulebook, &game, plot, DistrictKind::Lavra),
             Yields {
                 faith: 225,
                 ..Yields::ZERO
@@ -886,12 +886,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         expected
     );
     assert_eq!(
-        ordinary_content::district_adjacency_percent(
-            &rules,
-            &game,
-            OWNER,
-            DistrictKind::Campus.as_str()
-        ),
+        ordinary_content::district_adjacency_percent(&rules, &game, OWNER, DistrictKind::Campus),
         0
     );
 
@@ -900,7 +895,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         ..Yields::ZERO
     };
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Lavra.as_str()),
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
         starting
     );
     game.players.get_mut(OWNER).unwrap().government_phase = GovernmentPhase::Anarchy {
@@ -948,7 +943,7 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
         .civics
         .insert("naval_tradition".into());
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Cothon.as_str()),
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Cothon),
         starting
     );
     assert_eq!(

@@ -2,7 +2,7 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator,
-    civilization::{self, ContentKind, UniqueContent},
+    civilization::{self, UniqueDistrict},
     engine,
     hex::Board,
     ids::*,
@@ -256,16 +256,15 @@ fn actual_routes_unlock_only_after_plaza_and_each_building_completion() {
 fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
     let (mut rules, mut game, cities, plaza) = fixture();
     finish(&rules, &mut game, cities[0]);
-    let custom = UniqueContent {
+    let custom = UniqueDistrict {
         constructible: true,
-        kind: ContentKind::District,
         civilization: None,
         leader: None,
-        replaces: Some(DistrictKind::GovernmentPlaza.as_str().into()),
+        replaces: Some(DistrictKind::GovernmentPlaza),
     };
     rules
-        .unique_content
-        .insert(DistrictKind::Aerodrome.as_str().into(), custom);
+        .unique_districts
+        .insert(DistrictKind::Aerodrome, custom);
     rules.districts.insert(
         DistrictKind::Aerodrome,
         rules.districts[DistrictKind::GovernmentPlaza].clone(),

@@ -1172,11 +1172,16 @@ fn target_city(game: &Game, t: &Target) -> Option<CityId> {
         _ => None,
     }
 }
-fn target_district(rules: &Ruleset, game: &Game, t: &Target, kind: &str) -> Option<DistrictId> {
+/// The target's first operational district, of `kind` when one is named.
+fn target_district(
+    rules: &Ruleset,
+    game: &Game,
+    t: &Target,
+    kind: Option<DistrictKind>,
+) -> Option<DistrictId> {
     let matches = |d: &District| {
         crate::production::district_operational(d)
-            && (kind.is_empty()
-                || civilization::is_kind(rules, ContentKind::District, d.kind.as_str(), kind))
+            && kind.is_none_or(|kind| civilization::is_district(rules, d.kind, kind))
     };
     if let Target::District(d) = t {
         return game.districts.get(*d).filter(|d| matches(d)).map(|_| *d);
@@ -1226,9 +1231,7 @@ pub(super) fn activation_site_context(
     let district = tile.district?;
     let d = game.districts.get(district).filter(|d| d.plot == plot)?;
     let owner = game.cities.get(d.city)?.owner;
-    let family = DistrictKind::from_key(
-        civilization::infrastructure::root(rules, ContentKind::District, d.kind.as_str()).ok()?,
-    )?;
+    let family = civilization::infrastructure::district_root(rules, d.kind).ok()?;
     let relation = crate::territory::from_game(game, actor, Some(owner));
     let explicit_borders = crate::diplomacy::has_explicit_open_borders(game, owner, actor);
     Some(ActivationSiteContext {
@@ -1245,13 +1248,7 @@ pub(super) fn activation_site_context(
             && tile.owner == Some(actor)
             && (d.kind == family
                 || game.players.get(actor).is_some_and(|player| {
-                    d.kind.as_str()
-                        == civilization::replacement_for(
-                            rules,
-                            player,
-                            ContentKind::District,
-                            family.as_str(),
-                        )
+                    d.kind == civilization::district_for(rules, player, family)
                 })),
         friendly_foreign: owner != actor
             && relation != crate::territory::Territory::Hostile
@@ -1328,36 +1325,36 @@ pub(super) fn contextual_site_allows(
         }
 }
 
-pub fn required_district(d: &PersonDef) -> Option<&'static str> {
+pub fn required_district(d: &PersonDef) -> Option<DistrictKind> {
     match d.id.as_str() {
-        "joseph_paxton" => return Some(DistrictKind::EntertainmentComplex.as_str()),
-        "horatio_nelson" => return Some(DistrictKind::Harbor.as_str()),
-        "carl_sagan" | "stephanie_kwolek" => return Some(DistrictKind::Spaceport.as_str()),
+        "joseph_paxton" => return Some(DistrictKind::EntertainmentComplex),
+        "horatio_nelson" => return Some(DistrictKind::Harbor),
+        "carl_sagan" | "stephanie_kwolek" => return Some(DistrictKind::Spaceport),
         _ => {}
     }
     match d.class {
         Class::Scientist => match d.id.as_str() {
-            "hildegard_of_bingen" => Some(DistrictKind::HolySite.as_str()),
+            "hildegard_of_bingen" => Some(DistrictKind::HolySite),
             "galileo_galilei"
             | "charles_darwin"
             | "janaki_ammal"
             | "mary_leakey"
             | "margaret_mead"
             | "abu_al_qasim_al_zahrawi" => None,
-            _ => Some(DistrictKind::Campus.as_str()),
+            _ => Some(DistrictKind::Campus),
         },
         Class::Engineer => match d.id.as_str() {
             "leonardo_da_vinci" | "james_watt" | "mimar_sinan" | "nikola_tesla" => {
-                Some(DistrictKind::IndustrialZone.as_str())
+                Some(DistrictKind::IndustrialZone)
             }
             "robert_goddard" | "sergei_korolev" | "wernher_von_braun" => {
-                Some(DistrictKind::Spaceport.as_str())
+                Some(DistrictKind::Spaceport)
             }
             _ => None,
         },
         Class::Merchant => match d.id.as_str() {
             "colaeus" | "marcus_licinius_crassus" | "zhou_daguan" | "stamford_raffles" => None,
-            _ => Some(DistrictKind::CommercialHub.as_str()),
+            _ => Some(DistrictKind::CommercialHub),
         },
         _ => None,
     }
@@ -1544,7 +1541,7 @@ impl EffectActivation {
             ..
         } = *self;
         if let Some(kind) = required_district(d)
-            && !target_district(rules, game, target, kind)
+            && !target_district(rules, game, target, Some(kind))
                 .and_then(|i| game.districts.get(i))
                 .is_some_and(|x| {
                     crate::production::district_operational(x) && owned(game, actor, x.city)
@@ -1582,7 +1579,7 @@ impl EffectActivation {
                     return false;
                 };
                 if !rules.buildings.get(key).is_some_and(|definition| {
-                    target_district(rules, game, target, definition.district.as_str()).is_some()
+                    target_district(rules, game, target, Some(definition.district)).is_some()
                 }) {
                     return false;
                 }
@@ -1602,7 +1599,7 @@ impl EffectActivation {
             }
             PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
             PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>city.is_some_and(|c|owned(game,actor,c)),
-            PersonEffect::DistrictBonus{..}=>target_district(rules,game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
+            PersonEffect::DistrictBonus{..}=>target_district(rules,game,target,None).is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
             _=>true,
         })
     }
@@ -2079,7 +2076,7 @@ impl EffectActivation {
                     }
                 }
                 PersonEffect::DistrictBonus { key, value } => {
-                    let id = target_district(rules, game, &target, "").unwrap();
+                    let id = target_district(rules, game, &target, None).unwrap();
                     *game
                         .systems
                         .culture
@@ -2942,7 +2939,7 @@ fn activation_plot(rules: &Ruleset, game: &Game, d: &PersonDef, target: &Target)
     match target {
         Target::Slot(slot) => work_slot_plot(game, slot),
         Target::City(_) => required_district(d)
-            .and_then(|kind| target_district(rules, game, target, kind))
+            .and_then(|kind| target_district(rules, game, target, Some(kind)))
             .and_then(|id| game.districts.get(id))
             .map(|d| d.plot)
             .or_else(|| target_plot(game, target)),
@@ -4199,12 +4196,8 @@ pub(crate) fn on_great_people_event_with_reports(
             actor,
             item: Production::District { kind, plot, .. },
             ..
-        } if civilization::is_kind(
-            rules,
-            ContentKind::District,
-            kind.as_str(),
-            DistrictKind::IndustrialZone.as_str(),
-        ) && empire_bonus(game, *actor, EmpireBonusKind::IndustrialCultureBomb) > 0 =>
+        } if civilization::is_district(rules, *kind, DistrictKind::IndustrialZone)
+            && empire_bonus(game, *actor, EmpireBonusKind::IndustrialCultureBomb) > 0 =>
         {
             return crate::civilization::complete::culture_bomb_with_reports(
                 rules, game, *actor, *plot, true,
@@ -4384,14 +4377,13 @@ pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
 pub fn finalize_people_metadata(rules: &mut Ruleset) {
     use Class::*;
     for (key, def) in rules.districts.iter_mut() {
-        let base = match rules
-            .unique_content
-            .get(key.as_str())
-            .and_then(|u| u.replaces.as_deref())
-        {
-            Some(replaced) => DistrictKind::from_key(replaced),
-            None => Some(key),
-        };
+        let base = Some(
+            rules
+                .unique_districts
+                .get(key)
+                .and_then(|u| u.replaces)
+                .unwrap_or(key),
+        );
         def.great_people_points = match key {
             DistrictKind::Lavra => vec![(Prophet, 200)],
             DistrictKind::RoyalNavyDockyard => vec![(Admiral, 200)],

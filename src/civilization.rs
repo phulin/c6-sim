@@ -75,7 +75,6 @@ pub struct LeaderDef {
 pub enum ContentKind {
     Unit,
     Building,
-    District,
     Improvement,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -86,6 +85,14 @@ pub struct UniqueContent {
     pub civilization: Option<Key>,
     pub leader: Option<Key>,
     pub replaces: Option<Key>,
+}
+/// A district only its civilization or leader may build, in place of `replaces`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UniqueDistrict {
+    pub constructible: bool,
+    pub civilization: Option<Key>,
+    pub leader: Option<Key>,
+    pub replaces: Option<DistrictKind>,
 }
 /// Only variants with executable consumers belong here. Unsupported rules stay in
 /// the definition's `unsupported` list, rather than pretending to be implemented.
@@ -171,11 +178,16 @@ pub fn modifiers<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item 
         )
 }
 pub(crate) fn owns(player: &Player, unique: &UniqueContent) -> bool {
-    unique
-        .civilization
+    owned_by(player, &unique.civilization, &unique.leader)
+}
+pub(crate) fn owns_district(player: &Player, unique: &UniqueDistrict) -> bool {
+    owned_by(player, &unique.civilization, &unique.leader)
+}
+fn owned_by(player: &Player, civilization: &Option<Key>, leader: &Option<Key>) -> bool {
+    civilization
         .as_deref()
         .is_none_or(|c| player.civilization == c)
-        && unique.leader.as_deref().is_none_or(|l| player.leader == l)
+        && leader.as_deref().is_none_or(|l| player.leader == l)
 }
 /// Replacement bases are unavailable to their owner; other players retain them.
 pub fn content_available(rules: &Ruleset, player: &Player, kind: ContentKind, key: &str) -> bool {
@@ -193,6 +205,7 @@ pub(crate) struct ReplacementIndex<'a> {
     rules: &'a Ruleset,
     player: &'a Player,
     entries: OnceCell<Vec<Replacement<'a>>>,
+    districts: OnceCell<Vec<(DistrictKind, DistrictKind)>>,
 }
 
 impl<'a> ReplacementIndex<'a> {
@@ -201,6 +214,7 @@ impl<'a> ReplacementIndex<'a> {
             rules,
             player,
             entries: OnceCell::new(),
+            districts: OnceCell::new(),
         }
     }
 
@@ -227,6 +241,7 @@ impl<'a> ReplacementIndex<'a> {
 
 trait ReplacementLookup {
     fn replacement_for<'a>(&'a self, kind: ContentKind, base: &'a str) -> &'a str;
+    fn district_for(&self, base: DistrictKind) -> DistrictKind;
 }
 
 impl ReplacementLookup for ReplacementIndex<'_> {
@@ -237,6 +252,22 @@ impl ReplacementLookup for ReplacementIndex<'_> {
             .iter()
             .find(|entry| entry.kind == kind && entry.base == base)
             .map_or(base, |entry| entry.key)
+    }
+
+    fn district_for(&self, base: DistrictKind) -> DistrictKind {
+        // Entries keep district order, so the first matching replacement wins.
+        self.districts
+            .get_or_init(|| {
+                self.rules
+                    .unique_districts
+                    .iter()
+                    .filter(|(_, unique)| owns_district(self.player, unique))
+                    .filter_map(|(kind, unique)| Some((unique.replaces?, kind)))
+                    .collect()
+            })
+            .iter()
+            .find(|(replaced, _)| *replaced == base)
+            .map_or(base, |&(_, kind)| kind)
     }
 }
 
@@ -269,9 +300,7 @@ impl<'a> ContentAccess<'a> {
     }
 
     pub(crate) fn available(&self, kind: ContentKind, key: &str) -> bool {
-        if matches!(kind, ContentKind::District | ContentKind::Building)
-            && infrastructure::root(self.rules, kind, key).is_err()
-        {
+        if kind == ContentKind::Building && infrastructure::root(self.rules, kind, key).is_err() {
             return false;
         }
         if self
@@ -291,6 +320,28 @@ impl<'a> ContentAccess<'a> {
             None => replacement_for(self.rules, self.player, kind, base),
         }
     }
+
+    pub(crate) fn district_available(&self, kind: DistrictKind) -> bool {
+        if infrastructure::district_root(self.rules, kind).is_err() {
+            return false;
+        }
+        if self
+            .rules
+            .unique_districts
+            .get(kind)
+            .is_some_and(|u| !u.constructible || !owns_district(self.player, u))
+        {
+            return false;
+        }
+        self.district_for(kind) == kind
+    }
+
+    pub(crate) fn district_for(&self, base: DistrictKind) -> DistrictKind {
+        match self.replacements {
+            Some(replacements) => replacements.district_for(base),
+            None => district_for(self.rules, self.player, base),
+        }
+    }
 }
 
 pub fn replacement_for<'a>(
@@ -305,9 +356,25 @@ pub fn replacement_for<'a>(
         .find(|(_, u)| u.kind == kind && u.replaces.as_deref() == Some(base) && owns(player, u))
         .map_or(base, |(k, _)| k.as_str())
 }
+/// The district this player builds in place of `base`.
+pub fn district_for(rules: &Ruleset, player: &Player, base: DistrictKind) -> DistrictKind {
+    rules
+        .unique_districts
+        .iter()
+        .find(|(_, u)| u.replaces == Some(base) && owns_district(player, u))
+        .map_or(base, |(kind, _)| kind)
+}
+/// Replacement bases are unavailable to their owner; other players retain them.
+pub fn district_available(rules: &Ruleset, player: &Player, kind: DistrictKind) -> bool {
+    ContentAccess::new(rules, player).district_available(kind)
+}
+/// Check whether the actual district satisfies a requirement naming `base`.
+pub fn is_district(rules: &Ruleset, actual: DistrictKind, base: DistrictKind) -> bool {
+    infrastructure::district_matches(rules, actual, base)
+}
 /// Check whether the actual content satisfies a requirement naming this definition.
 pub fn is_kind(rules: &Ruleset, kind: ContentKind, actual: &str, base: &str) -> bool {
-    if matches!(kind, ContentKind::District | ContentKind::Building) {
+    if kind == ContentKind::Building {
         return infrastructure::matches_ancestor(rules, kind, actual, base);
     }
     actual == base
@@ -417,12 +484,7 @@ pub fn production_percent(rules: &Ruleset, player: &Player, production: &Product
             (
                 Ability::DistrictProduction { district, percent },
                 Production::District { kind, .. },
-            ) if district.as_ref().is_none_or(|d| {
-                is_kind(rules, ContentKind::District, kind.as_str(), d.as_str())
-            }) =>
-            {
-                Some(*percent)
-            }
+            ) if district.is_none_or(|d| is_district(rules, *kind, d)) => Some(*percent),
             _ => None,
         })
         .fold(0, i32::saturating_add)
@@ -485,13 +547,6 @@ mod tests {
                 },
             ),
             (
-                "b_district".into(),
-                UniqueContent {
-                    kind: ContentKind::District,
-                    ..unit.clone()
-                },
-            ),
-            (
                 "c_generated".into(),
                 UniqueContent {
                     constructible: false,
@@ -499,6 +554,15 @@ mod tests {
                 },
             ),
         ]);
+        rules.unique_districts.insert(
+            DistrictKind::Hansa,
+            UniqueDistrict {
+                constructible: true,
+                civilization: Some(player.civilization.to_string()),
+                leader: Some(player.leader.to_string()),
+                replaces: Some(DistrictKind::IndustrialZone),
+            },
+        );
         let replacements = ReplacementIndex::new(&rules, &player);
         let content = ContentAccess::with_replacements(&rules, &player, &replacements);
         assert_eq!(
@@ -506,8 +570,8 @@ mod tests {
             "c_generated"
         );
         assert_eq!(
-            content.replacement_for(ContentKind::District, "base"),
-            "b_district"
+            content.district_for(DistrictKind::IndustrialZone),
+            DistrictKind::Hansa
         );
         assert_eq!(
             content.replacement_for(ContentKind::Unit, "unrelated"),

@@ -371,12 +371,8 @@ pub(crate) fn free_buildings(
         .filter_map(move |(_, base)| {
             let key = civilization::replacement_for(rules, player, ContentKind::Building, base);
             let def = rules.buildings.get(key)?;
-            (civilization::is_kind(
-                rules,
-                ContentKind::District,
-                district.as_str(),
-                def.district.as_str(),
-            ) && civilization::content_available(rules, player, ContentKind::Building, key))
+            (civilization::is_district(rules, district, def.district)
+                && civilization::content_available(rules, player, ContentKind::Building, key))
             .then(|| key.into())
         })
 }

@@ -672,14 +672,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                             d.city == origin && crate::production::district_operational(d)
                         })
                         .filter_map(|(_, d)| {
-                            let base = match rules
-                                .unique_content
-                                .get(d.kind.as_str())
-                                .and_then(|u| u.replaces.as_deref())
-                            {
-                                Some(replaced) => DistrictKind::from_key(replaced),
-                                None => Some(d.kind),
-                            };
+                            let base = Some(rules.district_base(d.kind));
                             match base {
                                 Some(DistrictKind::Campus) => Some(Class::Scientist),
                                 Some(DistrictKind::TheaterSquare) => Some(Class::Writer),

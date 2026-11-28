@@ -679,14 +679,10 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         )?;
         for k in d.buildings.installed() {
             require(
-                rules.buildings.get(k).is_some_and(|b| {
-                    crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        d.kind.as_str(),
-                        b.district.as_str(),
-                    )
-                }),
+                rules
+                    .buildings
+                    .get(k)
+                    .is_some_and(|b| crate::civilization::is_district(rules, d.kind, b.district)),
                 "unknown or mismatched district building",
             )?;
         }
@@ -764,12 +760,7 @@ fn validate_production(
                 city.districts.iter().any(|id| {
                     game.districts.get(*id).is_some_and(|d| {
                         d.city == city_id
-                            && crate::civilization::is_kind(
-                                rules,
-                                crate::civilization::ContentKind::District,
-                                d.kind.as_str(),
-                                b.district.as_str(),
-                            )
+                            && crate::civilization::is_district(rules, d.kind, b.district)
                     })
                 })
             }),
@@ -1219,11 +1210,11 @@ fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
         );
     }
     if rule.recipient == RecipientKind::District {
-        use crate::civilization::{ContentKind, infrastructure};
+        use crate::civilization::infrastructure;
         return require(
             rule.follower_district_adjacency_copy()
                 .is_some_and(|(family, _)| {
-                    infrastructure::root(rules, ContentKind::District, family) == Ok(family)
+                    infrastructure::district_root(rules, family) == Ok(family)
                 }),
             "follower belief district modifier requires one known district family and one additive adjacency yield copy",
         );
@@ -1346,7 +1337,7 @@ fn validate_pantheon_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 
         return match rule.conditions.as_slice() {
             [CityOperatingDistrictOnRiver(kind)] => require(
-                has_district_key(rules, kind.as_str())
+                has_district_key(rules, *kind)
                     && !rule.operations.is_empty()
                     && rule.operations.iter().all(|operation| {
                         matches!(
@@ -1745,9 +1736,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         for rule in &d.adjacency_rules {
             use crate::rules::DistrictAdjacencySource;
             let installed = match &rule.source {
-                DistrictAdjacencySource::DistrictFamily(family) => {
-                    has_district_key(rules, family.as_str())
-                }
+                DistrictAdjacencySource::DistrictFamily(family) => has_district_key(rules, *family),
                 DistrictAdjacencySource::Improvement(improvement) => {
                     rules.improvements.contains_key(improvement)
                 }
@@ -1970,8 +1959,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         if crate::space_race::SpaceProject::from_key(key).is_some() {
             require(
-                d.process.is_none()
-                    && d.district.map(DistrictKind::as_str) == Some(crate::space_race::SPACEPORT),
+                d.process.is_none() && d.district == Some(DistrictKind::Spaceport),
                 "invalid Space Race project definition",
             )?;
         }
@@ -2064,7 +2052,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     crate::civilization::infrastructure::validate_rules(rules)?;
     for (key, u) in &rules.unique_content {
         use crate::civilization::ContentKind;
-        if !matches!(u.kind, ContentKind::District | ContentKind::Building) {
+        if u.kind != ContentKind::Building {
             let exists = |k: &str| match u.kind {
                 ContentKind::Unit => rules.units.contains_key(k),
                 ContentKind::Improvement => rules.improvements.contains_key(k),
@@ -2088,6 +2076,6 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     Ok(())
 }
 
-fn has_district_key(rules: &Ruleset, key: &str) -> bool {
-    DistrictKind::from_key(key).is_some_and(|kind| rules.districts.contains_key(kind))
+fn has_district_key(rules: &Ruleset, kind: DistrictKind) -> bool {
+    rules.districts.contains_key(kind)
 }

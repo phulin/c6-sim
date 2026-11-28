@@ -208,17 +208,15 @@ impl<'a> StockRaid<'a> {
         target: PillageTarget,
     ) -> Option<InfrastructurePillage> {
         let damage = InfrastructureDamage::on_tile(plot, tile, target);
-        let district = damage.district_target();
-        let kind = if district {
-            self.game.districts.get(tile.district?)?.kind.as_str()
+        let source = if damage.district_target() {
+            pillage::PillageSource::District(self.game.districts.get(tile.district?)?.kind)
         } else {
-            tile.improvement.as_ref()?.kind.as_str()
+            pillage::PillageSource::Improvement(&tile.improvement.as_ref()?.kind)
         };
-        Some(InfrastructurePillage {
-            damage,
-            family: pillage::base_kind(self.rules, kind).to_owned(),
-            reward: pillage::reward_for_kind(self.rules, kind, district).unwrap_or(Plunder::None),
-        })
+        let reward = pillage::reward_for(self.rules, source).unwrap_or(Plunder::None);
+        Some(InfrastructurePillage::new(
+            self.rules, damage, source, reward,
+        ))
     }
 }
 

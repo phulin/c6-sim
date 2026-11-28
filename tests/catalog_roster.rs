@@ -86,13 +86,8 @@ fn unique_replacements_and_generated_content_are_semantic() {
         "swordsman"
     ));
     assert_eq!(
-        civilization::replacement_for(
-            &r,
-            &roman,
-            ContentKind::District,
-            DistrictKind::Aqueduct.as_str()
-        ),
-        DistrictKind::Bath.as_str()
+        civilization::district_for(&r, &roman, DistrictKind::Aqueduct),
+        DistrictKind::Bath
     );
     for key in [
         "roman_fort",
@@ -150,9 +145,6 @@ fn unique_replacements_and_generated_content_are_semantic() {
         let exists = match u.kind {
             ContentKind::Unit => r.units.contains_key(id),
             ContentKind::Building => r.buildings.contains_key(id),
-            ContentKind::District => {
-                DistrictKind::from_key(id).is_some_and(|kind| r.districts.contains_key(kind))
-            }
             ContentKind::Improvement => r.improvements.contains_key(id),
         };
         assert!(exists, "catalog entry {id} has concrete typed definition");
@@ -160,13 +152,18 @@ fn unique_replacements_and_generated_content_are_semantic() {
             let base_exists = match u.kind {
                 ContentKind::Unit => r.units.contains_key(base),
                 ContentKind::Building => r.buildings.contains_key(base),
-                ContentKind::District => {
-                    DistrictKind::from_key(base).is_some_and(|kind| r.districts.contains_key(kind))
-                }
                 ContentKind::Improvement => r.improvements.contains_key(base),
             };
             assert!(base_exists, "replacement base {base} for {id}");
         }
+    }
+    for (kind, unique) in r.unique_districts.iter() {
+        assert!(r.districts.contains_key(kind), "unique district {kind}");
+        let base = unique.replaces.unwrap();
+        assert!(
+            r.districts.contains_key(base),
+            "replacement base {base} for {kind}"
+        );
     }
 }
 #[test]

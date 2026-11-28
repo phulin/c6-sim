@@ -2149,13 +2149,8 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
         0
     );
     assert_eq!(
-        c6_sim::query::starting_district_adjacency(
-            &rules,
-            &reserved,
-            to,
-            DistrictKind::Lavra.as_str()
-        )
-        .faith,
+        c6_sim::query::starting_district_adjacency(&rules, &reserved, to, DistrictKind::Lavra)
+            .faith,
         0
     );
     check_damage(&reserved, -16);

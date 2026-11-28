@@ -2924,12 +2924,7 @@ fn complete_event_quests(
             let pending = state.quests.get(&actor)?;
             let matches = match (&achieved, pending) {
                 (Quest::ConstructDistrict(actual), Quest::ConstructDistrict(requested)) => {
-                    crate::civilization::is_kind(
-                        rules,
-                        ContentKind::District,
-                        actual.as_str(),
-                        requested.as_str(),
-                    )
+                    crate::civilization::is_district(rules, *actual, *requested)
                 }
                 _ => &achieved == pending,
             };

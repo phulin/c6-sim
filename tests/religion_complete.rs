@@ -1963,20 +1963,19 @@ fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh()
 }
 #[test]
 fn unique_and_custom_holy_site_metadata_support_founding_and_religious_purchases() {
-    use c6_sim::civilization::{ContentKind, UniqueContent};
+    use c6_sim::civilization::UniqueDistrict;
     for kind in [DistrictKind::Lavra, DistrictKind::Ikanda] {
         let (mut r, mut g, a, _) = fixture();
         if kind == DistrictKind::Ikanda {
             r.districts
                 .insert(kind, r.districts[DistrictKind::HolySite].clone());
-            r.unique_content.insert(
-                kind.as_str().into(),
-                UniqueContent {
+            r.unique_districts.insert(
+                kind,
+                UniqueDistrict {
                     constructible: true,
-                    kind: ContentKind::District,
                     civilization: None,
                     leader: None,
-                    replaces: Some(DistrictKind::HolySite.as_str().into()),
+                    replaces: Some(DistrictKind::HolySite),
                 },
             );
         }

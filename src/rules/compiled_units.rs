@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn custom_unit_ids_keep_key_order_and_owner_replacement_semantics() {
         let mut rules = Ruleset::default();
-        for key in ["renamed", "first", "base", "district", "other_leader"] {
+        for key in ["renamed", "first", "base", "building", "other_leader"] {
             rules.units.insert(key.into(), UnitDef::default());
         }
         let player = Player {
@@ -693,9 +693,9 @@ mod tests {
                 },
             ),
             (
-                "district".into(),
+                "building".into(),
                 UniqueContent {
-                    kind: ContentKind::District,
+                    kind: ContentKind::Building,
                     ..replacement.clone()
                 },
             ),
@@ -741,7 +741,7 @@ mod tests {
                     .collect::<Vec<_>>(),
             );
         };
-        compare(&player, &["district", "renamed"]);
-        compare(&Player::default(), &["base", "district"]);
+        compare(&player, &["building", "renamed"]);
+        compare(&Player::default(), &["base", "building"]);
     }
 }

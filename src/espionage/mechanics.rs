@@ -215,18 +215,11 @@ pub(super) fn stock_escape_outcome(
     route: EscapeRoute,
 ) -> EscapeOutcome {
     let police = POLICE_DISTRICTS.map(|(kind, weight)| {
-        let matches = |actual, candidate| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::District,
-                actual,
-                candidate,
-            )
-        };
+        let matches =
+            |actual, candidate| crate::civilization::is_district(rules, actual, candidate);
         let present = kind == DistrictKind::CityCenter
-            || completed_districts(game, city).any(|d| {
-                matches(d.kind.as_str(), kind.as_str()) || matches(kind.as_str(), d.kind.as_str())
-            });
+            || completed_districts(game, city)
+                .any(|d| matches(d.kind, kind) || matches(kind, d.kind));
         (kind, if present { weight } else { 0 })
     });
     let mut ticket = game

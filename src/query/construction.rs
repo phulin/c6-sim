@@ -1408,13 +1408,28 @@ impl<'a> PlacementMap<'a> {
         // The stock chooser reports the water condition for a charted build site.
         self.charted_water(site).is_some()
     }
-    fn district(
+    /// Whether the plot holds the city's working district of the `kind` family.
+    fn district(&self, rules: &Ruleset, city: CityId, plot: PlotId, kind: DistrictKind) -> Check {
+        self.working_district(city, plot, |d| {
+            Check::from(civilization::is_district(rules, d.kind, kind))
+        })
+    }
+    /// Whether the plot's working district has an unpillaged building of the `key` family.
+    fn building(&self, rules: &Ruleset, city: CityId, plot: PlotId, key: &str) -> Check {
+        self.working_district(city, plot, |d| {
+            d.buildings.map_or(Check::Unknown, |keys| {
+                Check::from(
+                    keys.unpillaged()
+                        .any(|k| civilization::is_kind(rules, ContentKind::Building, k, key)),
+                )
+            })
+        })
+    }
+    fn working_district(
         &self,
-        rules: &Ruleset,
         city: CityId,
         plot: PlotId,
-        kind: &str,
-        building: bool,
+        check: impl FnOnce(&DistrictFacts<'a>) -> Check,
     ) -> Check {
         let Some(tile) = self.tile(plot) else {
             return Check::Unknown;
@@ -1428,21 +1443,7 @@ impl<'a> PlacementMap<'a> {
         if d.city != city || d.construction != ConstructionStatus::Complete || d.pillaged {
             return Check::No;
         }
-        if building {
-            d.buildings.map_or(Check::Unknown, |keys| {
-                Check::from(
-                    keys.unpillaged()
-                        .any(|k| civilization::is_kind(rules, ContentKind::Building, k, kind)),
-                )
-            })
-        } else {
-            Check::from(civilization::is_kind(
-                rules,
-                ContentKind::District,
-                d.kind.as_str(),
-                kind,
-            ))
-        }
+        check(d)
     }
 }
 fn truth_map(game: &Game) -> PlacementMap<'_> {
@@ -1616,24 +1617,14 @@ fn district_unlock(
     requirements: &AcquisitionPrerequisites<'_, '_>,
     availability: Option<DistrictAvailability>,
 ) -> Result<(), &'static str> {
-    if !availability.map_or_else(
-        || content.available(ContentKind::District, kind.as_str()),
-        |facts| facts.available,
-    ) {
+    if !availability.map_or_else(|| content.district_available(kind), |facts| facts.available) {
         return Err("district unavailable to this civilization");
     }
     let (rules, player) = (content.rules, content.player);
     requirements
         .district_met(player, || {
             let canal_family = availability.map_or_else(
-                || {
-                    civilization::is_kind(
-                        rules,
-                        ContentKind::District,
-                        kind.as_str(),
-                        DistrictKind::Canal.as_str(),
-                    )
-                },
+                || civilization::is_district(rules, kind, DistrictKind::Canal),
                 |facts| facts.canal_family,
             );
             canal_family
@@ -1800,12 +1791,10 @@ fn district_placement<'a>(
         }) { return Err("Canal site belongs to a wonder commitment".into()); }
         return Ok((Some(id), def));
     }
-    let family =
-        civilization::infrastructure::root(rules, ContentKind::District, kind.as_str()).ok();
+    let family = civilization::infrastructure::district_root(rules, *kind).ok();
     let has_family = |family| {
         existing().any(|(_, d)| {
-            civilization::infrastructure::root(rules, ContentKind::District, d.kind.as_str()).ok()
-                == Some(family)
+            civilization::infrastructure::district_root(rules, d.kind).ok() == Some(family)
         })
     };
     if crate::ordinary_content::government_plaza_district(rules, *kind)
@@ -1831,7 +1820,7 @@ fn district_placement<'a>(
     {
         return Err("district already present".into());
     }
-    let exclusion = match family.and_then(DistrictKind::from_key) {
+    let exclusion = match family {
         Some(DistrictKind::EntertainmentComplex) => Some((DistrictKind::WaterPark, "Water Park")),
         Some(DistrictKind::WaterPark) => {
             Some((DistrictKind::EntertainmentComplex, "Entertainment Complex"))
@@ -1839,7 +1828,7 @@ fn district_placement<'a>(
         _ => None,
     };
     if let Some((other_family, other_name)) = exclusion
-        && has_family(other_family.as_str())
+        && has_family(other_family)
     {
         return Err(format!("city already has a {other_name}"));
     }
@@ -1905,7 +1894,7 @@ fn district_placement<'a>(
         "district land/coast placement mismatch",
         uncertain,
     )?;
-    if let Some(family) = family.and_then(DistrictKind::from_key) {
+    if let Some(family) = family {
         ordinary_district_site(
             rules,
             map,
@@ -1928,12 +1917,7 @@ fn district_placement<'a>(
             uncertain,
         )?;
     }
-    if civilization::is_kind(
-        rules,
-        ContentKind::District,
-        kind.as_str(),
-        crate::space_race::SPACEPORT,
-    ) {
+    if civilization::is_district(rules, *kind, DistrictKind::Spaceport) {
         require(
             check_tile(tile, |p| !p.hills),
             "Spaceport requires flat land",
@@ -2034,8 +2018,7 @@ fn canal_plans(
             .then_some(kind)
         }),
         None => content.rules.districts.iter().find_map(|(key, def)| {
-            (def.naval_passage && content.available(ContentKind::District, key.as_str()))
-                .then(|| DistrictKind::from(key))
+            (def.naval_passage && content.district_available(key)).then(|| DistrictKind::from(key))
         }),
     };
     let Some(district_kind) = district_kind else {
@@ -2296,21 +2279,21 @@ fn wonder_placement(
                 if *k == DistrictKind::CityCenter {
                     Check::from(id == c.plot)
                 } else {
-                    map.district(rules, city, id, k.as_str(), false)
+                    map.district(rules, city, id, *k)
                 }
             }),
             AdjacentBuilding(k) => map.any(adjacent.iter().copied(), |id| {
-                map.district(rules, city, id, k, true)
+                map.building(rules, city, id, k)
             }),
             AdjacentDistrictWithBuilding(district, building) => {
                 map.any(adjacent.iter().copied(), |id| {
-                    map.district(rules, city, id, district.as_str(), false)
-                        .and(map.district(rules, city, id, building, true))
+                    map.district(rules, city, id, *district)
+                        .and(map.building(rules, city, id, building))
                 })
             }
             AdjacentBuildingEither(a, b) => map.any(adjacent.iter().copied(), |id| {
-                map.district(rules, city, id, a, true)
-                    .or(map.district(rules, city, id, b, true))
+                map.building(rules, city, id, a)
+                    .or(map.building(rules, city, id, b))
             }),
             AdjacentCapital => {
                 Check::from(player.capital == Some(city) && adjacent.contains(&c.plot))
@@ -2734,14 +2717,7 @@ fn eligibility(
                     district.city == city
                         && working_or_scheduled(district)
                         && compiled.map_or_else(
-                            || {
-                                civilization::is_kind(
-                                    rules,
-                                    ContentKind::District,
-                                    district.kind.as_str(),
-                                    d.district.as_str(),
-                                )
-                            },
+                            || civilization::is_district(rules, district.kind, d.district),
                             |entry| entry.matches_district(&district.kind),
                         )
                 })
@@ -3000,14 +2976,7 @@ fn eligibility(
                     district.city == city
                         && installed
                         && context.catalog.map_or_else(
-                            || {
-                                civilization::is_kind(
-                                    rules,
-                                    ContentKind::District,
-                                    district.kind.as_str(),
-                                    base.as_str(),
-                                )
-                            },
+                            || civilization::is_district(rules, district.kind, *base),
                             |catalog| {
                                 required_district.is_some_and(|id| {
                                     catalog
@@ -3190,12 +3159,7 @@ fn deployment_district_plots<'a>(
         .filter(move |d| {
             d.construction == ConstructionStatus::Complete
                 && !d.pillaged
-                && civilization::is_kind(
-                    rules,
-                    ContentKind::District,
-                    d.kind.as_str(),
-                    family.as_str(),
-                )
+                && civilization::is_district(rules, d.kind, family)
         })
         .map(|d| d.plot)
 }
@@ -5384,11 +5348,10 @@ mod tests {
             rules
                 .districts
                 .insert(key, rules.districts[DistrictKind::Campus].clone());
-            rules.unique_content.insert(
-                key.as_str().into(),
-                civilization::UniqueContent {
-                    kind: ContentKind::District,
-                    replaces: Some(replaces.as_str().into()),
+            rules.unique_districts.insert(
+                key,
+                civilization::UniqueDistrict {
+                    replaces: Some(replaces),
                     constructible: true,
                     civilization: Some(if key == sibling { "germany" } else { "rome" }.into()),
                     leader: None,

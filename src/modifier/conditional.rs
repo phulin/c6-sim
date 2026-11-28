@@ -639,12 +639,12 @@ impl Rule {
         )
     }
 
-    pub(crate) fn trade_route_district_family(&self) -> Option<&str> {
+    pub(crate) fn trade_route_district_family(&self) -> Option<DistrictKind> {
         let mut families = self
             .conditions
             .iter()
             .filter_map(|condition| match condition {
-                RecipientCondition::TradeRouteDistrictFamily(key) => Some(key.as_str()),
+                RecipientCondition::TradeRouteDistrictFamily(key) => Some(*key),
                 _ => None,
             });
         let family = families.next()?;
@@ -1268,7 +1268,7 @@ impl TradeRouteContext {
         self,
         rules: &Ruleset,
         game: &Game,
-        family: &str,
+        family: DistrictKind,
         count_buildings: bool,
     ) -> i32 {
         let count: usize = game
@@ -1279,12 +1279,7 @@ impl TradeRouteContext {
             .filter_map(|&id| game.districts.get(id))
             .filter(|district| {
                 crate::production::district_operational(district)
-                    && crate::civilization::is_kind(
-                        rules,
-                        ContentKind::District,
-                        district.kind.as_str(),
-                        family,
-                    )
+                    && crate::civilization::is_district(rules, district.kind, family)
             })
             .map(|district| {
                 if count_buildings {
@@ -1469,8 +1464,7 @@ impl RecipientLocation {
             RecipientCondition::Fact(Condition::District(kind)) => plot
                 .and_then(|plot| game.districts.get(plot.district?))
                 .is_some_and(|district| {
-                    crate::production::district_operational(district)
-                        && district.kind.as_str() == kind.as_str()
+                    crate::production::district_operational(district) && district.kind == *kind
                 }),
             _ => return None,
         })
@@ -1689,8 +1683,7 @@ impl<'a> RecipientFacts<'a> {
             RecipientCondition::Fact(Condition::District(kind))
                 if let Some((district, _)) = &self.district =>
             {
-                return district.kind.as_str() == kind.as_str()
-                    && crate::production::district_operational(district);
+                return district.kind == *kind && crate::production::district_operational(district);
             }
             RecipientCondition::AppealAtLeast(minimum) => {
                 return self.district.as_ref().is_some_and(|(district, appeal)| {
@@ -1740,12 +1733,7 @@ impl<'a> RecipientFacts<'a> {
                             .filter_map(|id| game.districts.get(*id))
                             .any(|district| {
                                 crate::production::district_operational(district)
-                                    && crate::civilization::is_kind(
-                                        rules,
-                                        ContentKind::District,
-                                        district.kind.as_str(),
-                                        kind.as_str(),
-                                    )
+                                    && crate::civilization::is_district(rules, district.kind, *kind)
                                     && game.board.get(district.plot).is_some_and(|plot| plot.river)
                             })
                     })

@@ -136,13 +136,9 @@ fn district_city_strength(rules: &Ruleset, district: &District) -> i32 {
     let Some(definition) = rules.districts.get(kind) else {
         return 0;
     };
-    definition.city_strength_modifier.unwrap_or_else(|| {
-        let family = rules
-            .unique_content
-            .get(kind.as_str())
-            .and_then(|u| u.replaces.as_deref())
-            .unwrap_or(kind.as_str());
-        match DistrictKind::from_key(family) {
+    definition
+        .city_strength_modifier
+        .unwrap_or_else(|| match Some(rules.district_base(kind)) {
             Some(
                 DistrictKind::Aerodrome
                 | DistrictKind::Campus
@@ -160,8 +156,7 @@ fn district_city_strength(rules: &Ruleset, district: &District) -> i32 {
                 | DistrictKind::WaterPark,
             ) => 2,
             _ => 0,
-        }
-    })
+        })
 }
 
 fn city_defense(rules: &Ruleset, game: &Game, city: CityId) -> CombatStrength {

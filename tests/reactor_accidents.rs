@@ -77,14 +77,13 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
             tile.owner == Some(actor) && !query::is_water(tile) && tile.terrain != Terrain::Mountain
         })
         .unwrap();
-    let kind = c6_sim::civilization::replacement_for(
+    let kind = c6_sim::civilization::district_for(
         &sim.rules,
         sim.game.players.get(actor).unwrap(),
-        c6_sim::civilization::ContentKind::District,
-        DistrictKind::IndustrialZone.as_str(),
+        DistrictKind::IndustrialZone,
     );
     let district = sim.game.districts.insert(District {
-        kind: DistrictKind::from_key(kind).unwrap(),
+        kind,
         city,
         plot,
         buildings: ["workshop".into(), "factory".into()].into(),

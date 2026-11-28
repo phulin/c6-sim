@@ -75,8 +75,7 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
             .filter_map(|id| g.districts.get(*id))
             .any(|d| {
                 crate::production::district_operational(d)
-                    && DistrictKind::from_key(family(r, d.kind.as_str()))
-                        == Some(DistrictKind::HolySite)
+                    && family(r, d.kind) == DistrictKind::HolySite
             })
     {
         n += 100;
@@ -102,8 +101,7 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
                 .filter_map(|id| g.districts.get(*id))
                 .any(|d| {
                     crate::production::district_operational(d)
-                        && DistrictKind::from_key(family(r, d.kind.as_str()))
-                            == Some(DistrictKind::Campus)
+                        && family(r, d.kind) == DistrictKind::Campus
                 }))
             || (class == Class::Engineer
                 && c.districts
@@ -111,8 +109,7 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
                     .filter_map(|id| g.districts.get(*id))
                     .any(|d| {
                         crate::production::district_operational(d)
-                            && DistrictKind::from_key(family(r, d.kind.as_str()))
-                                == Some(DistrictKind::IndustrialZone)
+                            && family(r, d.kind) == DistrictKind::IndustrialZone
                     }))
         {
             n += happy * 100;

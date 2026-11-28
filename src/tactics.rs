@@ -598,8 +598,30 @@ fn pillage_movement_cost(game: &Game, unit: UnitId) -> crate::MovementPoints {
 
 struct InfrastructurePillage {
     damage: InfrastructureDamage,
-    family: Key,
+    /// The pillaged improvement's family; districts have no family bonus.
+    improvement: Option<Key>,
     reward: Plunder,
+}
+
+impl InfrastructurePillage {
+    fn new(
+        rules: &Ruleset,
+        damage: InfrastructureDamage,
+        source: pillage::PillageSource<'_>,
+        reward: Plunder,
+    ) -> Self {
+        let improvement = match source {
+            pillage::PillageSource::Improvement(kind) => {
+                Some(pillage::improvement_base(rules, kind).into())
+            }
+            pillage::PillageSource::District(_) => None,
+        };
+        Self {
+            damage,
+            improvement,
+            reward,
+        }
+    }
 }
 
 struct PillageEffects {
@@ -616,7 +638,12 @@ fn finish_pillage(
     effects: PillageEffects,
 ) {
     spend_pillage_movement(rules, game, unit, effects.movement_cost);
-    let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &pillage.family);
+    let bonus = pillage
+        .improvement
+        .as_deref()
+        .map_or(crate::yields::Yields::ZERO, |kind| {
+            crate::civilization::complete::pillage_bonus(rules, game, unit, kind)
+        });
     let (mut reward, healing) = pillage::scale_reward(
         rules,
         game,
@@ -1107,8 +1134,8 @@ pub(crate) use experience::{
     stock_upgrade_experience_modifier, training_movement_instruction, unit_experience_strength,
 };
 pub(crate) mod pillage;
+pub use pillage::{PillageSource, Plunder, pillage_reward, plunder, scaled_pillage_amount};
 pub(crate) use pillage::{Plan as InfrastructurePlan, prepare as prepare_infrastructure_action};
-pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
 mod repair;
 pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, validate_repair};
 pub(crate) use repair::{pillage_building, repair_building_prerequisites_met};

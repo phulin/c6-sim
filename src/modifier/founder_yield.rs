@@ -1,8 +1,8 @@
 //! Recurring national yields from the actor's effective religion.
 use super::{Adjustments, Operation, Value};
+use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::{
-    civilization::{ContentKind, is_kind},
     ids::PlayerId,
     model::Game,
     production::district_operational,
@@ -176,7 +176,7 @@ pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) ->
             MajorityCities => count_cities = true,
             MajorityCitiesWithWonder => count_wonder_cities = true,
             MajorityCityDistricts(family) => {
-                districts.insert(family.as_str(), 0);
+                districts.insert(*family, 0);
             }
         }
     }
@@ -211,7 +211,7 @@ pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) ->
                 .filter(|district| district_operational(district))
             {
                 for (&family, count) in &mut districts {
-                    if is_kind(rules, ContentKind::District, district.kind.as_str(), family) {
+                    if is_district(rules, district.kind, family) {
                         *count += 1;
                     }
                 }
@@ -225,7 +225,7 @@ pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) ->
             Followers { group_size } => (followers, i64::from(group_size.get())),
             MajorityCities => (cities, 1),
             MajorityCitiesWithWonder => (wonder_cities, 1),
-            MajorityCityDistricts(family) => (districts[family.as_str()], 1),
+            MajorityCityDistricts(family) => (districts[family], 1),
         };
         let rate = effect.rate();
         income.yields += yields_per_group(rate, count / divisor);

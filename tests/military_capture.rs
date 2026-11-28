@@ -71,7 +71,7 @@ fn stock_city_capture_displaces_spies_from_rebuilt_territory() {
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::GovernmentPlaza.as_str(),
+        DistrictKind::GovernmentPlaza,
         PlotId(40),
         true,
     );
@@ -364,7 +364,7 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::Campus.as_str(),
+        DistrictKind::Campus,
         campus_plot,
         true,
     );
@@ -373,7 +373,7 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         zero_hp_plot,
         true,
     );

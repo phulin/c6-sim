@@ -1,4 +1,5 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
+use crate::civilization::district_for;
 use crate::model::DistrictKind;
 use crate::{
     engine::{GameEvent, ProductionSource},
@@ -411,8 +412,6 @@ fn matches_completion_event(
     event: &GameEvent,
     condition: &Condition,
 ) -> bool {
-    use crate::civilization::{ContentKind, replacement_for};
-
     match (event, condition) {
         (
             GameEvent::GreatPersonRecruited { class, .. },
@@ -426,10 +425,10 @@ fn matches_completion_event(
                 ..
             },
             Condition::AtLeast(Metric::CompletedDistricts(required), _),
-        ) => game.players.get(*actor).is_some_and(|player| {
-            replacement_for(rules, player, ContentKind::District, required.as_str())
-                == kind.as_str()
-        }),
+        ) => game
+            .players
+            .get(*actor)
+            .is_some_and(|player| district_for(rules, player, *required) == *kind),
         _ => true,
     }
 }

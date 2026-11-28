@@ -753,8 +753,7 @@ fn installed_capability_and_effect_follow_custom_keys() {
             &rules,
             &game,
             game.active_player,
-            DistrictKind::Aerodrome.as_str(),
-            true
+            c6_sim::tactics::PillageSource::District(DistrictKind::Aerodrome),
         )
         .is_some()
     );

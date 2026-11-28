@@ -2990,7 +2990,7 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
             "{kind}"
         );
         assert_eq!(
-            starting_district_adjacency(&rules, &game, plot, kind.as_str()),
+            starting_district_adjacency(&rules, &game, plot, kind),
             base,
             "{kind}"
         );

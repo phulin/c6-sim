@@ -1,6 +1,6 @@
 use crate::model::DistrictKind;
 use crate::{
-    civilization::{self, ContentKind},
+    civilization::{self},
     geography::{self, NaturalWonder},
     ids::{PlayerId, PlotId},
     model::{District, Feature, Game, Plot, Terrain},
@@ -130,14 +130,9 @@ pub(super) fn ordinary_adjacency<'a>(
                     NaturalWonder => n.natural_wonder.is_some(),
                     NaturalWonderKind(kind) => n.natural_wonder == Some(*kind),
                     WorldWonder => n.plot.wonder.is_some(),
-                    DistrictFamily(family) => n.operating_district().is_some_and(|d| {
-                        civilization::is_kind(
-                            rules,
-                            ContentKind::District,
-                            d.kind.as_str(),
-                            family.as_str(),
-                        )
-                    }),
+                    DistrictFamily(family) => n
+                        .operating_district()
+                        .is_some_and(|d| civilization::is_district(rules, d.kind, *family)),
                     Improvement(kind) => n
                         .plot
                         .improvement

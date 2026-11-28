@@ -25,6 +25,7 @@ mod commands;
 mod routes;
 pub(crate) use routes::stock_swap::allows_observed as allows_observed_swap;
 mod turn;
+use crate::civilization::is_district;
 use crate::{
     ids::*,
     model::{City, District, Feature, Game, Phase, Player, PlayerKind, Unit},
@@ -1162,8 +1163,6 @@ fn completed_building_site<'a>(
     city: &City,
     key: &str,
 ) -> Option<(DistrictId, &'a District)> {
-    use crate::civilization::{ContentKind, is_kind};
-
     let required = &rules.buildings.get(key)?.district;
     let hydroelectric = key == "hydroelectric_dam";
     let mut districts = city
@@ -1173,12 +1172,7 @@ fn completed_building_site<'a>(
         .filter(|(_, district)| {
             crate::production::district_completed(district)
                 && (!hydroelectric || !district.pillaged)
-                && is_kind(
-                    rules,
-                    ContentKind::District,
-                    district.kind.as_str(),
-                    required.as_str(),
-                )
+                && is_district(rules, district.kind, *required)
         });
     if hydroelectric {
         districts.min_by_key(|&(id, _)| id)

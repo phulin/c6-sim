@@ -68,14 +68,14 @@ impl DistrictAdjacencyYieldModifier {
         self.yield_value().is_some()
             && rules.districts.contains_key(*family)
             && rules
-                .unique_content
-                .get(family.as_str())
+                .unique_districts
+                .get(*family)
                 .is_none_or(|unique| unique.replaces.is_none())
     }
 
-    pub(crate) fn applies_to(&self, family: &str) -> bool {
+    pub(crate) fn applies_to(&self, family: DistrictKind) -> bool {
         let DistrictAdjacencyRecipient::OwnedDistrictFamily(target) = &self.recipient;
-        target.as_str() == family
+        *target == family
     }
 
     fn yield_value(&self) -> Option<Value> {
@@ -100,14 +100,12 @@ pub(crate) fn policy_district_adjacency_percent(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
-    family: &str,
+    family: DistrictKind,
 ) -> i32 {
     active_policy_effects(rules, game, owner)
         .filter_map(|effect| match effect {
-            PolicyEffect::DistrictAdjacencyModifier(modifier) => modifier
-                .term()
-                .map(|(kind, percent)| (kind.as_str(), percent)),
-            PolicyEffect::Adjacency(family, percent) => Some((family.as_str(), *percent)),
+            PolicyEffect::DistrictAdjacencyModifier(modifier) => modifier.term(),
+            PolicyEffect::Adjacency(family, percent) => Some((*family, *percent)),
             _ => None,
         })
         .filter_map(|(target, percent)| (target == family).then_some(percent))

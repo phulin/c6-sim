@@ -141,8 +141,8 @@ fn stock_pantheon_adjacency_modifier(
 pub(crate) fn pantheon_adjacency_modifiers<'a>(
     rules: &'a Ruleset,
     pantheon: Option<&BeliefKey>,
-    kind: &str,
-    family: &'a str,
+    kind: DistrictKind,
+    family: DistrictKind,
 ) -> impl Iterator<Item = &'a DistrictAdjacencyYieldModifier> {
     let modifiers = pantheon
         .map(|key| {
@@ -163,10 +163,10 @@ pub(crate) fn pantheon_adjacency_modifiers<'a>(
         family
     } else {
         rules
-            .unique_content
+            .unique_districts
             .get(family)
-            .and_then(|declaration| declaration.replaces.as_deref())
-            .and_then(|parent| infrastructure::root(rules, ContentKind::District, parent).ok())
+            .and_then(|declaration| declaration.replaces)
+            .and_then(|parent| infrastructure::district_root(rules, parent).ok())
             .unwrap_or(family)
     };
     modifiers
@@ -867,7 +867,7 @@ impl<'a> FollowerBenefits<'a> {
             .filter_map(|id| Some((id, self.rules.beliefs.get(id.key())?)))
     }
 
-    fn district_yield_modifiers(&self) -> impl Iterator<Item = DistrictYieldModifier<'a>> + Clone {
+    fn district_yield_modifiers(&self) -> impl Iterator<Item = DistrictYieldModifier> + Clone {
         self.active_definitions().flat_map(|(id, belief)| {
             let mut authored = belief
                 .modifier_rules

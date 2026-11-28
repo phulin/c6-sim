@@ -158,7 +158,7 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .filter_map(|id| g.districts.get(*id))
             .filter(|d| {
                 crate::production::district_operational(d)
-                    && family(r, d.kind.as_str()) == DistrictKind::IndustrialZone.as_str()
+                    && family(r, d.kind) == DistrictKind::IndustrialZone
             })
             .count() as i32;
         n -= 2 * c

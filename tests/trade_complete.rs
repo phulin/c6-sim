@@ -890,10 +890,10 @@ fn stock_destination_district_yields_use_actual_installed_district_and_owner() {
         .districts
         .push(district);
     rules
-        .unique_content
-        .get_mut(DistrictKind::Seowon.as_str())
+        .unique_districts
+        .get_mut(DistrictKind::Seowon)
         .unwrap()
-        .replaces = Some(DistrictKind::TheaterSquare.as_str().into());
+        .replaces = Some(DistrictKind::TheaterSquare);
     assert_eq!(
         route_yields(&rules, &game),
         Yields {
@@ -923,10 +923,10 @@ fn destination_district_yields_follow_installed_type_even_when_pillaged() {
     city.districts = vec![district];
     city.owner = PlayerId(1);
     rules
-        .unique_content
-        .get_mut(DistrictKind::Seowon.as_str())
+        .unique_districts
+        .get_mut(DistrictKind::Seowon)
         .unwrap()
-        .replaces = Some(DistrictKind::TheaterSquare.as_str().into());
+        .replaces = Some(DistrictKind::TheaterSquare);
     let route_yields =
         |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
     let base = Yields {

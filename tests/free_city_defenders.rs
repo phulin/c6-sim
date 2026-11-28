@@ -1195,7 +1195,7 @@ fn stock_free_city_repairs_districts_then_buildings_in_definition_order() {
             (DistrictKind::Encampment, PlotId(69)),
             (DistrictKind::Campus, PlotId(70)),
         ] {
-            let id = support::district(&sim.rules, &mut sim.game, city, kind.as_str(), plot, true);
+            let id = support::district(&sim.rules, &mut sim.game, city, kind, plot, true);
             sim.game.districts.get_mut(id).unwrap().pillaged = true;
         }
         let center = support::center(&sim.game, city);
@@ -1253,7 +1253,7 @@ fn stock_free_city_skips_a_district_type_with_an_intact_instance() {
             &sim.rules,
             &mut sim.game,
             city,
-            DistrictKind::Campus.as_str(),
+            DistrictKind::Campus,
             PlotId(69),
             true,
         );
@@ -1261,7 +1261,7 @@ fn stock_free_city_skips_a_district_type_with_an_intact_instance() {
             &sim.rules,
             &mut sim.game,
             city,
-            DistrictKind::Campus.as_str(),
+            DistrictKind::Campus,
             PlotId(70),
             true,
         );

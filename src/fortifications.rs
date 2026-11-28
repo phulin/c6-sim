@@ -727,12 +727,7 @@ pub fn military_aftermath(rules: &Ruleset, game: &mut Game, plan: &CapturePlan) 
     let district_ids = game.cities.get(city).unwrap().districts.clone();
     for id in district_ids {
         let center = game.districts.get(id).is_some_and(|d| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::District,
-                d.kind.as_str(),
-                DistrictKind::CityCenter.as_str(),
-            )
+            crate::civilization::is_district(rules, d.kind, DistrictKind::CityCenter)
         });
         if !center {
             continue;
@@ -779,12 +774,7 @@ pub fn district_defense(rules: &Ruleset, game: &Game, district: DistrictId) -> i
     let city = game.cities.get(s.city).expect("fortified site's city");
     let baseline = crate::tactics::garrisoned_district_base_strength(rules, game, city, d.plot);
     let policy = crate::modifier::city_policy_defense_strength(rules, game, s.city);
-    let palace = if crate::civilization::is_kind(
-            rules,
-            crate::civilization::ContentKind::District,
-            d.kind.as_str(),
-            DistrictKind::Encampment.as_str(),
-        ) {
+    let palace = if crate::civilization::is_district(rules, d.kind, DistrictKind::Encampment) {
         crate::capital::palace_defense_strength(game, s.city)
     } else {
         0

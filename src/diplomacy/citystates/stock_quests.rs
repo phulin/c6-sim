@@ -193,7 +193,7 @@ fn can_request_district(
         .as_ref()
         .and_then(|key| rules.civics.get(key));
     definition.specialty
-        && content.available(ContentKind::District, key.as_str())
+        && content.district_available(key)
         && civilization::complete::validate_new_district_owner(
             rules,
             key,

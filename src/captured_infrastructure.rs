@@ -1,6 +1,6 @@
 //! Definition-driven ownership normalization, an explicit approximate simulator profile.
 use crate::{
-    civilization::{ContentKind, infrastructure, owns},
+    civilization::{ContentKind, infrastructure, owns, owns_district},
     ids::*,
     model::*,
     rules::Ruleset,
@@ -13,7 +13,7 @@ use std::{
 /// A transfer checks whole families, including ambiguous authored replacements.
 struct Recipient<'a> {
     player: &'a Player,
-    district_replacements: Vec<&'a str>,
+    district_replacements: Vec<DistrictKind>,
     building_replacements: Vec<&'a str>,
 }
 
@@ -24,34 +24,63 @@ impl<'a> Recipient<'a> {
             district_replacements: vec![],
             building_replacements: vec![],
         };
+        for (kind, declaration) in rules.unique_districts.iter() {
+            if declaration.replaces.is_some() && owns_district(player, declaration) {
+                recipient.district_replacements.push(kind);
+            }
+        }
         for (key, declaration) in &rules.unique_content {
-            let replacements = match declaration.kind {
-                ContentKind::District => &mut recipient.district_replacements,
-                ContentKind::Building => &mut recipient.building_replacements,
-                _ => continue,
-            };
-            if declaration.replaces.is_some() && owns(player, declaration) {
-                replacements.push(key.as_str());
+            if declaration.kind == ContentKind::Building
+                && declaration.replaces.is_some()
+                && owns(player, declaration)
+            {
+                recipient.building_replacements.push(key.as_str());
             }
         }
         recipient
     }
 }
 
-fn recipient_kind<'a>(
+fn recipient_district(
+    rules: &Ruleset,
+    recipient: &Recipient<'_>,
+    kind: DistrictKind,
+) -> Result<(DistrictKind, DistrictKind), String> {
+    let family = infrastructure::district_root(rules, kind).map_err(|error| error.to_string())?;
+    let mut applicable = vec![];
+    for &candidate in &recipient.district_replacements {
+        if infrastructure::district_root(rules, candidate).map_err(|error| error.to_string())?
+            == family
+        {
+            applicable.push(candidate);
+        }
+    }
+    // Comparable ancestor aliases are one choice: select their most-specific
+    // applicable leaf. Two incomparable applicable leaves are ambiguous.
+    let mut leaves = applicable.iter().filter(|&&candidate| {
+        !applicable.iter().any(|&other| {
+            other != candidate && infrastructure::district_matches(rules, other, candidate)
+        })
+    });
+    let replacement = leaves.next().copied().unwrap_or(family);
+    if leaves.next().is_some() {
+        Err(format!(
+            "ambiguous recipient infrastructure family: {family}"
+        ))
+    } else {
+        Ok((replacement, family))
+    }
+}
+
+fn recipient_building<'a>(
     rules: &'a Ruleset,
     recipient: &Recipient<'a>,
-    kind: ContentKind,
     key: &'a str,
 ) -> Result<(&'a str, &'a str), String> {
+    let kind = ContentKind::Building;
     let family = infrastructure::root(rules, kind, key).map_err(|error| error.to_string())?;
-    let replacements = match kind {
-        ContentKind::District => &recipient.district_replacements,
-        ContentKind::Building => &recipient.building_replacements,
-        _ => unreachable!(),
-    };
     let mut applicable = vec![];
-    for &candidate in replacements {
+    for &candidate in &recipient.building_replacements {
         if infrastructure::root(rules, kind, candidate).map_err(|error| error.to_string())?
             == family
         {
@@ -150,15 +179,21 @@ fn validate_automatic_transfers(
     // Reject ambiguous prospective Free Cities configuration even before a city
     // installs that family; ancestor aliases remain a single comparable choice.
     let mut families = BTreeSet::new();
+    let mut district_families = BTreeSet::new();
+    for kind in rules.unique_districts.keys() {
+        let family =
+            infrastructure::district_root(rules, kind).map_err(|error| error.to_string())?;
+        if district_families.insert(family) {
+            recipient_district(rules, &free, family)
+                .map_err(|error| format!("unsupported automatic city transfer: {error}"))?;
+        }
+    }
     for (key, declaration) in &rules.unique_content {
-        if matches!(
-            declaration.kind,
-            ContentKind::District | ContentKind::Building
-        ) {
+        if declaration.kind == ContentKind::Building {
             let family = infrastructure::root(rules, declaration.kind, key)
                 .map_err(|error| error.to_string())?;
-            if families.insert((declaration.kind as u8, family)) {
-                recipient_kind(rules, &free, declaration.kind, family)
+            if families.insert(family) {
+                recipient_building(rules, &free, family)
                     .map_err(|error| format!("unsupported automatic city transfer: {error}"))?;
             }
         }
@@ -238,43 +273,33 @@ fn validate_city<'a>(
             removed.push((id, district));
             continue;
         }
-        let (kind, family) = recipient_kind(
-            rules,
-            recipient,
-            ContentKind::District,
-            district.kind.as_str(),
-        )?;
+        let (kind, family) = recipient_district(rules, recipient, district.kind)?;
         if crate::ordinary_content::government_plaza_district(rules, district.kind)
-            || district.kind.as_str() != family
+            || district.kind != family
                 && kind != family
-                && kind != district.kind.as_str()
+                && kind != district.kind
                 && rules
-                    .unique_content
-                    .get(district.kind.as_str())
-                    .is_some_and(|u| !owns(recipient.player, u))
+                    .unique_districts
+                    .get(district.kind)
+                    .is_some_and(|u| !owns_district(recipient.player, u))
         {
             removed.push((id, district));
             continue;
         }
         let mut buildings_by_target = BTreeMap::new();
         for old in district.buildings.installed() {
-            let (new, _) = recipient_kind(rules, recipient, ContentKind::Building, old)?;
+            let (new, _) = recipient_building(rules, recipient, old)?;
             if buildings_by_target.insert(new, old.as_str()).is_some() {
                 return Err("captured building inventory rekey collision".into());
             }
-            if !infrastructure::matches_ancestor(
-                rules,
-                ContentKind::District,
-                kind,
-                rules.buildings[new].district.as_str(),
-            ) {
+            if !infrastructure::district_matches(rules, kind, rules.buildings[new].district) {
                 return Err("captured building requires a different district".into());
             }
         }
         sites.push(ValidatedSite {
             id,
             district,
-            kind: game.district_kind_for_key(kind),
+            kind,
             buildings_by_target,
         });
     }

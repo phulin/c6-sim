@@ -1,4 +1,5 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
+use crate::civilization::is_district;
 use crate::model::DistrictKind;
 mod catalog;
 pub(crate) mod chokepoint_circumcircle;
@@ -1612,8 +1613,6 @@ pub(crate) fn grant_lysefjord_training_promotions(
     unit: UnitId,
     city: CityId,
 ) {
-    use crate::civilization::{ContentKind, is_kind};
-
     let Some(city) = game.cities.get(city) else {
         return;
     };
@@ -1623,12 +1622,7 @@ pub(crate) fn grant_lysefjord_training_promotions(
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| {
             crate::production::district_operational(d)
-                && is_kind(
-                    rules,
-                    ContentKind::District,
-                    d.kind.as_str(),
-                    DistrictKind::Harbor.as_str(),
-                )
+                && is_district(rules, d.kind, DistrictKind::Harbor)
         })
         .flat_map(|d| adjacent_instances(game, d.plot))
         .filter_map(|(id, wonder, _)| (wonder.kind == NaturalWonder::Lysefjord).then_some(id))
@@ -2309,6 +2303,13 @@ pub(crate) fn current_capital_continent(game: &Game, actor: PlayerId) -> Option<
     let city = game.cities.get(game.players.get(actor)?.capital?)?;
     continent(game, city.plot)
 }
+fn district_family(rules: &Ruleset, kind: DistrictKind) -> DistrictKind {
+    rules
+        .unique_districts
+        .get(kind)
+        .and_then(|d| d.replaces)
+        .unwrap_or(kind)
+}
 fn family<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
     rules
         .unique_content
@@ -2329,14 +2330,12 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             city,
             item: Production::District { kind, plot, .. },
             ..
-        } if DistrictKind::from_key(family(rules, kind.as_str()))
-            == Some(DistrictKind::Aerodrome)
+        } if district_family(rules, *kind) == DistrictKind::Aerodrome
             && game.cities.get(*city).is_some_and(|c| c.owner == *actor)
             && game.districts.iter().any(|(_, d)| {
                 d.city == *city
                     && d.plot == *plot
-                    && DistrictKind::from_key(family(rules, d.kind.as_str()))
-                        == Some(DistrictKind::Aerodrome)
+                    && district_family(rules, d.kind) == DistrictKind::Aerodrome
             }) =>
         {
             (*actor, *plot)

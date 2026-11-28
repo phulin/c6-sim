@@ -1151,11 +1151,10 @@ pub(crate) fn district_order_removed(
         Production::District { kind, plot, .. } => district.kind == *kind && *plot == district.plot,
         Production::Repair(target) => target.district() == Some(id),
         Production::Building(key) => rules.buildings.get(key.as_str()).is_some_and(|d| {
-            crate::civilization::infrastructure::same_family(
+            crate::civilization::infrastructure::same_district_family(
                 rules,
-                crate::civilization::ContentKind::District,
-                district.kind.as_str(),
-                d.district.as_str(),
+                district.kind,
+                d.district,
             )
         }),
         _ => false,

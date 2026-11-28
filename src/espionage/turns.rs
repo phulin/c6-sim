@@ -388,12 +388,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
 
 fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
     let neighborhood = |district: &District| {
-        crate::civilization::is_kind(
-            rules,
-            crate::civilization::ContentKind::District,
-            district.kind.as_str(),
-            DistrictKind::Neighborhood.as_str(),
-        )
+        crate::civilization::is_district(rules, district.kind, DistrictKind::Neighborhood)
     };
     let neighborhood_pillaged = game.cities.get(city).is_some_and(|city| {
         city.districts.iter().any(|&id| {
@@ -425,12 +420,7 @@ fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
                 }
                 DistrictKind::Neighborhood
             } else {
-                rules
-                    .unique_content
-                    .get(d.kind.as_str())
-                    .and_then(|u| u.replaces.as_deref())
-                    .and_then(DistrictKind::from_key)
-                    .unwrap_or(d.kind)
+                rules.district_base(d.kind)
             };
             Some(DistrictIntel { district, kind })
         })

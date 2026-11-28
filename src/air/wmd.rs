@@ -648,12 +648,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
             exhaust_defenses(rules, game, FortifiedSiteId::District(id));
         }
         let matches_district = |required: DistrictKind| {
-            crate::civilization::infrastructure::same_family(
-                rules,
-                crate::civilization::ContentKind::District,
-                kind.as_str(),
-                required.as_str(),
-            )
+            crate::civilization::infrastructure::same_district_family(rules, kind, required)
         };
         crate::production::cancel_damaged_orders(rules, game, owner_city, |item| match item {
             Production::Building(key) => installed.contains(key.as_str()),

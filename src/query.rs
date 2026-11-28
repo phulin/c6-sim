@@ -811,7 +811,7 @@ pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: Player
             if crate::production::district_operational(district)
                 && let Some(definition) = rules.districts.get(district.kind)
                 && definition.maintenance > 0
-                && paid_types.insert(district.kind.as_str())
+                && paid_types.insert(district.kind)
             {
                 maintenance = maintenance.saturating_add(definition.maintenance);
             }
@@ -1363,11 +1363,7 @@ fn city_yield_inputs<'a>(
             }
             additions += district_adjacency(rules, game, d.plot, d.kind);
         }
-        let family = rules
-            .unique_content
-            .get(d.kind.as_str())
-            .and_then(|u| u.replaces.as_deref())
-            .unwrap_or(d.kind.as_str());
+        let family = rules.district_base(d.kind);
         for b in d.intact_buildings() {
             if let Some(def) = rules.buildings.get(b) {
                 if operational && let Some(district) = district {
@@ -1380,12 +1376,8 @@ fn city_yield_inputs<'a>(
                 {
                     continue;
                 }
-                let percent = crate::ordinary_content::building_yield_percent(
-                    rules,
-                    game,
-                    d.city,
-                    DistrictKind::from_key(family).unwrap_or(d.kind),
-                );
+                let percent =
+                    crate::ordinary_content::building_yield_percent(rules, game, d.city, family);
                 let mut yields = apply_yield_percent(def.yields, percent);
                 if stock_yields {
                     let raw = |base, modifier| {
@@ -2907,11 +2899,8 @@ pub fn starting_district_adjacency(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
 ) -> Yields {
-    let Some(kind) = DistrictKind::from_key(kind) else {
-        return Yields::ZERO;
-    };
     district_adjacency_with_modifiers(rules, game, plot, kind, DistrictAdjacencyMode::Starting)
 }
 
@@ -2933,10 +2922,10 @@ fn district_adjacency_with_modifiers(
         return Yields::ZERO;
     };
     let family = rules
-        .unique_content
-        .get(kind.as_str())
-        .and_then(|u| u.replaces.as_deref())
-        .unwrap_or(kind.as_str());
+        .unique_districts
+        .get(kind)
+        .and_then(|u| u.replaces)
+        .unwrap_or(kind);
     let district = tile.district.and_then(|id| game.districts.get(id));
     if district.is_some_and(|d| {
         d.kind == kind
@@ -2951,7 +2940,7 @@ fn district_adjacency_with_modifiers(
         .and_then(|id| game.players.get(id).map(|player| (id, player)));
     let pantheon = owned_by.and_then(|(_, player)| player.pantheon.as_ref());
     let pantheon_modifiers =
-        crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind.as_str(), family);
+        crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
     let (sources, pantheon_yields) = district_adjacency::ordinary_adjacency(
         rules,
         game,
@@ -2966,9 +2955,7 @@ fn district_adjacency_with_modifiers(
         .scale_percent(sources.amount.saturating_add(sources.contribution));
     if with_yield_modifiers && let Some(d) = district {
         base = base.scale_percent(
-            100 + DistrictKind::from_key(family).map_or(0, |family| {
-                crate::diplomacy::citystate_adjacency_percent(game, d.city, family)
-            }),
+            100 + crate::diplomacy::citystate_adjacency_percent(game, d.city, family),
         );
         base += crate::diplomacy::adjacency_bonus(game, d.city, family, base);
     }
@@ -2982,7 +2969,7 @@ fn district_adjacency_with_modifiers(
         rules,
         game,
         plot,
-        kind.as_str(),
+        kind,
         adjacency,
         Some(sources),
     );
@@ -2997,7 +2984,7 @@ fn district_adjacency_with_modifiers(
             },
             |city| city_context(game, city),
         );
-        context.district = DistrictKind::from_key(family);
+        context.district = Some(family);
         context.terrain = Some(tile.terrain);
         let mut percent =
             crate::ordinary_content::district_adjacency_percent(rules, game, owner, family);
@@ -3008,7 +2995,7 @@ fn district_adjacency_with_modifiers(
                     district,
                     percent: amount,
                 } = &modifier.effect
-                && district.as_str() == family
+                && *district == family
             {
                 percent += amount;
             }
@@ -3547,13 +3534,7 @@ fn item_production_terms(
     };
     let mut context = city_context(game, c);
     if let Production::District { kind, .. } = p {
-        context.district = DistrictKind::from_key(
-            rules
-                .unique_content
-                .get(kind.as_str())
-                .and_then(|u| u.replaces.as_deref())
-                .unwrap_or(kind.as_str()),
-        );
+        context.district = Some(rules.district_base(*kind));
     }
 
     let site_river = crate::civilization::traits::production_on_river_percent(

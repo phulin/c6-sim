@@ -2773,10 +2773,6 @@ impl Game {
         }
     }
 
-    pub(crate) fn district_kind_for_key(&self, key: &str) -> DistrictKind {
-        DistrictKind::from_key(key).unwrap_or_else(|| panic!("unknown district {key}"))
-    }
-
     pub(crate) fn insert_district(&mut self, mut district: District) -> DistrictId {
         if let Some(names) = &self.systems.building_names {
             district.buildings.bind(names);

@@ -1,11 +1,11 @@
 use super::*;
+use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::{
     action_space::{
         ActionFamily, Availability, BandNameConstraint, Family, RockBandNameOptions,
         RockBandPurchaseOptions,
     },
-    civilization::{ContentKind, is_kind},
     production::ConstructionStatus,
     query::construction::player::ConstructionView,
 };
@@ -173,12 +173,7 @@ impl<'a> Decisions<'a> {
                     && stock_district_venue_bonus(district.kind, band).0 > 0)
                     || STOCK_VENUE_BUILDINGS.iter().any(|(key, _)| {
                         self.rules.buildings.get(*key).is_some_and(|building| {
-                            is_kind(
-                                self.rules,
-                                ContentKind::District,
-                                district.kind.as_str(),
-                                building.district.as_str(),
-                            )
+                            is_district(self.rules, district.kind, building.district)
                         })
                     })
             })

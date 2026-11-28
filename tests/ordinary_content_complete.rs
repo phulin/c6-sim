@@ -294,11 +294,11 @@ fn stock_building_yields_use_live_replacement_adjacency() {
         .insert(placed, 1);
     assert!(c6_sim::city_economy::specialist_yields(&r, &g, c).science > 0);
     assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Seowon.as_str()).science,
+        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Seowon).science,
         400
     );
     assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus.as_str()).science,
+        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus).science,
         0
     );
     let before = query::city_yields(&r, &g, c);
@@ -356,7 +356,7 @@ fn stock_building_yields_ignore_doubling_and_preserve_serialized_legacy_scaling(
         g.board.get_mut(*n).unwrap().terrain = Terrain::Mountain;
     }
     assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus.as_str()).science,
+        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus).science,
         200
     );
     assert_eq!(

@@ -1070,10 +1070,7 @@ fn stock_unique_districts_contribute_appeal_across_borders() {
     ] {
         let mut game = template.clone();
         let player = game.players.get_mut(owner).unwrap();
-        let civilization = rules.unique_content[kind.as_str()]
-            .civilization
-            .as_ref()
-            .unwrap();
+        let civilization = rules.unique_districts[kind].civilization.as_ref().unwrap();
         player.civilization = civilization.into();
         player.leader = (&rules.civilizations[civilization].default_leader).into();
         let def = &rules.districts[kind];

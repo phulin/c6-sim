@@ -25,7 +25,9 @@ fn fixture() -> (Ruleset, Game) {
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(20, 12, false, Plot::default());
     g.units = Default::default();
     for (_, p) in g.players.iter_mut() {
@@ -399,10 +401,11 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
         let player = g.players.get_mut(actor).unwrap();
         player.government = "classical_republic".into();
         player.civics.insert("military_training".into());
-        let baseline = tactics::pillage_reward(&r, &g, actor, "mine", false)
-            .unwrap()
-            .0
-            .gold;
+        let baseline =
+            tactics::pillage_reward(&r, &g, actor, tactics::PillageSource::Improvement("mine"))
+                .unwrap()
+                .0
+                .gold;
         let mut sim = engine::Simulator {
             rules: Arc::new(r),
             game: g,
@@ -414,10 +417,15 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
             },
         )
         .unwrap();
-        let base_gold = tactics::pillage_reward(&sim.rules, &sim.game, actor, "mine", false)
-            .unwrap()
-            .0
-            .gold;
+        let base_gold = tactics::pillage_reward(
+            &sim.rules,
+            &sim.game,
+            actor,
+            tactics::PillageSource::Improvement("mine"),
+        )
+        .unwrap()
+        .0
+        .gold;
         assert!(base_gold > baseline);
 
         let before = [actor, ally].map(|id| sim.game.players.get(id).unwrap().gold.cents());

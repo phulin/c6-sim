@@ -1,4 +1,5 @@
 //! Specialist capacity and output at the district plot.
+use crate::civilization::infrastructure::same_district_family;
 use crate::model::DistrictKind;
 use crate::{model::District, rules::Ruleset, yields::Yields};
 
@@ -23,7 +24,6 @@ pub(super) fn jobs(rules: &Ruleset, district: &District) -> (u32, Yields) {
 
 /// A saved stock workforce can outlast changes to its Building inventory.
 pub(super) fn workforce_capacity_bound(rules: &Ruleset, district: &District) -> u32 {
-    use crate::civilization::{ContentKind, infrastructure::same_family};
     if !crate::production::district_completed(district)
         || !rules
             .districts
@@ -38,12 +38,7 @@ pub(super) fn workforce_capacity_bound(rules: &Ruleset, district: &District) -> 
         .filter(|(key, building)| {
             district.buildings.is_installed(key)
                 || (building.specialist_slots > 0
-                    && same_family(
-                        rules,
-                        ContentKind::District,
-                        building.district.as_str(),
-                        district.kind.as_str(),
-                    ))
+                    && same_district_family(rules, building.district, district.kind))
         })
         .fold(0_u32, |slots, (_, building)| {
             slots.saturating_add(building.specialist_slots)
@@ -171,15 +166,19 @@ pub(crate) fn install(rules: &mut Ruleset) {
                 .map(|base| (key.clone(), base.clone()))
         })
         .collect();
-    for (key, base) in replacements {
-        if let Some(baseline) = DistrictKind::from_key(&base)
-            .and_then(|base| rules.districts.get(base))
-            .map(|d| d.specialist_yields)
-            && let Some(district) =
-                DistrictKind::from_key(&key).and_then(|key| rules.districts.get_mut(key))
+    let districts: Vec<_> = rules
+        .unique_districts
+        .iter()
+        .filter_map(|(kind, unique)| unique.replaces.map(|base| (kind, base)))
+        .collect();
+    for (kind, base) in districts {
+        if let Some(baseline) = rules.districts.get(base).map(|d| d.specialist_yields)
+            && let Some(district) = rules.districts.get_mut(kind)
         {
             district.specialist_yields = baseline;
         }
+    }
+    for (key, base) in replacements {
         if let Some((slots, bonus)) = rules
             .buildings
             .get(&base)

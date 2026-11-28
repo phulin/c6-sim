@@ -1,7 +1,8 @@
 use super::{Operation, Value, Values};
+use crate::civilization::infrastructure::same_district_family;
+use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::{
-    civilization::{ContentKind, infrastructure::same_family, is_kind},
     ids::CityId,
     model::Game,
     ordinary_content::{
@@ -82,26 +83,16 @@ pub(crate) fn building_yield_percents(
             .filter(|d| {
                 district_operational(d)
                     && if legacy {
-                        is_kind(
-                            rules,
-                            ContentKind::District,
-                            d.kind.as_str(),
-                            district.as_str(),
-                        )
+                        is_district(rules, d.kind, district)
                     } else {
-                        same_family(
-                            rules,
-                            ContentKind::District,
-                            d.kind.as_str(),
-                            district.as_str(),
-                        )
+                        same_district_family(rules, d.kind, district)
                     }
             })
             .any(|d| {
                 let yields = if legacy {
                     district_adjacency(rules, game, d.plot, district)
                 } else {
-                    starting_district_adjacency(rules, game, d.plot, d.kind.as_str())
+                    starting_district_adjacency(rules, game, d.plot, d.kind)
                 };
                 let amount = match value {
                     Value::Food(_) => yields.food,
@@ -121,12 +112,7 @@ pub(crate) fn building_yield_percents(
         match effect {
             PolicyEffect::BuildingYieldModifier(modifier)
                 if modifier.district == district
-                    || same_family(
-                        rules,
-                        ContentKind::District,
-                        district.as_str(),
-                        modifier.district.as_str(),
-                    ) =>
+                    || same_district_family(rules, district, modifier.district) =>
             {
                 let Some(value) = modifier.percent() else {
                     continue;

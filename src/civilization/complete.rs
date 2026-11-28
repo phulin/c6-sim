@@ -240,10 +240,10 @@ fn random_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, civic: bool, era: Op
         grant_boost(r, g, actor, &options[index as usize], civic);
     }
 }
-fn family<'a>(r: &'a Ruleset, kind: &'a str) -> &'a str {
-    r.unique_content
+fn family(r: &Ruleset, kind: DistrictKind) -> DistrictKind {
+    r.unique_districts
         .get(kind)
-        .and_then(|u| u.replaces.as_deref())
+        .and_then(|u| u.replaces)
         .unwrap_or(kind)
 }
 fn city_building(g: &Game, c: &City, kind: &str) -> bool {

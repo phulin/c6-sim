@@ -198,7 +198,7 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
         &s.rules,
         &mut s.game,
         city,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         PlotId(103),
         true,
     ));
@@ -362,7 +362,7 @@ fn stock_siege_projects_from_a_visible_unit_or_hostile_defensible_district() {
         &s.rules,
         &mut s.game,
         own_city,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         source,
         true,
     );
@@ -468,7 +468,7 @@ fn stock_round_close_uses_sight_after_a_fallout_casualty() {
         &s.rules,
         &mut s.game,
         owner_city,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         home,
         true,
     );
@@ -595,7 +595,7 @@ fn capacity_inventory_steel_injury_and_new_site_profile() {
         &s.rules,
         &mut s.game,
         c,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         plot,
         true,
     );
@@ -1074,14 +1074,7 @@ fn city_defense_uses_completed_unpillaged_district_strength_values() {
         (DistrictKind::Canal, 25),
         (DistrictKind::Dam, 26),
     ] {
-        district(
-            &sim.rules,
-            &mut sim.game,
-            city,
-            kind.as_str(),
-            PlotId(plot),
-            true,
-        );
+        district(&sim.rules, &mut sim.game, city, kind, PlotId(plot), true);
     }
     assert_eq!(defense(&sim), baseline);
 
@@ -1089,7 +1082,7 @@ fn city_defense_uses_completed_unpillaged_district_strength_values() {
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::Seowon.as_str(),
+        DistrictKind::Seowon,
         PlotId(37),
         false,
     );
@@ -1097,7 +1090,7 @@ fn city_defense_uses_completed_unpillaged_district_strength_values() {
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::Neighborhood.as_str(),
+        DistrictKind::Neighborhood,
         PlotId(54),
         true,
     );
@@ -1753,7 +1746,7 @@ fn cooldown_counts_only_positive_damage_to_completed_sites() {
         &s.rules,
         &mut s.game,
         c,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         PlotId(70),
         false,
     );
@@ -2645,13 +2638,11 @@ fn wall_family_requires_a_complete_building_replacement_chain() {
         .buildings
         .insert(parent.into(), BuildingDef::default());
 
-    for kind in [ContentKind::District, ContentKind::Building] {
-        rules
-            .unique_content
-            .insert(parent.into(), replacement(kind, child));
-        assert!(!f::wall_family(&rules, child));
-        assert!(!f::wall_family(&rules, base));
-    }
+    rules
+        .unique_content
+        .insert(parent.into(), replacement(ContentKind::Building, child));
+    assert!(!f::wall_family(&rules, child));
+    assert!(!f::wall_family(&rules, base));
 }
 
 #[test]
@@ -2906,7 +2897,7 @@ fn fractional_repair_credit_does_not_follow_the_city_when_switching_orders() {
         &s.rules,
         &mut s.game,
         c,
-        DistrictKind::Encampment.as_str(),
+        DistrictKind::Encampment,
         PlotId(70),
         true,
     );
@@ -2947,7 +2938,7 @@ fn ownership_role_conversion_adds_and_removes_real_components_without_injury_res
         &s.rules,
         &mut s.game,
         c,
-        DistrictKind::IndustrialZone.as_str(),
+        DistrictKind::IndustrialZone,
         PlotId(72),
         true,
     );
@@ -3181,7 +3172,7 @@ fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target(
         &s.rules,
         &mut s.game,
         c,
-        DistrictKind::IndustrialZone.as_str(),
+        DistrictKind::IndustrialZone,
         generic_plot,
         true,
     );
@@ -3327,7 +3318,7 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         &s.rules,
         &mut s.game,
         c,
-        DistrictKind::Campus.as_str(),
+        DistrictKind::Campus,
         PlotId(72),
         true,
     );
@@ -3803,7 +3794,7 @@ fn stock_major_capture_clears_aircraft_at_defensive_sites_before_lost_base_evacu
         &sim.rules,
         &mut sim.game,
         city,
-        DistrictKind::Aerodrome.as_str(),
+        DistrictKind::Aerodrome,
         PlotId(40),
         true,
     );

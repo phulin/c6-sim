@@ -1,6 +1,6 @@
 //! Owner district quotes and their refresh boundaries.
 use crate::{
-    civilization::{self, ContentKind},
+    civilization::{self},
     ids::*,
     model::{DistrictKind, Game, Player},
     production::ConstructionStatus,
@@ -48,8 +48,8 @@ pub struct Context {
     stock_costs: Option<Arc<Costs>>,
 }
 /// Canonical family, rejecting missing references and cyclic replacement metadata.
-pub fn family<'a>(rules: &'a Ruleset, kind: &'a str) -> Option<&'a str> {
-    civilization::infrastructure::root(rules, ContentKind::District, kind).ok()
+pub fn family(rules: &Ruleset, kind: DistrictKind) -> Option<DistrictKind> {
+    civilization::infrastructure::district_root(rules, kind).ok()
 }
 impl Context {
     /// Validate imported owner facts once before expanding spatial choices.
@@ -83,7 +83,7 @@ impl StockCounts {
                 def.discount_count
                     && def.population_required > 0
                     && crate::query::research_requirements_met(player, &def.requirements)
-                    && access.available(ContentKind::District, kind.as_str())
+                    && access.district_available(*kind)
                     && civilization::complete::validate_new_district_owner(
                         rules,
                         *kind,
@@ -91,7 +91,7 @@ impl StockCounts {
                     )
                     .is_ok()
             })
-            .map(|(kind, _)| DistrictKind::from(kind))
+            .map(|(kind, _)| kind)
             .collect();
         let mut completed = 0;
         let mut copies = BTreeMap::new();
@@ -104,7 +104,7 @@ impl StockCounts {
                 .iter()
                 .filter_map(|id| game.districts.get(*id))
             {
-                *copies.entry(district.kind.clone()).or_insert(0) += 1;
+                *copies.entry(district.kind).or_insert(0) += 1;
                 completed += u64::from(
                     district.construction == ConstructionStatus::Complete
                         && types.contains(&district.kind),
@@ -127,13 +127,10 @@ impl StockCounts {
         speed: u32,
         era: StartEra,
     ) -> i32 {
-        let replacement = access.replacement_for(ContentKind::District, kind.as_str());
+        let replacement = access.district_for(kind);
         let mut copies = self.copies.get(&kind).copied().unwrap_or(0);
-        if replacement != kind.as_str() {
-            copies += DistrictKind::from_key(replacement)
-                .and_then(|replacement| self.copies.get(&replacement))
-                .copied()
-                .unwrap_or(0);
+        if replacement != kind {
+            copies += self.copies.get(&replacement).copied().unwrap_or(0);
         }
         let eligible = self.available > 0
             && self.completed >= self.available

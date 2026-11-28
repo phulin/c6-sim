@@ -590,7 +590,7 @@ fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial
         &s.rules,
         &mut s.game,
         c,
-        DistrictKind::IndustrialZone.as_str(),
+        DistrictKind::IndustrialZone,
         PlotId(72),
         true,
     );

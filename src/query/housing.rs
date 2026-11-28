@@ -4,7 +4,7 @@ use crate::{
     civilization::traits::Trait,
     diplomacy::{Promotion, SuzerainAbility},
     ids::*,
-    model::{City, District, Game, Terrain},
+    model::{City, District, DistrictKind, Game, Terrain},
     modifier::{
         Context, Effect, Modifier, Recipient, Target, WonderChannel, wonder_modifiers_in_channel,
     },
@@ -31,7 +31,7 @@ pub enum HousingSource<'a> {
     ImprovementRounding,
     CityStateImprovement(PlotId, &'a str),
     UniqueImprovement(PlotId, &'a str),
-    District(DistrictId, &'a str),
+    District(DistrictId, DistrictKind),
     Building(DistrictId, &'a str),
     Wonder(&'a str),
     /// Position in the existing deterministic city modifier traversal.
@@ -312,7 +312,7 @@ fn sources(evaluation: &mut HousingEvaluator<'_, '_>) {
         };
         if let Some(definition) = rules.districts.get(district.kind) {
             evaluation.add(
-                HousingSource::District(id, district.kind.as_str()),
+                HousingSource::District(id, district.kind),
                 HousingEffect::District {
                     amount: definition.housing,
                     district,

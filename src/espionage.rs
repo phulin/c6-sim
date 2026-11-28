@@ -437,12 +437,7 @@ pub fn is_deployed(game: &Game, unit: UnitId) -> bool {
 }
 fn completed_commercial_hub(rules: &Ruleset, district: &District) -> bool {
     crate::production::district_completed(district)
-        && crate::civilization::is_kind(
-            rules,
-            crate::civilization::ContentKind::District,
-            district.kind.as_str(),
-            DistrictKind::CommercialHub.as_str(),
-        )
+        && crate::civilization::is_district(rules, district.kind, DistrictKind::CommercialHub)
 }
 
 fn own_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {

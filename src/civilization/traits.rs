@@ -1,6 +1,7 @@
 //! Contextual, public-Civilopedia-based mechanics. This remains an approximate simulator.
 //! Identity checks are confined to catalog installation; gameplay dispatches typed abilities.
-use super::{Ability, ContentKind, abilities, is_kind};
+use super::{Ability, abilities};
+use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
@@ -343,17 +344,21 @@ pub fn install(r: &mut Ruleset) {
     }
 }
 fn family(r: &Ruleset, kind: DistrictKind) -> Option<DistrictKind> {
-    match r
-        .unique_content
-        .get(kind.as_str())
-        .and_then(|u| u.replaces.as_deref())
-    {
-        Some(parent) => DistrictKind::from_key(parent),
-        None => Some(kind),
-    }
+    Some(
+        r.unique_districts
+            .get(kind)
+            .and_then(|u| u.replaces)
+            .unwrap_or(kind),
+    )
 }
 /// Final adjacency, including replacement-specific exceptions. `base` is the engine's ordinary adjacency.
-pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
+pub fn district_adjacency(
+    r: &Ruleset,
+    g: &Game,
+    plot: PlotId,
+    kind: DistrictKind,
+    base: Yields,
+) -> Yields {
     district_adjacency_with_sources(r, g, plot, kind, base, None)
 }
 
@@ -362,13 +367,10 @@ pub(crate) fn district_adjacency_with_sources(
     r: &Ruleset,
     g: &Game,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     base: Yields,
     sources: Option<crate::query::district_adjacency::OrdinaryAdjacency>,
 ) -> Yields {
-    let Some(kind) = DistrictKind::from_key(kind) else {
-        return base;
-    };
     let Some(p) = g.board.get(plot) else {
         return base;
     };
@@ -391,16 +393,16 @@ pub(crate) fn district_adjacency_with_sources(
     let mut out = base;
     if has(Trait::MeijiRestoration)
         && matches!(
-                fam,
-                Some(
-                    DistrictKind::Campus
-                        | DistrictKind::HolySite
-                        | DistrictKind::Harbor
-                        | DistrictKind::CommercialHub
-                        | DistrictKind::TheaterSquare
-                        | DistrictKind::IndustrialZone
-                )
+            fam,
+            Some(
+                DistrictKind::Campus
+                    | DistrictKind::HolySite
+                    | DistrictKind::Harbor
+                    | DistrictKind::CommercialHub
+                    | DistrictKind::TheaterSquare
+                    | DistrictKind::IndustrialZone
             )
+        )
     {
         out += def
             .adjacency
@@ -1037,15 +1039,7 @@ pub(crate) fn city_yield_percent_by_type_with_traits(traits: &CityYieldTraits<'_
             * c.districts
                 .iter()
                 .filter_map(|id| g.districts.get(*id))
-                .filter(|d| {
-                    !d.pillaged
-                        && is_kind(
-                            r,
-                            ContentKind::District,
-                            d.kind.as_str(),
-                            DistrictKind::IndustrialZone.as_str(),
-                        )
-                })
+                .filter(|d| !d.pillaged && is_district(r, d.kind, DistrictKind::IndustrialZone))
                 .map(|d| d.operating_buildings().count() as i32)
                 .sum::<i32>();
     }

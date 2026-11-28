@@ -546,8 +546,7 @@ fn support_ignores_bridge_and_canal_connections() {
         let city = fortified_sites::city(&mut g, 1, PlotId(0));
         g.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
         g.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Grassland;
-        let canal =
-            fortified_sites::district(&r, &mut g, city, DistrictKind::Canal.as_str(), plot, true);
+        let canal = fortified_sites::district(&r, &mut g, city, DistrictKind::Canal, plot, true);
         let ports =
             c6_sim::bridges::endpoints(g.board.geometry(), plot, u8::from(!connects)).unwrap();
         g.districts.get_mut(canal).unwrap().layout = DistrictLayout::NavalPassage { ports };
@@ -569,7 +568,7 @@ fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
                 &r,
                 &mut g,
                 city,
-                DistrictKind::Encampment.as_str(),
+                DistrictKind::Encampment,
                 plot,
                 true,
             ))
@@ -620,8 +619,7 @@ fn units_on_third_party_districts_allow_support_and_flanking() {
             // Keep the neutral district undefended so the attack reaches the adjacency modifiers.
             g.systems.tactics.strongest_melee.remove(&PlayerId(2));
             let city = fortified_sites::city(&mut g, 2, PlotId(0));
-            let district =
-                fortified_sites::district(&r, &mut g, city, kind.as_str(), plot, complete);
+            let district = fortified_sites::district(&r, &mut g, city, kind, plot, complete);
             g.districts.get_mut(district).unwrap().pillaged = pillaged;
             check_strength(r, g, a, b, u32::from(support), 2);
         }

@@ -1,5 +1,5 @@
 //! Checked district and building replacement ancestry, independent of ownership.
-use super::{ContentKind, UniqueContent};
+use super::ContentKind;
 use crate::{
     ids::Id,
     model::{BuildingInventory, BuildingKind, BuildingStatus, DistrictKind, Key, Player},
@@ -13,34 +13,22 @@ use std::{fmt, sync::Arc};
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AncestryError<'a> {
     UnsupportedKind(ContentKind),
-    MissingDefinition { kind: ContentKind, key: &'a str },
-    IncompatibleDeclaration { kind: ContentKind, key: &'a str },
-    Cycle { kind: ContentKind, key: &'a str },
+    MissingDefinition { kind: &'static str, key: &'a str },
+    IncompatibleDeclaration { kind: &'static str, key: &'a str },
+    Cycle { kind: &'static str, key: &'a str },
 }
 
 impl fmt::Display for AncestryError<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let label = |kind| match kind {
-            ContentKind::District => "district",
-            ContentKind::Building => "building",
-            ContentKind::Unit => "unit",
-            ContentKind::Improvement => "improvement",
-        };
         match *self {
-            Self::UnsupportedKind(kind) => {
-                write!(f, "unsupported infrastructure kind: {}", label(kind))
-            }
+            Self::UnsupportedKind(kind) => write!(f, "unsupported infrastructure kind: {kind:?}"),
             Self::MissingDefinition { kind, key } => {
-                write!(f, "missing {} replacement definition: {key}", label(kind))
+                write!(f, "missing {kind} replacement definition: {key}")
             }
             Self::IncompatibleDeclaration { kind, key } => {
-                write!(
-                    f,
-                    "incompatible {} replacement declaration: {key}",
-                    label(kind)
-                )
+                write!(f, "incompatible {kind} replacement declaration: {key}")
             }
-            Self::Cycle { kind, key } => write!(f, "cyclic {} replacement: {key}", label(kind)),
+            Self::Cycle { kind, key } => write!(f, "cyclic {kind} replacement: {key}"),
         }
     }
 }
@@ -54,36 +42,94 @@ pub(crate) fn fold_ancestors<'a, T>(
     mut facts: T,
     mut visit: impl FnMut(&mut T, &'a str),
 ) -> Result<(&'a str, T), AncestryError<'a>> {
-    let exists = |current: &str| match kind {
-        ContentKind::District => {
-            DistrictKind::from_key(current).is_some_and(|kind| rules.districts.contains_key(kind))
-        }
-        ContentKind::Building => rules.buildings.contains_key(current),
-        _ => false,
-    };
-    if !matches!(kind, ContentKind::District | ContentKind::Building) {
+    if kind != ContentKind::Building {
         return Err(AncestryError::UnsupportedKind(kind));
     }
+    let label = "building";
     let mut current = key;
     // Every edge belongs to a unique declaration. Following any more edges
     // must revisit a key. Continue past a match to validate the whole chain.
     for _ in 0..=rules.unique_content.len() {
-        if !exists(current) {
-            return Err(AncestryError::MissingDefinition { kind, key: current });
+        if !rules.buildings.contains_key(current) {
+            return Err(AncestryError::MissingDefinition {
+                kind: label,
+                key: current,
+            });
         }
         visit(&mut facts, current);
         let Some(declaration) = rules.unique_content.get(current) else {
             return Ok((current, facts));
         };
         if declaration.kind != kind {
-            return Err(AncestryError::IncompatibleDeclaration { kind, key: current });
+            return Err(AncestryError::IncompatibleDeclaration {
+                kind: label,
+                key: current,
+            });
         }
         let Some(parent) = declaration.replaces.as_deref() else {
             return Ok((current, facts));
         };
         current = parent;
     }
-    Err(AncestryError::Cycle { kind, key })
+    Err(AncestryError::Cycle { kind: label, key })
+}
+
+/// Collect facts about the installed district and its ancestors. The result is
+/// available only when the whole replacement chain is valid.
+pub(crate) fn fold_district_ancestors<T>(
+    rules: &Ruleset,
+    kind: DistrictKind,
+    mut facts: T,
+    mut visit: impl FnMut(&mut T, DistrictKind),
+) -> Result<(DistrictKind, T), AncestryError<'static>> {
+    let label = "district";
+    let mut current = kind;
+    // Every edge belongs to a unique declaration. Following any more edges
+    // must revisit a district. Continue past a match to validate the whole chain.
+    for _ in 0..=rules.unique_districts.len() {
+        if !rules.districts.contains_key(current) {
+            return Err(AncestryError::MissingDefinition {
+                kind: label,
+                key: current.as_str(),
+            });
+        }
+        visit(&mut facts, current);
+        let Some(parent) = rules
+            .unique_districts
+            .get(current)
+            .and_then(|declaration| declaration.replaces)
+        else {
+            return Ok((current, facts));
+        };
+        current = parent;
+    }
+    Err(AncestryError::Cycle {
+        kind: label,
+        key: kind.as_str(),
+    })
+}
+
+pub(crate) fn district_root(
+    rules: &Ruleset,
+    kind: DistrictKind,
+) -> Result<DistrictKind, AncestryError<'static>> {
+    fold_district_ancestors(rules, kind, (), |_, _| {}).map(|(root, ())| root)
+}
+
+/// Whether the actual district is `required` or replaces it, directly or not.
+pub(crate) fn district_matches(
+    rules: &Ruleset,
+    actual: DistrictKind,
+    required: DistrictKind,
+) -> bool {
+    fold_district_ancestors(rules, actual, false, |matches, kind| {
+        *matches |= kind == required;
+    })
+    .is_ok_and(|(_, matches)| matches)
+}
+
+pub(crate) fn same_district_family(rules: &Ruleset, a: DistrictKind, b: DistrictKind) -> bool {
+    district_root(rules, a).is_ok_and(|a| district_root(rules, b).is_ok_and(|b| a == b))
 }
 
 pub(crate) fn root<'a>(
@@ -159,6 +205,19 @@ struct BuildingRequirements {
     hydroelectric_dam: bool,
 }
 
+fn compile_district_ancestry(
+    rules: &Ruleset,
+    kind: DistrictKind,
+) -> Option<Ancestry<DistrictKind>> {
+    let (root, parents) = fold_district_ancestors(rules, kind, Vec::new(), |parents, current| {
+        if current != kind {
+            parents.push(current);
+        }
+    })
+    .ok()?;
+    Some(Ancestry { root, parents })
+}
+
 struct DistrictAncestry {
     ancestry: Ancestry<DistrictKind>,
     canal_family: bool,
@@ -178,10 +237,6 @@ pub(crate) struct DistrictAvailability {
 impl CompiledInfrastructure {
     pub(crate) fn new(rules: &Ruleset, building_names: Arc<BuildingNames>) -> Self {
         let installed = |kind: DistrictKind| rules.districts.contains_key(kind).then_some(kind);
-        let district_keys: Vec<Key> = DistrictKind::ALL
-            .iter()
-            .map(|kind| kind.as_str().into())
-            .collect();
         let buildings = compile_availability(
             rules,
             ContentKind::Building,
@@ -211,20 +266,33 @@ impl CompiledInfrastructure {
             },
         );
         let canal = installed(DistrictKind::Canal);
-        let resolve = |key: &str| DistrictKind::from_key(key).and_then(installed);
-        let districts = compile_availability(
-            rules,
-            ContentKind::District,
-            &district_keys,
-            resolve,
-            |id, key| {
-                let ancestry = compile_ancestry(rules, ContentKind::District, key, id, resolve)?;
-                Some(DistrictAncestry {
+        let mut districts = DistrictKind::ALL
+            .iter()
+            .map(|&id| DefinitionAvailability {
+                ancestry: compile_district_ancestry(rules, id).map(|ancestry| DistrictAncestry {
                     canal_family: canal.is_some_and(|canal| ancestry.includes(id, canal)),
                     ancestry,
-                })
-            },
-        );
+                }),
+                unique: None,
+                replacements: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        // Even an uninstalled or nonconstructible replacement hides its base.
+        // Declarations stay in district order, so the first one an owner has wins.
+        for (kind, unique) in rules.unique_districts.iter() {
+            let id = installed(kind);
+            let base = unique.replaces.and_then(installed);
+            if id.is_none() && base.is_none() {
+                continue;
+            }
+            let owner = ContentOwner::new(rules, &unique.civilization, &unique.leader);
+            if let Some(id) = id {
+                districts[id.index()].unique = Some((unique.constructible, owner.clone()));
+            }
+            if let Some(base) = base {
+                districts[base.index()].replacements.push((id, owner));
+            }
+        }
         Self {
             building_names,
             installed_districts: DistrictKind::ALL
@@ -382,13 +450,13 @@ struct ContentOwner {
 }
 
 impl ContentOwner {
-    fn new(rules: &Ruleset, unique: &UniqueContent) -> Self {
-        let civilization = unique.civilization.as_deref().map(|name| {
+    fn new(rules: &Ruleset, civilization: &Option<Key>, leader: &Option<Key>) -> Self {
+        let civilization = civilization.as_deref().map(|name| {
             let mut kind = CivilizationKind::from(name);
             rules.civilizations.bind_kind(&mut kind);
             kind
         });
-        let leader = unique.leader.as_deref().map(|name| {
+        let leader = leader.as_deref().map(|name| {
             let mut kind = LeaderKind::from(name);
             rules.leaders.bind_kind(&mut kind);
             kind
@@ -458,7 +526,7 @@ fn compile_availability<I: Id, A>(
         if id.is_none() && base.is_none() {
             continue;
         }
-        let owner = ContentOwner::new(rules, unique);
+        let owner = ContentOwner::new(rules, &unique.civilization, &unique.leader);
         if let Some(id) = id {
             entries[id.index()].unique = Some((unique.constructible, owner.clone()));
         }
@@ -494,24 +562,20 @@ pub(crate) fn check_building_grant<'a>(
 }
 
 pub(crate) fn validate_rules(rules: &Ruleset) -> Result<(), String> {
+    for kind in rules.unique_districts.keys() {
+        district_root(rules, kind).map_err(|error| error.to_string())?;
+    }
     for (key, declaration) in &rules.unique_content {
-        if !matches!(
-            declaration.kind,
-            ContentKind::District | ContentKind::Building
-        ) {
+        if declaration.kind != ContentKind::Building {
             continue;
         }
         let family = root(rules, declaration.kind, key).map_err(|error| error.to_string())?;
-        if declaration.kind == ContentKind::Building {
-            let installed = &rules.buildings[key].district;
-            let original = &rules.buildings[family].district;
-            if root(rules, ContentKind::District, installed.as_str())
-                .map_err(|error| error.to_string())?
-                != root(rules, ContentKind::District, original.as_str())
-                    .map_err(|error| error.to_string())?
-            {
-                return Err(format!("incompatible building district family: {key}"));
-            }
+        let installed = rules.buildings[key].district;
+        let original = rules.buildings[family].district;
+        if district_root(rules, installed).map_err(|error| error.to_string())?
+            != district_root(rules, original).map_err(|error| error.to_string())?
+        {
+            return Err(format!("incompatible building district family: {key}"));
         }
     }
     Ok(())
@@ -520,7 +584,10 @@ pub(crate) fn validate_rules(rules: &Ruleset) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{civilization::ContentAccess, rules::DistrictDef};
+    use crate::{
+        civilization::{ContentAccess, UniqueContent, UniqueDistrict},
+        rules::DistrictDef,
+    };
 
     fn compile(rules: &Ruleset) -> CompiledInfrastructure {
         CompiledInfrastructure::new(rules, BuildingNames::new(rules))
@@ -551,43 +618,33 @@ mod tests {
     #[test]
     fn compiled_building_admission_matches_full_ancestry_and_rejects_invalid_chains() {
         let mut rules = Ruleset::default();
-        for (kind, replacements) in [
-            (
-                ContentKind::Building,
-                [
-                    ("building_mid", "building_base"),
-                    ("building_child", "building_mid"),
-                    ("building_sibling", "building_base"),
-                    ("building_cycle_a", "building_cycle_b"),
-                    ("building_cycle_b", "building_cycle_a"),
-                    ("building_missing", "building_undefined"),
-                ],
-            ),
-            (
-                ContentKind::District,
-                [
-                    ("mid", "base"),
-                    ("child", "mid"),
-                    ("sibling", "base"),
-                    ("cycle_a", "cycle_b"),
-                    ("cycle_b", "cycle_a"),
-                    ("missing", "undefined"),
-                ]
-                .map(|(key, parent)| (district(key).as_str(), district(parent).as_str())),
-            ),
+        for (key, parent) in [
+            ("mid", "base"),
+            ("child", "mid"),
+            ("sibling", "base"),
+            ("cycle_a", "cycle_b"),
+            ("cycle_b", "cycle_a"),
+            ("missing", "undefined"),
         ] {
-            for (key, parent) in replacements {
-                rules.unique_content.insert(
-                    key.into(),
-                    UniqueContent {
-                        kind,
-                        constructible: true,
-                        civilization: None,
-                        leader: None,
-                        replaces: Some(parent.into()),
-                    },
-                );
-            }
+            rules.unique_content.insert(
+                format!("building_{key}"),
+                UniqueContent {
+                    kind: ContentKind::Building,
+                    constructible: true,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(format!("building_{parent}")),
+                },
+            );
+            rules.unique_districts.insert(
+                district(key),
+                UniqueDistrict {
+                    constructible: true,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(district(parent)),
+                },
+            );
         }
         for key in [
             "base", "mid", "child", "sibling", "cycle_a", "cycle_b", "missing",
@@ -661,7 +718,6 @@ mod tests {
             DistrictKind::Dam,
             DistrictKind::Encampment,
             DistrictKind::Hansa,
-            DistrictKind::Lavra,
             DistrictKind::Oppidum,
             DistrictKind::WaterPark,
         ] {
@@ -670,102 +726,85 @@ mod tests {
         for key in ["base_building", "foreign_building", "own_building"] {
             rules.buildings.insert(key.into(), BuildingDef::default());
         }
-        let mut replace = |name: &str, kind, base: &str, civilization, leader, constructible| {
-            rules.unique_content.insert(
-                name.into(),
-                UniqueContent {
-                    kind,
+        let bespoke = || Some("bespoke".into());
+        let leader = || Some("unregistered_leader".into());
+        for (kind, base, civilization, leader, constructible) in [
+            (
+                DistrictKind::Aerodrome,
+                DistrictKind::Aqueduct,
+                bespoke(),
+                leader(),
+                false,
+            ),
+            (
+                DistrictKind::Canal,
+                DistrictKind::Acropolis,
+                bespoke(),
+                None,
+                true,
+            ),
+            (
+                DistrictKind::Dam,
+                DistrictKind::Encampment,
+                None,
+                None,
+                true,
+            ),
+            (
+                DistrictKind::Encampment,
+                DistrictKind::Dam,
+                None,
+                None,
+                true,
+            ),
+            (
+                DistrictKind::Hansa,
+                DistrictKind::Encampment,
+                None,
+                None,
+                true,
+            ),
+            // Mbanza is not installed in this ruleset.
+            (
+                DistrictKind::Oppidum,
+                DistrictKind::Mbanza,
+                None,
+                None,
+                true,
+            ),
+            (
+                DistrictKind::WaterPark,
+                DistrictKind::Canal,
+                bespoke(),
+                leader(),
+                true,
+            ),
+        ] {
+            rules.unique_districts.insert(
+                kind,
+                UniqueDistrict {
                     civilization,
                     leader,
                     constructible,
-                    replaces: Some(base.into()),
+                    replaces: Some(base),
                 },
             );
-        };
-        let district = ContentKind::District;
-        let building = ContentKind::Building;
-        let bespoke = || Some("bespoke".into());
-        let leader = || Some("unregistered_leader".into());
-        replace(
-            DistrictKind::Aerodrome.as_str(),
-            district,
-            DistrictKind::Aqueduct.as_str(),
-            bespoke(),
-            leader(),
-            false,
-        );
-        replace(
-            DistrictKind::Canal.as_str(),
-            district,
-            DistrictKind::Acropolis.as_str(),
-            bespoke(),
-            None,
-            true,
-        );
-        replace(
-            DistrictKind::Dam.as_str(),
-            district,
-            DistrictKind::Encampment.as_str(),
-            None,
-            None,
-            true,
-        );
-        replace(
-            DistrictKind::Encampment.as_str(),
-            district,
-            DistrictKind::Dam.as_str(),
-            None,
-            None,
-            true,
-        );
-        replace(
-            DistrictKind::Hansa.as_str(),
-            district,
-            DistrictKind::Encampment.as_str(),
-            None,
-            None,
-            true,
-        );
-        replace(
-            DistrictKind::Lavra.as_str(),
-            building,
-            "base_building",
-            None,
-            leader(),
-            true,
-        );
-        replace(
-            DistrictKind::Oppidum.as_str(),
-            district,
-            "nonexistent_district",
-            None,
-            None,
-            true,
-        );
-        replace(
-            DistrictKind::WaterPark.as_str(),
-            district,
-            DistrictKind::Canal.as_str(),
-            bespoke(),
-            leader(),
-            true,
-        );
-        replace(
-            "foreign_building",
-            building,
-            "base_building",
-            Some("foreign".into()),
-            None,
-            true,
-        );
-        replace(
-            "own_building",
-            building,
-            "base_building",
-            bespoke(),
-            leader(),
-            false,
-        );
+        }
+        for (name, civilization, leader, constructible) in [
+            ("foreign_building", Some("foreign".into()), None, true),
+            ("own_building", bespoke(), leader(), false),
+        ] {
+            rules.unique_content.insert(
+                name.into(),
+                UniqueContent {
+                    kind: ContentKind::Building,
+                    civilization,
+                    leader,
+                    constructible,
+                    replaces: Some("base_building".into()),
+                },
+            );
+        }
         let mut player = Player {
             civilization: "bespoke".into(),
             leader: "unregistered_leader".into(),
@@ -795,7 +834,6 @@ mod tests {
             DistrictKind::Dam,
             DistrictKind::Encampment,
             DistrictKind::Hansa,
-            DistrictKind::Lavra,
             DistrictKind::Oppidum,
         ] {
             assert_eq!(
@@ -815,10 +853,7 @@ mod tests {
             .iter()
             .map(|(id, _)| id.map(|id| compiled.building_names.key(id).as_str()))
             .collect::<Vec<_>>();
-        assert_eq!(
-            order,
-            [Some("foreign_building"), None, Some("own_building")]
-        );
+        assert_eq!(order, [Some("foreign_building"), Some("own_building")]);
 
         let other_leader = Player {
             leader: "other_leader".into(),
@@ -838,11 +873,12 @@ mod tests {
                 .available
         );
 
+        // Thanh is not installed in this ruleset.
         rules
-            .unique_content
-            .get_mut(DistrictKind::Canal.as_str())
+            .unique_districts
+            .get_mut(DistrictKind::Canal)
             .unwrap()
-            .replaces = Some("absent".into());
+            .replaces = Some(DistrictKind::Thanh);
         let compiled = compile(&rules);
         let extension = compiled
             .district_availability(&other_leader, &DistrictKind::WaterPark)
@@ -856,18 +892,23 @@ mod tests {
         let rules = Ruleset::stock();
         let compiled = compile(&rules);
         let mut players = vec![Player::default()];
+        let owner = |civilization: &Option<Key>, leader: &Option<Key>| Player {
+            civilization: civilization.as_deref().unwrap_or_default().into(),
+            leader: leader.as_deref().unwrap_or_default().into(),
+            ..Player::default()
+        };
         players.extend(
             rules
                 .unique_content
                 .values()
-                .filter(|unique| {
-                    matches!(unique.kind, ContentKind::Building | ContentKind::District)
-                })
-                .map(|unique| Player {
-                    civilization: unique.civilization.as_deref().unwrap_or_default().into(),
-                    leader: unique.leader.as_deref().unwrap_or_default().into(),
-                    ..Player::default()
-                }),
+                .filter(|unique| unique.kind == ContentKind::Building)
+                .map(|unique| owner(&unique.civilization, &unique.leader)),
+        );
+        players.extend(
+            rules
+                .unique_districts
+                .values()
+                .map(|unique| owner(&unique.civilization, &unique.leader)),
         );
         for mut player in players {
             for bind in [false, true] {
@@ -884,22 +925,12 @@ mod tests {
                     );
                 }
                 for kind in rules.districts.keys() {
-                    let key = kind.as_str();
                     let actual = compiled.district_availability(&player, &kind).unwrap();
-                    assert_eq!(
-                        actual.available,
-                        named.available(ContentKind::District, key),
-                        "{key}"
-                    );
+                    assert_eq!(actual.available, named.district_available(kind), "{kind}");
                     assert_eq!(
                         actual.canal_family,
-                        matches_ancestor(
-                            &rules,
-                            ContentKind::District,
-                            key,
-                            DistrictKind::Canal.as_str()
-                        ),
-                        "{key}"
+                        district_matches(&rules, kind, DistrictKind::Canal),
+                        "{kind}"
                     );
                 }
             }

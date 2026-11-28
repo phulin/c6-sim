@@ -523,12 +523,7 @@ pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Y
                     .filter_map(|d| game.districts.get(*d))
                     .filter(|d| {
                         !d.pillaged
-                            && crate::civilization::is_kind(
-                                rules,
-                                crate::civilization::ContentKind::District,
-                                d.kind.as_str(),
-                                DistrictKind::Harbor.as_str(),
-                            )
+                            && crate::civilization::is_district(rules, d.kind, DistrictKind::Harbor)
                     })
                     .map(|d| crate::query::district_adjacency(rules, game, d.plot, d.kind).gold)
                     .sum::<i32>()

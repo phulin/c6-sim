@@ -326,22 +326,27 @@ fn any_replacement_ancestor<'a>(
 }
 /// One Plaza family predicate serves physical uniqueness, loss and derived capacity.
 pub fn government_plaza_district(rules: &Ruleset, key: DistrictKind) -> bool {
-    let key = key.as_str();
-    any_replacement_ancestor(
-        rules,
-        crate::civilization::ContentKind::District,
-        key,
-        |ancestor| DistrictKind::from_key(ancestor) == Some(DistrictKind::GovernmentPlaza),
-    )
+    district_has_ancestor(rules, key, DistrictKind::GovernmentPlaza)
 }
 pub(crate) fn diplomatic_quarter_district(rules: &Ruleset, key: DistrictKind) -> bool {
-    let key = key.as_str();
-    any_replacement_ancestor(
-        rules,
-        crate::civilization::ContentKind::District,
-        key,
-        |ancestor| DistrictKind::from_key(ancestor) == Some(DistrictKind::DiplomaticQuarter),
-    )
+    district_has_ancestor(rules, key, DistrictKind::DiplomaticQuarter)
+}
+/// Whether `ancestor` is `actual` or a district it replaces, bounded for malformed cycles.
+fn district_has_ancestor(
+    rules: &Ruleset,
+    mut actual: DistrictKind,
+    ancestor: DistrictKind,
+) -> bool {
+    for _ in 0..=rules.unique_districts.len() {
+        if actual == ancestor {
+            return true;
+        }
+        let Some(next) = rules.unique_districts.get(actual).and_then(|u| u.replaces) else {
+            return false;
+        };
+        actual = next;
+    }
+    false
 }
 /// A bounded known infrastructure profile, including multistep replacements.
 pub fn installed_infrastructure_rule(
@@ -641,12 +646,7 @@ pub fn infrastructure_plot_yields(
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| {
             !d.pillaged
-                && crate::civilization::is_kind(
-                    rules,
-                    crate::civilization::ContentKind::District,
-                    d.kind.as_str(),
-                    DistrictKind::Preserve.as_str(),
-                )
+                && crate::civilization::is_district(rules, d.kind, DistrictKind::Preserve)
                 && game.board.distance(d.plot, plot) == Some(1)
         })
     {
@@ -819,7 +819,7 @@ mod tests {
                 ContentKind::Building,
                 "foreign_ministry",
             ),
-            ("wrong_kind", ContentKind::District, "queens_bibliotheque"),
+            ("wrong_kind", ContentKind::Unit, "queens_bibliotheque"),
             ("cyclic_alias", ContentKind::Building, "cyclic_alias"),
         ] {
             rules.unique_content.insert(

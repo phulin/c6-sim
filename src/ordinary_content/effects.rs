@@ -83,18 +83,13 @@ pub fn city_condition<K: AsRef<str>>(
     let Some(c) = game.cities.get(city) else {
         return false;
     };
-    let district = |k: &str| {
+    let district = |k: DistrictKind| {
         c.districts
             .iter()
             .filter_map(|d| game.districts.get(*d))
             .any(|d| {
                 crate::production::district_operational(d)
-                    && crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        d.kind.as_str(),
-                        k,
-                    )
+                    && crate::civilization::is_district(rules, d.kind, k)
             })
     };
     match condition {
@@ -124,8 +119,8 @@ pub fn city_condition<K: AsRef<str>>(
         }
         CityCondition::GovernorPromotions(n) => crate::diplomacy::established_governor(game, city)
             .is_some_and(|g| g.promotions.len() as u32 >= *n),
-        CityCondition::District(k) => district(k.as_ref()),
-        CityCondition::NoDistrict(k) => !district(k.as_ref()),
+        CityCondition::District(k) => district(*k),
+        CityCondition::NoDistrict(k) => !district(*k),
         CityCondition::Building(k) => has_building(rules, game, city, k.as_ref()),
         CityCondition::BuildingEither(a, b) => {
             has_building(rules, game, city, a.as_ref())
@@ -159,14 +154,7 @@ pub fn government_building_count(rules: &Ruleset, game: &Game, city: CityId) -> 
                     DistrictKind::DiplomaticQuarter,
                 ]
                 .iter()
-                .any(|kind| {
-                    crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        d.kind.as_str(),
-                        kind.as_str(),
-                    )
-                })
+                .any(|kind| crate::civilization::is_district(rules, d.kind, *kind))
         })
         .map(|d| d.operating_buildings().count() as i32)
         .sum::<i32>()
@@ -519,7 +507,7 @@ pub fn district_adjacency_percent(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    family: &str,
+    family: DistrictKind,
 ) -> i32 {
     crate::modifier::policy_district_adjacency_percent(rules, game, actor, family)
 }
@@ -686,7 +674,12 @@ pub fn building_yield_percent(
 ) -> Yields {
     crate::modifier::building_yield_percents(rules, game, city, district)
 }
-pub fn extra_district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str) -> Yields {
+pub fn extra_district_adjacency(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    kind: DistrictKind,
+) -> Yields {
     let Some(actor) = game.board.get(plot).and_then(|p| p.owner) else {
         return Yields::ZERO;
     };
@@ -706,16 +699,16 @@ pub fn extra_district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind
         })
         .count() as i32
         * 100;
-    match DistrictKind::from_key(kind) {
-        Some(DistrictKind::CommercialHub) => Yields {
+    match kind {
+        DistrictKind::CommercialHub => Yields {
             gold: n,
             ..Yields::ZERO
         },
-        Some(DistrictKind::TheaterSquare) => Yields {
+        DistrictKind::TheaterSquare => Yields {
             culture: n,
             ..Yields::ZERO
         },
-        Some(DistrictKind::IndustrialZone) => Yields {
+        DistrictKind::IndustrialZone => Yields {
             production: n,
             ..Yields::ZERO
         },
@@ -1034,29 +1027,24 @@ pub fn adjacency_conversion(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    kind: &str,
+    kind: DistrictKind,
     adjacency: Yields,
 ) -> Yields {
     let mut out = Yields::ZERO;
     for e in active_policy_effects(rules, game, actor) {
         match e {
-            PolicyEffect::IndustrialAdjacencyFood
-                if kind == DistrictKind::IndustrialZone.as_str() =>
-            {
+            PolicyEffect::IndustrialAdjacencyFood if kind == DistrictKind::IndustrialZone => {
                 out.food += adjacency.production
             }
-            PolicyEffect::CampusAdjacencyProduction if kind == DistrictKind::Campus.as_str() => {
+            PolicyEffect::CampusAdjacencyProduction if kind == DistrictKind::Campus => {
                 out.production += adjacency.science
             }
             PolicyEffect::CommercialAdjacencyScience
-                if matches!(
-                    DistrictKind::from_key(kind),
-                    Some(DistrictKind::CommercialHub | DistrictKind::Harbor)
-                ) =>
+                if matches!(kind, DistrictKind::CommercialHub | DistrictKind::Harbor) =>
             {
                 out.science += adjacency.gold
             }
-            PolicyEffect::CampusAdjacencyGold if kind == DistrictKind::Campus.as_str() => {
+            PolicyEffect::CampusAdjacencyGold if kind == DistrictKind::Campus => {
                 out.gold += adjacency.science
             }
             _ => {}

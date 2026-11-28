@@ -184,7 +184,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     }
                 }
                 Production::District { kind, plot, .. } => {
-                    let fam = DistrictKind::from_key(family(r, kind.as_str())).unwrap_or(*kind);
+                    let fam = family(r, *kind);
                     if fam == DistrictKind::Encampment && owns(r, g, actor, Trait::GoldenLiberty) {
                         log.extend(city_culture_bomb(r, g, actor, city, *plot, true));
                     }
@@ -208,7 +208,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                                 .buildings
                                 .iter()
                                 .filter(|(key, b)| {
-                                    family(r, b.district.as_str()) == fam.as_str()
+                                    family(r, b.district) == fam
                                         && crate::query::truth_can_construct_building(
                                             r, g, city, key,
                                         )
@@ -559,7 +559,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .districts
                     .iter()
                     .filter_map(|id| g.districts.get(*id))
-                    .filter_map(|d| DistrictKind::from_key(family(r, d.kind.as_str())))
+                    .filter_map(|d| Some(family(r, d.kind)))
                     .collect();
                 for kind in districts {
                     match kind {

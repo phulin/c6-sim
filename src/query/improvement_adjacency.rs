@@ -52,12 +52,7 @@ pub(crate) fn effects_for(
                     .and_then(|id| game.districts.get(id))
                     .is_some_and(|d| {
                         crate::production::district_operational(d)
-                            && crate::civilization::is_kind(
-                                rules,
-                                crate::civilization::ContentKind::District,
-                                d.kind.as_str(),
-                                family.as_str(),
-                            )
+                            && crate::civilization::is_district(rules, d.kind, *family)
                     }),
             };
             if matches {

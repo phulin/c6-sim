@@ -1015,12 +1015,7 @@ fn sports_media_grants_regional_stadium_amenities_once_per_city() {
         player.policies.insert("sports_media".into());
     }
     assert_eq!(
-        ordinary::district_adjacency_percent(
-            &rules,
-            &game,
-            actor,
-            DistrictKind::TheaterSquare.as_str()
-        ),
+        ordinary::district_adjacency_percent(&rules, &game, actor, DistrictKind::TheaterSquare),
         100
     );
     for (city, amount) in [

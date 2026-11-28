@@ -419,14 +419,13 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
                     DistrictKind::Ikanda,
                     rules.districts[DistrictKind::Canal].clone(),
                 );
-                rules.unique_content.insert(
-                    "ikanda".into(),
-                    c6_sim::civilization::UniqueContent {
+                rules.unique_districts.insert(
+                    DistrictKind::Ikanda,
+                    c6_sim::civilization::UniqueDistrict {
                         constructible: true,
-                        kind: c6_sim::civilization::ContentKind::District,
                         civilization: Some("china".into()),
                         leader: None,
-                        replaces: Some(DistrictKind::Canal.as_str().into()),
+                        replaces: Some(DistrictKind::Canal),
                     },
                 );
                 let Production::District { kind, .. } = &mut item else {

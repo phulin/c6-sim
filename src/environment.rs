@@ -729,12 +729,7 @@ pub(crate) fn city_yield_adjustment_with_power(
                 *value = english_powered_yield(*value, *england);
             }
             if let Some(definition) = definition {
-                let family = rules
-                    .unique_content
-                    .get(definition.district.as_str())
-                    .and_then(|content| content.replaces.as_deref())
-                    .and_then(DistrictKind::from_key)
-                    .unwrap_or(definition.district);
+                let family = rules.district_base(definition.district);
                 extra = query::apply_yield_percent(
                     extra,
                     crate::ordinary_content::building_yield_percent(rules, game, city, family),

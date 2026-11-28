@@ -136,16 +136,15 @@ impl<'a> ActivationFacts<'a> {
         }
     }
 
-    fn district(self, rules: &Ruleset, target: &Target, kind: &str) -> Option<&'a District> {
+    fn district(
+        self,
+        rules: &Ruleset,
+        target: &Target,
+        kind: Option<DistrictKind>,
+    ) -> Option<&'a District> {
         let allowed = |district: &District| {
             crate::production::district_operational(district)
-                && (kind.is_empty()
-                    || civilization::is_kind(
-                        rules,
-                        ContentKind::District,
-                        district.kind.as_str(),
-                        kind,
-                    ))
+                && kind.is_none_or(|kind| civilization::is_district(rules, district.kind, kind))
         };
         let Self { game, .. } = self;
 
@@ -177,7 +176,7 @@ impl<'a> ActivationFacts<'a> {
         match target {
             Target::Slot(slot) => self.slot_plot(slot),
             Target::City(id) => required_district(definition)
-                .and_then(|kind| self.district(rules, target, kind))
+                .and_then(|kind| self.district(rules, target, Some(kind)))
                 .map(|district| district.plot)
                 .or_else(|| self.city_site(*id).map(|(_, plot)| plot)),
             Target::District(id) => self.district_site(*id).map(|(_, plot)| plot),
@@ -237,7 +236,7 @@ pub(super) fn activation(
     };
     if let Some(kind) = required_district(d)
         && !facts
-            .district(rules, t, kind)
+            .district(rules, t, Some(kind))
             .is_some_and(|d| facts.city(d.city).is_some())
     {
         return false;
@@ -259,7 +258,7 @@ pub(super) fn activation(
             let Some(definition) = rules.buildings.get(key) else {
                 return false;
             };
-            let Some(district) = facts.district(rules, t, definition.district.as_str()) else {
+            let Some(district) = facts.district(rules, t, Some(definition.district)) else {
                 return false;
             };
             let pending = pending_grants
@@ -281,7 +280,7 @@ pub(super) fn activation(
             && rules.units.contains_key("musketman"),
         PersonEffect::Relic=>matches!(t,Target::Slot(s) if facts.slot_accepts(s,WorkKind::Relic)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city.and_then(|c|facts.city(c)).is_some(),
-        PersonEffect::DistrictBonus{..}=>facts.district(rules,t,"").is_some(),
+        PersonEffect::DistrictBonus{..}=>facts.district(rules,t,None).is_some(),
         _=>true,
     })
 }

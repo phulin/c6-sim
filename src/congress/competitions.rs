@@ -423,20 +423,17 @@ pub fn on_competition_project(game: &mut Game, actor: PlayerId, key: &str) {
     }
 }
 
-fn stock_infrastructure_count<'a>(
-    rules: &Ruleset,
-    kind: ContentKind,
-    base: &str,
-    installed: impl Iterator<Item = &'a str>,
+fn stock_infrastructure_count<K: Copy + PartialEq>(
+    base: K,
+    installed: impl Iterator<Item = K>,
+    replaces: impl Fn(K) -> Option<K>,
 ) -> i64 {
     let mut exact = 0;
     let mut replacements = 0;
     for actual in installed {
         if actual == base {
             exact += 1;
-        } else if rules.unique_content.get(actual).is_some_and(|definition| {
-            definition.kind == kind && definition.replaces.as_deref() == Some(base)
-        }) {
+        } else if replaces(actual) == Some(base) {
             replacements += 1;
         }
     }
@@ -461,29 +458,27 @@ fn infrastructure_score(rules: &Ruleset, game: &Game, actor: PlayerId, kind: Sco
             let buildings = || {
                 districts().flat_map(|district| district.buildings.installed().map(String::as_str))
             };
-            let count =
-                |base| stock_infrastructure_count(rules, ContentKind::Building, base, buildings());
-            let aquatic_center = { AQUATICS_CENTER };
-            ScoreEvent::AthleticBuildings(count("stadium") + count(aquatic_center))
+            let count = |base| {
+                stock_infrastructure_count(base, buildings(), |actual| {
+                    rules
+                        .unique_content
+                        .get(actual)
+                        .filter(|definition| definition.kind == ContentKind::Building)
+                        .and_then(|definition| definition.replaces.as_deref())
+                })
+            };
+            ScoreEvent::AthleticBuildings(count("stadium") + count(AQUATICS_CENTER))
         }
         ScoredKind::InternationalSpaceStation => {
-            let types = || districts().map(|district| district.kind.as_str());
-            let (campuses, spaceports) = {
-                (
-                    stock_infrastructure_count(
-                        rules,
-                        ContentKind::District,
-                        DistrictKind::Campus.as_str(),
-                        types(),
-                    ),
-                    stock_infrastructure_count(
-                        rules,
-                        ContentKind::District,
-                        DistrictKind::Spaceport.as_str(),
-                        types(),
-                    ),
-                )
+            let types = || districts().map(|district| district.kind);
+            let replaces = |actual| {
+                rules
+                    .unique_districts
+                    .get(actual)
+                    .and_then(|definition| definition.replaces)
             };
+            let campuses = stock_infrastructure_count(DistrictKind::Campus, types(), replaces);
+            let spaceports = stock_infrastructure_count(DistrictKind::Spaceport, types(), replaces);
             ScoreEvent::SpaceInfrastructure {
                 campuses,
                 spaceports,
@@ -840,12 +835,7 @@ pub fn competition_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 || d.building_operational(AQUATICS_CENTER);
             i32::from(
                 crate::production::district_operational(d)
-                    && crate::civilization::is_kind(
-                        rules,
-                        crate::civilization::ContentKind::District,
-                        d.kind.as_str(),
-                        DistrictKind::Campus.as_str(),
-                    ),
+                    && crate::civilization::is_district(rules, d.kind, DistrictKind::Campus),
             )
             .saturating_mul(b.campus_tourism)
                 + (i32::from(d.building_operational("stadium")) + i32::from(aquatic_center))
