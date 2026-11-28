@@ -261,6 +261,144 @@ fn escort_terrain_feature_and_river_discounts_are_shared_independently() {
 }
 
 #[test]
+fn solo_land_movement_prices_terrain_feature_and_river_independently() {
+    let cases = [
+        ("warrior", &[][..], Some(Feature::Woods), false, 3, 3),
+        (
+            "warrior",
+            &["alpine"][..],
+            Some(Feature::Woods),
+            false,
+            2,
+            1,
+        ),
+        (
+            "warrior",
+            &["ranger"][..],
+            Some(Feature::Woods),
+            false,
+            2,
+            1,
+        ),
+        (
+            "warrior",
+            &["ranger"][..],
+            Some(Feature::Rainforest),
+            false,
+            2,
+            1,
+        ),
+        (
+            "warrior",
+            &["alpine", "ranger"][..],
+            Some(Feature::Woods),
+            false,
+            1,
+            1,
+        ),
+        ("warrior", &["ranger"][..], Some(Feature::Woods), true, 4, 1),
+        ("warrior", &[][..], None, true, 3, 3),
+        ("warrior", &["amphibious"][..], None, true, 1, 3),
+        (
+            "warrior",
+            &["amphibious"][..],
+            Some(Feature::Woods),
+            true,
+            3,
+            5,
+        ),
+        ("helicopter", &[][..], Some(Feature::Woods), true, 1, 5),
+    ];
+    for (kind, promotions, feature, river, stock_cost, authored_cost) in cases {
+        for (authored, cost) in [(false, stock_cost), (true, authored_cost)] {
+            let mut s = fixture(false);
+            s.game.systems.geography = Default::default();
+            let rules = Arc::make_mut(&mut s.rules);
+            if authored {
+                rules.id = "authored-movement".into();
+                s.game.ruleset_id = rules.id.clone();
+            }
+            // Make each price observable in the remaining movement after the step.
+            rules.units.get_mut(kind).unwrap().movement = 6;
+            let budget = Mp::from_whole(6);
+            let unit = add(&mut s, kind, budget);
+            s.game
+                .units
+                .get_mut(unit)
+                .unwrap()
+                .promotions
+                .extend(promotions.iter().map(|&promotion| promotion.into()));
+            let from = PlotId(0);
+            let to = s.game.board.neighbors(from)[0];
+            s.game.board.clear_rivers();
+            s.game.board.set_river(from, to, river);
+            let tile = s.game.board.get_mut(to).unwrap();
+            tile.hills = feature.is_some();
+            tile.feature = feature;
+            c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+
+            let price = Mp::from_whole(cost);
+            let remaining = budget.spend(price);
+            let command = Command::MoveUnit { unit, to };
+            let view = s.player_view().unwrap();
+            assert_eq!(
+                query::movement_cost(&s.rules, &s.game, unit, to).unwrap(),
+                price,
+                "{kind} with {promotions:?} on {feature:?}, river {river}, authored {authored}"
+            );
+            assert!(view.allows(&command).unwrap());
+            assert_eq!(view.move_unit_remaining(unit, to), Some(remaining));
+            let outcome = s.execute(PlayerId(0), command).unwrap().movement.unwrap();
+            assert_eq!(outcome.remaining, Some(remaining));
+            let moved = s.game.units.get(unit).unwrap();
+            assert_eq!(moved.plot, to);
+            assert_eq!(moved.movement, remaining);
+        }
+    }
+}
+
+#[test]
+fn solo_stock_melee_attack_spends_the_same_phased_land_price() {
+    let mut s = fixture(false);
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let from = PlotId(0);
+    let to = s.game.board.neighbors(from)[0];
+    s.game.systems.geography = Default::default();
+    s.game.board.clear_rivers();
+    s.game.board.set_river(from, to, true);
+    let tile = s.game.board.get_mut(to).unwrap();
+    tile.hills = true;
+    tile.feature = Some(Feature::Woods);
+    s.game.diplomacy.relation_mut(actor, rival).at_war = true;
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .movement = 4;
+    let attacker = add(&mut s, "swordsman", Mp::from_whole(4));
+    let defender = add_at(&mut s, rival, "swordsman", to, Mp::from_whole(4));
+    s.game.units.get_mut(attacker).unwrap().promotions.extend(
+        ["alpine", "amphibious", "elite_guard"]
+            .into_iter()
+            .map(Into::into),
+    );
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
+
+    let command = Command::Attack {
+        attacker,
+        target: AttackTarget::Unit(defender),
+        mode: AttackMode::Melee,
+    };
+    assert!(s.player_view().unwrap().allows(&command).unwrap());
+    s.execute(actor, command).unwrap();
+    assert_eq!(
+        s.game.units.get(attacker).unwrap().movement,
+        Mp::from_whole(2)
+    );
+}
+
+#[test]
 fn escort_retains_moved_status_when_an_exhausted_member_leaves() {
     let mut s = fixture(false);
     let actor = PlayerId(0);
