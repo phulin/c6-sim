@@ -1,5 +1,6 @@
 //! Ordinary Gathering Storm city-state roster. Scenario/replaced identities are marked.
 use super::*;
+use crate::model::DistrictKind;
 mod stock_quests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SuzerainAbility {
@@ -788,13 +789,13 @@ pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i
         return 0;
     }
     let kind = match class {
-        "scientist" => "campus",
-        "engineer" => "industrial_zone",
-        "merchant" => "commercial_hub",
-        "prophet" => "holy_site",
-        "general" => "encampment",
-        "admiral" => "harbor",
-        "writer" | "artist" | "musician" => "theater_square",
+        "scientist" => DistrictKind::Campus,
+        "engineer" => DistrictKind::IndustrialZone,
+        "merchant" => DistrictKind::CommercialHub,
+        "prophet" => DistrictKind::HolySite,
+        "general" => DistrictKind::Encampment,
+        "admiral" => DistrictKind::Harbor,
+        "writer" | "artist" | "musician" => DistrictKind::TheaterSquare,
         _ => return 0,
     };
     c.districts
@@ -804,18 +805,28 @@ pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: &str) -> i
             !d.pillaged
                 && (d.kind == kind
                     || matches!(
-                        (kind, d.kind.as_str()),
-                        ("campus", "seowon" | "observatory")
-                            | ("industrial_zone", "hansa" | "oppidum")
-                            | ("commercial_hub", "suguba")
-                            | ("holy_site", "lavra")
-                            | ("encampment", "ikanda" | "thanh")
-                            | ("harbor", "royal_navy_dockyard" | "cothon")
-                            | ("theater_square", "acropolis")
+                        (kind, d.kind),
+                        (
+                            DistrictKind::Campus,
+                            DistrictKind::Seowon | DistrictKind::Observatory
+                        ) | (
+                            DistrictKind::IndustrialZone,
+                            DistrictKind::Hansa | DistrictKind::Oppidum
+                        ) | (DistrictKind::CommercialHub, DistrictKind::Suguba)
+                            | (DistrictKind::HolySite, DistrictKind::Lavra)
+                            | (
+                                DistrictKind::Encampment,
+                                DistrictKind::Ikanda | DistrictKind::Thanh
+                            )
+                            | (
+                                DistrictKind::Harbor,
+                                DistrictKind::RoyalNavyDockyard | DistrictKind::Cothon
+                            )
+                            | (DistrictKind::TheaterSquare, DistrictKind::Acropolis)
                     ))
         })
         .map(|d| {
-            if kind != "theater_square" {
+            if kind != DistrictKind::TheaterSquare {
                 return 100 * (1 + d.operating_buildings().count() as i32);
             }
             let buildings: &[&str] = match class {
@@ -887,7 +898,7 @@ pub fn citystate_amenities(game: &Game, city: CityId) -> i32 {
         && c.districts.iter().any(|&id| {
             game.districts
                 .get(id)
-                .is_some_and(|d| !d.pillaged && d.kind == "commercial_hub")
+                .is_some_and(|d| !d.pillaged && d.kind == DistrictKind::CommercialHub)
         })
     {
         n += 1;
@@ -1035,8 +1046,12 @@ pub fn citystate_route_yields(game: &Game, origin: CityId, destination: CityId) 
         .filter(|d| {
             !d.pillaged
                 && !matches!(
-                    d.kind.as_str(),
-                    "city_center" | "aqueduct" | "dam" | "canal" | "neighborhood"
+                    d.kind,
+                    DistrictKind::CityCenter
+                        | DistrictKind::Aqueduct
+                        | DistrictKind::Dam
+                        | DistrictKind::Canal
+                        | DistrictKind::Neighborhood
                 )
         })
         .count() as i32;
@@ -1062,7 +1077,7 @@ pub fn citystate_growth_percent(game: &Game, city: CityId) -> i32 {
         && c.districts.iter().any(|&id| {
             game.districts
                 .get(id)
-                .is_some_and(|d| !d.pillaged && d.kind == "campus")
+                .is_some_and(|d| !d.pillaged && d.kind == DistrictKind::Campus)
         })
     {
         15
@@ -1077,9 +1092,15 @@ pub fn citystate_regional_range(game: &Game, actor: PlayerId) -> u32 {
         0
     }
 }
-pub fn citystate_faith_building_purchase(game: &Game, actor: PlayerId, district: &str) -> bool {
-    matches!(district, "city_center" | "encampment")
-        && has_suzerain_ability(game, actor, SuzerainAbility::Valletta)
+pub fn citystate_faith_building_purchase(
+    game: &Game,
+    actor: PlayerId,
+    district: DistrictKind,
+) -> bool {
+    matches!(
+        district,
+        DistrictKind::CityCenter | DistrictKind::Encampment
+    ) && has_suzerain_ability(game, actor, SuzerainAbility::Valletta)
 }
 pub fn citystate_improvement_unlocked(game: &Game, actor: PlayerId, kind: &str) -> bool {
     let ability = match kind {
@@ -1104,7 +1125,7 @@ pub fn citystate_unit_purchase_discount(game: &Game, city: CityId) -> i32 {
         .districts
         .iter()
         .filter_map(|&id| game.districts.get(id))
-        .filter(|d| !d.pillaged && d.kind == "encampment")
+        .filter(|d| !d.pillaged && d.kind == DistrictKind::Encampment)
         .map(|d| d.operating_buildings().count())
         .sum::<usize>();
     if buildings == 0 || !has_suzerain_ability(game, c.owner, SuzerainAbility::Ngazargamu) {
@@ -1186,7 +1207,7 @@ pub fn citystate_power(game: &Game, city: CityId) -> u32 {
             .count()
     } else {
         districts
-            .filter(|d| d.kind == "harbor")
+            .filter(|d| d.kind == DistrictKind::Harbor)
             .flat_map(District::operating_buildings)
             .count()
     };
@@ -1781,18 +1802,20 @@ pub fn citystate_loyalty(game: &Game, city: CityId) -> i32 {
         c.districts
             .iter()
             .filter_map(|&id| game.districts.get(id))
-            .filter(|d| !d.pillaged && d.kind == "encampment")
+            .filter(|d| !d.pillaged && d.kind == DistrictKind::Encampment)
             .map(|d| d.operating_buildings().count() as i32 * 2)
             .sum()
     } else {
         0
     }
 }
-pub fn citystate_adjacency_percent(game: &Game, city: CityId, kind: &str) -> i32 {
+pub fn citystate_adjacency_percent(game: &Game, city: CityId, kind: DistrictKind) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    if kind != "theater_square" || !has_suzerain_ability(game, c.owner, SuzerainAbility::Vilnius) {
+    if kind != DistrictKind::TheaterSquare
+        || !has_suzerain_ability(game, c.owner, SuzerainAbility::Vilnius)
+    {
         return 0;
     }
     game.systems
@@ -1881,14 +1904,17 @@ pub fn special_improvement_yields(
         "mahavihara" => {
             for n in neighbors() {
                 if let Some(d) = n.district.and_then(|id| game.districts.get(id)) {
-                    if matches!(d.kind.as_str(), "campus" | "observatory" | "seowon") {
+                    if matches!(
+                        d.kind,
+                        DistrictKind::Campus | DistrictKind::Observatory | DistrictKind::Seowon
+                    ) {
                         y.science += if p.technologies.contains("scientific_theory") {
                             200
                         } else {
                             100
                         };
                     }
-                    if matches!(d.kind.as_str(), "holy_site" | "lavra") {
+                    if matches!(d.kind, DistrictKind::HolySite | DistrictKind::Lavra) {
                         y.faith += 100;
                     }
                 }
@@ -1910,7 +1936,7 @@ pub fn special_improvement_yields(
                         .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
                         || n.district
                             .and_then(|id| game.districts.get(id))
-                            .is_some_and(|d| d.kind == "entertainment_complex")
+                            .is_some_and(|d| d.kind == DistrictKind::EntertainmentComplex)
                 })
                 .count() as i32;
             y.culture += count
@@ -3007,7 +3033,7 @@ fn complete_event_quests(
             actor,
             item: Production::District { kind, .. },
             ..
-        } => Some((*actor, Quest::ConstructDistrict(kind.to_string()), None)),
+        } => Some((*actor, Quest::ConstructDistrict(*kind), None)),
         GameEvent::TradeEstablished {
             actor, destination, ..
         } => game
@@ -3049,7 +3075,12 @@ fn complete_event_quests(
             let pending = state.quests.get(&actor)?;
             let matches = match (&achieved, pending) {
                 (Quest::ConstructDistrict(actual), Quest::ConstructDistrict(requested)) => {
-                    crate::civilization::is_kind(rules, ContentKind::District, actual, requested)
+                    crate::civilization::is_kind(
+                        rules,
+                        ContentKind::District,
+                        actual.as_str(),
+                        requested.as_str(),
+                    )
                 }
                 _ => &achieved == pending,
             };

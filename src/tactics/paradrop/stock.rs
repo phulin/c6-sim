@@ -1,4 +1,5 @@
 use super::{AIRFIELD_RANGE, Command, Landing, Plan, RANGE, launch_sites};
+use crate::model::DistrictKind;
 use crate::{
     air, geography,
     ids::{PlayerId, PlotId, UnitId},
@@ -99,7 +100,7 @@ impl<'a> Assessment<'a> {
                     return false;
                 };
                 site.plot == plot
-                    && site.kind != "city_center"
+                    && site.kind != DistrictKind::CityCenter
                     && facts.game.cities.get(site.city).is_some_and(|city| {
                         city.owner == facts.actor && city.districts.contains(&id)
                     })

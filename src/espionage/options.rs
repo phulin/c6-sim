@@ -107,7 +107,7 @@ fn spy_options<'a>(
                 .chain(
                     spy.intel
                         .iter()
-                        .filter(|d| definition.district == Some(d.kind.as_str()))
+                        .filter(|d| definition.district == Some(d.kind))
                         .map(|d| Some(d.district)),
                 );
             for district in candidates {

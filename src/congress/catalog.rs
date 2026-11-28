@@ -1,5 +1,5 @@
 //! Ordinary Gathering Storm resolutions and typed target identities.
-use crate::model::Era;
+use crate::model::{DistrictKind, Era};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -247,7 +247,7 @@ mod tests {
 pub enum Target {
     Player(crate::ids::PlayerId),
     UnitClass(String),
-    District(String),
+    District(DistrictKind),
     Currency(String),
     GreatPersonClass(String),
     Resource(String),

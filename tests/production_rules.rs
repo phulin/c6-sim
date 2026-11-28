@@ -1,5 +1,6 @@
 //! Domain integration checks for the approximate simulator, not native parity.
 use super::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::{CityId, PlotId},
@@ -203,11 +204,11 @@ fn authored_numeric_unit_rates_match_breakdowns_with_signed_and_wide_totals() {
     let city_state = game.cities.get_mut(city).unwrap();
     city_state.districts.push(game.districts.insert(District {
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot: city_state.plot,
         ..Default::default()
     }));
-    let source = Source::District("encampment".into());
+    let source = Source::District(DistrictKind::Encampment);
     let mut rule = declaration("custom_formation", source.clone(), -75);
     rule.scope = ProductionScope::City;
     rule.requires = Some(Fact::TrainingFormation);
@@ -296,7 +297,7 @@ fn physical_unit_rate_sources_preserve_ownership_scope_and_presence() {
         },
     );
 
-    let district = Source::District("encampment".into());
+    let district = Source::District(DistrictKind::Encampment);
     let building = Source::Building("barracks".into());
     rules.unit_production_rules = [
         ("local_district", district.clone(), ProductionScope::City, 7),
@@ -350,7 +351,7 @@ fn physical_unit_rate_sources_preserve_ownership_scope_and_presence() {
         let mut district = District {
             city,
             plot: city_state.plot,
-            kind: "encampment".into(),
+            kind: DistrictKind::Encampment,
             pillaged: pillaged_district,
             ..Default::default()
         };
@@ -947,7 +948,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
             (Production::Building("monument".into()), infrastructure),
             (
                 Production::District {
-                    kind: "campus".into(),
+                    kind: DistrictKind::Campus,
                     plot,
                     layout: DistrictLayout::SinglePlot,
                 },
@@ -1064,12 +1065,12 @@ fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_co
     let (rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;
     let plot = game.cities.get(city).unwrap().plot;
-    let district_order = |kind: &str| Production::District {
-        kind: kind.into(),
+    let district_order = |kind: DistrictKind| Production::District {
+        kind,
         plot,
         layout: DistrictLayout::SinglePlot,
     };
-    game.cities.get_mut(city).unwrap().production = Some(district_order("campus"));
+    game.cities.get_mut(city).unwrap().production = Some(district_order(DistrictKind::Campus));
     assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
     let displayed = query::city_yields(&rules, &game, city).production;
     game.players.get_mut(actor).unwrap().faith = 100_000.into();
@@ -1094,8 +1095,8 @@ fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_co
         .beliefs
         .insert("city_patron_goddess".into(), old_definition);
     for (item, expected) in [
-        (district_order("campus"), 125),
-        (district_order("aqueduct"), 125),
+        (district_order(DistrictKind::Campus), 125),
+        (district_order(DistrictKind::Aqueduct), 125),
         (Production::Building("monument".into()), 100),
         (Production::Unit("warrior".into()), 100),
         (wonder_order("pyramids", plot), 100),
@@ -1117,20 +1118,20 @@ fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_co
 
     let specialty = game.districts.insert(District {
         city,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         construction: ConstructionStatus::Placed,
         ..Default::default()
     });
     let c = game.cities.get_mut(city).unwrap();
     c.districts.push(specialty);
-    c.production = Some(district_order("campus"));
+    c.production = Some(district_order(DistrictKind::Campus));
     assert_eq!(
         query::city_yields(&rules, &game, city).production,
         displayed * 125 / 100
     );
     game.districts.get_mut(specialty).unwrap().construction = ConstructionStatus::Complete;
-    game.cities.get_mut(city).unwrap().production = Some(district_order("aqueduct"));
+    game.cities.get_mut(city).unwrap().production = Some(district_order(DistrictKind::Aqueduct));
     assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
     game.districts.get_mut(specialty).unwrap().pillaged = true;
     assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
@@ -1250,7 +1251,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     let c = sim.game.cities.get_mut(city).unwrap();
     c.population = 1;
     let order = c.production.replace(Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: DistrictLayout::SinglePlot,
     });
@@ -1278,7 +1279,7 @@ fn pantheon_item_production_validation_rejects_unsupported_operations_and_condit
     let stock = &rules.beliefs["city_patron_goddess"].item_production_modifiers[0];
     for (selector, operation, conditions, expected_error) in [
         (
-            ItemProductionSelector::Districts(vec!["missing_district".into()]),
+            ItemProductionSelector::Districts(vec![]),
             stock.item.operation,
             stock.conditions.clone(),
             "valid item selector",
@@ -1620,7 +1621,10 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
         (
             "veterancy",
             "military_training",
-            ProductionSelector::DistrictsAndBuildings(vec!["encampment".into(), "harbor".into()]),
+            ProductionSelector::DistrictsAndBuildings(vec![
+                DistrictKind::Encampment,
+                DistrictKind::Harbor,
+            ]),
             30,
             vec![
                 (Production::Building("barracks".into()), 133),
@@ -1628,7 +1632,7 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
                 (Production::Building("library".into()), 103),
                 (
                     Production::District {
-                        kind: "encampment".into(),
+                        kind: DistrictKind::Encampment,
                         plot,
                         layout: DistrictLayout::SinglePlot,
                     },
@@ -1636,7 +1640,7 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
                 ),
                 (
                     Production::District {
-                        kind: "ikanda".into(),
+                        kind: DistrictKind::Ikanda,
                         plot,
                         layout: DistrictLayout::SinglePlot,
                     },
@@ -1644,7 +1648,7 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
                 ),
                 (
                     Production::District {
-                        kind: "royal_navy_dockyard".into(),
+                        kind: DistrictKind::RoyalNavyDockyard,
                         plot,
                         layout: DistrictLayout::SinglePlot,
                     },
@@ -1652,7 +1656,7 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
                 ),
                 (
                     Production::District {
-                        kind: "campus".into(),
+                        kind: DistrictKind::Campus,
                         plot,
                         layout: DistrictLayout::SinglePlot,
                     },
@@ -1820,9 +1824,9 @@ fn integrated_space_cell_requires_operating_building_families() {
     };
     assert_eq!(percent(&game, &space), 0);
     for (kind, building) in [
-        ("encampment", "military_academy"),
-        ("harbor", "seaport"),
-        ("encampment", replacement),
+        (DistrictKind::Encampment, "military_academy"),
+        (DistrictKind::Harbor, "seaport"),
+        (DistrictKind::Encampment, replacement),
     ] {
         let district = game.districts.insert(District {
             city,
@@ -1870,7 +1874,7 @@ fn installed_item_operations_quantize_each_effect_and_read_edited_definitions() 
         PolicyDef {
             slot: PolicySlot::Military,
             effects: vec![PolicyEffect::Production(
-                ProductionSelector::DistrictsAndBuildings(vec!["city_center".into()]),
+                ProductionSelector::DistrictsAndBuildings(vec![DistrictKind::CityCenter]),
                 15,
             )],
             ..Default::default()
@@ -1975,7 +1979,7 @@ fn invalid_item_selectors_and_operations_are_rejected() {
             Operation::AddPercent(Value::Production(10)),
         ),
         (
-            ItemProductionSelector::DistrictsAndBuildings(vec!["barracks".into()]),
+            ItemProductionSelector::DistrictsAndBuildings(vec![]),
             Operation::AddPercent(Value::Production(10)),
         ),
         (

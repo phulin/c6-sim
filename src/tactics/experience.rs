@@ -1,5 +1,6 @@
 //! Unit experience progression, combat awards and construction-time training bonuses.
 use super::*;
+use crate::model::DistrictKind;
 #[derive(Clone, Copy, Debug)]
 pub enum Experience {
     Unit {
@@ -550,9 +551,9 @@ pub(crate) fn training_movement_instruction(
             let naval = if unit.domain == Domain::Sea {
                 let bonus = rules
                     .districts
-                    .get(d.kind.as_str())
+                    .get(d.kind)
                     .map_or(0, |def| def.naval_training_movement);
-                if d.kind == "royal_navy_dockyard" && bonus > 0 {
+                if d.kind == DistrictKind::RoyalNavyDockyard && bonus > 0 {
                     named = Some((PermanentUnitAbility::RoyalNavyDockyardMovement, bonus));
                 }
                 bonus

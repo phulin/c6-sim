@@ -24,9 +24,11 @@ pub(crate) mod compiled_units;
 pub(crate) mod compiled_wonders;
 mod rule_catalog;
 mod rule_keys;
+pub(crate) mod stock_kinds;
 pub use compiled_civilizations::{
     CivilizationCatalog, CivilizationKind, LeaderCatalog, LeaderKind,
 };
+pub use compiled_districts::DistrictKind;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
 pub use compiled_units::{UnitCatalog, UnitEntry};
@@ -59,14 +61,7 @@ impl<'r> DecisionRules<'r> {
             research_domains,
             resource_names,
         );
-        let districts = compiled_districts::CompiledDistricts::new(
-            rules,
-            systems.district_types.as_ref().map_or_else(
-                || compiled_districts::DistrictTypeNames::new(rules),
-                std::sync::Arc::clone,
-            ),
-            &construction,
-        );
+        let districts = compiled_districts::CompiledDistricts::new(rules, &construction);
         let building_names = if building_names.matches(rules) {
             building_names
         } else {
@@ -75,7 +70,6 @@ impl<'r> DecisionRules<'r> {
         let infrastructure = crate::civilization::infrastructure::CompiledInfrastructure::new(
             rules,
             std::sync::Arc::clone(&building_names),
-            std::sync::Arc::clone(districts.names()),
         );
         Self {
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
@@ -83,7 +77,6 @@ impl<'r> DecisionRules<'r> {
                 rules,
                 project_names,
                 &construction,
-                districts.names(),
             ),
             districts,
             improvements: compiled_improvements::CompiledImprovements::new(
@@ -123,7 +116,7 @@ pub struct Ruleset {
     pub civics: BTreeMap<Key, ResearchDef>,
     #[serde(default)]
     pub research_completion_rewards: ResearchCompletionRewards,
-    pub districts: BTreeMap<Key, DistrictDef>,
+    pub districts: stock_kinds::KindMap<DistrictKind, DistrictDef>,
     pub buildings: BTreeMap<Key, BuildingDef>,
     pub improvements: BTreeMap<Key, ImprovementDef>,
     pub resources: BTreeMap<Key, ResourceDef>,
@@ -578,7 +571,7 @@ pub enum DistrictAdjacencySource {
     NaturalWonderKind(crate::geography::NaturalWonder),
     WorldWonder,
     District,
-    DistrictFamily(Key),
+    DistrictFamily(DistrictKind),
     Improvement(Key),
     StrategicResource,
     CoastalResource,
@@ -615,7 +608,7 @@ pub struct BuildingDef {
     #[serde(default)]
     pub great_people_points: Vec<(crate::culture::Class, i32)>,
     pub name: String,
-    pub district: Key,
+    pub district: DistrictKind,
     pub cost: i32,
     pub gold_cost: i32,
     pub maintenance: i32,
@@ -642,7 +635,7 @@ pub enum ImprovementAdjacencySource {
     Improvement(Key),
     Feature(Feature),
     /// Completed, unpillaged district, including replacements of this family.
-    District(Key),
+    District(DistrictKind),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImprovementAdjacencyEffect {
@@ -909,7 +902,7 @@ pub struct GovernmentAbilities {
     pub tourism_percent: i32,
     /// Hundredths of Culture, per operational specialty district.
     pub culture_per_specialty_district: i32,
-    pub production_districts: Vec<Key>,
+    pub production_districts: Vec<DistrictKind>,
     pub production_percent_per_district: i32,
     /// Additional stock per revealed, connected, correctly improved deposit.
     pub strategic_accumulation_per_improved_deposit: i32,
@@ -1048,7 +1041,7 @@ pub struct ProjectDef {
     pub process: Option<ProjectProcess>,
     pub name: String,
     pub cost: i32,
-    pub district: Option<Key>,
+    pub district: Option<DistrictKind>,
     pub requirements: Requirements,
     pub completion_yields: Yields,
     pub great_person_class: Option<Key>,

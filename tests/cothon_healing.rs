@@ -1,4 +1,5 @@
 //! Public-description coverage for this independent approximate simulator.
+use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -92,7 +93,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
     }
     let district = sim.game.districts.insert(District {
         city,
-        kind: "cothon".into(),
+        kind: DistrictKind::Cothon,
         plot: neighbors[0],
         ..Default::default()
     });
@@ -258,28 +259,42 @@ fn pillage_incomplete_district_missing_definition_and_removed_capability_disable
                     ConstructionStatus::Placed
             }
             2 => {
-                Arc::make_mut(&mut sim.rules).districts.remove("cothon");
+                Arc::make_mut(&mut sim.rules)
+                    .districts
+                    .remove(DistrictKind::Cothon);
                 // An absent still-declared definition is unsupported at the
                 // automatic round boundary, rather than a successful turn.
-                let last=sim.game.players.iter().filter(|(_,p)|p.alive).map(|(id,_)|id).last().unwrap();
-                sim.game.active_player=last;
-                let before=serde_json::to_value(&sim.game).unwrap();
-                assert!(sim.execute(last,Command::EndTurn).is_err());
-                assert_eq!(serde_json::to_value(&sim.game).unwrap(),before);
-                assert_eq!(sim.game.units.get(ship).unwrap().hp,40);
+                let last = sim
+                    .game
+                    .players
+                    .iter()
+                    .filter(|(_, p)| p.alive)
+                    .map(|(id, _)| id)
+                    .last()
+                    .unwrap();
+                sim.game.active_player = last;
+                let before = serde_json::to_value(&sim.game).unwrap();
+                assert!(sim.execute(last, Command::EndTurn).is_err());
+                assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+                assert_eq!(sim.game.units.get(ship).unwrap().hp, 40);
                 continue;
             }
             3 => {
                 Arc::make_mut(&mut sim.rules)
                     .districts
-                    .get_mut("cothon")
+                    .get_mut(DistrictKind::Cothon)
                     .unwrap()
                     .naval_full_heal = false
             }
             _ => {
-                let removed=sim.game.districts.remove(district).unwrap();
-                sim.game.cities.get_mut(city).unwrap().districts.retain(|id|*id!=district);
-                sim.game.board.get_mut(removed.plot).unwrap().district=None;
+                let removed = sim.game.districts.remove(district).unwrap();
+                sim.game
+                    .cities
+                    .get_mut(city)
+                    .unwrap()
+                    .districts
+                    .retain(|id| *id != district);
+                sim.game.board.get_mut(removed.plot).unwrap().district = None;
             }
         }
         activate(&mut sim, OWNER);
@@ -290,11 +305,11 @@ fn pillage_incomplete_district_missing_definition_and_removed_capability_disable
 #[test]
 fn custom_installed_capability_works_without_identity_and_land_does_not_receive_it() {
     let (mut sim, _, district, plot) = fixture();
-    let def = sim.rules.districts["cothon"].clone();
+    let def = sim.rules.districts[DistrictKind::Cothon].clone();
     Arc::make_mut(&mut sim.rules)
         .districts
-        .insert("custom_dock".into(), def);
-    sim.game.districts.get_mut(district).unwrap().kind = "custom_dock".into();
+        .insert(DistrictKind::Harbor, def);
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Harbor;
     let ship = unit(&mut sim, OWNER, "galley", plot, 40);
     let land = unit(&mut sim, OWNER, "warrior", plot, 40);
     activate(&mut sim, OWNER);

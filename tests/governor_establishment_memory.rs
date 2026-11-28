@@ -1,4 +1,5 @@
 //! Stock and legacy Governor establishment through normal command and activation paths.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -54,7 +55,7 @@ fn fixture_at_speed(game_speed: GameSpeed) -> (Simulator, [CityId; 3]) {
         });
         let center = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });

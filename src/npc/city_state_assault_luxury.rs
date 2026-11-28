@@ -139,6 +139,7 @@ fn discount_q8(stream_q8: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         congress::{Enactment, Resolution, Side, Target as CongressTarget},
         diplomacy::{CityState, CityStateCategory, CityStateIdentity},
@@ -408,7 +409,7 @@ mod tests {
         let campus = game.districts.insert(District {
             city: id,
             plot: PlotId(1),
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             buildings: ["research_lab".into()].into(),
             ..District::default()
         });

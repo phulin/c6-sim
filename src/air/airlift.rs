@@ -1,4 +1,5 @@
 use super::{decision::Facts, *};
+use crate::model::DistrictKind;
 use crate::{
     MovementPoints, geography,
     hex::HexGeometry,
@@ -41,7 +42,7 @@ struct Airport {
 
 impl Airport {
     fn operational(district: &District, city: PlotId, geometry: HexGeometry) -> Option<Self> {
-        if district.kind != "aerodrome" || !district.building_operational("airport") {
+        if district.kind != DistrictKind::Aerodrome || !district.building_operational("airport") {
             return None;
         }
 
@@ -290,7 +291,7 @@ fn landing_restriction(
         (city, true)
     } else {
         let district = game.districts.get(tile.district?)?;
-        if !rules.districts.get(district.kind.as_str())?.defensible {
+        if !rules.districts.get(district.kind)?.defensible {
             return None;
         }
         (

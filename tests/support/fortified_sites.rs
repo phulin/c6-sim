@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     engine::Simulator,
     ids::*,
@@ -51,8 +52,22 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
     for id in [own, enemy, spare] {
         game.cities.get_mut(id).unwrap().naval_access = Some(false);
     }
-    let d1 = district(&rules, &mut game, enemy, "encampment", PlotId(38), true);
-    let d2 = district(&rules, &mut game, enemy, "encampment", PlotId(55), true);
+    let d1 = district(
+        &rules,
+        &mut game,
+        enemy,
+        DistrictKind::Encampment.as_str(),
+        PlotId(38),
+        true,
+    );
+    let d2 = district(
+        &rules,
+        &mut game,
+        enemy,
+        DistrictKind::Encampment.as_str(),
+        PlotId(55),
+        true,
+    );
     for (_, p) in game.players.iter_mut() {
         p.known_plots = game
             .board
@@ -86,7 +101,7 @@ pub fn city(game: &mut Game, owner: u32, plot: PlotId) -> CityId {
     });
     let center = game.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -109,7 +124,7 @@ pub fn center(game: &Game, city: CityId) -> DistrictId {
         .districts
         .iter()
         .copied()
-        .find(|id| game.districts.get(*id).unwrap().kind == "city_center")
+        .find(|id| game.districts.get(*id).unwrap().kind == DistrictKind::CityCenter)
         .unwrap()
 }
 pub fn walls(game: &mut Game, city: CityId, tier: usize) {
@@ -143,7 +158,7 @@ pub fn district(
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind: DistrictKind::from_key(kind).expect("stock district key"),
         plot,
         construction: if complete {
             c6_sim::production::ConstructionStatus::Complete

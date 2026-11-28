@@ -2,6 +2,7 @@
 //!
 //! This is a playable representative ruleset, not an official game database or a
 //! claim of native parity. See `docs/rules.md` for the catalog and scope.
+use crate::model::DistrictKind;
 
 // ID, display name, era ordinal, cost in whole science/culture, all prerequisites.
 type ResearchRow = (&'static str, &'static str, u8, i32, &'static [&'static str]);
@@ -599,7 +600,7 @@ fn add_districts(r: &mut Ruleset) {
     // id/name/cost/technology/civic/base yields/adjacency/coastal/housing/amenities
     for (id, name, cost, tech, civic, base, adjacency, coastal, housing, amenities) in [
         (
-            "city_center",
+            DistrictKind::CityCenter,
             "City Center",
             0,
             "",
@@ -611,7 +612,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "campus",
+            DistrictKind::Campus,
             "Campus",
             60,
             "writing",
@@ -623,7 +624,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "holy_site",
+            DistrictKind::HolySite,
             "Holy Site",
             60,
             "astrology",
@@ -635,7 +636,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "encampment",
+            DistrictKind::Encampment,
             "Encampment",
             60,
             "bronze_working",
@@ -647,7 +648,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             "Commercial Hub",
             60,
             "currency",
@@ -659,7 +660,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "harbor",
+            DistrictKind::Harbor,
             "Harbor",
             60,
             "celestial_navigation",
@@ -671,7 +672,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "theater_square",
+            DistrictKind::TheaterSquare,
             "Theater Square",
             60,
             "",
@@ -683,7 +684,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             "Entertainment Complex",
             60,
             "",
@@ -695,7 +696,7 @@ fn add_districts(r: &mut Ruleset) {
             1,
         ),
         (
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             "Industrial Zone",
             60,
             "apprenticeship",
@@ -707,7 +708,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "aqueduct",
+            DistrictKind::Aqueduct,
             "Aqueduct",
             80,
             "engineering",
@@ -719,7 +720,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "neighborhood",
+            DistrictKind::Neighborhood,
             "Neighborhood",
             200,
             "",
@@ -731,7 +732,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "aerodrome",
+            DistrictKind::Aerodrome,
             "Aerodrome",
             300,
             "flight",
@@ -743,7 +744,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "spaceport",
+            DistrictKind::Spaceport,
             "Spaceport",
             1200,
             "rocketry",
@@ -755,7 +756,7 @@ fn add_districts(r: &mut Ruleset) {
             0,
         ),
         (
-            "government_plaza",
+            DistrictKind::GovernmentPlaza,
             "Government Plaza",
             30,
             "",
@@ -769,12 +770,15 @@ fn add_districts(r: &mut Ruleset) {
     ] {
         let specialty = !matches!(
             id,
-            "city_center" | "aqueduct" | "neighborhood" | "spaceport"
+            DistrictKind::CityCenter
+                | DistrictKind::Aqueduct
+                | DistrictKind::Neighborhood
+                | DistrictKind::Spaceport
         );
         r.districts.insert(
             id.into(),
             DistrictDef {
-                defensible: id == "encampment",
+                defensible: id == DistrictKind::Encampment,
                 city_strength_modifier: None,
                 research_scaling: false,
                 discount_count: false,
@@ -813,7 +817,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "monument",
             "Monument",
-            "city_center",
+            DistrictKind::CityCenter,
             60,
             "",
             "",
@@ -826,7 +830,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "granary",
             "Granary",
-            "city_center",
+            DistrictKind::CityCenter,
             65,
             "pottery",
             "",
@@ -839,7 +843,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "water_mill",
             "Water Mill",
-            "city_center",
+            DistrictKind::CityCenter,
             80,
             "wheel",
             "",
@@ -852,7 +856,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "ancient_walls",
             "Ancient Walls",
-            "city_center",
+            DistrictKind::CityCenter,
             80,
             "masonry",
             "",
@@ -865,7 +869,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "medieval_walls",
             "Medieval Walls",
-            "city_center",
+            DistrictKind::CityCenter,
             220,
             "castles",
             "",
@@ -878,7 +882,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "renaissance_walls",
             "Renaissance Walls",
-            "city_center",
+            DistrictKind::CityCenter,
             300,
             "metal_casting",
             "",
@@ -891,7 +895,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "sewer",
             "Sewer",
-            "city_center",
+            DistrictKind::CityCenter,
             200,
             "sanitation",
             "",
@@ -904,7 +908,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "library",
             "Library",
-            "campus",
+            DistrictKind::Campus,
             90,
             "writing",
             "",
@@ -917,7 +921,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "university",
             "University",
-            "campus",
+            DistrictKind::Campus,
             250,
             "education",
             "",
@@ -930,7 +934,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "research_lab",
             "Research Lab",
-            "campus",
+            DistrictKind::Campus,
             440,
             "chemistry",
             "",
@@ -943,7 +947,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "shrine",
             "Shrine",
-            "holy_site",
+            DistrictKind::HolySite,
             70,
             "astrology",
             "",
@@ -956,7 +960,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "temple",
             "Temple",
-            "holy_site",
+            DistrictKind::HolySite,
             120,
             "",
             "theology",
@@ -969,7 +973,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "cathedral",
             "Cathedral",
-            "holy_site",
+            DistrictKind::HolySite,
             190,
             "",
             "reformed_church",
@@ -982,7 +986,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "barracks",
             "Barracks",
-            "encampment",
+            DistrictKind::Encampment,
             90,
             "bronze_working",
             "",
@@ -995,7 +999,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "stable",
             "Stable",
-            "encampment",
+            DistrictKind::Encampment,
             120,
             "horseback_riding",
             "",
@@ -1008,7 +1012,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "armory",
             "Armory",
-            "encampment",
+            DistrictKind::Encampment,
             195,
             "military_engineering",
             "",
@@ -1021,7 +1025,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "military_academy",
             "Military Academy",
-            "encampment",
+            DistrictKind::Encampment,
             330,
             "military_science",
             "",
@@ -1034,7 +1038,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "market",
             "Market",
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             120,
             "currency",
             "",
@@ -1047,7 +1051,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "bank",
             "Bank",
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             290,
             "banking",
             "",
@@ -1060,7 +1064,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "stock_exchange",
             "Stock Exchange",
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             390,
             "electricity",
             "",
@@ -1073,7 +1077,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "lighthouse",
             "Lighthouse",
-            "harbor",
+            DistrictKind::Harbor,
             120,
             "celestial_navigation",
             "",
@@ -1086,7 +1090,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "shipyard",
             "Shipyard",
-            "harbor",
+            DistrictKind::Harbor,
             290,
             "mass_production",
             "",
@@ -1099,7 +1103,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "seaport",
             "Seaport",
-            "harbor",
+            DistrictKind::Harbor,
             440,
             "electricity",
             "",
@@ -1112,7 +1116,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "amphitheater",
             "Amphitheater",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             150,
             "",
             "drama_and_poetry",
@@ -1125,7 +1129,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "art_museum",
             "Art Museum",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             290,
             "",
             "humanism",
@@ -1138,7 +1142,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "archaeological_museum",
             "Archaeological Museum",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             290,
             "",
             "natural_history",
@@ -1151,7 +1155,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "broadcast_center",
             "Broadcast Center",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             440,
             "radio",
             "",
@@ -1164,7 +1168,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "arena",
             "Arena",
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             150,
             "",
             "defensive_tactics",
@@ -1177,7 +1181,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "zoo",
             "Zoo",
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             360,
             "",
             "natural_history",
@@ -1190,7 +1194,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "stadium",
             "Stadium",
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             480,
             "",
             "professional_sports",
@@ -1203,7 +1207,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "workshop",
             "Workshop",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             195,
             "apprenticeship",
             "",
@@ -1216,7 +1220,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "factory",
             "Factory",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             330,
             "industrialization",
             "",
@@ -1229,7 +1233,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "coal_power_plant",
             "Coal Power Plant",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             300,
             "industrialization",
             "",
@@ -1242,7 +1246,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "nuclear_power_plant",
             "Nuclear Power Plant",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             480,
             "nuclear_fission",
             "",
@@ -1255,7 +1259,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "hangar",
             "Hangar",
-            "aerodrome",
+            DistrictKind::Aerodrome,
             465,
             "flight",
             "",
@@ -1268,7 +1272,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "airport",
             "Airport",
-            "aerodrome",
+            DistrictKind::Aerodrome,
             600,
             "advanced_flight",
             "",
@@ -1281,7 +1285,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "ancestral_hall",
             "Ancestral Hall",
-            "government_plaza",
+            DistrictKind::GovernmentPlaza,
             150,
             "",
             "political_philosophy",
@@ -1294,7 +1298,7 @@ fn add_buildings(r: &mut Ruleset) {
         (
             "royal_society",
             "Royal Society",
-            "government_plaza",
+            DistrictKind::GovernmentPlaza,
             580,
             "",
             "democracy",
@@ -1320,7 +1324,7 @@ fn add_buildings(r: &mut Ruleset) {
                 cavalry_training_movement: 0,
                 great_people_points: Vec::new(),
                 name: name.into(),
-                district: district.into(),
+                district,
                 cost: cost * 100,
                 gold_cost: cost * 400,
                 maintenance: if cost >= 190 { 200 } else { 100 },
@@ -2308,7 +2312,10 @@ fn add_governments(r: &mut Ruleset) {
                     },
                     "corporate_libertarianism" => GovernmentAbilities {
                         favor_per_turn: 4,
-                        production_districts: vec!["commercial_hub".into(), "encampment".into()],
+                        production_districts: vec![
+                            DistrictKind::CommercialHub,
+                            DistrictKind::Encampment,
+                        ],
                         production_percent_per_district: 10,
                         strategic_accumulation_per_improved_deposit: 1,
                         ..Default::default()
@@ -2327,7 +2334,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "campus_research_grants",
             "Campus Research Grants",
-            "campus",
+            DistrictKind::Campus,
             "writing",
             "",
             Some((Science, 15)),
@@ -2337,7 +2344,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "holy_site_prayers",
             "Holy Site Prayers",
-            "holy_site",
+            DistrictKind::HolySite,
             "astrology",
             "",
             Some((Faith, 15)),
@@ -2347,7 +2354,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "theater_square_festival",
             "Theater Square Festival",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             "",
             "drama_and_poetry",
             Some((Culture, 15)),
@@ -2357,7 +2364,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "commercial_hub_investment",
             "Commercial Hub Investment",
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             "currency",
             "",
             Some((Gold, 30)),
@@ -2367,7 +2374,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "industrial_zone_logistics",
             "Industrial Zone Logistics",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             "apprenticeship",
             "",
             None,
@@ -2377,7 +2384,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "encampment_training",
             "Encampment Training",
-            "encampment",
+            DistrictKind::Encampment,
             "bronze_working",
             "",
             Some((Gold, 15)),
@@ -2387,7 +2394,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "harbor_shipping",
             "Harbor Shipping",
-            "harbor",
+            DistrictKind::Harbor,
             "celestial_navigation",
             "",
             Some((Gold, 15)),
@@ -2400,7 +2407,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             ProjectDef {
                 name: name.into(),
                 cost: 2500,
-                district: Some(district.into()),
+                district: Some(district),
                 requirements: requirements(tech, civic, ""),
                 district_economy: Some(DistrictProjectEconomy {
                     conversion: conversion.map(|(yield_kind, percent)| DistrictProjectConversion {
@@ -2417,12 +2424,12 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         (
             "bread_and_circuses",
             "Bread and Circuses",
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
         ),
         (
             "bread_and_circuses_coastal",
             "Bread and Circuses (Coastal)",
-            "water_park",
+            DistrictKind::WaterPark,
         ),
     ] {
         r.projects.insert(
@@ -2430,7 +2437,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             ProjectDef {
                 name: name.into(),
                 cost: 2_500,
-                district: Some(district.into()),
+                district: Some(district),
                 district_economy: Some(DistrictProjectEconomy {
                     conversion: None,
                     base_points: Default::default(),
@@ -2448,7 +2455,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "launch_earth_satellite",
             "Launch Earth Satellite",
             900,
-            "spaceport",
+            Some(DistrictKind::Spaceport),
             "rocketry",
             "",
         ),
@@ -2456,7 +2463,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "launch_moon_landing",
             "Launch Moon Landing",
             1500,
-            "spaceport",
+            Some(DistrictKind::Spaceport),
             "satellites",
             "",
         ),
@@ -2464,7 +2471,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "launch_mars_colony",
             "Launch Mars Colony",
             1800,
-            "spaceport",
+            Some(DistrictKind::Spaceport),
             "nanotechnology",
             "",
         ),
@@ -2472,7 +2479,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "launch_exoplanet_expedition",
             "Launch Exoplanet Expedition",
             2100,
-            "spaceport",
+            Some(DistrictKind::Spaceport),
             "smart_materials",
             "",
         ),
@@ -2480,7 +2487,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "terrestrial_laser_station",
             "Terrestrial Laser Station",
             600,
-            "spaceport",
+            Some(DistrictKind::Spaceport),
             "offworld_mission",
             "",
         ),
@@ -2488,7 +2495,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "lagrange_laser_station",
             "Lagrange Laser Station",
             600,
-            "spaceport",
+            Some(DistrictKind::Spaceport),
             "offworld_mission",
             "",
         ),
@@ -2496,7 +2503,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             "manhattan_project",
             "Manhattan Project",
             1000,
-            "",
+            None,
             "nuclear_fission",
             "",
         ),
@@ -2506,7 +2513,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             ProjectDef {
                 name: name.into(),
                 cost: cost * 100,
-                district: key(district),
+                district,
                 requirements: requirements(tech, civic, ""),
                 start_resource: (id == crate::space_race::SpaceProject::LagrangeLaser.key()).then(
                     || crate::unit_economy::ResourcePayment {
@@ -2523,7 +2530,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
         ProjectDef {
             recovery: Some(crate::fortifications::RecoveryProcess::OuterDefenses),
             name: "Repair Outer Defenses".into(),
-            district: Some("city_center".into()),
+            district: Some(DistrictKind::CityCenter),
             ..ProjectDef::default()
         },
     );
@@ -2715,7 +2722,7 @@ mod tests {
         for d in r.buildings.values() {
             check(&d.requirements, &r);
             assert!(
-                r.districts.contains_key(&d.district),
+                r.districts.contains_key(d.district),
                 "building {} district {}",
                 d.name,
                 d.district
@@ -2763,7 +2770,7 @@ mod tests {
         for d in r.projects.values() {
             check(&d.requirements, &r);
             if let Some(k) = &d.district {
-                assert!(r.districts.contains_key(k));
+                assert!(r.districts.contains_key(*k));
             }
         }
     }
@@ -2774,7 +2781,7 @@ mod tests {
         assert_eq!(r.technologies["future_tech"].era, Era::Future);
         for project in crate::space_race::SpaceProject::ALL {
             assert_eq!(
-                r.projects[project.key()].district.as_deref(),
+                r.projects[project.key()].district.map(|kind| kind.as_str()),
                 Some(crate::space_race::SPACEPORT)
             );
         }

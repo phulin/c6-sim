@@ -1,4 +1,5 @@
 use c6_sim::action_space::resolves;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Simulator,
     engine::{Command, Error},
@@ -374,7 +375,8 @@ fn invalid_rules_fail_at_constructor_boundary() {
             .is_some_and(|error| error.to_string().contains("invalid policy effect"))
     );
     let mut rules = (*sim.rules).clone();
-    rules.buildings.values_mut().next().unwrap().district = "missing".into();
+    rules.buildings.values_mut().next().unwrap().district = DistrictKind::Aqueduct;
+    rules.districts.remove(DistrictKind::Aqueduct);
     assert!(Simulator::new(Arc::new(rules), sim.game).is_err());
 }
 
@@ -435,14 +437,14 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
         ),
         modifier(
             Target::City,
-            Condition::District("campus".into()),
+            Condition::District(DistrictKind::Campus),
             Effect::ProductionPercent(30),
         ),
         modifier(
             Target::City,
-            Condition::District("campus".into()),
+            Condition::District(DistrictKind::Campus),
             Effect::DistrictAdjacencyPercent {
-                district: "campus".into(),
+                district: DistrictKind::Campus,
                 percent: 25,
             },
         ),

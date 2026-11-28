@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{engine::GameEvent, environment::HistoricMoment};
 
 pub(crate) struct PantheonPlan {
@@ -43,7 +44,7 @@ pub(super) fn on_founding_site(
     wonder_founding_site(rules, game, city, prophet_plot)
         || city_state.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|district| {
-                district_is(rules, &district.kind, "holy_site")
+                district_is(rules, district.kind, DistrictKind::HolySite)
                     && crate::production::district_operational(district)
                     && district.plot == prophet_plot
             })

@@ -2,6 +2,7 @@
 use super::scoring::{PrizeRequirement, StockPrize};
 use super::*;
 use crate::civilization::{self, ContentKind};
+use crate::model::DistrictKind;
 
 const SCORED_LOCKOUT_TURNS: u32 = 60;
 const AQUATICS_CENTER: &str = "aquatic_center";
@@ -489,17 +490,34 @@ fn infrastructure_score(
             let types = || districts().map(|district| district.kind.as_str());
             let (campuses, spaceports) = if stock {
                 (
-                    stock_infrastructure_count(rules, ContentKind::District, "campus", types()),
-                    stock_infrastructure_count(rules, ContentKind::District, "spaceport", types()),
+                    stock_infrastructure_count(
+                        rules,
+                        ContentKind::District,
+                        DistrictKind::Campus.as_str(),
+                        types(),
+                    ),
+                    stock_infrastructure_count(
+                        rules,
+                        ContentKind::District,
+                        DistrictKind::Spaceport.as_str(),
+                        types(),
+                    ),
                 )
             } else {
                 (
                     types()
                         .filter(|actual| {
-                            civilization::is_kind(rules, ContentKind::District, actual, "campus")
+                            civilization::is_kind(
+                                rules,
+                                ContentKind::District,
+                                actual,
+                                DistrictKind::Campus.as_str(),
+                            )
                         })
                         .count() as i64,
-                    types().filter(|&actual| actual == "spaceport").count() as i64,
+                    types()
+                        .filter(|&actual| actual == DistrictKind::Spaceport.as_str())
+                        .count() as i64,
                 )
             };
             ScoreEvent::SpaceInfrastructure {
@@ -884,8 +902,8 @@ pub fn competition_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                     && crate::civilization::is_kind(
                         rules,
                         crate::civilization::ContentKind::District,
-                        &d.kind,
-                        "campus",
+                        d.kind.as_str(),
+                        DistrictKind::Campus.as_str(),
                     ),
             )
             .saturating_mul(b.campus_tourism)
@@ -968,25 +986,35 @@ pub fn space_production_bonus(game: &Game, actor: PlayerId) -> i32 {
 
 pub fn install_rules(rules: &mut Ruleset) {
     for (key, name, district, cost) in [
-        ("send_aid", "Send Aid", "city_center", 200),
-        ("train_athletes", "Train Athletes", "city_center", 200),
-        ("train_astronauts", "Train Astronauts", "spaceport", 200),
+        ("send_aid", "Send Aid", DistrictKind::CityCenter, 200),
+        (
+            "train_athletes",
+            "Train Athletes",
+            DistrictKind::CityCenter,
+            200,
+        ),
+        (
+            "train_astronauts",
+            "Train Astronauts",
+            DistrictKind::Spaceport,
+            200,
+        ),
         (
             "decommission_coal_power_plant",
             "Decommission Coal Power Plant",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             400,
         ),
         (
             "decommission_oil_power_plant",
             "Decommission Oil Power Plant",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             400,
         ),
         (
             "decommission_nuclear_power_plant",
             "Decommission Nuclear Power Plant",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             400,
         ),
     ] {
@@ -995,7 +1023,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             crate::rules::ProjectDef {
                 name: name.into(),
                 cost: cost * 100,
-                district: Some(district.into()),
+                district: Some(district),
                 ..Default::default()
             },
         );

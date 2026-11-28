@@ -1,5 +1,6 @@
 use super::owner_activation::next_activation;
 use c6_sim::action_space::resolves;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     engine::{
         Command, Currency, Obligation, Simulator, complete_city_production, grant_research,
@@ -104,11 +105,12 @@ fn university_fixture(rules: Ruleset) -> (Simulator, PlayerId, CityId, DistrictI
         .iter()
         .copied()
         .find(|&plot| {
-            query::can_place_district(&sim.rules, &sim.game, city, plot, "campus").is_ok()
+            query::can_place_district(&sim.rules, &sim.game, city, plot, DistrictKind::Campus)
+                .is_ok()
         })
         .unwrap();
     let campus = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     };
@@ -586,7 +588,7 @@ fn queued_district_places_and_locks_current_cost_when_it_reaches_the_front() {
             Command::EditProductionQueue {
                 edit: QueueEdit::Append { item },
                 ..
-            } if matches!(&item, Production::District { kind, .. } if kind == "campus") => {
+            } if matches!(&item, Production::District { kind, .. } if *kind == DistrictKind::Campus) => {
                 Some(item)
             }
             _ => None,
@@ -723,11 +725,12 @@ fn district_order_round_trips_from_pause_through_queued_completion() {
         .iter()
         .copied()
         .find(|&plot| {
-            query::can_place_district(&sim.rules, &sim.game, city, plot, "campus").is_ok()
+            query::can_place_district(&sim.rules, &sim.game, city, plot, DistrictKind::Campus)
+                .is_ok()
         })
         .unwrap();
     let order = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     };
@@ -735,7 +738,7 @@ fn district_order_round_trips_from_pause_through_queued_completion() {
     let serialized_command = serde_json::to_value(&append_campus).unwrap();
     assert_eq!(
         serialized_command["EditProductionQueue"]["edit"]["Append"]["item"]["District"]["kind"],
-        "campus"
+        DistrictKind::Campus.as_str()
     );
     sim.execute(actor, serde_json::from_value(serialized_command).unwrap())
         .unwrap();
@@ -758,7 +761,7 @@ fn district_order_round_trips_from_pause_through_queued_completion() {
         assert_eq!(restored.snapshot_json().unwrap(), snapshot);
         assert_eq!(restored.game.board.get(plot).unwrap().district, Some(site));
         let district = restored.game.districts.get(site).unwrap();
-        assert_eq!(district.kind, "campus");
+        assert_eq!(district.kind, DistrictKind::Campus);
         assert_eq!(district.construction, ConstructionStatus::Placed);
         assert_eq!(district.construction_cost, locked_cost);
         assert_eq!(
@@ -807,7 +810,7 @@ fn malformed_saved_queue_rejects_invalid_footprints_duplicates_and_excess_orders
     sim.execute(actor, append(city, &building("monument")))
         .unwrap();
     let district = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: current(&sim, city).plot,
         layout: Default::default(),
     };

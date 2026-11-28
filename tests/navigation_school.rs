@@ -1,4 +1,5 @@
 //! Public-description coverage for the approximate simulator, not native parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/vegetation.rs"]
@@ -50,7 +51,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, Vec<PlotId>) {
     let plot = neighbors[0];
     let campus = sim.game.districts.insert(District {
         city,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         buildings: ["library".into(), "navigation_school".into()].into(),
         ..Default::default()
@@ -160,12 +161,12 @@ fn terrain_science_is_city_income_independent_of_building_multiplier_and_power()
     }
     Arc::make_mut(&mut sim.rules)
         .districts
-        .get_mut("city_center")
+        .get_mut(DistrictKind::CityCenter)
         .unwrap()
         .adjacency_contribution_percent = 400;
     let campus_plot = sim.game.districts.get(campus).unwrap().plot;
     assert_eq!(
-        query::district_adjacency(&sim.rules, &sim.game, campus_plot, "campus").science,
+        query::district_adjacency(&sim.rules, &sim.game, campus_plot, DistrictKind::Campus).science,
         400
     );
     let before = query::city_yields(&sim.rules, &sim.game, city).science;
@@ -173,7 +174,7 @@ fn terrain_science_is_city_income_independent_of_building_multiplier_and_power()
         "test_building".into(),
         PolicyDef {
             effects: vec![PolicyEffect::BuildingYieldPercent(
-                "campus".into(),
+                DistrictKind::Campus,
                 c6_sim::yields::Yields {
                     science: 200,
                     ..Default::default()

@@ -1,4 +1,5 @@
 //! Independent public-reference profile, without native parity claims.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -74,7 +75,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
         .districts
         .iter()
         .copied()
-        .find(|id| sim.game.districts.get(*id).unwrap().kind == "city_center")
+        .find(|id| sim.game.districts.get(*id).unwrap().kind == DistrictKind::CityCenter)
         .unwrap();
     sim.game.districts.get_mut(center_district).unwrap().plot = center;
     sim.game.board.get_mut(center).unwrap().district = Some(center_district);
@@ -128,7 +129,7 @@ fn ordinary(game: &Game, plot: PlotId) -> Production {
     })
     .unwrap();
     Production::District {
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         plot,
         layout: DistrictLayout::NavalPassage { ports },
     }
@@ -203,7 +204,7 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
         sim.snapshot_json().unwrap(),
         "queries preserve RNG and state"
     );
-    let definition = serde_json::to_string(&sim.rules.districts["canal"]).unwrap();
+    let definition = serde_json::to_string(&sim.rules.districts[DistrictKind::Canal]).unwrap();
     sim.execute(actor, command(city, &item)).unwrap();
     production::add(&rules, &mut sim.game, city, 100).unwrap();
     let invested = sim
@@ -284,7 +285,7 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
     assert_eq!(sim.game.units.get(ship).unwrap().plot, ports[1]);
     assert_eq!(
         definition,
-        serde_json::to_string(&sim.rules.districts["canal"]).unwrap()
+        serde_json::to_string(&sim.rules.districts[DistrictKind::Canal]).unwrap()
     );
 }
 #[test]
@@ -330,13 +331,17 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
         let (mut rules, game, actor, city, _, item) = arena();
         match control {
             "civic" => {
-                rules.districts.get_mut("canal").unwrap().requirements.civic =
-                    Some("custom_civic".into())
+                rules
+                    .districts
+                    .get_mut(DistrictKind::Canal)
+                    .unwrap()
+                    .requirements
+                    .civic = Some("custom_civic".into())
             }
             "resource" => {
                 rules
                     .districts
-                    .get_mut("canal")
+                    .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
                     .resource = Some("custom_resource".into())
@@ -344,7 +349,7 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
             "technology" => {
                 rules
                     .districts
-                    .get_mut("canal")
+                    .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
                     .technology = Some("custom_technology".into())
@@ -358,13 +363,13 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
             _ => {}
         }
         let item = if control == "unrelated_family" {
-            let def = rules.districts["canal"].clone();
-            rules.districts.insert("custom_lock".into(), def);
+            let def = rules.districts[DistrictKind::Canal].clone();
+            rules.districts.insert(DistrictKind::Aerodrome, def);
             let Production::District { plot, layout, .. } = item else {
                 unreachable!()
             };
             Production::District {
-                kind: "custom_lock".into(),
+                kind: DistrictKind::Aerodrome,
                 plot,
                 layout,
             }
@@ -394,7 +399,7 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
             "custom" => {
                 rules
                     .districts
-                    .get_mut("canal")
+                    .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
                     .technology = Some("custom_unlock".into());
@@ -410,28 +415,29 @@ fn original_unlock_custom_technology_and_district_replacement_follow_definitions
                     .remove("masonry");
             }
             "replacement" => {
-                rules
-                    .districts
-                    .insert("qin_lock".into(), rules.districts["canal"].clone());
+                rules.districts.insert(
+                    DistrictKind::Ikanda,
+                    rules.districts[DistrictKind::Canal].clone(),
+                );
                 rules.unique_content.insert(
-                    "qin_lock".into(),
+                    "ikanda".into(),
                     c6_sim::civilization::UniqueContent {
                         constructible: true,
                         kind: c6_sim::civilization::ContentKind::District,
                         civilization: Some("china".into()),
                         leader: None,
-                        replaces: Some("canal".into()),
+                        replaces: Some(DistrictKind::Canal.as_str().into()),
                     },
                 );
                 let Production::District { kind, .. } = &mut item else {
                     unreachable!()
                 };
-                *kind = "qin_lock".into();
+                *kind = DistrictKind::Ikanda;
             }
             _ => {
                 rules
                     .districts
-                    .get_mut("canal")
+                    .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
                     .technology = None;
@@ -483,7 +489,11 @@ fn paused_site_rechecks_early_unlock_and_preserves_investment_on_rejection() {
 #[test]
 fn compiled_canal_discovery_and_admission_match_named_research() {
     let (mut rules, mut game, actor, city, _, item) = arena();
-    let requirements = &mut rules.districts.get_mut("canal").unwrap().requirements;
+    let requirements = &mut rules
+        .districts
+        .get_mut(DistrictKind::Canal)
+        .unwrap()
+        .requirements;
     requirements.civic = Some("custom_civic".into());
     requirements.resource = Some("custom_resource".into());
     for (technology, civic, stock, expected) in [
@@ -494,7 +504,7 @@ fn compiled_canal_discovery_and_admission_match_named_research() {
     ] {
         rules
             .districts
-            .get_mut("canal")
+            .get_mut(DistrictKind::Canal)
             .unwrap()
             .requirements
             .technology = Some(technology.into());
@@ -548,7 +558,11 @@ fn compiled_canal_discovery_and_admission_match_named_research() {
 #[test]
 fn masonry_route_still_requires_and_accepts_custom_civic_and_resource() {
     let (mut rules, mut game, actor, city, _, item) = arena();
-    let requirements = &mut rules.districts.get_mut("canal").unwrap().requirements;
+    let requirements = &mut rules
+        .districts
+        .get_mut(DistrictKind::Canal)
+        .unwrap()
+        .requirements;
     requirements.civic = Some("custom_civic".into());
     requirements.resource = Some("custom_resource".into());
     let player = game.players.get_mut(actor).unwrap();

@@ -5,7 +5,7 @@ use crate::{
     model::{Game, Key, PlayerKind, Production, Unit, UnitKind},
     production, query,
     rules::{Domain, FormationClass, Ruleset, StockUnitLocationLayer, UnitAcquisition, UnitClass},
-    standard_rules::definition_order::{BUILDINGS, DISTRICTS, entries, unit_entries},
+    standard_rules::definition_order::{BUILDINGS, district_entries, entries, unit_entries},
     tactics::RepairTarget,
 };
 use serde::{Deserialize, Serialize};
@@ -273,8 +273,8 @@ fn choose_production(rules: &Ruleset, game: &mut Game, index: usize, city: CityI
             .filter_map(|&id| game.districts.get(id).map(|district| (id, district)))
     };
     let plan = |item| production::plan_direct_selection(rules, game, city, item, None).ok();
-    let district_repair = entries(&rules.districts, DISTRICTS).find_map(|(kind, _)| {
-        let mut matching = districts().filter(|(_, district)| district.kind == kind.as_str());
+    let district_repair = district_entries(&rules.districts).find_map(|(kind, _)| {
+        let mut matching = districts().filter(|(_, district)| district.kind == kind);
         let (id, first) = matching.next()?;
         if !first.pillaged || !matching.clone().all(|(_, district)| district.pillaged) {
             return None;

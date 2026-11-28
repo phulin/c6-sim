@@ -1,4 +1,5 @@
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -296,7 +297,7 @@ fn building_housing_uses_current_district_inventory_and_coast() {
     let mut harbor = District {
         city,
         plot: harbor_plot,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         ..Default::default()
     };
     harbor.buildings.install("lighthouse".into());

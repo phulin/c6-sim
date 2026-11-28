@@ -1,5 +1,6 @@
 //! Government and diplomatic infrastructure: public Standard-speed facts.
 use super::*;
+use crate::model::DistrictKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InfrastructureEffect {
     GovernorTitle,
@@ -29,7 +30,7 @@ pub enum InfrastructureEffect {
 pub struct InfrastructureRule {
     pub key: &'static str,
     pub name: &'static str,
-    pub district: &'static str,
+    pub district: DistrictKind,
     pub cost: i32,
     pub purchase: i32,
     pub maintenance: i32,
@@ -53,7 +54,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "queens_bibliotheque",
         name: "Queen's Bibliotheque",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 21700,
         purchase: 0,
         maintenance: 200,
@@ -67,7 +68,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "ancestral_hall",
         name: "Ancestral Hall",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 15000,
         purchase: 0,
         maintenance: 100,
@@ -81,7 +82,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "audience_chamber",
         name: "Audience Chamber",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 15000,
         purchase: 0,
         maintenance: 100,
@@ -100,7 +101,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "warlords_throne",
         name: "Warlord's Throne",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 15000,
         purchase: 0,
         maintenance: 100,
@@ -120,7 +121,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "foreign_ministry",
         name: "Foreign Ministry",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 29000,
         purchase: 0,
         maintenance: 200,
@@ -134,7 +135,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "grand_masters_chapel",
         name: "Grand Master's Chapel",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 29000,
         purchase: 0,
         maintenance: 200,
@@ -148,7 +149,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "intelligence_agency",
         name: "Intelligence Agency",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 29000,
         purchase: 0,
         maintenance: 200,
@@ -162,7 +163,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "royal_society",
         name: "Royal Society",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 44000,
         purchase: 0,
         maintenance: 300,
@@ -176,7 +177,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "war_department",
         name: "War Department",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 44000,
         purchase: 0,
         maintenance: 300,
@@ -190,7 +191,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "national_history_museum",
         name: "National History Museum",
-        district: "government_plaza",
+        district: DistrictKind::GovernmentPlaza,
         cost: 44000,
         purchase: 0,
         maintenance: 300,
@@ -204,7 +205,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "consulate",
         name: "Consulate",
-        district: "diplomatic_quarter",
+        district: DistrictKind::DiplomaticQuarter,
         cost: 15000,
         purchase: 60000,
         maintenance: 100,
@@ -218,7 +219,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "chancery",
         name: "Chancery",
-        district: "diplomatic_quarter",
+        district: DistrictKind::DiplomaticQuarter,
         cost: 29000,
         purchase: 116000,
         maintenance: 200,
@@ -232,7 +233,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "grove",
         name: "Grove",
-        district: "preserve",
+        district: DistrictKind::Preserve,
         cost: 15000,
         purchase: 60000,
         maintenance: 0,
@@ -246,7 +247,7 @@ pub const INFRASTRUCTURE: &[InfrastructureRule] = &[
     InfrastructureRule {
         key: "sanctuary",
         name: "Sanctuary",
-        district: "preserve",
+        district: DistrictKind::Preserve,
         cost: 44000,
         purchase: 176000,
         maintenance: 0,
@@ -270,7 +271,7 @@ pub(super) fn install(rules: &mut Ruleset) {
             d.key.into(),
             BuildingDef {
                 name: d.name.into(),
-                district: d.district.into(),
+                district: d.district,
                 cost: d.cost,
                 gold_cost: d.purchase,
                 maintenance: d.maintenance,
@@ -324,20 +325,22 @@ fn any_replacement_ancestor<'a>(
     false
 }
 /// One Plaza family predicate serves physical uniqueness, loss and derived capacity.
-pub fn government_plaza_district(rules: &Ruleset, key: &str) -> bool {
+pub fn government_plaza_district(rules: &Ruleset, key: DistrictKind) -> bool {
+    let key = key.as_str();
     any_replacement_ancestor(
         rules,
         crate::civilization::ContentKind::District,
         key,
-        |ancestor| ancestor == "government_plaza",
+        |ancestor| DistrictKind::from_key(ancestor) == Some(DistrictKind::GovernmentPlaza),
     )
 }
-pub(crate) fn diplomatic_quarter_district(rules: &Ruleset, key: &str) -> bool {
+pub(crate) fn diplomatic_quarter_district(rules: &Ruleset, key: DistrictKind) -> bool {
+    let key = key.as_str();
     any_replacement_ancestor(
         rules,
         crate::civilization::ContentKind::District,
         key,
-        |ancestor| ancestor == "diplomatic_quarter",
+        |ancestor| DistrictKind::from_key(ancestor) == Some(DistrictKind::DiplomaticQuarter),
     )
 }
 /// A bounded known infrastructure profile, including multistep replacements.
@@ -441,7 +444,7 @@ pub(crate) fn infrastructure_favor(rules: &Ruleset, game: &Game, actor: PlayerId
                 rules,
                 game,
                 id,
-                &CityCondition::District("diplomatic_quarter"),
+                &CityCondition::<Key>::District(DistrictKind::DiplomaticQuarter),
             )
     });
     building_favor
@@ -582,7 +585,12 @@ pub(crate) fn city_infrastructure_loyalty(
     city: CityId,
     ungoverned: i32,
 ) -> i32 {
-    let plaza = super::city_condition(rules, game, city, &CityCondition::District("government_plaza"));
+    let plaza = super::city_condition(
+        rules,
+        game,
+        city,
+        &CityCondition::<Key>::District(DistrictKind::GovernmentPlaza),
+    );
     let governed = super::city_condition(rules, game, city, &CityCondition::<Key>::Governor);
     8 * i32::from(plaza) + if governed { 0 } else { ungoverned }
 }
@@ -636,8 +644,8 @@ pub fn infrastructure_plot_yields(
                 && crate::civilization::is_kind(
                     rules,
                     crate::civilization::ContentKind::District,
-                    &d.kind,
-                    "preserve",
+                    d.kind.as_str(),
+                    DistrictKind::Preserve.as_str(),
                 )
                 && game.board.distance(d.plot, plot) == Some(1)
         })
@@ -746,7 +754,7 @@ pub fn spy_city_security(game: &Game, city: CityId) -> i32 {
         .districts
         .iter()
         .filter_map(|id| game.districts.get(*id))
-        .any(|d| !d.pillaged && d.kind == "encampment");
+        .any(|d| !d.pillaged && d.kind == DistrictKind::Encampment);
     consulate_security(game, city, c.owner, encampment)
 }
 
@@ -754,7 +762,12 @@ pub(crate) fn spy_city_security_with_rules(rules: &Ruleset, game: &Game, city: C
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let encampment = city_condition(rules, game, city, &CityCondition::District("encampment"));
+    let encampment = city_condition(
+        rules,
+        game,
+        city,
+        &CityCondition::<Key>::District(DistrictKind::Encampment),
+    );
     consulate_security(game, city, c.owner, encampment)
 }
 

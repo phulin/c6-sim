@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     city_economy::FoodBank,
@@ -217,7 +218,7 @@ fn overlapping_spread_hits_an_unworked_plot_and_district_once() {
     });
     let district = game.districts.insert(District {
         city,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: hit,
         ..District::default()
     });
@@ -483,7 +484,7 @@ fn worker_and_district_checks_agree_with_action_discovery() {
     let district = Command::SetProduction {
         city,
         production: Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot,
             layout: Default::default(),
         },

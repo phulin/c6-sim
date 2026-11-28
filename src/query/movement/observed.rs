@@ -174,7 +174,7 @@ impl<'a> Facts<'a> {
             || self
                 .visible_or_owned_district(plot)
                 .is_some_and(|district| {
-                    crate::canals::is_canal(rules, &district.kind)
+                    crate::canals::is_canal(rules, district.kind)
                         && crate::production::district_operational(district)
                 })
             || tile
@@ -403,7 +403,7 @@ impl<'a> Facts<'a> {
                     && crate::production::district_operational(district)
                     && rules
                         .districts
-                        .get(district.kind.as_str())
+                        .get(district.kind)
                         .is_some_and(|definition| definition.defensible)
                     && district.fortification.is_some()
             })

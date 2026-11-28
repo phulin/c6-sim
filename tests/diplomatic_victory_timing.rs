@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -150,7 +151,7 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
             actor,
             0,
             Side::A,
-            Target::District("campus".into()),
+            Target::District(DistrictKind::Campus),
         );
         assert_eq!(report.next_player, Some(next));
     }
@@ -165,7 +166,13 @@ fn closing_ballot_qualifies_two_majors_and_the_next_eligible_activation_wins() {
         allow_attack: false,
     };
 
-    let report = ballot(&mut sim, C, 0, Side::B, Target::District("campus".into()));
+    let report = ballot(
+        &mut sim,
+        C,
+        0,
+        Side::B,
+        Target::District(DistrictKind::Campus),
+    );
     assert_eq!((report.round, report.next_player), (2, None));
     assert_eq!((points(&sim, A), points(&sim, B)), (20, 20));
     assert!(sim.game.systems.congress.session.is_none());
@@ -207,16 +214,34 @@ fn a_point_loss_later_in_the_same_congress_session_prevents_victory() {
         &[Resolution::UrbanDevelopment, Resolution::DiplomaticVictory],
     );
     set_points(&mut sim, A, 19);
-    ballot(&mut sim, A, 0, Side::A, Target::District("campus".into()));
+    ballot(
+        &mut sim,
+        A,
+        0,
+        Side::A,
+        Target::District(DistrictKind::Campus),
+    );
     assert_eq!(
         ballot(&mut sim, A, 1, Side::A, Target::Player(A)).next_player,
         Some(B)
     );
 
-    ballot(&mut sim, B, 0, Side::A, Target::District("campus".into()));
+    ballot(
+        &mut sim,
+        B,
+        0,
+        Side::A,
+        Target::District(DistrictKind::Campus),
+    );
     let report = ballot(&mut sim, B, 1, Side::B, Target::Player(A));
     assert_eq!(report.next_player, Some(C));
-    ballot(&mut sim, C, 0, Side::B, Target::District("campus".into()));
+    ballot(
+        &mut sim,
+        C,
+        0,
+        Side::B,
+        Target::District(DistrictKind::Campus),
+    );
     let report = ballot(&mut sim, C, 1, Side::B, Target::Player(A));
     assert_eq!(
         report

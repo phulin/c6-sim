@@ -1,5 +1,6 @@
 //! Contextual civilization diplomacy rules.
 use super::*;
+use crate::model::DistrictKind;
 
 /// Cyrus retains the Surprise declaration identity but pays Formal-war penalties.
 pub fn effective_war_penalties(
@@ -157,7 +158,7 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             .filter_map(|id| g.districts.get(*id))
             .filter(|d| {
                 crate::production::district_operational(d)
-                    && family(r, &d.kind) == "industrial_zone"
+                    && family(r, d.kind.as_str()) == DistrictKind::IndustrialZone.as_str()
             })
             .count() as i32;
         n -= 2 * c

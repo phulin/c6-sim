@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -80,10 +81,10 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
         &sim.rules,
         sim.game.players.get(actor).unwrap(),
         c6_sim::civilization::ContentKind::District,
-        "industrial_zone",
+        DistrictKind::IndustrialZone.as_str(),
     );
     let district = sim.game.districts.insert(District {
-        kind: kind.into(),
+        kind: DistrictKind::from_key(kind).unwrap(),
         city,
         plot,
         buildings: ["workshop".into(), "factory".into()].into(),

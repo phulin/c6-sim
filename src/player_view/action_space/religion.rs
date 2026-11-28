@@ -16,6 +16,7 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         MovementPoints,
         action_space::Availability,
@@ -47,7 +48,7 @@ mod tests {
         let plot = state.plot;
         state.districts.push(sim.game.districts.insert(District {
             city,
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot,
             ..Default::default()
         }));

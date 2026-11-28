@@ -1,6 +1,7 @@
 //! Relocation forecasts and committed Spy journeys.
 use super::*;
 use crate::hex::HexGeometry;
+use crate::model::DistrictKind;
 use std::collections::VecDeque;
 
 const ROAD_REACH: u32 = 14;
@@ -291,7 +292,7 @@ impl<'a> Map<'a> {
                         self.game.districts.get(id).is_some_and(|d| {
                             d.city == city
                                 && (c.owner == self.actor || self.player.visible.contains(&d.plot))
-                                && d.kind == "aerodrome"
+                                && d.kind == DistrictKind::Aerodrome
                                 && crate::production::district_operational(d)
                         })
                     })
@@ -497,11 +498,15 @@ fn stock_transport(
         .filter_map(|&id| game.districts.get(id))
         .filter(|district| disclosed(district) && crate::production::district_completed(district))
         .filter_map(|district| {
-            Some(match district.kind.as_str() {
-                "aerodrome" => (1, TravelMode::Aerodrome),
-                "harbor" | "royal_navy_dockyard" | "cothon" => (2, TravelMode::Harbor),
-                "commercial_hub" | "suguba" => (3, TravelMode::CommercialHub),
-                "city_center" => CITY_CENTER_TRANSPORT,
+            Some(match district.kind {
+                DistrictKind::Aerodrome => (1, TravelMode::Aerodrome),
+                DistrictKind::Harbor | DistrictKind::RoyalNavyDockyard | DistrictKind::Cothon => {
+                    (2, TravelMode::Harbor)
+                }
+                DistrictKind::CommercialHub | DistrictKind::Suguba => {
+                    (3, TravelMode::CommercialHub)
+                }
+                DistrictKind::CityCenter => CITY_CENTER_TRANSPORT,
                 _ => return None,
             })
         })

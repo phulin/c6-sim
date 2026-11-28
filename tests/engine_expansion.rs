@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::action_space::resolves;
@@ -17,7 +18,7 @@ fn sim() -> Simulator {
         extra: 2,
     });
     c.abilities.push(Ability::DistrictProduction {
-        district: Some("campus".into()),
+        district: Some(DistrictKind::Campus),
         percent: 50,
     });
     c.abilities.push(Ability::ResearchBoostPercent {
@@ -144,7 +145,7 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
         .find(|p| s.game.board.get(**p).unwrap().city.is_none())
         .unwrap();
     s.game.cities.get_mut(city).unwrap().production = Some(Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     });

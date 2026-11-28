@@ -366,13 +366,7 @@ fn quest_candidates<'a>(
             ]
         })
         .chain(rules.civics.keys().cloned().map(Quest::BoostCivic))
-        .chain(
-            rules
-                .districts
-                .keys()
-                .cloned()
-                .map(Quest::ConstructDistrict),
-        )
+        .chain(rules.districts.keys().map(Quest::ConstructDistrict))
         .chain(rules.units.keys().cloned().map(Quest::TrainUnit))
         .chain(
             crate::culture::Class::ALL

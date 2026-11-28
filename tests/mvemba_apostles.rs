@@ -1,4 +1,5 @@
 //! Approximate public-rule Mvemba completion rewards; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -27,7 +28,9 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
         },
     )
     .unwrap();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     game.board = Board::new(
         12,
         12,
@@ -56,7 +59,7 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
     let center = game.districts.insert(District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     let territory: std::collections::BTreeSet<_> = (0..144)
@@ -94,7 +97,7 @@ fn fixture(leader: &str) -> (Simulator, CityId, ReligionId) {
     configuration_fixture::repair(&mut sim, actor);
     (sim, city, faith)
 }
-fn item(sim: &Simulator, city: CityId, kind: &str) -> Production {
+fn item(sim: &Simulator, city: CityId, kind: DistrictKind) -> Production {
     let plot = sim
         .game
         .cities
@@ -106,8 +109,10 @@ fn item(sim: &Simulator, city: CityId, kind: &str) -> Production {
         .find(|p| query::can_place_district(&sim.rules, &sim.game, city, *p, kind).is_ok())
         .unwrap();
     Production::District {
-        kind: kind.into(),
-        plot, layout: Default::default() }
+        kind,
+        plot,
+        layout: Default::default(),
+    }
 }
 fn complete(sim: &mut Simulator, city: CityId, item: Production) -> DistrictId {
     sim.execute(
@@ -142,7 +147,7 @@ fn apostles(sim: &Simulator) -> Vec<UnitId> {
 fn both_districts_grant_initialized_apostles_and_external_promotions_once() {
     let (mut sim, city, faith) = fixture("mvemba_a_nzinga");
     let gold = sim.game.players.get(PlayerId(0)).unwrap().gold.cents();
-    for kind in ["mbanza", "theater_square"] {
+    for kind in [DistrictKind::Mbanza, DistrictKind::TheaterSquare] {
         let target = item(&sim, city, kind);
         complete(&mut sim, city, target.clone());
         let id = *apostles(&sim).last().unwrap();
@@ -206,7 +211,7 @@ fn no_majority_no_retroactive_reward_and_other_kongo_leader_excluded() {
             state.religious_pressure.clear();
             religion::recompute_followers(state);
         }
-        let target = item(&sim, city, "theater_square");
+        let target = item(&sim, city, DistrictKind::TheaterSquare);
         complete(&mut sim, city, target);
         assert!(apostles(&sim).is_empty());
         let faith = sim.game.world.religions.ids().next().unwrap();
@@ -218,7 +223,7 @@ fn no_majority_no_retroactive_reward_and_other_kongo_leader_excluded() {
 #[test]
 fn resumed_and_purchased_districts_complete_once() {
     let (mut sim, city, _) = fixture("mvemba_a_nzinga");
-    let target = item(&sim, city, "theater_square");
+    let target = item(&sim, city, DistrictKind::TheaterSquare);
     sim.execute(
         PlayerId(0),
         Command::SetProduction {
@@ -253,7 +258,7 @@ fn resumed_and_purchased_districts_complete_once() {
             ..Governor::default()
         });
     sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
-    let target = item(&sim, city, "mbanza");
+    let target = item(&sim, city, DistrictKind::Mbanza);
     let command = Command::Purchase {
         city,
         item: target,
@@ -287,7 +292,7 @@ fn blocked_reward_keeps_completion_faith_and_survives_city_transfer() {
             .push(id);
         blockers.push(id);
     }
-    let target = item(&sim, city, "theater_square");
+    let target = item(&sim, city, DistrictKind::TheaterSquare);
     let rng = serde_json::to_string(&sim.game.rng).unwrap();
     complete(&mut sim, city, target);
     assert!(apostles(&sim).is_empty());
@@ -351,7 +356,7 @@ fn blocked_reward_keeps_completion_faith_and_survives_city_transfer() {
     assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
     // A second blocked reward belongs to the completing owner even after capture.
     sim.game.units.get_mut(blockers[0]).unwrap().plot = center;
-    let target = item(&sim, city, "mbanza");
+    let target = item(&sim, city, DistrictKind::Mbanza);
     complete(&mut sim, city, target);
     assert_eq!(sim.game.systems.religion.pending_unit_grants.len(), 1);
     engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
@@ -373,7 +378,7 @@ fn blocked_reward_keeps_completion_faith_and_survives_city_transfer() {
 #[test]
 fn repairs_and_city_ownership_changes_do_not_repeat_rewards() {
     let (mut sim, city, _) = fixture("mvemba_a_nzinga");
-    let target = item(&sim, city, "theater_square");
+    let target = item(&sim, city, DistrictKind::TheaterSquare);
     let district = complete(&mut sim, city, target);
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
     sim.execute(
@@ -401,7 +406,7 @@ fn repairs_and_city_ownership_changes_do_not_repeat_rewards() {
 #[test]
 fn faith_is_local_and_sampled_at_completion_instead_of_placement() {
     let (mut sim, city, first) = fixture("mvemba_a_nzinga");
-    let target = item(&sim, city, "theater_square");
+    let target = item(&sim, city, DistrictKind::TheaterSquare);
     sim.execute(
         PlayerId(0),
         Command::SetProduction {
@@ -452,7 +457,7 @@ fn faith_is_local_and_sampled_at_completion_instead_of_placement() {
         religion::effective_religion(&sim.game, PlayerId(0)),
         Some(first)
     );
-    let target = item(&sim, city, "mbanza");
+    let target = item(&sim, city, DistrictKind::Mbanza);
     complete(&mut sim, city, target);
     assert_eq!(apostles(&sim).len(), 1);
 }
@@ -464,7 +469,7 @@ fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith
     let district = sim.game.districts.insert(District {
         city,
         plot: PlotId(63),
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         buildings: ["shrine", "temple", "mosque"].map(str::to_owned).into(),
         ..Default::default()
     });
@@ -484,7 +489,7 @@ fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith
         .unwrap()
         .faith
         .hundredths();
-    let target = item(&sim, city, "theater_square");
+    let target = item(&sim, city, DistrictKind::TheaterSquare);
     complete(&mut sim, city, target);
     let id = apostles(&sim)[0];
     let unit = sim.game.units.get(id).unwrap();

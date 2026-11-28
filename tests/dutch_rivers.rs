@@ -1,4 +1,5 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -34,7 +35,13 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
         territory: [plot].into(),
         ..Default::default()
     });
-    district(g, id, plot, "city_center", ConstructionStatus::Complete);
+    district(
+        g,
+        id,
+        plot,
+        DistrictKind::CityCenter,
+        ConstructionStatus::Complete,
+    );
     g.board.get_mut(plot).unwrap().city = Some(id);
     let p = g.players.get_mut(owner).unwrap();
     p.cities.push(id);
@@ -58,14 +65,14 @@ fn district(
     g: &mut Game,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     construction: ConstructionStatus,
 ) -> DistrictId {
     claim(g, city, plot);
     let id = g.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         construction,
         construction_cost: 100,
         ..Default::default()
@@ -144,9 +151,9 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
     }
     (Simulator { rules, game: g }, own, foreign, engineer)
 }
-fn harbor(kind: &str) -> Production {
+fn harbor(kind: DistrictKind) -> Production {
     Production::District {
-        kind: kind.into(),
+        kind: kind,
         plot: TRIGGER,
         layout: Default::default(),
     }
@@ -236,7 +243,7 @@ fn completion_claims_foreign_and_neutral_once_and_replays_without_rng() {
             .any(|gap| gap.starts_with("Grote Rivieren:"))
     );
     let empty = neutral(&sim);
-    let item = harbor("harbor");
+    let item = harbor(DistrictKind::Harbor);
     select(&mut sim, own, item.clone());
     assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(FOREIGN));
     assert_eq!(sim.game.board.get(empty).unwrap().owner, None);
@@ -312,11 +319,11 @@ fn harbor_completion_destroys_only_affected_unfinished_commitments() {
         &mut sim.game,
         foreign,
         STOLEN,
-        "campus",
+        DistrictKind::Campus,
         ConstructionStatus::Placed,
     );
     let incomplete = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: STOLEN,
         layout: Default::default(),
     };
@@ -340,7 +347,7 @@ fn harbor_completion_destroys_only_affected_unfinished_commitments() {
             started_turn: 0,
         });
     }
-    select(&mut sim, own, harbor("harbor"));
+    select(&mut sim, own, harbor(DistrictKind::Harbor));
     finish(&mut sim, own);
     assert!(!sim.game.districts.contains(placed));
     assert_eq!(sim.game.board.get(STOLEN).unwrap().district, None);
@@ -364,7 +371,7 @@ fn completed_sites_cities_cultural_allies_and_outer_radius_are_protected() {
                     &mut sim.game,
                     foreign,
                     STOLEN,
-                    "campus",
+                    DistrictKind::Campus,
                     ConstructionStatus::Complete,
                 );
             }
@@ -390,7 +397,7 @@ fn completed_sites_cities_cultural_allies_and_outer_radius_are_protected() {
             }
             _ => unreachable!(),
         }
-        select(&mut sim, own, harbor("harbor"));
+        select(&mut sim, own, harbor(DistrictKind::Harbor));
         finish(&mut sim, own);
         assert_eq!(
             sim.game.board.get(STOLEN).unwrap().owner,
@@ -407,7 +414,7 @@ fn completed_sites_cities_cultural_allies_and_outer_radius_are_protected() {
         &mut sim,
         own,
         Production::District {
-            kind: "harbor".into(),
+            kind: DistrictKind::Harbor,
             plot: STOLEN,
             layout: Default::default(),
         },
@@ -435,15 +442,17 @@ fn installed_trait_and_harbor_replacement_authority_not_leader_name() {
                 .abilities
                 .push(Ability::Rule(Trait::GroteRivieren));
         }
-        r.districts
-            .insert("custom_harbor".into(), r.districts["harbor"].clone());
+        r.districts.insert(
+            DistrictKind::Ikanda,
+            r.districts[DistrictKind::Harbor].clone(),
+        );
         r.unique_content.insert(
-            "custom_harbor".into(),
+            "ikanda".into(),
             UniqueContent {
                 kind: ContentKind::District,
                 civilization: Some(if enabled { "rome" } else { "netherlands" }.into()),
                 leader: None,
-                replaces: Some("harbor".into()),
+                replaces: Some(DistrictKind::Harbor.to_string()),
                 constructible: true,
             },
         );
@@ -451,7 +460,7 @@ fn installed_trait_and_harbor_replacement_authority_not_leader_name() {
         // stock owner quotes so the new district has a price for each owner.
         sim.game.systems.district_pricing = Default::default();
         c6_sim::district_pricing::initialize(r, &mut sim.game);
-        select(&mut sim, own, harbor("custom_harbor"));
+        select(&mut sim, own, harbor(DistrictKind::Ikanda));
         finish(&mut sim, own);
         assert_eq!(
             sim.game.board.get(STOLEN).unwrap().owner,
@@ -464,7 +473,7 @@ fn installed_trait_and_harbor_replacement_authority_not_leader_name() {
 fn legal_gold_purchase_of_new_or_paused_harbor_triggers_completion() {
     for paused in [false, true] {
         let (mut sim, own, _, _) = fixture();
-        let item = harbor("harbor");
+        let item = harbor(DistrictKind::Harbor);
         if paused {
             select(&mut sim, own, item.clone());
             select(&mut sim, own, Production::Unit("scout".into()));
@@ -570,7 +579,7 @@ fn flood_barrier_progress_uses_shared_bonus_and_roundtrips() {
 fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     let (mut sim, own, _, _) = fixture();
     let dam = Production::District {
-        kind: "dam".into(),
+        kind: DistrictKind::Dam,
         plot: TRIGGER,
         layout: Default::default(),
     };
@@ -600,7 +609,7 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
     // Similar buildings and other infrastructure do not receive the flood-defense modifier.
     for item in [
         Production::Building("monument".into()),
-        harbor("harbor"),
+        harbor(DistrictKind::Harbor),
         Production::Unit("warrior".into()),
     ] {
         sim.game.cities.get_mut(own).unwrap().production = Some(item);
@@ -653,9 +662,9 @@ fn flood_defense_bonus_is_scoped_installed_and_follows_current_city_owner() {
 fn captured_unfinished_harbor_uses_new_owner_at_completion() {
     let (mut sim, own, _, _) = fixture();
     let empty = neutral(&sim);
-    select(&mut sim, own, harbor("harbor"));
+    select(&mut sim, own, harbor(DistrictKind::Harbor));
     engine::transfer_city(&sim.rules, &mut sim.game, own, FOREIGN).unwrap();
-    production::select(&sim.rules, &mut sim.game, own, harbor("harbor")).unwrap();
+    production::select(&sim.rules, &mut sim.game, own, harbor(DistrictKind::Harbor)).unwrap();
     finish(&mut sim, own);
     assert_eq!(sim.game.board.get(empty).unwrap().owner, None);
 }
@@ -721,7 +730,7 @@ fn claiming_non_reference_park_land_preserves_the_park_and_its_tourism() {
     let tourism = culture::tourism(&sim.rules, &sim.game, FOREIGN);
     assert!(tourism > 0);
     assert!(plots.iter().all(|p| culture::protected_plot(&sim.game, *p)));
-    select(&mut sim, own, harbor("harbor"));
+    select(&mut sim, own, harbor(DistrictKind::Harbor));
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     let rng = serde_json::to_string(&sim.game.rng).unwrap();
@@ -860,7 +869,7 @@ fn shared_religious_conversion_hook_remains_available_to_custom_trait_combinatio
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
     let rng = sim.game.rng.clone();
     for state in [&mut sim, &mut replay] {
-        select(state, own, harbor("harbor"));
+        select(state, own, harbor(DistrictKind::Harbor));
         finish(state, own);
     }
     assert_eq!(

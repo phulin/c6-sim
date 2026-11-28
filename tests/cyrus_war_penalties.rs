@@ -1,4 +1,5 @@
 //! Independent public-rules regression coverage; not original-engine parity.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
     action_space::{ActionFamily, Knowledge},
@@ -70,7 +71,7 @@ fn fixture(cyrus: bool) -> (Simulator, CityId, UnitId) {
     game.players.get_mut(PlayerId(1)).unwrap().cities.push(city);
     let center = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: PlotId(2),
         ..Default::default()
     });
@@ -97,7 +98,7 @@ fn fixture(cyrus: bool) -> (Simulator, CityId, UnitId) {
         .push(reserve);
     let center = game.districts.insert(District {
         city: reserve,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: PlotId(10),
         ..Default::default()
     });

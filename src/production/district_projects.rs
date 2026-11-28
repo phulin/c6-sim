@@ -108,7 +108,12 @@ pub(super) fn can_continue(
                 game.districts.get(*id).is_some_and(|d| {
                     d.city == city
                         && super::district_completed(d)
-                        && civilization::is_kind(rules, ContentKind::District, &d.kind, family)
+                        && civilization::is_kind(
+                            rules,
+                            ContentKind::District,
+                            d.kind.as_str(),
+                            family.as_str(),
+                        )
                 })
             })
         })

@@ -1742,7 +1742,7 @@ fn city_has_naval_recovery(rules: &Ruleset, game: &Game, id: CityId) -> bool {
                     && crate::production::district_operational(district)
                     && rules
                         .districts
-                        .get(district.kind.as_str())
+                        .get(district.kind)
                         .is_some_and(|def| def.naval_full_heal)
             })
         })

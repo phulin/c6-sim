@@ -3,6 +3,7 @@ use super::{
     decision::{Facts, ObservedUnit},
     *,
 };
+use crate::model::DistrictKind;
 use crate::rules::FormationClass;
 use crate::tactics::combat_assessment::visible_melee_person_owner;
 use crate::tactics::{
@@ -307,10 +308,8 @@ impl<'a, 'r> StrikeQuery<'a, 'r> {
             && site.construction == crate::production::ConstructionStatus::Complete
             && !site.pillaged
             && self.facts.at_war(owner)
-            && self
-                .rules
-                .districts
-                .get(site.kind)
+            && DistrictKind::from_key(site.kind.as_str())
+                .and_then(|kind| self.rules.districts.get(kind))
                 .is_some_and(|def| def.defensible)
             && self.facts.game.districts.get(id)?.fortification.is_some())
         .then_some(StrikeTarget::District(id))

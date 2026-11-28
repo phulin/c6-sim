@@ -1,5 +1,6 @@
 //! Derived values respond to current authoritative state without consuming RNG.
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -28,7 +29,9 @@ fn fixture() -> (Ruleset, Game, PlayerId, PlayerId) {
     .unwrap();
     // These derived-value fixtures also exercise snapshots without a stored allocation.
     game.systems.luxury_amenities = None;
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     game.board = Board::new(12, 12, false, Plot::default());
     game.cities = Store::default();
     game.units = Default::default();
@@ -278,7 +281,7 @@ fn governor_district_currency_is_local_and_requires_establishment() {
         let other = city(&mut game, a, PlotId(40));
         let foreign = city(&mut game, b, PlotId(90));
         let campus = |plot| Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: PlotId(plot),
             layout: Default::default(),
         };
@@ -350,7 +353,7 @@ fn pantheon_and_policy_share_adjacency_and_preserve_non_adjacency_yields() {
     for id in game.board.neighbors(plot) {
         game.board.get_mut(id).unwrap().terrain = Terrain::Desert;
     }
-    let ordinary = query::district_adjacency(&rules, &game, plot, "holy_site");
+    let ordinary = query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite);
     assert!(ordinary.faith >= 600);
     game.players
         .get_mut(a)
@@ -363,12 +366,12 @@ fn pantheon_and_policy_share_adjacency_and_preserve_non_adjacency_yields() {
         .civics
         .insert("theology".into());
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "holy_site"),
+        query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite),
         ordinary.scale_percent(200)
     );
     game.players.get_mut(a).unwrap().policies.clear();
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "holy_site"),
+        query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite),
         ordinary
     );
 }
@@ -383,7 +386,8 @@ fn happiness_improves_nonfood_yields_and_earned_bonus_uses_current_amenities() {
     game.cities.get_mut(city_id).unwrap().amenities_bonus = demand;
     let ordinary = query::city_yields(&rules, &game, city_id);
     // Apply each bonus to the center's 1 Production before displaying hundredths.
-    let production_at = |percent: i64| ProductionWork::from_raw_q8(256 * percent / 100).hundredths();
+    let production_at =
+        |percent: i64| ProductionWork::from_raw_q8(256 * percent / 100).hundredths();
     assert_eq!(ordinary.production, production_at(100));
     game.cities.get_mut(city_id).unwrap().amenities_bonus = demand + 5;
     let ecstatic = query::city_yields(&rules, &game, city_id);
@@ -599,7 +603,7 @@ fn pillaged_buildings_require_repair_instead_of_new_construction() {
     let district = game.districts.insert(District {
         city: city_id,
         plot: PlotId(21),
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         ..Default::default()
     });
     game.cities
@@ -656,7 +660,7 @@ fn flooded_worked_tiles_yield_nothing_until_the_city_has_a_barrier() {
     let center = game.districts.insert(District {
         city: city_id,
         plot: PlotId(20),
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         buildings: ["flood_barrier".into()].into(),
         ..Default::default()
     });
@@ -714,7 +718,7 @@ fn luxury_allocation_tracks_operating_amenities_and_connected_sources() {
     let entertainment = game.districts.insert(District {
         city: capital,
         plot: PlotId(21),
-        kind: "entertainment_complex".into(),
+        kind: DistrictKind::EntertainmentComplex,
         buildings: ["arena".into()].into(),
         ..Default::default()
     });
@@ -912,7 +916,7 @@ fn local_luxury_amenities_contribute_to_totals_but_stay_out_of_allocation_scores
     let bazaar = game.districts.insert(District {
         city: second,
         plot: PlotId(41),
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         buildings: ["grand_bazaar".into()].into(),
         ..Default::default()
     });
@@ -1217,7 +1221,7 @@ fn rationalism_scales_both_base_and_powered_research_lab_yields() {
     let district = game.districts.insert(District {
         city: city_id,
         plot: campus_plot,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         buildings: ["library".into(), "university".into(), "research_lab".into()].into(),
         ..Default::default()
     });
@@ -1368,7 +1372,7 @@ fn construction_fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let district = game.districts.insert(District {
         city: id,
         plot: center,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     game.cities.get_mut(id).unwrap().districts.push(district);
@@ -1442,8 +1446,9 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
         .unwrap();
     game.cities.get_mut(city).unwrap().territory.insert(source);
     game.board.get_mut(source).unwrap().owner = Some(actor);
-    let can_place =
-        |game: &Game, plot| query::can_place_district(&rules, game, city, plot, "aqueduct");
+    let can_place = |game: &Game, plot| {
+        query::can_place_district(&rules, game, city, plot, DistrictKind::Aqueduct)
+    };
     assert!(
         can_place(&game, source)
             .unwrap_err()
@@ -1492,7 +1497,7 @@ fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
     let selection = Command::SetProduction {
         city,
         production: Production::District {
-            kind: "aqueduct".into(),
+            kind: DistrictKind::Aqueduct,
             plot: site,
             layout: Default::default(),
         },
@@ -1595,10 +1600,10 @@ fn land_and_water_districts_respect_their_family_placement_rules() {
     game.cities.get_mut(city).unwrap().territory.insert(outer);
     game.board.get_mut(outer).unwrap().owner = Some(actor);
     for (civilization, kind) in [
-        ("", "encampment"),
-        ("zulu", "ikanda"),
-        ("vietnam", "thanh"),
-        ("", "preserve"),
+        ("", DistrictKind::Encampment),
+        ("zulu", DistrictKind::Ikanda),
+        ("vietnam", DistrictKind::Thanh),
+        ("", DistrictKind::Preserve),
     ] {
         game.players.get_mut(actor).unwrap().civilization = civilization.into();
         assert!(
@@ -1610,19 +1615,19 @@ fn land_and_water_districts_respect_their_family_placement_rules() {
     }
     game.players.get_mut(actor).unwrap().civilization.clear();
     assert!(
-        query::can_place_district(&rules, &game, city, adjacent, "aerodrome")
+        query::can_place_district(&rules, &game, city, adjacent, DistrictKind::Aerodrome)
             .unwrap_err()
             .contains("flat land")
     );
-    assert!(query::can_place_district(&rules, &game, city, outer, "aerodrome").is_ok());
+    assert!(query::can_place_district(&rules, &game, city, outer, DistrictKind::Aerodrome).is_ok());
 
     let shore = game.board.neighbors(outer);
     for (civilization, kind) in [
-        ("", "harbor"),
-        ("england", "royal_navy_dockyard"),
-        ("phoenicia", "cothon"),
-        ("", "water_park"),
-        ("brazil", "copacabana"),
+        ("", DistrictKind::Harbor),
+        ("england", DistrictKind::RoyalNavyDockyard),
+        ("phoenicia", DistrictKind::Cothon),
+        ("", DistrictKind::WaterPark),
+        ("brazil", DistrictKind::Copacabana),
     ] {
         game.players.get_mut(actor).unwrap().civilization = civilization.into();
         for plot in &shore {
@@ -1646,7 +1651,7 @@ fn land_and_water_districts_respect_their_family_placement_rules() {
     game.board.get_mut(other_center).unwrap().terrain = Terrain::Grassland;
     self::city(&mut game, opponent, other_center);
     game.board.get_mut(outer).unwrap().terrain = Terrain::Grassland;
-    for kind in ["encampment", "preserve"] {
+    for kind in [DistrictKind::Encampment, DistrictKind::Preserve] {
         assert!(
             query::can_place_district(&rules, &game, city, outer, kind)
                 .unwrap_err()
@@ -1661,15 +1666,15 @@ fn entertainment_district_reservations_block_production_and_purchase_in_both_dir
     use std::sync::Arc;
 
     for (active, blocked) in [
-        ("street_carnival", "copacabana"),
-        ("copacabana", "street_carnival"),
+        (DistrictKind::StreetCarnival, DistrictKind::Copacabana),
+        (DistrictKind::Copacabana, DistrictKind::StreetCarnival),
     ] {
         let (rules, mut game, actor, city) = construction_fixture();
         let center = game.cities.get(city).unwrap().plot;
         let sites = game.board.neighbors(center);
-        let item = |kind: &str| Production::District {
-            kind: kind.into(),
-            plot: if kind == "copacabana" {
+        let item = |kind: DistrictKind| Production::District {
+            kind,
+            plot: if kind == DistrictKind::Copacabana {
                 sites[0]
             } else {
                 sites[1]
@@ -1748,7 +1753,7 @@ fn construction_choices_include_spatial_production_and_unit_purchases_with_known
         game: game.clone(),
     };
     let commands = construction_commands(&sim);
-    assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if kind=="campus")));
+    assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if *kind==DistrictKind::Campus)));
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if kind=="oracle")));
     assert!(commands.iter().any(|c| matches!(
         c,
@@ -1838,7 +1843,7 @@ fn construction_choices_include_spatial_production_and_unit_purchases_with_known
             Command::SetProduction {
                 production: Production::District { kind, plot, .. },
                 ..
-            } if kind == "campus" => Some(Production::District {
+            } if *kind == DistrictKind::Campus => Some(Production::District {
                 kind: kind.clone(),
                 plot: *plot,
                 layout: Default::default(),
@@ -1866,7 +1871,7 @@ fn construction_is_hidden_state_equivalent_and_stale_placement_is_unconfirmed() 
         game,
     };
     let campus = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: target,
         layout: Default::default(),
     };
@@ -1920,7 +1925,7 @@ fn construction_discovery_applies_known_catalog_gates_to_unconfirmed_sites() {
         game,
     };
     let campus = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: target,
         layout: Default::default(),
     };
@@ -1951,7 +1956,7 @@ fn construction_discovery_applies_known_catalog_gates_to_unconfirmed_sites() {
         Some(Availability::Unconfirmed { .. })
     ));
 
-    let campus_tech = sim.rules.districts["campus"]
+    let campus_tech = sim.rules.districts[DistrictKind::Campus]
         .requirements
         .technology
         .as_ref()
@@ -2169,11 +2174,16 @@ fn stock_purchase_preview_checks_funds_and_leaves_occupancy_to_execution() {
     assert!(sim.validate(actor, &command).is_err());
 }
 
-fn add_deployment_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+fn add_deployment_district(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: DistrictKind,
+) -> DistrictId {
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind,
         ..Default::default()
     });
     let c = game.cities.get_mut(city).unwrap();
@@ -2190,7 +2200,12 @@ fn trained_land_combat_units_prefer_the_operating_encampment_family() {
     use c6_sim::{Command, Simulator, engine, production};
     use std::sync::Arc;
 
-    for kind in ["encampment", "thanh", "ikanda", "oppidum"] {
+    for kind in [
+        DistrictKind::Encampment,
+        DistrictKind::Thanh,
+        DistrictKind::Ikanda,
+        DistrictKind::Oppidum,
+    ] {
         let (rules, mut game, actor, city) = construction_fixture();
         game.active_player = actor;
         let center = game.cities.get(city).unwrap().plot;
@@ -2229,7 +2244,11 @@ fn trained_land_combat_units_prefer_the_operating_encampment_family() {
             .1;
         assert_eq!(
             unit.plot,
-            if kind == "oppidum" { center } else { plot },
+            if kind == DistrictKind::Oppidum {
+                center
+            } else {
+                plot
+            },
             "{kind}"
         );
     }
@@ -2254,10 +2273,11 @@ fn land_combat_purchases_follow_the_live_encampment_and_city_center_slots() {
     let [encampment, reserve, other_reserve] = outer[..] else {
         panic!("expected three plots two tiles from the City Center");
     };
-    let district = add_deployment_district(&mut game, city, encampment, "encampment");
+    let district = add_deployment_district(&mut game, city, encampment, DistrictKind::Encampment);
     game.districts.get_mut(district).unwrap().buildings =
         ["barracks".into(), "armory".into()].into();
-    let plaza = add_deployment_district(&mut game, city, neighbors[0], "government_plaza");
+    let plaza =
+        add_deployment_district(&mut game, city, neighbors[0], DistrictKind::GovernmentPlaza);
     game.districts
         .get_mut(plaza)
         .unwrap()
@@ -2366,8 +2386,8 @@ fn later_military_districts_override_the_tentative_site_or_city_center() {
     let [first, last] = sites[..] else {
         panic!("expected two military sites")
     };
-    add_deployment_district(&mut game, city, first, "encampment");
-    add_deployment_district(&mut game, city, last, "thanh");
+    add_deployment_district(&mut game, city, first, DistrictKind::Encampment);
+    add_deployment_district(&mut game, city, last, DistrictKind::Thanh);
     let mut sim = Simulator {
         rules: rules.into(),
         game,
@@ -2400,7 +2420,7 @@ fn civilian_purchase_preflight_requires_a_free_city_center_slot() {
         .ids()
         .find(|&plot| game.board.distance(center, plot) == Some(2))
         .unwrap();
-    add_deployment_district(&mut game, city, district, "encampment");
+    add_deployment_district(&mut game, city, district, DistrictKind::Encampment);
     let blocker = game.units.insert(Unit {
         owner: actor,
         kind: "builder".into(),
@@ -2588,7 +2608,7 @@ fn stock_naval_training_checks_a_pillaged_harbor_against_stored_center_access() 
     let center = game.cities.get(city).unwrap().plot;
     let harbor_plot = game.board.neighbors(center)[0];
     game.board.get_mut(harbor_plot).unwrap().terrain = Terrain::Coast;
-    let harbor = add_deployment_district(&mut game, city, harbor_plot, "harbor");
+    let harbor = add_deployment_district(&mut game, city, harbor_plot, DistrictKind::Harbor);
     game.districts.get_mut(harbor).unwrap().pillaged = true;
     game.cities.get_mut(city).unwrap().naval_access = Some(true);
     reveal_construction_fixture(&mut game, actor);
@@ -2646,7 +2666,7 @@ fn stock_naval_training_factory_chooses_center_geometrically_before_validation()
         for plot in water {
             game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
         }
-        add_deployment_district(&mut game, city, harbor, "harbor");
+        add_deployment_district(&mut game, city, harbor, DistrictKind::Harbor);
         game.cities.get_mut(city).unwrap().naval_access = Some(false);
         let resident = game.units.insert(Unit {
             owner: actor,
@@ -2698,7 +2718,7 @@ fn city_state_training_factory_skips_an_enemy_occupied_encampment() {
     game.diplomacy.relation_mut(actor, enemy).at_war = true;
     let center = game.cities.get(city).unwrap().plot;
     let encampment = game.board.neighbors(center)[0];
-    add_deployment_district(&mut game, city, encampment, "encampment");
+    add_deployment_district(&mut game, city, encampment, DistrictKind::Encampment);
     let resident = game.units.insert(Unit {
         owner: actor,
         kind: "warrior".into(),
@@ -2755,7 +2775,7 @@ fn stock_naval_purchase_falls_back_from_harbor_only_to_an_open_sea_center() {
             }
         }
         game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
-        add_deployment_district(&mut game, city, harbor, "harbor");
+        add_deployment_district(&mut game, city, harbor, DistrictKind::Harbor);
         game.cities.get_mut(city).unwrap().naval_access = Some(center_access);
         let resident = game.units.insert(Unit {
             owner: actor,
@@ -2814,7 +2834,7 @@ fn stock_city_recruitment_without_a_legal_plot_preserves_owner_ids_and_gold_upke
     let tile = game.board.get_mut(harbor).unwrap();
     tile.terrain = Terrain::Coast;
     tile.feature = Some(Feature::Ice);
-    add_deployment_district(&mut game, city, harbor, "harbor");
+    add_deployment_district(&mut game, city, harbor, DistrictKind::Harbor);
     reveal_construction_fixture(&mut game, actor);
     let mut sim = Simulator {
         rules: rules.into(),

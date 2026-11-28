@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -87,7 +88,7 @@ fn city(game: &mut Game, owner: PlayerId, q: i32, r: i32) -> CityId {
         ..Default::default()
     });
     let district = game.districts.insert(District {
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         city,
         plot,
         ..Default::default()

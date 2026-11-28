@@ -1,5 +1,6 @@
 use super::city_state_opening::found_city_state_capital;
 use super::configuration_fixture;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{
@@ -388,7 +389,10 @@ fn luxury_lease_returns_and_cannot_be_resold() {
     g.turn = 29;
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
     super::owner_activation::next_activation(&mut sim, PlayerId(0));
-    assert_eq!(sim.game.players.get(PlayerId(0)).unwrap().resources["silk"], 2);
+    assert_eq!(
+        sim.game.players.get(PlayerId(0)).unwrap().resources["silk"],
+        2
+    );
     assert!(
         !c6_sim::resources::luxury_availability(&sim.rules, &sim.game, PlayerId(1))
             .contains_key("silk")
@@ -525,11 +529,29 @@ fn advanced_war_types_enforce_civics_and_actual_predicates() {
             }
             CasusBelli::Ideological => {
                 g.players.get_mut(PlayerId(0)).unwrap().government = "democracy".into();
-                g.players.get_mut(PlayerId(0)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
-                g.players.get_mut(PlayerId(0)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(PlayerId(0)).unwrap().government);
+                g.players.get_mut(PlayerId(0)).unwrap().government_history =
+                    c6_sim::government::initial_history(
+                        &g.players.get_mut(PlayerId(0)).unwrap().government,
+                    );
+                g.players
+                    .get_mut(PlayerId(0))
+                    .unwrap()
+                    .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+                    &r,
+                    &g.players.get_mut(PlayerId(0)).unwrap().government,
+                );
                 g.players.get_mut(PlayerId(1)).unwrap().government = "communism".into();
-                g.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(1)).unwrap().government);
-                g.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(PlayerId(1)).unwrap().government);
+                g.players.get_mut(PlayerId(1)).unwrap().government_history =
+                    c6_sim::government::initial_history(
+                        &g.players.get_mut(PlayerId(1)).unwrap().government,
+                    );
+                g.players
+                    .get_mut(PlayerId(1))
+                    .unwrap()
+                    .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+                    &r,
+                    &g.players.get_mut(PlayerId(1)).unwrap().government,
+                );
             }
             _ => unreachable!(),
         };
@@ -3164,10 +3186,7 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
         Some(OfferOutcome::Unavailable)
     );
     assert!(c6_sim::systems::is_at_war(&blocked, actor, city_state));
-    assert_eq!(
-        blocked.players.get(actor).unwrap().gold.cents(),
-        100_000
-    );
+    assert_eq!(blocked.players.get(actor).unwrap().gold.cents(), 100_000);
 
     act(&rules, &mut game, city_state.0, response);
     assert_eq!(
@@ -3175,14 +3194,8 @@ fn stock_city_state_offers_from_older_saves_remain_answerable_and_revalidate() {
         Some(OfferOutcome::Accepted)
     );
     assert!(!c6_sim::systems::is_at_war(&game, actor, city_state));
-    assert_eq!(
-        game.players.get(actor).unwrap().gold.cents(),
-        99_500
-    );
-    assert_eq!(
-        game.players.get(city_state).unwrap().gold.cents(),
-        100_500
-    );
+    assert_eq!(game.players.get(actor).unwrap().gold.cents(), 99_500);
+    assert_eq!(game.players.get(city_state).unwrap().gold.cents(), 100_500);
 }
 
 #[test]
@@ -3321,7 +3334,7 @@ fn stock_deal_income(rules: &Ruleset, game: &mut Game, owner: PlayerId, gold: i3
     let id = city(game, owner.0, owner.0, plot.0);
     let district = game.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..District::default()
     });

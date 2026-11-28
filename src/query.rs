@@ -1,4 +1,5 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
+use crate::model::DistrictKind;
 pub mod construction;
 pub(crate) mod district_adjacency;
 pub mod housing;
@@ -262,10 +263,7 @@ fn non_luxury_amenities_with_modifiers(
             continue;
         };
         if crate::production::district_operational(d) {
-            total += rules
-                .districts
-                .get(d.kind.as_str())
-                .map_or(0, |d| d.amenities);
+            total += rules.districts.get(d.kind).map_or(0, |d| d.amenities);
         }
         for b in d.intact_buildings() {
             total += rules.buildings.get(b).map_or(0, |b| b.amenities);
@@ -850,7 +848,7 @@ pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: Player
                 .filter(|district| district.city == city_id)
         }) {
             if crate::production::district_operational(district)
-                && let Some(definition) = rules.districts.get(district.kind.as_str())
+                && let Some(definition) = rules.districts.get(district.kind)
                 && definition.maintenance > 0
                 && paid_types.insert(district.kind.as_str())
             {
@@ -1414,18 +1412,18 @@ fn city_yield_inputs<'a>(
             continue;
         };
         let operational = crate::production::district_operational(d);
-        let district = rules.districts.get(d.kind.as_str());
+        let district = rules.districts.get(d.kind);
         if operational {
             if let Some(def) = district {
                 additions += def.base_yields;
             }
-            additions += district_adjacency(rules, game, d.plot, &d.kind);
+            additions += district_adjacency(rules, game, d.plot, d.kind);
         }
         let family = rules
             .unique_content
             .get(d.kind.as_str())
             .and_then(|u| u.replaces.as_deref())
-            .unwrap_or(&d.kind);
+            .unwrap_or(d.kind.as_str());
         for b in d.intact_buildings() {
             if let Some(def) = rules.buildings.get(b) {
                 if operational && let Some(district) = district {
@@ -1438,8 +1436,12 @@ fn city_yield_inputs<'a>(
                 {
                     continue;
                 }
-                let percent =
-                    crate::ordinary_content::building_yield_percent(rules, game, d.city, family);
+                let percent = crate::ordinary_content::building_yield_percent(
+                    rules,
+                    game,
+                    d.city,
+                    DistrictKind::from_key(family).unwrap_or(d.kind),
+                );
                 let mut yields = apply_yield_percent(def.yields, percent);
                 if stock_yields {
                     let raw = |base, modifier| {
@@ -2947,7 +2949,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
             )
         }
         Production::Building(k) => rules.buildings.get(k.as_str()).map(|d| d.cost),
-        Production::District { kind, .. } => rules.districts.get(kind.as_str()).map(|d| d.cost),
+        Production::District { kind, .. } => rules.districts.get(*kind).map(|d| d.cost),
         Production::Wonder { kind, .. } => rules.wonders.get(kind.as_str()).map(|d| d.cost),
         Production::Project(k) => rules
             .projects
@@ -2958,7 +2960,12 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     }
 }
 /// Current adjacency yields, including governor, city-state, and policy effects.
-pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str) -> Yields {
+pub fn district_adjacency(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    kind: DistrictKind,
+) -> Yields {
     district_adjacency_with_modifiers(rules, game, plot, kind, DistrictAdjacencyMode::Current)
 }
 
@@ -2972,7 +2979,7 @@ pub(crate) fn placed_district_adjacency(
         rules,
         game,
         district.plot,
-        &district.kind,
+        district.kind,
         DistrictAdjacencyMode::Placed,
     )
 }
@@ -2985,6 +2992,9 @@ pub fn starting_district_adjacency(
     plot: PlotId,
     kind: &str,
 ) -> Yields {
+    let Some(kind) = DistrictKind::from_key(kind) else {
+        return Yields::ZERO;
+    };
     district_adjacency_with_modifiers(rules, game, plot, kind, DistrictAdjacencyMode::Starting)
 }
 
@@ -2998,7 +3008,7 @@ fn district_adjacency_with_modifiers(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     mode: DistrictAdjacencyMode,
 ) -> Yields {
     let with_yield_modifiers = !matches!(mode, DistrictAdjacencyMode::Starting);
@@ -3007,9 +3017,9 @@ fn district_adjacency_with_modifiers(
     };
     let family = rules
         .unique_content
-        .get(kind)
+        .get(kind.as_str())
         .and_then(|u| u.replaces.as_deref())
-        .unwrap_or(kind);
+        .unwrap_or(kind.as_str());
     let district = tile.district.and_then(|id| game.districts.get(id));
     if district.is_some_and(|d| {
         d.kind == kind
@@ -3024,7 +3034,7 @@ fn district_adjacency_with_modifiers(
         .and_then(|id| game.players.get(id).map(|player| (id, player)));
     let pantheon = owned_by.and_then(|(_, player)| player.pantheon.as_ref());
     let pantheon_modifiers =
-        crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
+        crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind.as_str(), family);
     let (sources, pantheon_yields) = district_adjacency::ordinary_adjacency(
         rules,
         game,
@@ -3039,7 +3049,9 @@ fn district_adjacency_with_modifiers(
         .scale_percent(sources.amount.saturating_add(sources.contribution));
     if with_yield_modifiers && let Some(d) = district {
         base = base.scale_percent(
-            100 + crate::diplomacy::citystate_adjacency_percent(game, d.city, family),
+            100 + DistrictKind::from_key(family).map_or(0, |family| {
+                crate::diplomacy::citystate_adjacency_percent(game, d.city, family)
+            }),
         );
         base += crate::diplomacy::adjacency_bonus(game, d.city, family, base);
     }
@@ -3053,7 +3065,7 @@ fn district_adjacency_with_modifiers(
         rules,
         game,
         plot,
-        kind,
+        kind.as_str(),
         adjacency,
         Some(sources),
     );
@@ -3068,7 +3080,7 @@ fn district_adjacency_with_modifiers(
             },
             |city| city_context(game, city),
         );
-        context.district = Some(family);
+        context.district = DistrictKind::from_key(family);
         context.terrain = Some(tile.terrain);
         let mut percent =
             crate::ordinary_content::district_adjacency_percent(rules, game, owner, family);
@@ -3079,7 +3091,7 @@ fn district_adjacency_with_modifiers(
                     district,
                     percent: amount,
                 } = &modifier.effect
-                && district == family
+                && district.as_str() == family
             {
                 percent += amount;
             }
@@ -3095,7 +3107,7 @@ pub fn can_place_district(
     game: &Game,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
 ) -> Result<(), String> {
     construction::truth_can_place_district(rules, game, city, plot, kind)
 }
@@ -3640,12 +3652,12 @@ fn item_production_terms(
     };
     let mut context = city_context(game, c);
     if let Production::District { kind, .. } = p {
-        context.district = Some(
+        context.district = DistrictKind::from_key(
             rules
                 .unique_content
                 .get(kind.as_str())
                 .and_then(|u| u.replaces.as_deref())
-                .unwrap_or(kind),
+                .unwrap_or(kind.as_str()),
         );
     }
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
@@ -3967,7 +3979,7 @@ pub(crate) fn production_cost_basis(
         if let Some(district) = district_production_reservation(rules, game, city, kind, *plot) {
             Some(district.construction_cost)
         } else {
-            crate::city_economy::district_cost(rules, game, city, kind)
+            crate::city_economy::district_cost(rules, game, city, *kind)
         }
     } else if let Production::Unit(key) = item {
         let owner = game.cities.get(city)?.owner;
@@ -4318,7 +4330,7 @@ impl<'a> PurchaseQuotes<'a> {
                 }) || crate::diplomacy::citystate_faith_building_purchase(
                     self.game,
                     self.actor,
-                    &building.district,
+                    building.district,
                 )
             })
     }
@@ -5445,7 +5457,7 @@ mod tests {
         let district = game.districts.insert(District {
             city,
             plot: center,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             construction: ConstructionStatus::Complete,
             ..District::default()
         });
@@ -5568,10 +5580,10 @@ mod tests {
         };
         let first = city(&mut game);
         let second = city(&mut game);
-        let district = |game: &mut Game, city, kind: &str, pillaged, construction| {
+        let district = |game: &mut Game, city, kind: DistrictKind, pillaged, construction| {
             let id = game.districts.insert(District {
                 city,
-                kind: kind.into(),
+                kind,
                 pillaged,
                 construction,
                 ..District::default()
@@ -5580,15 +5592,27 @@ mod tests {
             id
         };
         use crate::production::ConstructionStatus::{Complete, Placed};
-        district(&mut game, first, "campus", true, Complete);
-        district(&mut game, first, "campus", false, Placed);
-        let active = district(&mut game, first, "campus", false, Complete);
-        let duplicate = district(&mut game, first, "campus", false, Complete);
-        district(&mut game, first, "seowon", false, Complete);
-        district(&mut game, first, "holy_site", false, Placed);
-        district(&mut game, first, "theater_square", true, Complete);
-        district(&mut game, first, "commercial_hub", false, Complete);
-        district(&mut game, second, "campus", false, Complete);
+        district(&mut game, first, DistrictKind::Campus, true, Complete);
+        district(&mut game, first, DistrictKind::Campus, false, Placed);
+        let active = district(&mut game, first, DistrictKind::Campus, false, Complete);
+        let duplicate = district(&mut game, first, DistrictKind::Campus, false, Complete);
+        district(&mut game, first, DistrictKind::Seowon, false, Complete);
+        district(&mut game, first, DistrictKind::HolySite, false, Placed);
+        district(
+            &mut game,
+            first,
+            DistrictKind::TheaterSquare,
+            true,
+            Complete,
+        );
+        district(
+            &mut game,
+            first,
+            DistrictKind::CommercialHub,
+            false,
+            Complete,
+        );
+        district(&mut game, second, DistrictKind::Campus, false, Complete);
         for id in [active, duplicate] {
             game.districts
                 .get_mut(id)
@@ -5652,7 +5676,7 @@ mod tests {
         let entertainment = game.districts.insert(District {
             city: host,
             plot: PlotId(3),
-            kind: "entertainment_complex".into(),
+            kind: DistrictKind::EntertainmentComplex,
             buildings: ["zoo".into()].into(),
             ..District::default()
         });
@@ -5735,11 +5759,11 @@ mod tests {
             };
             city
         };
-        let add_building = |game: &mut Game, city, plot, kind: &str, building: &str| {
+        let add_building = |game: &mut Game, city, plot, kind: DistrictKind, building: &str| {
             let district = game.districts.insert(District {
                 city,
                 plot: PlotId(plot),
-                kind: kind.into(),
+                kind,
                 buildings: [building.into()].into(),
                 ..District::default()
             });
@@ -5754,7 +5778,13 @@ mod tests {
         game.players.get_mut(owner).unwrap().cities = vec![first, second, foreign];
         game.players.get_mut(rival).unwrap().cities = vec![shared_source];
         for (city, site) in [(shared_source, 19), (foreign, 26)] {
-            add_building(&mut game, city, site, "industrial_zone", "factory");
+            add_building(
+                &mut game,
+                city,
+                site,
+                DistrictKind::IndustrialZone,
+                "factory",
+            );
             game.cities.get_mut(city).unwrap().production =
                 Some(Production::Project("industrial_zone_logistics".into()));
         }
@@ -5762,10 +5792,16 @@ mod tests {
             &mut game,
             shared_source,
             4,
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             "stadium",
         );
-        add_building(&mut game, foreign, 11, "neighborhood", "shopping_mall");
+        add_building(
+            &mut game,
+            foreign,
+            11,
+            DistrictKind::Neighborhood,
+            "shopping_mall",
+        );
         for recipient in [first, second] {
             assert_eq!(
                 environment::regional_yields(&rules, &game, recipient).production,

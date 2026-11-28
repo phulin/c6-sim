@@ -1,6 +1,7 @@
 use super::*;
 pub(crate) use crate::hex::RiverEdge;
 use crate::hex::{Board, Hex, HexGeometry, river_edge};
+use crate::model::DistrictKind;
 
 /// Setup level for naturally scheduled disasters. The saved representation
 /// matches the 0–4 setup scale.
@@ -823,7 +824,10 @@ pub fn drought_food_protected(game: &Game, plot: PlotId) -> bool {
             && c.territory.contains(&plot)
             && game.districts.iter().any(|(_, d)| {
                 d.city == city
-                    && matches!(d.kind.as_str(), "aqueduct" | "bath" | "dam")
+                    && matches!(
+                        d.kind,
+                        DistrictKind::Aqueduct | DistrictKind::Bath | DistrictKind::Dam
+                    )
                     && crate::production::district_operational(d)
             })
     })
@@ -965,7 +969,9 @@ pub(crate) fn on_dam_completed(rules: &Ruleset, game: &mut Game, city: CityId, p
         .districts
         .iter()
         .filter(|(_, d)| {
-            d.city != city && d.kind == "dam" && !crate::production::district_completed(d)
+            d.city != city
+                && d.kind == DistrictKind::Dam
+                && !crate::production::district_completed(d)
         })
         .filter(
             |(_, d)| match (explicit, board.first_floodplain_river(d.plot)) {
@@ -1193,7 +1199,9 @@ fn flood_protection<'a>(
     if members.clone().any(|p| {
         p.district
             .and_then(|id| game.districts.get(id))
-            .is_some_and(|d| d.kind == "dam" && crate::production::district_operational(d))
+            .is_some_and(|d| {
+                d.kind == DistrictKind::Dam && crate::production::district_operational(d)
+            })
     }) {
         return (true, false);
     }
@@ -1234,10 +1242,10 @@ pub fn river_flood_protection_for(game: &Game, river: RiverId) -> (bool, bool) {
 }
 
 pub(super) fn pillage_flood_building(rules: &Ruleset, district: &mut District) -> bool {
-    if matches!(district.kind.as_str(), "city_center" | "wonder")
+    if matches!(district.kind, DistrictKind::CityCenter)
         || rules
             .districts
-            .get(district.kind.as_str())
+            .get(district.kind)
             .is_some_and(|definition| definition.defensible)
     {
         return false;

@@ -1,4 +1,5 @@
 //! Public-description simulator behavior, not native Civ VI parity.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator,
     civilization::{self, ContentKind, UniqueContent},
@@ -77,7 +78,7 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
         });
         let center = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -108,7 +109,7 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
         &mut game,
         cities[0],
         Production::District {
-            kind: "government_plaza".into(),
+            kind: DistrictKind::GovernmentPlaza,
             plot: plaza_plot,
             layout: Default::default(),
         },
@@ -260,18 +261,20 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
         kind: ContentKind::District,
         civilization: None,
         leader: None,
-        replaces: Some("government_plaza".into()),
+        replaces: Some(DistrictKind::GovernmentPlaza.as_str().into()),
     };
-    rules.unique_content.insert("custom_plaza".into(), custom);
+    rules
+        .unique_content
+        .insert(DistrictKind::Aerodrome.as_str().into(), custom);
     rules.districts.insert(
-        "custom_plaza".into(),
-        rules.districts["government_plaza"].clone(),
+        DistrictKind::Aerodrome,
+        rules.districts[DistrictKind::GovernmentPlaza].clone(),
     );
     let mut building = rules.buildings["ancestral_hall"].clone();
-    building.district = "custom_plaza".into();
+    building.district = DistrictKind::Aerodrome;
     rules.buildings.insert("custom_hall".into(), building);
     let d = game.districts.get_mut(plaza).unwrap();
-    d.kind = "custom_plaza".into();
+    d.kind = DistrictKind::Aerodrome;
     d.buildings.extend([
         "ancestral_hall".into(),
         "custom_hall".into(),
@@ -306,7 +309,6 @@ fn lifecycle_profile_uses_current_owner_installed_definitions_and_no_rng() {
     assert!(!game.districts.contains(plaza));
     engine::transfer_city(&rules, &mut game, cities[0], ACTOR).unwrap();
     assert_eq!(query::trade_capacity(&rules, &game, ACTOR), 1);
-
 }
 
 #[test]

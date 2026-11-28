@@ -1,5 +1,6 @@
 //! Attacker modifiers, hidden city security and mission clocks.
 use super::*;
+use crate::model::DistrictKind;
 
 fn home_agent(s: &Spy) -> bool {
     matches!(s.status, MissionState::Home)
@@ -195,7 +196,7 @@ pub(super) fn actual_defense(rules: &Ruleset, game: &Game, actor: PlayerId, op: 
     });
     let plot = target_plot(game, city, district);
     let quarter = game.districts.iter().any(|(_, d)| {
-        d.kind == "diplomatic_quarter"
+        d.kind == DistrictKind::DiplomaticQuarter
             && crate::production::district_operational(d)
             && game.cities.get(d.city).is_some_and(|c| c.owner == owner)
             && plot.is_some_and(|p| game.board.distance(p, d.plot).is_some_and(|n| n <= 1))

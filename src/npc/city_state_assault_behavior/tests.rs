@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     Command, Simulator,
     geography::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
@@ -164,7 +165,7 @@ fn add_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     });
     let district = game.insert_district(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..District::default()
     });

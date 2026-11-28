@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, DifficultySettings, GameConfig, GameDifficulty, Simulator,
     civilization::CivilizationSelection,
@@ -612,7 +613,7 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     let mut rules = Ruleset::stock();
     rules
         .districts
-        .get_mut("city_center")
+        .get_mut(DistrictKind::CityCenter)
         .unwrap()
         .base_yields
         .faith = 101;
@@ -715,7 +716,10 @@ fn king_builder_is_granted_once_on_the_first_completed_district() {
     let mut sim = Simulator::new(rules.clone(), game(&rules, chosen)).unwrap();
     let city = found_capital(&mut sim, FIRST);
     assert_eq!(unit_count(&sim.game, FIRST, "builder"), 0);
-    for (tech, kind) in [("writing", "campus"), ("astrology", "holy_site")] {
+    for (tech, kind) in [
+        ("writing", DistrictKind::Campus),
+        ("astrology", DistrictKind::HolySite),
+    ] {
         grant_research(&rules, &mut sim.game, FIRST, tech, false).unwrap();
         sim.game.cities.get_mut(city).unwrap().population = 4;
         let order = sim

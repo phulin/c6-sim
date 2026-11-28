@@ -1,4 +1,5 @@
 //! Public-description coverage for this independent approximate simulator.
+use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -97,7 +98,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
     }
     let district = sim.game.districts.insert(District {
         city,
-        kind: "cothon".into(),
+        kind: DistrictKind::Cothon,
         plot: neighbors[0],
         ..Default::default()
     });
@@ -529,12 +530,12 @@ fn religious_round_recovery_uses_intact_faith_after_site_pillage_and_requires_re
     for (pillaged, expected) in [(false, 49), (true, 46)] {
         let (mut sim, city, site, _) = fixture();
         let rules = Arc::make_mut(&mut sim.rules);
-        let holy_site = rules.districts.get_mut("holy_site").unwrap();
+        let holy_site = rules.districts.get_mut(DistrictKind::HolySite).unwrap();
         holy_site.base_yields.faith = 140;
         holy_site.adjacency = c6_sim::yields::Yields::ZERO;
         rules.buildings.get_mut("shrine").unwrap().yields.faith = 250;
         let district = sim.game.districts.get_mut(site).unwrap();
-        district.kind = "holy_site".into();
+        district.kind = DistrictKind::HolySite;
         district.buildings = ["shrine".into()].into_iter().collect();
         district.pillaged = pillaged;
         let city = sim.game.cities.get(city).unwrap().plot;
@@ -594,7 +595,7 @@ fn foreign_holy_sites_supply_god_of_healing_and_stack_holy_waters_by_site() {
         let other_city = sim.game.players.get(owner).unwrap().cities[0];
         let district = sim.game.districts.insert(District {
             city: other_city,
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot: site,
             ..Default::default()
         });
@@ -640,7 +641,7 @@ fn embarked_units_skip_the_ordinary_bonus_on_nonfriendly_water() {
 #[test]
 fn moksha_requires_round_recovery_and_applies_to_land_and_religious_units() {
     let (mut sim, city, dock, plot) = fixture();
-    sim.game.districts.get_mut(dock).unwrap().kind = "harbor".into();
+    sim.game.districts.get_mut(dock).unwrap().kind = DistrictKind::Harbor;
     sim.game.cities.get_mut(city).unwrap().governor = Some("moksha".into());
     sim.game
         .players

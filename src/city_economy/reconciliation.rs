@@ -235,6 +235,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         hex::Board,
         ids::UnitId,
@@ -492,7 +493,7 @@ mod tests {
         let plot = PlotId(4);
         let district = game.districts.insert(District {
             city: destination,
-            kind: "entertainment_complex".into(),
+            kind: DistrictKind::EntertainmentComplex,
             plot,
             ..District::default()
         });
@@ -546,7 +547,7 @@ mod tests {
         }
         let campus = game.districts.insert(District {
             city,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: campus_plot,
             buildings: ["library".into()].into_iter().collect(),
             ..District::default()

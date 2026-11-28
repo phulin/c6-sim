@@ -1,6 +1,7 @@
 //! One-time grants and authoritative ongoing state, driven by canonical game facts.
 use super::*;
 use crate::engine::{GameEvent, ProductionSource};
+use crate::model::DistrictKind;
 use crate::modifier::UnitAcquisitionSource;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,7 +341,7 @@ fn complete_wonder(
                     let mut choices: Vec<_> = rules
                         .buildings
                         .iter()
-                        .filter(|(_, d)| d.district == "city_center")
+                        .filter(|(_, d)| d.district == DistrictKind::CityCenter)
                         .filter(|(k, _)| {
                             crate::query::can_produce(
                                 rules,
@@ -443,7 +444,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             actor,
             item: Production::District { kind, .. },
             ..
-        } if government_plaza_district(rules, kind) => {
+        } if government_plaza_district(rules, *kind) => {
             plaza_title(rules, game, *actor, 0, PlazaTitleSource::District);
         }
         GameEvent::ProductionCompleted {
@@ -452,8 +453,8 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             item: Production::District { kind, plot, .. },
             source: ProductionSource::Production | ProductionSource::Purchase,
             ..
-        } if diplomatic_quarter_district(rules, kind) => {
-            diplomatic_quarter_envoy(game, *actor, *city, *plot, kind);
+        } if diplomatic_quarter_district(rules, *kind) => {
+            diplomatic_quarter_envoy(game, *actor, *city, *plot, *kind);
         }
 
         GameEvent::ProductionCompleted {
@@ -572,9 +573,9 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
     for (key, city) in game.world.operational_wonders() {
         if wonder_charge_recipient(rules, key, recipient)
             && game
-            .cities
-            .get(*city)
-            .is_some_and(|c| c.owner == recipient.owner)
+                .cities
+                .get(*city)
+                .is_some_and(|c| c.owner == recipient.owner)
             && let Some(amount) = rules
                 .wonders
                 .get(key.as_str())
@@ -629,9 +630,11 @@ pub(crate) fn grant_existing_builder_charges(
             .builder_charged_units
             .entry(key.as_str().to_owned())
             .or_default();
-        for (id, unit) in game.units.iter_mut().filter(|(_, unit)| {
-            unit.owner == actor && wonder_charge_recipient(rules, key, unit)
-        }) {
+        for (id, unit) in game
+            .units
+            .iter_mut()
+            .filter(|(_, unit)| unit.owner == actor && wonder_charge_recipient(rules, key, unit))
+        {
             if charged.insert(id) {
                 unit.charges = unit.charges.saturating_add(amount);
             }
@@ -653,7 +656,7 @@ fn diplomatic_quarter_envoy(
     actor: PlayerId,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
 ) {
     let Some(host) = game.cities.get(city).filter(|host| host.owner == actor) else {
         return;
@@ -745,7 +748,7 @@ fn award_stock_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u
 
 pub(crate) fn plaza_buildings_destroyed(rules: &Ruleset, game: &mut Game, district: &District) {
     if !crate::government::uses_stock_access(rules)
-        || !government_plaza_district(rules, &district.kind)
+        || !government_plaza_district(rules, district.kind)
     {
         return;
     }

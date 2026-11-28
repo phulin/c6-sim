@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -172,7 +173,7 @@ fn landing_preserves_one_point_for_an_actual_spread_and_replays() {
     sim.game.board.get_mut(city_plot).unwrap().owner = Some(RIVAL);
     let center = sim.game.districts.insert(c6_sim::model::District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: city_plot,
         construction: c6_sim::production::ConstructionStatus::Complete,
         ..Default::default()

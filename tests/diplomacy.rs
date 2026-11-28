@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     action_space::Availability,
     content::stock_ruleset,
@@ -405,9 +406,15 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
         science: 1000,
         ..Yields::ZERO
     };
-    assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1000);
+    assert_eq!(
+        d::modify_city_yields(&rules, &game, first, base).science,
+        1000
+    );
     advance_owner_to(&rules, &mut game, a, 5);
-    assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1495);
+    assert_eq!(
+        d::modify_city_yields(&rules, &game, first, base).science,
+        1495
+    );
     act(
         &rules,
         &mut game,
@@ -417,10 +424,19 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
             city: Some(second),
         },
     );
-    assert_eq!(d::modify_city_yields(&rules, &game, first, base).science, 1000);
-    assert_eq!(d::modify_city_yields(&rules, &game, second, base).science, 1000);
+    assert_eq!(
+        d::modify_city_yields(&rules, &game, first, base).science,
+        1000
+    );
+    assert_eq!(
+        d::modify_city_yields(&rules, &game, second, base).science,
+        1000
+    );
     advance_owner_to(&rules, &mut game, a, 10);
-    assert_eq!(d::modify_city_yields(&rules, &game, second, base).science, 1380);
+    assert_eq!(
+        d::modify_city_yields(&rules, &game, second, base).science,
+        1380
+    );
     assert!(
         d::validate(
             &rules,
@@ -551,7 +567,7 @@ fn rebellion_preserves_city_and_district_identity_then_defection_is_external() {
     let _strong = city(&mut game, b, PlotId(6), 30);
     let district = game.districts.insert(District {
         city: weak,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: PlotId(7),
         ..District::default()
     });
@@ -1064,7 +1080,7 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
     game.players.get_mut(a).unwrap().capital = Some(capital);
     let campus = game.districts.insert(District {
         city: capital,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: PlotId(2),
         buildings: ["library".into()].into(),
         ..District::default()

@@ -1,4 +1,5 @@
 //! Independent public-documentation profile, not native Civ VI parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -83,7 +84,7 @@ fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     });
     let district = g.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -244,13 +245,17 @@ fn mission_yields_research_and_district_replacements_use_installed_definition() 
         }
     );
     for (kind, neighbor) in [
-        ("seowon", PlotId(55)),
-        ("lavra", PlotId(44)),
-        ("campus", PlotId(68)),
+        (DistrictKind::Seowon, PlotId(55)),
+        (DistrictKind::Lavra, PlotId(44)),
+        (DistrictKind::Campus, PlotId(68)),
     ] {
         assert!(g.board.neighbors(plot).contains(&neighbor));
         let district = g.districts.insert(District {
-            city: if kind == "campus" { c[0] } else { c[1] },
+            city: if kind == DistrictKind::Campus {
+                c[0]
+            } else {
+                c[1]
+            },
             kind: kind.into(),
             plot: neighbor,
             ..Default::default()
@@ -790,7 +795,7 @@ fn colonial_capture_builders_repeat_and_defer_through_shared_grant_path() {
 fn colonial_district_production_uses_original_capital_current_owner_and_known_continents() {
     let (mut r, mut g, c) = scenario();
     let item = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: PlotId(56),
         layout: Default::default(),
     };
@@ -855,7 +860,7 @@ fn founding_colony_commands_grant_builder_and_stack_ancestral_hall() {
             let plaza_plot = PlotId(14);
             let d = g.districts.insert(District {
                 city: c[0],
-                kind: "government_plaza".into(),
+                kind: DistrictKind::GovernmentPlaza,
                 plot: plaza_plot,
                 buildings: ["ancestral_hall".into()].into(),
                 ..Default::default()

@@ -1,4 +1,5 @@
 //! Independent public-description profile, without native parity claims.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -100,7 +101,7 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let capital = g.players.get(owner).unwrap().capital.is_none();
     let center = g.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });

@@ -1,4 +1,5 @@
 //! Canal construction, placement, and naval movement.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -78,7 +79,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
         .districts
         .iter()
         .copied()
-        .find(|id| sim.game.districts.get(*id).unwrap().kind == "city_center")
+        .find(|id| sim.game.districts.get(*id).unwrap().kind == DistrictKind::CityCenter)
         .unwrap();
     sim.game.districts.get_mut(center_district).unwrap().plot = center;
     sim.game.board.get_mut(center).unwrap().district = Some(center_district);
@@ -128,7 +129,7 @@ fn ordinary(game: &Game, plot: PlotId) -> Production {
     })
     .unwrap();
     Production::District {
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         plot,
         layout: DistrictLayout::NavalPassage { ports },
     }
@@ -160,7 +161,7 @@ fn stock_galley_reaches_a_coastal_city_center_off_the_canal_ports() {
     }
     let district = game.districts.insert(District {
         city,
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         plot,
         layout: DistrictLayout::NavalPassage { ports },
         ..Default::default()
@@ -221,7 +222,7 @@ fn stock_city_center_keeps_canal_access_until_rebuilt_and_reloads_completed_cana
     home_city.territory.remove(&center);
     let center_district = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: center,
         ..Default::default()
     });
@@ -391,7 +392,7 @@ fn rejects_hills_junctions_adjacent_openings_and_chains() {
     let _ = third;
     let adjacent_canal = game.districts.insert(District {
         city,
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         plot: a,
         ..Default::default()
     });
@@ -447,7 +448,7 @@ fn panama_reserves_completes_real_side_canals_and_rejects_forged_axis() {
     ));
     production::validate_state(&rules, &game).unwrap();
     let side_order = Production::District {
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         plot: side,
         layout: DistrictLayout::NavalPassage {
             ports: plan.districts[0].ports,
@@ -459,7 +460,7 @@ fn panama_reserves_completes_real_side_canals_and_rejects_forged_axis() {
     finish(&rules, &mut game, city);
     assert!(canals::naval_passage(&rules, &game, side));
     assert!(canals::naval_passage(&rules, &game, plot));
-    assert_eq!(game.flow.pending_events.iter().filter(|event|matches!(event,c6_sim::engine::GameEvent::ProductionCompleted{item:Production::District{kind,..},source:c6_sim::engine::ProductionSource::Grant,..} if kind=="canal")).count(),1);
+    assert_eq!(game.flow.pending_events.iter().filter(|event|matches!(event,c6_sim::engine::GameEvent::ProductionCompleted{item:Production::District{kind,..},source:c6_sim::engine::ProductionSource::Grant,..} if *kind==DistrictKind::Canal)).count(),1);
     assert!(!engine::complete_city_production(
         &rules,
         &mut game,
@@ -550,7 +551,7 @@ fn panama_race_clears_only_incomplete_adjacent_canals_of_the_losing_city() {
         let id = game.districts.insert(District {
             city,
             plot,
-            kind: "canal".into(),
+            kind: DistrictKind::Canal,
             construction,
             layout: DistrictLayout::NavalPassage { ports },
             ..Default::default()
@@ -726,8 +727,8 @@ fn destroying_a_reserved_side_releases_the_parent_commitment() {
 #[test]
 fn installed_capability_and_effect_follow_custom_keys() {
     let (mut rules, mut game, _, city) = fixture();
-    let canal = rules.districts.remove("canal").unwrap();
-    rules.districts.insert("custom_lock".into(), canal);
+    let canal = rules.districts.remove(DistrictKind::Canal).unwrap();
+    rules.districts.insert(DistrictKind::Aerodrome, canal);
     let panama = rules.wonders.remove("panama_canal").unwrap();
     rules.wonders.insert("custom_cut".into(), panama);
     let plot = at(&game, game.cities.get(city).unwrap().plot, 0);
@@ -738,7 +739,7 @@ fn installed_capability_and_effect_follow_custom_keys() {
         .into_iter()
         .find(|p| p.axis == 0)
         .unwrap();
-    assert_eq!(plan.districts[0].kind, "custom_lock");
+    assert_eq!(plan.districts[0].kind, DistrictKind::Aerodrome);
     let item = Production::Wonder {
         kind: "custom_cut".into(),
         plot,
@@ -751,8 +752,14 @@ fn installed_capability_and_effect_follow_custom_keys() {
     game.board.get_mut(plot).unwrap().route_pillaged = true; // Road damage does not pillage a wonder.
     assert!(canals::naval_passage(&rules, &game, plot));
     assert!(
-        c6_sim::tactics::pillage_reward(&rules, &game, game.active_player, "custom_lock", true)
-            .is_some()
+        c6_sim::tactics::pillage_reward(
+            &rules,
+            &game,
+            game.active_player,
+            DistrictKind::Aerodrome.as_str(),
+            true
+        )
+        .is_some()
     );
 }
 
@@ -773,7 +780,7 @@ fn ambiguous_ordinary_lots_enumerate_only_two_port_connections() {
     let sim = Simulator::new(Arc::new(rules.clone()), game.clone()).unwrap();
     for ports in pairs {
         let item = Production::District {
-            kind: "canal".into(),
+            kind: DistrictKind::Canal,
             plot,
             layout: DistrictLayout::NavalPassage { ports },
         };
@@ -849,7 +856,7 @@ fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId,
         });
         let district = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -903,7 +910,7 @@ fn installed_panama(
         ports.sort();
         let id = game.districts.insert(District {
             city,
-            kind: "canal".into(),
+            kind: DistrictKind::Canal,
             plot: side,
             layout: DistrictLayout::NavalPassage { ports },
             ..Default::default()
@@ -914,7 +921,7 @@ fn installed_panama(
         ids.push(id);
         districts.push(canals::CanalDistrictPlan {
             plot: side,
-            kind: "canal".into(),
+            kind: DistrictKind::Canal,
             ports,
         });
     }
@@ -957,7 +964,7 @@ fn maritime_trade_uses_channel_domains_yields_progression_and_no_range_reset() {
     game.players.get_mut(actor).unwrap().cities.push(relay);
     let center = game.districts.insert(District {
         city: relay,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: line[12],
         ..Default::default()
     });
@@ -1044,7 +1051,7 @@ fn land_trade_crosses_canal_banks_without_becoming_a_maritime_leg() {
     }
     let district = game.districts.insert(District {
         city: from,
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         plot,
         layout: DistrictLayout::NavalPassage { ports },
         ..Default::default()

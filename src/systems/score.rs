@@ -3,7 +3,7 @@
 use crate::{
     civilization::{self, ContentKind},
     ids::PlayerId,
-    model::{City, Game, Player, PlayerKind},
+    model::{City, DistrictKind, Game, Player, PlayerKind},
     research::ResearchKind,
     rules::Ruleset,
 };
@@ -157,7 +157,7 @@ impl ScoreBreakdown {
             self.districts += u64::from(
                 rules
                     .districts
-                    .get(district.kind.as_str())
+                    .get(district.kind)
                     .is_some_and(|def| def.specialty),
             );
             self.unique_districts += u64::from(
@@ -167,7 +167,9 @@ impl ScoreBreakdown {
                     .filter(|content| content.kind == ContentKind::District)
                     .and_then(|content| content.replaces.as_deref())
                     .is_some_and(|base| {
-                        rules.districts.get(base).is_some_and(|def| def.specialty)
+                        DistrictKind::from_key(base)
+                            .and_then(|base| rules.districts.get(base))
+                            .is_some_and(|def| def.specialty)
                             && civilization::replacement_for(
                                 rules,
                                 owner,

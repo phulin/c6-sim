@@ -1,5 +1,6 @@
 use super::configuration_fixture;
 use super::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::*,
@@ -147,7 +148,7 @@ fn placement_clears_once_without_harvest_and_reserves_after_switch_and_snapshot(
         query::tile_yields(&rules, &game, plot),
         c6_sim::yields::Yields::ZERO
     );
-    assert!(query::can_place_district(&rules, &game, city, plot, "campus").is_err());
+    assert!(query::can_place_district(&rules, &game, city, plot, DistrictKind::Campus).is_err());
     assert!(query::can_produce(&rules, &game, city, &wonder("oracle", plot)).is_err());
     select(&rules, &mut game, city, order.clone());
     assert_eq!(production::progress(&game, city), 123);
@@ -734,7 +735,7 @@ fn stock_transfer_rebuilds_production_and_keeps_completed_infrastructure() {
         .technologies
         .insert("writing".into());
     let campus = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: site,
         layout: DistrictLayout::SinglePlot,
     };
@@ -981,7 +982,7 @@ fn mahabodhi_retains_woods_and_resumes_after_placement_adjacency_changes() {
         .unwrap();
     let holy = game.districts.insert(District {
         city,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         plot: holy_plot,
         buildings: ["shrine".into(), "temple".into()].into(),
         ..Default::default()

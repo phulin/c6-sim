@@ -55,8 +55,8 @@ pub(crate) fn effects_for(
                             && crate::civilization::is_kind(
                                 rules,
                                 crate::civilization::ContentKind::District,
-                                &d.kind,
-                                family,
+                                d.kind.as_str(),
+                                family.as_str(),
                             )
                     }),
             };

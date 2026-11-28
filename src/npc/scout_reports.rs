@@ -597,6 +597,7 @@ fn has_return_route(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         MovementPoints, air,
         engine::{AttackMode, AttackTarget, Command, Simulator},
@@ -1206,10 +1207,15 @@ mod tests {
         }
     }
 
-    fn install_city_district(game: &mut Game, target: RaidTarget, plot: PlotId, kind: &str) {
+    fn install_city_district(
+        game: &mut Game,
+        target: RaidTarget,
+        plot: PlotId,
+        kind: DistrictKind,
+    ) {
         let city = game.cities.get_mut(target.city).unwrap();
         let district = game.districts.insert(District {
-            kind: kind.into(),
+            kind,
             plot,
             city: target.city,
             ..District::default()
@@ -1244,9 +1250,9 @@ mod tests {
             state.hp = 200;
             state.loyalty = 100;
             game.board.get_mut(city.plot).unwrap().city = Some(city.city);
-            install_city_district(&mut game, city, city.plot, "city_center");
+            install_city_district(&mut game, city, city.plot, DistrictKind::CityCenter);
         }
-        install_city_district(&mut game, target, campus, "campus");
+        install_city_district(&mut game, target, campus, DistrictKind::Campus);
 
         let component = CityComponent::for_target(&game, target).unwrap();
         camps::start_reported_raid(&rules, &mut game, CAMP, target, component);
@@ -1574,7 +1580,7 @@ mod tests {
             city.population = 1;
             game.board.get_mut(center).unwrap().city = Some(target.city);
             let mut center_district = District {
-                kind: "city_center".into(),
+                kind: DistrictKind::CityCenter,
                 plot: center,
                 city: target.city,
                 ..District::default()
@@ -1583,7 +1589,7 @@ mod tests {
             for district in [
                 center_district,
                 District {
-                    kind: "encampment".into(),
+                    kind: DistrictKind::Encampment,
                     plot: encampment,
                     city: target.city,
                     fortification: Some(Default::default()),

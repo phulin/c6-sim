@@ -310,9 +310,9 @@ fn sources(evaluation: &mut HousingEvaluator<'_, '_>) {
         let Some(district) = game.districts.get(id) else {
             continue;
         };
-        if let Some(definition) = rules.districts.get(district.kind.as_str()) {
+        if let Some(definition) = rules.districts.get(district.kind) {
             evaluation.add(
-                HousingSource::District(id, &district.kind),
+                HousingSource::District(id, district.kind.as_str()),
                 HousingEffect::District {
                     amount: definition.housing,
                     district,

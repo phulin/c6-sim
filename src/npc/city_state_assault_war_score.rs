@@ -193,6 +193,7 @@ pub(crate) fn record_combat(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         MovementPoints, diplomacy,
         engine::{AttackTarget, Command, Simulator},
@@ -260,12 +261,12 @@ mod tests {
         id
     }
 
-    fn district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+    fn district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind) -> DistrictId {
         let id = game.insert_district(District {
             city,
-            kind: kind.into(),
+            kind,
             plot,
-            fortification: (kind == "encampment").then(DistrictFortification::default),
+            fortification: (kind == DistrictKind::Encampment).then(DistrictFortification::default),
             ..District::default()
         });
         let live = game.cities.get_mut(city).unwrap();
@@ -289,7 +290,7 @@ mod tests {
         });
         game.players.get_mut(owner).unwrap().cities.push(city);
         game.board.get_mut(plot).unwrap().city = Some(city);
-        district(game, city, plot, "city_center");
+        district(game, city, plot, DistrictKind::CityCenter);
         city
     }
 
@@ -399,7 +400,7 @@ mod tests {
         let center = PlotId(14);
         let city = city(&mut game, MAJOR, center);
         let encampment = PlotId(15);
-        let encampment_id = district(&mut game, city, encampment, "encampment");
+        let encampment_id = district(&mut game, city, encampment, DistrictKind::Encampment);
         game.players
             .get_mut(observer)
             .unwrap()
@@ -505,7 +506,7 @@ mod tests {
             game.diplomacy.relation_mut(MAJOR, OTHER_MAJOR).at_war = true;
             let target = unit(&mut game, OTHER_MAJOR, PlotId(15), "warrior", 1);
             let shot = if encampment {
-                let district = district(&mut game, city, PlotId(16), "encampment");
+                let district = district(&mut game, city, PlotId(16), DistrictKind::Encampment);
                 tactics::Command::DistrictRangedAttack { district, target }
             } else {
                 tactics::Command::CityRangedAttack { city, target }

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     content::stock_ruleset,
@@ -448,7 +449,7 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         .districts
         .iter()
         .copied()
-        .find(|id| game.districts.get(*id).unwrap().kind == "city_center")
+        .find(|id| game.districts.get(*id).unwrap().kind == DistrictKind::CityCenter)
         .unwrap();
     for (level, wall) in ["ancient_walls", "medieval_walls", "renaissance_walls"]
         .into_iter()
@@ -490,14 +491,14 @@ fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
     }
     game.world.wonders.insert("pyramids".into(), city);
     assert_eq!(
-        query::district_adjacency(&rules, &game, center, "theater_square"),
+        query::district_adjacency(&rules, &game, center, DistrictKind::TheaterSquare),
         c6_sim::yields::Yields::ZERO
     );
     let wonder = neighbors[0];
     game.board.get_mut(wonder).unwrap().wonder = Some("pyramids".into());
     assert_eq!(
-        query::district_adjacency(&rules, &game, center, "theater_square"),
-        rules.districts["theater_square"]
+        query::district_adjacency(&rules, &game, center, DistrictKind::TheaterSquare),
+        rules.districts[DistrictKind::TheaterSquare]
             .adjacency
             .scale_percent(200)
     );
@@ -506,11 +507,17 @@ fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
         c6_sim::yields::Yields::ZERO
     );
     assert!(!query::workable_plots(&game, city).contains(&wonder));
-    let def = rules.districts.get_mut("theater_square").unwrap();
+    let def = rules
+        .districts
+        .get_mut(DistrictKind::TheaterSquare)
+        .unwrap();
     def.requirements = Default::default();
     def.population_required = 0;
     def.specialty = false;
-    assert!(query::can_place_district(&rules, &game, city, wonder, "theater_square").is_err());
+    assert!(
+        query::can_place_district(&rules, &game, city, wonder, DistrictKind::TheaterSquare)
+            .is_err()
+    );
 }
 
 #[test]
@@ -543,7 +550,7 @@ fn completed_trade_routes_stop_income_and_keep_the_live_trader() {
         let capital = game.players.get(owner).unwrap().capital.is_none();
         let center = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -653,7 +660,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     });
     let center = game.districts.insert(District {
         city: extra,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: extra_plot,
         ..Default::default()
     });
@@ -676,7 +683,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
         .unwrap();
     let district = game.districts.insert(District {
         city,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: district_plot,
         buildings: ["market".into()].into(),
         ..District::default()
@@ -774,7 +781,7 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
         });
     let district = game.districts.insert(District {
         city,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         buildings: ["market".into()].into(),
         ..District::default()
     });

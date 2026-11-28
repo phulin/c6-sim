@@ -1,4 +1,5 @@
 //! Rock Band venue eligibility and concert settlement.
+use crate::model::DistrictKind;
 mod decisions;
 use crate::{culture, ids::*, model::*, rules::*};
 pub use decisions::DecisionScope;
@@ -227,16 +228,31 @@ const STOCK_VENUE_BUILDINGS: [(&str, i32); 13] = [
     ("aquatics_center", 750),
 ];
 
-fn stock_district_venue_bonus(kind: &str, band: &Band) -> (i32, u8) {
+fn stock_district_venue_bonus(kind: DistrictKind, band: &Band) -> (i32, u8) {
     let has = |promotion| band.promotions.contains(&promotion);
     match kind {
-        "theater_square" | "acropolis" if has(Promotion::GlamRock) => (0, 2),
-        "entertainment_complex" | "street_carnival" | "hippodrome" if has(Promotion::ArenaRock) => {
+        DistrictKind::TheaterSquare | DistrictKind::Acropolis if has(Promotion::GlamRock) => (0, 2),
+        DistrictKind::EntertainmentComplex
+        | DistrictKind::StreetCarnival
+        | DistrictKind::Hippodrome
+            if has(Promotion::ArenaRock) =>
+        {
             (0, 2)
         }
-        "water_park" | "copacabana" if has(Promotion::ReggaeRock) => (0, 2),
-        "campus" | "spaceport" | "seowon" | "observatory" if has(Promotion::SpaceRock) => (500, 1),
-        "harbor" | "royal_navy_dockyard" | "cothon" if has(Promotion::SurfBand) => (500, 1),
+        DistrictKind::WaterPark | DistrictKind::Copacabana if has(Promotion::ReggaeRock) => (0, 2),
+        DistrictKind::Campus
+        | DistrictKind::Spaceport
+        | DistrictKind::Seowon
+        | DistrictKind::Observatory
+            if has(Promotion::SpaceRock) =>
+        {
+            (500, 1)
+        }
+        DistrictKind::Harbor | DistrictKind::RoyalNavyDockyard | DistrictKind::Cothon
+            if has(Promotion::SurfBand) =>
+        {
+            (500, 1)
+        }
         _ => (0, 0),
     }
 }
@@ -258,7 +274,7 @@ fn stock_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Opt
     let mut tourism = if is_wonder { 1000 } else { 0 };
     let mut level = u8::from(is_wonder && has(Promotion::AlbumCoverArt));
     if let Some(district) = plot.district.and_then(|id| game.districts.get(id)) {
-        if district.kind == "city_center" {
+        if district.kind == DistrictKind::CityCenter {
             return None;
         }
         // Admission checks individual building damage. Installed buildings
@@ -269,7 +285,7 @@ fn stock_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> Opt
                 eligible |= district.buildings.is_unpillaged(key);
             }
         }
-        let (district_tourism, district_level) = stock_district_venue_bonus(&district.kind, band);
+        let (district_tourism, district_level) = stock_district_venue_bonus(district.kind, band);
         eligible |= district_tourism > 0 && crate::production::district_operational(district);
         tourism += district_tourism;
         level += district_level;
@@ -334,22 +350,22 @@ fn authored_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> 
         .filter(|d| !d.pillaged)
     {
         let has_building = |keys: &[&str]| keys.iter().any(|k| d.building_operational(k));
-        let level = match d.kind.as_str() {
-            "theater_square" if has(Promotion::GlamRock) => 2,
-            "entertainment_complex" if has(Promotion::ArenaRock) => 2,
-            "water_park" if has(Promotion::ReggaeRock) => 2,
+        let level = match d.kind {
+            DistrictKind::TheaterSquare if has(Promotion::GlamRock) => 2,
+            DistrictKind::EntertainmentComplex if has(Promotion::ArenaRock) => 2,
+            DistrictKind::WaterPark if has(Promotion::ReggaeRock) => 2,
             _ => 0,
         };
-        let (low, high) = match d.kind.as_str() {
-            "theater_square" => (
+        let (low, high) = match d.kind {
+            DistrictKind::TheaterSquare => (
                 has_building(&["amphitheater", "marae"]),
                 has_building(&["broadcast_center", "film_studio"]),
             ),
-            "entertainment_complex" => (
+            DistrictKind::EntertainmentComplex => (
                 has_building(&["arena", "tlachtli"]),
                 has_building(&["stadium"]),
             ),
-            "water_park" => (
+            DistrictKind::WaterPark => (
                 has_building(&["ferris_wheel"]),
                 has_building(&["aquatics_center"]),
             ),
@@ -365,7 +381,7 @@ fn authored_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> 
                 level,
             );
         }
-        if d.kind == "campus" {
+        if d.kind == DistrictKind::Campus {
             let university = has_building(&["university", "madrasa", "navigation_school"]);
             if university || has(Promotion::SpaceRock) {
                 add(
@@ -378,7 +394,7 @@ fn authored_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> 
                 );
             }
         }
-        if d.kind == "harbor" {
+        if d.kind == DistrictKind::Harbor {
             let shipyard = has_building(&["shipyard"]);
             if shipyard || has(Promotion::SurfBand) {
                 add(
@@ -391,7 +407,7 @@ fn authored_venue_bonuses(game: &Game, at: PlotId, plot: &Plot, band: &Band) -> 
                 );
             }
         }
-        if d.kind == "spaceport" && has(Promotion::SpaceRock) {
+        if d.kind == DistrictKind::Spaceport && has(Promotion::SpaceRock) {
             add(500, 1);
         }
     }

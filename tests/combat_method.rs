@@ -1,6 +1,7 @@
 //! Public-rule profile: ranged-defense promotions exclude bombard damage.
 //! Fighter strikes use ranged strength; bomber strikes use bombard strength.
 //! See docs/tactics.md for public references; these are simulator regressions.
+use c6_sim::model::DistrictKind;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -360,7 +361,7 @@ fn siege_bombard_uses_full_strength_against_city_and_encampment() {
         let (target, site) = if encampment {
             let district = game.districts.insert(District {
                 city,
-                kind: "encampment".into(),
+                kind: DistrictKind::Encampment,
                 plot: to,
                 fortification: Some(Default::default()),
                 ..Default::default()

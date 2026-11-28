@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
@@ -18,7 +19,9 @@ fn fixture() -> (Ruleset, Game, PlayerId) {
     let r = Ruleset::stock();
     let mut g = new_game(&r, GameConfig::default()).unwrap();
     let p = g.active_player;
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(12, 12, false, Plot::default());
     g.units = Default::default();
     g.world.camps.clear();
@@ -54,7 +57,9 @@ fn put(g: &mut Game, k: NaturalWonder) -> WonderId {
     let d = definition(k);
     let ts = tiles(g, k);
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for t in &mut g.board.plots {
         t.terrain = match d.habitat {
             Habitat::Desert => Terrain::Desert,
@@ -159,7 +164,7 @@ fn wonder_adjacency_stacks_per_tile_and_unique_conditional_yields_apply() {
     let y = tile_yields(&r, &g, p);
     assert!(n > 1);
     assert_eq!(y.science, n * 100);
-    assert_eq!(district_adjacency(&g, p, "holy_site"), n * 200);
+    assert_eq!(district_adjacency(&g, p, DistrictKind::HolySite), n * 200);
     let (r, mut g, _) = fixture();
     put(&mut g, NaturalWonder::EyeOfTheSahara);
     let p = at(&g, 3, 3);
@@ -512,7 +517,7 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
     player.technologies.insert("sailing".into());
     let district = sim.game.districts.insert(District {
         city,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: harbor,
         ..Default::default()
     });
@@ -1015,7 +1020,7 @@ fn dams_and_canals_each_raise_adjacent_appeal() {
     let canal = at(&game, 1, 3);
     game.board.get_mut(dam).unwrap().feature = Some(Feature::Floodplains);
     assert_eq!(appeal_value(&game, plot), -1);
-    for (site, kind, expected) in [(dam, "dam", 0), (canal, "canal", 1)] {
+    for (site, kind, expected) in [(dam, DistrictKind::Dam, 0), (canal, DistrictKind::Canal, 1)] {
         let district = game.districts.insert(District {
             kind: kind.into(),
             plot: site,
@@ -1055,20 +1060,23 @@ fn stock_unique_districts_contribute_appeal_across_borders() {
     template.board.get_mut(recipient).unwrap().owner = Some(neighbor);
 
     for (kind, expected) in [
-        ("lavra", 1),
-        ("acropolis", 1),
-        ("street_carnival", 1),
-        ("copacabana", 1),
-        ("hippodrome", 1),
-        ("hansa", -1),
-        ("oppidum", -1),
-        ("ikanda", -1),
-        ("thanh", -1),
-        ("seowon", 0),
+        (DistrictKind::Lavra, 1),
+        (DistrictKind::Acropolis, 1),
+        (DistrictKind::StreetCarnival, 1),
+        (DistrictKind::Copacabana, 1),
+        (DistrictKind::Hippodrome, 1),
+        (DistrictKind::Hansa, -1),
+        (DistrictKind::Oppidum, -1),
+        (DistrictKind::Ikanda, -1),
+        (DistrictKind::Thanh, -1),
+        (DistrictKind::Seowon, 0),
     ] {
         let mut game = template.clone();
         let player = game.players.get_mut(owner).unwrap();
-        let civilization = rules.unique_content[kind].civilization.as_ref().unwrap();
+        let civilization = rules.unique_content[kind.as_str()]
+            .civilization
+            .as_ref()
+            .unwrap();
         player.civilization = civilization.into();
         player.leader = (&rules.civilizations[civilization].default_leader).into();
         let def = &rules.districts[kind];
@@ -1077,7 +1085,7 @@ fn stock_unique_districts_contribute_appeal_across_borders() {
             .extend(def.requirements.technology.clone());
         player.civics.extend(def.requirements.civic.clone());
         let plot = game.board.get_mut(source).unwrap();
-        plot.hills = matches!(kind, "acropolis" | "seowon");
+        plot.hills = matches!(kind, DistrictKind::Acropolis | DistrictKind::Seowon);
         if def.coastal {
             plot.terrain = Terrain::Coast;
         }
@@ -1127,7 +1135,7 @@ fn pillaged_improvements_and_districts_each_lower_adjacent_appeal() {
     let farm = at(&game, 3, 3);
     let industrial_zone = at(&game, 1, 3);
     let district = game.districts.insert(District {
-        kind: "industrial_zone".into(),
+        kind: DistrictKind::IndustrialZone,
         plot: industrial_zone,
         ..Default::default()
     });
@@ -1224,13 +1232,16 @@ fn pamukkale_extra_adjacency_and_permanent_amenities_survive_tile_transfer() {
         territory: [a].into(),
         ..Default::default()
     });
-    assert_eq!(district_adjacency(&g, at(&g, 2, 3), "holy_site"), 300);
+    assert_eq!(
+        district_adjacency(&g, at(&g, 2, 3), DistrictKind::HolySite),
+        300
+    );
     assert_eq!(city_amenities(&g, c), 1);
     refresh_city_effects(&mut g);
     let site = at(&g, 2, 3);
     let d = g.districts.insert(District {
         city: c,
-        kind: "entertainment_complex".into(),
+        kind: DistrictKind::EntertainmentComplex,
         plot: site,
         ..Default::default()
     });
@@ -1410,7 +1421,9 @@ fn astrology_and_foreign_trade_require_real_discovery_and_ocean_start_learns_fir
     assert!(has_boost(&r, &g, p, "astrology", false));
     let (r, mut g, p) = fixture();
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for t in &mut g.board.plots {
         t.terrain = Terrain::Ocean;
     }
@@ -1535,7 +1548,7 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
     let d = g.districts.insert(District {
         city: c,
         plot: away,
-        kind: "aerodrome".into(),
+        kind: DistrictKind::Aerodrome,
         ..Default::default()
     });
     g.cities.get_mut(c).unwrap().districts.push(d);
@@ -1546,8 +1559,10 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
             actor: p,
             city: c,
             item: Production::District {
-                kind: "aerodrome".into(),
-                plot: away, layout: Default::default() },
+                kind: DistrictKind::Aerodrome,
+                plot: away,
+                layout: Default::default(),
+            },
             source: ProductionSource::Production,
             plaza_legacy_resolved: false,
         },

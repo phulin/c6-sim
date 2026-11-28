@@ -1,4 +1,5 @@
 //! Standard Gathering Storm district costs, upkeep, unlocks and ordinary adjacency.
+use crate::model::DistrictKind;
 use crate::{
     geography::NaturalWonder::{GreatBarrierReef, Pamukkale},
     model::Feature::{Geothermal, Rainforest, Reef, Woods},
@@ -9,33 +10,33 @@ use crate::{
 };
 use std::num::NonZeroU8;
 #[rustfmt::skip]
-const DISTRICTS: &[(&str, &str, i32, i32, &str, &str)] = &[
+const DISTRICTS: &[(DistrictKind, &str, i32, i32, &str, &str)] = &[
     // Key, name, Production cost, Gold maintenance, technology, civic.
-    ("campus", "Campus", 54, 1, "writing", ""),
-    ("holy_site", "Holy Site", 54, 1, "astrology", ""),
-    ("encampment", "Encampment", 54, 1, "bronze_working", ""),
-    ("harbor", "Harbor", 54, 0, "celestial_navigation", ""),
-    ("commercial_hub", "Commercial Hub", 54, 0, "currency", ""),
-    ("entertainment_complex", "Entertainment Complex", 54, 1, "", "games_and_recreation"),
-    ("theater_square", "Theater Square", 54, 1, "", "drama_and_poetry"),
-    ("industrial_zone", "Industrial Zone", 54, 1, "apprenticeship", ""),
-    ("aqueduct", "Aqueduct", 36, 0, "engineering", ""),
-    ("neighborhood", "Neighborhood", 54, 0, "", "urbanization"),
-    ("aerodrome", "Aerodrome", 54, 1, "flight", ""),
-    ("spaceport", "Spaceport", 1800, 0, "rocketry", ""),
-    ("government_plaza", "Government Plaza", 30, 1, "", "state_workforce"),
-    ("water_park", "Water Park", 54, 1, "", "natural_history"),
-    ("dam", "Dam", 81, 0, "buttress", ""),
-    ("canal", "Canal", 81, 0, "steam_power", ""),
-    ("diplomatic_quarter", "Diplomatic Quarter", 30, 1, "mathematics", ""),
-    ("preserve", "Preserve", 54, 0, "", "mysticism"),
+    (DistrictKind::Campus, "Campus", 54, 1, "writing", ""),
+    (DistrictKind::HolySite, "Holy Site", 54, 1, "astrology", ""),
+    (DistrictKind::Encampment, "Encampment", 54, 1, "bronze_working", ""),
+    (DistrictKind::Harbor, "Harbor", 54, 0, "celestial_navigation", ""),
+    (DistrictKind::CommercialHub, "Commercial Hub", 54, 0, "currency", ""),
+    (DistrictKind::EntertainmentComplex, "Entertainment Complex", 54, 1, "", "games_and_recreation"),
+    (DistrictKind::TheaterSquare, "Theater Square", 54, 1, "", "drama_and_poetry"),
+    (DistrictKind::IndustrialZone, "Industrial Zone", 54, 1, "apprenticeship", ""),
+    (DistrictKind::Aqueduct, "Aqueduct", 36, 0, "engineering", ""),
+    (DistrictKind::Neighborhood, "Neighborhood", 54, 0, "", "urbanization"),
+    (DistrictKind::Aerodrome, "Aerodrome", 54, 1, "flight", ""),
+    (DistrictKind::Spaceport, "Spaceport", 1800, 0, "rocketry", ""),
+    (DistrictKind::GovernmentPlaza, "Government Plaza", 30, 1, "", "state_workforce"),
+    (DistrictKind::WaterPark, "Water Park", 54, 1, "", "natural_history"),
+    (DistrictKind::Dam, "Dam", 81, 0, "buttress", ""),
+    (DistrictKind::Canal, "Canal", 81, 0, "steam_power", ""),
+    (DistrictKind::DiplomaticQuarter, "Diplomatic Quarter", 30, 1, "mathematics", ""),
+    (DistrictKind::Preserve, "Preserve", 54, 0, "", "mysticism"),
 ];
 fn key(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.into())
 }
 
 /// Stock yields paid to the origin for each completed destination district.
-pub(crate) fn trade_route_yields(district: &str, international: bool) -> Yields {
+pub(crate) fn trade_route_yields(district: DistrictKind, international: bool) -> Yields {
     let food = Yields {
         food: 100,
         ..Yields::ZERO
@@ -50,47 +51,52 @@ pub(crate) fn trade_route_yields(district: &str, international: bool) -> Yields 
         ..Yields::ZERO
     };
     let (domestic, foreign) = match district {
-        "city_center" => (food_and_production, gold),
-        "holy_site" | "lavra" => (
+        DistrictKind::CityCenter => (food_and_production, gold),
+        DistrictKind::HolySite | DistrictKind::Lavra => (
             food,
             Yields {
                 faith: 100,
                 ..Yields::ZERO
             },
         ),
-        "campus" | "seowon" | "observatory" => (
+        DistrictKind::Campus | DistrictKind::Seowon | DistrictKind::Observatory => (
             food,
             Yields {
                 science: 100,
                 ..Yields::ZERO
             },
         ),
-        "encampment" | "ikanda" | "thanh" | "industrial_zone" | "hansa" | "oppidum" => {
-            (production, production)
-        }
-        "harbor" | "royal_navy_dockyard" | "cothon" | "commercial_hub" | "suguba" => {
-            (production, gold)
-        }
-        "entertainment_complex"
-        | "street_carnival"
-        | "hippodrome"
-        | "water_park"
-        | "copacabana" => (food, food),
-        "theater_square" | "acropolis" => (
+        DistrictKind::Encampment
+        | DistrictKind::Ikanda
+        | DistrictKind::Thanh
+        | DistrictKind::IndustrialZone
+        | DistrictKind::Hansa
+        | DistrictKind::Oppidum => (production, production),
+        DistrictKind::Harbor
+        | DistrictKind::RoyalNavyDockyard
+        | DistrictKind::Cothon
+        | DistrictKind::CommercialHub
+        | DistrictKind::Suguba => (production, gold),
+        DistrictKind::EntertainmentComplex
+        | DistrictKind::StreetCarnival
+        | DistrictKind::Hippodrome
+        | DistrictKind::WaterPark
+        | DistrictKind::Copacabana => (food, food),
+        DistrictKind::TheaterSquare | DistrictKind::Acropolis => (
             food,
             Yields {
                 culture: 100,
                 ..Yields::ZERO
             },
         ),
-        "government_plaza" => (
+        DistrictKind::GovernmentPlaza => (
             food_and_production,
             Yields {
                 gold: 200,
                 ..Yields::ZERO
             },
         ),
-        "diplomatic_quarter" => (
+        DistrictKind::DiplomaticQuarter => (
             food_and_production,
             Yields {
                 culture: 100,
@@ -102,7 +108,7 @@ pub(crate) fn trade_route_yields(district: &str, international: bool) -> Yields 
     if international { foreign } else { domestic }
 }
 
-pub(crate) fn adjacency_rules(district: &str) -> Vec<DistrictAdjacencyRule> {
+pub(crate) fn adjacency_rules(district: DistrictKind) -> Vec<DistrictAdjacencyRule> {
     let each = |source, percent| DistrictAdjacencyRule {
         source,
         per: NonZeroU8::MIN,
@@ -113,11 +119,11 @@ pub(crate) fn adjacency_rules(district: &str) -> Vec<DistrictAdjacencyRule> {
         per: NonZeroU8::new(2).unwrap(),
         percent: 100,
     };
-    let family = |key: &str| DistrictFamily(key.into());
+    let family = DistrictFamily;
     let improvement = |key: &str| Improvement(key.into());
     let pamukkale = NaturalWonderKind(Pamukkale);
     let mut rules = match district {
-        "campus" => vec![
+        DistrictKind::Campus => vec![
             each(Mountain, 100),
             pair(Feature(Rainforest)),
             each(Feature(Reef), 200),
@@ -125,31 +131,34 @@ pub(crate) fn adjacency_rules(district: &str) -> Vec<DistrictAdjacencyRule> {
             each(NaturalWonderKind(GreatBarrierReef), 200),
             each(pamukkale, 200),
         ],
-        "holy_site" => vec![
+        DistrictKind::HolySite => vec![
             each(Mountain, 100),
             pair(Feature(Woods)),
             each(NaturalWonder, 200),
             each(pamukkale, 100),
         ],
-        "commercial_hub" => vec![
+        DistrictKind::CommercialHub => vec![
             each(River, 200),
-            each(family("harbor"), 200),
+            each(family(DistrictKind::Harbor), 200),
             each(pamukkale, 200),
         ],
-        "harbor" => vec![each(family("city_center"), 200), each(CoastalResource, 100)],
-        "industrial_zone" => vec![
-            each(family("aqueduct"), 200),
-            each(family("dam"), 200),
-            each(family("canal"), 200),
+        DistrictKind::Harbor => vec![
+            each(family(DistrictKind::CityCenter), 200),
+            each(CoastalResource, 100),
+        ],
+        DistrictKind::IndustrialZone => vec![
+            each(family(DistrictKind::Aqueduct), 200),
+            each(family(DistrictKind::Dam), 200),
+            each(family(DistrictKind::Canal), 200),
             each(StrategicResource, 100),
             each(improvement("quarry"), 100),
             pair(improvement("mine")),
             pair(improvement("lumber_mill")),
         ],
-        "theater_square" => vec![
+        DistrictKind::TheaterSquare => vec![
             each(WorldWonder, 200),
-            each(family("entertainment_complex"), 200),
-            each(family("water_park"), 200),
+            each(family(DistrictKind::EntertainmentComplex), 200),
+            each(family(DistrictKind::WaterPark), 200),
             each(pamukkale, 200),
         ],
         _ => return Vec::new(),
@@ -160,33 +169,41 @@ pub(crate) fn adjacency_rules(district: &str) -> Vec<DistrictAdjacencyRule> {
 
 pub(super) fn install(rules: &mut Ruleset) {
     for &(id, name, cost, maintenance, technology, civic) in DISTRICTS {
-        let definition = rules
-            .districts
-            .entry(id.into())
-            .or_insert_with(|| DistrictDef {
-                naval_passage: id == "canal",
-                specialty: !matches!(
-                    id,
-                    "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport"
-                ),
-                population_required: 1,
-                coastal: id == "water_park" || id == "harbor",
-                amenities: if id == "water_park" { 1 } else { 0 },
-                ..DistrictDef::default()
-            });
-        definition.research_scaling = id != "spaceport";
+        let definition = rules.districts.get_or_insert_with(id, || DistrictDef {
+            naval_passage: id == DistrictKind::Canal,
+            specialty: !matches!(
+                id,
+                DistrictKind::Aqueduct
+                    | DistrictKind::Dam
+                    | DistrictKind::Canal
+                    | DistrictKind::Neighborhood
+                    | DistrictKind::Spaceport
+            ),
+            population_required: 1,
+            coastal: id == DistrictKind::WaterPark || id == DistrictKind::Harbor,
+            amenities: if id == DistrictKind::WaterPark { 1 } else { 0 },
+            ..DistrictDef::default()
+        });
+        definition.research_scaling = id != DistrictKind::Spaceport;
         definition.discount_count = !matches!(
             id,
-            "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport"
+            DistrictKind::Aqueduct
+                | DistrictKind::Dam
+                | DistrictKind::Canal
+                | DistrictKind::Neighborhood
+                | DistrictKind::Spaceport
         );
-        if id == "government_plaza" {
+        if id == DistrictKind::GovernmentPlaza {
             definition.adjacency_contribution_percent = 100;
         }
         definition.discount = match id {
-            "preserve" | "aqueduct" | "dam" | "canal" | "neighborhood" | "spaceport" => {
-                crate::district_pricing::Discount::None
-            }
-            "government_plaza" | "diplomatic_quarter" => {
+            DistrictKind::Preserve
+            | DistrictKind::Aqueduct
+            | DistrictKind::Dam
+            | DistrictKind::Canal
+            | DistrictKind::Neighborhood
+            | DistrictKind::Spaceport => crate::district_pricing::Discount::None,
+            DistrictKind::GovernmentPlaza | DistrictKind::DiplomaticQuarter => {
                 crate::district_pricing::Discount::Government
             }
             _ => crate::district_pricing::Discount::Ordinary,

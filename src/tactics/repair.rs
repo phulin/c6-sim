@@ -150,7 +150,7 @@ pub fn repair_cost(
             if d.construction_cost > 0 {
                 d.construction_cost
             } else {
-                crate::city_economy::district_cost(rules, game, city, &d.kind)?
+                crate::city_economy::district_cost(rules, game, city, d.kind)?
             }
         }
         RepairTarget::Wonder(plot) => {
@@ -327,7 +327,7 @@ mod tests {
         let district = game.districts.insert(District {
             city,
             plot: city_plot,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             buildings: ["flood_barrier".to_owned()].into(),
             ..Default::default()
         });

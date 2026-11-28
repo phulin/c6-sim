@@ -1,5 +1,6 @@
 //! External policies. Their private random stream never advances gameplay RNG.
 //! NPC priorities are approximate strategies, not the original game's AI.
+use crate::model::DistrictKind;
 mod civilization;
 mod families;
 pub(crate) mod npc;
@@ -343,7 +344,7 @@ fn execute_policy_decision(
         );
     let dam = production_order(&command)
         .filter(|(_, item, _)| {
-            stock && matches!(item, Production::District { kind, .. } if kind == "dam")
+            stock && matches!(item, Production::District { kind, .. } if *kind == DistrictKind::Dam)
         })
         .map(|(city, item, method)| (city, item.clone(), method));
     match session.execute(player, command) {

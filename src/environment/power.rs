@@ -611,14 +611,7 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                         operating_building_adjacency_yields(
                             PowerPlant::Coal.building(),
                             &definition.modifier_rules,
-                            || {
-                                query::district_adjacency(
-                                    rules,
-                                    game,
-                                    district.plot,
-                                    &district.kind,
-                                )
-                            },
+                            || query::district_adjacency(rules, game, district.plot, district.kind),
                         )
                         .production
                     })

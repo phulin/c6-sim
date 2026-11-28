@@ -1,5 +1,6 @@
 //! Public Civilopedia GS/NFP wonder facts, with typed placement and effects.
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     culture::Class,
     diplomacy::CityStateCategory,
@@ -139,7 +140,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: Some("castles"),
             civic: None,
-            placement: vec![Land, Hills, AdjacentDistrict("encampment".into())],
+            placement: vec![Land, Hills, AdjacentDistrict(DistrictKind::Encampment)],
             amenities: 2,
             effects: vec![
                 PolicySlot(crate::rules::PolicySlot::Military),
@@ -196,7 +197,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: None,
             civic: Some("medieval_faires"),
-            placement: vec![Land, AdjacentDistrict("aqueduct".into())],
+            placement: vec![Land, AdjacentDistrict(DistrictKind::Aqueduct)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![
@@ -250,7 +251,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 174000,
             technology: Some("synthetic_materials"),
             civic: None,
-            placement: vec![Land, River, AdjacentDistrict("neighborhood".into())],
+            placement: vec![Land, River, AdjacentDistrict(DistrictKind::Neighborhood)],
             amenities: 0,
             effects: vec![
                 RenewablePowerTourism,
@@ -269,7 +270,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 124000,
             technology: None,
             civic: Some("opera_and_ballet"),
-            placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
+            placement: vec![Land, Flat, AdjacentDistrict(DistrictKind::TheaterSquare)],
             amenities: 0,
             effects: vec![GreatWorkSlots {
                 writing: 1,
@@ -289,7 +290,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 162000,
             technology: None,
             civic: Some("mass_media"),
-            placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
+            placement: vec![Land, Flat, AdjacentDistrict(DistrictKind::TheaterSquare)],
             amenities: 0,
             effects: vec![GreatWorkSlots {
                 writing: 1,
@@ -309,7 +310,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: Some("cartography"),
             civic: None,
-            placement: vec![Land, AdjacentDistrict("government_plaza".into())],
+            placement: vec![Land, AdjacentDistrict(DistrictKind::GovernmentPlaza)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![
@@ -375,7 +376,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: Some("shipbuilding"),
             civic: None,
-            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
+            placement: vec![Coast, AdjacentLand, AdjacentDistrict(DistrictKind::Harbor)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![
@@ -417,7 +418,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 162000,
             technology: Some("steel"),
             civic: None,
-            placement: vec![Land, Flat, AdjacentDistrict("city_center".into())],
+            placement: vec![Land, Flat, AdjacentDistrict(DistrictKind::CityCenter)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![stock_appeal_rule("eiffel_tower")],
@@ -478,7 +479,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: Some("printing"),
             civic: None,
-            placement: vec![Land, Flat, AdjacentDistrict("city_center".into())],
+            placement: vec![Land, Flat, AdjacentDistrict(DistrictKind::CityCenter)],
             amenities: 0,
             effects: vec![PolicySlot(crate::rules::PolicySlot::Wildcard)],
             modifier_rules: vec![local_city_modifier(vec![Add(Value::Culture(500))])],
@@ -609,7 +610,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 FoundedReligion,
                 Land,
                 Flat,
-                AdjacentDistrict("holy_site".into()),
+                AdjacentDistrict(DistrictKind::HolySite),
             ],
             amenities: 0,
             effects: vec![SpreadCharges(1)],
@@ -622,7 +623,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 40000,
             technology: None,
             civic: Some("defensive_tactics"),
-            placement: vec![Land, AdjacentDistrict("harbor".into())],
+            placement: vec![Land, AdjacentDistrict(DistrictKind::Harbor)],
             amenities: 0,
             effects: vec![EngineerChargeGrant],
             modifier_rules: vec![plot_yields_in_city_context(
@@ -764,7 +765,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 FoundedReligion,
                 Land,
                 Feature(crate::model::Feature::Woods),
-                AdjacentDistrictWithBuilding("holy_site".into(), "temple".into()),
+                AdjacentDistrictWithBuilding(DistrictKind::HolySite, "temple".into()),
             ],
             amenities: 0,
             effects: vec![PreserveFeature(crate::model::Feature::Woods)],
@@ -777,7 +778,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 71000,
             technology: None,
             civic: Some("civil_service"),
-            placement: vec![FoundedReligion, Land, AdjacentDistrict("holy_site".into())],
+            placement: vec![
+                FoundedReligion,
+                Land,
+                AdjacentDistrict(DistrictKind::HolySite),
+            ],
             amenities: 0,
             effects: vec![
                 GuruProximityMovement(1),
@@ -961,7 +966,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: None,
             civic: Some("reformed_church"),
-            placement: vec![Land, AdjacentDistrict("city_center".into())],
+            placement: vec![Land, AdjacentDistrict(DistrictKind::CityCenter)],
             amenities: 0,
             effects: vec![GreatWorkSlotsRelics(3)],
             modifier_rules: vec![
@@ -987,7 +992,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 124000,
             technology: None,
             civic: Some("civil_engineering"),
-            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
+            placement: vec![Coast, AdjacentLand, AdjacentDistrict(DistrictKind::Harbor)],
             amenities: 0,
             effects: vec![LoyaltyAlways { radius: 6 }],
             modifier_rules: Vec::new(),
@@ -1037,7 +1042,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 185000,
             technology: None,
             civic: Some("cultural_heritage"),
-            placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
+            placement: vec![Coast, AdjacentLand, AdjacentDistrict(DistrictKind::Harbor)],
             amenities: 0,
             effects: vec![GreatWorkSlots {
                 writing: 0,
@@ -1106,7 +1111,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: None,
             civic: Some("mercantilism"),
-            placement: vec![Coast, AdjacentDistrict("harbor".into())],
+            placement: vec![Coast, AdjacentDistrict(DistrictKind::Harbor)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![
@@ -1177,7 +1182,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 92000,
             technology: Some("mass_production"),
             civic: None,
-            placement: vec![Coast, AdjacentDistrict("industrial_zone".into())],
+            placement: vec![Coast, AdjacentDistrict(DistrictKind::IndustrialZone)],
             amenities: 0,
             effects: vec![DuplicateTrainedNaval],
             modifier_rules: vec![local_great_person_points(&[(Class::Engineer, 200)])],

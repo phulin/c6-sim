@@ -3,6 +3,7 @@ use super::*;
 use crate::congress::{WorkTourismEffect, work_tourism_effect};
 use crate::content::STOCK_RULESET_ID;
 use crate::hex::Board;
+use crate::model::DistrictKind;
 use crate::modifier::{TourismPolicyScope, policy_tourism_percents};
 use crate::ordinary_content::{
     TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
@@ -507,7 +508,7 @@ fn tourism_sources_in(
         .filter(|(_, d)| !d.pillaged && included(d.city) && owned(game, actor, d.city))
     {
         if crate::production::district_operational(d)
-            && rules.districts.contains_key(d.kind.as_str())
+            && rules.districts.contains_key(d.kind)
             && bakuhan_capital.is_some_and(|capital| {
                 game.cities.get(d.city).is_some_and(|city| {
                     game.board
@@ -518,9 +519,11 @@ fn tourism_sources_in(
         {
             out.add_secular(d.city, 100);
         }
-        let district_bonus = match d.kind.as_str() {
-            "campus" => empire_bonus(game, actor, EmpireBonusKind::CampusTourism),
-            "industrial_zone" => empire_bonus(game, actor, EmpireBonusKind::IndustrialTourism),
+        let district_bonus = match d.kind {
+            DistrictKind::Campus => empire_bonus(game, actor, EmpireBonusKind::CampusTourism),
+            DistrictKind::IndustrialZone => {
+                empire_bonus(game, actor, EmpireBonusKind::IndustrialTourism)
+            }
             _ => 0,
         };
         out.add_secular(d.city, i64::from(district_bonus));
@@ -530,10 +533,10 @@ fn tourism_sources_in(
             && crate::production::district_operational(d)
             && rules
                 .districts
-                .get(d.kind.as_str())
+                .get(d.kind)
                 .is_some_and(|def| def.flight_culture_adjacency_tourism)
         {
-            let culture = crate::query::district_adjacency(rules, game, d.plot, &d.kind).culture;
+            let culture = crate::query::district_adjacency(rules, game, d.plot, d.kind).culture;
             out.add_secular(d.city, i64::from(culture.max(0)));
         }
     }
@@ -742,7 +745,7 @@ fn city_adjacency_tourism(
         if multiplier == 0 {
             continue;
         }
-        let yields = crate::query::district_adjacency(rules, game, d.plot, &d.kind);
+        let yields = crate::query::district_adjacency(rules, game, d.plot, d.kind);
         let amount = i64::from(
             yields.food
                 + yields.production

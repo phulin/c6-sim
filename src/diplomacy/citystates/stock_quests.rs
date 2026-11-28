@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{culture::Class, research::ResearchKind, standard_rules::definition_order};
 
 enum Candidates {
@@ -81,10 +82,10 @@ pub(super) fn attempt_issue(rules: &Ruleset, game: &mut Game, issuer: PlayerId, 
             },
         )),
         Candidates::pool(
-            definition_order::entries(&rules.districts, definition_order::DISTRICTS).filter_map(
-                |(key, definition)| {
-                    can_request_district(rules, game, major, &content, key, definition)
-                        .then(|| Quest::ConstructDistrict(key.clone()))
+            definition_order::district_entries(&rules.districts).filter_map(
+                |(kind, definition)| {
+                    can_request_district(rules, game, major, &content, kind, definition)
+                        .then(|| Quest::ConstructDistrict(kind))
                 },
             ),
         ),
@@ -177,7 +178,7 @@ fn can_request_district(
     game: &Game,
     major: PlayerId,
     content: &civilization::ContentAccess<'_>,
-    key: &str,
+    key: DistrictKind,
     definition: &crate::rules::DistrictDef,
 ) -> bool {
     use civilization::traits::{Trait, has};
@@ -192,7 +193,7 @@ fn can_request_district(
         .as_ref()
         .and_then(|key| rules.civics.get(key));
     definition.specialty
-        && content.available(ContentKind::District, key)
+        && content.available(ContentKind::District, key.as_str())
         && civilization::complete::validate_new_district_owner(
             rules,
             key,
@@ -201,14 +202,16 @@ fn can_request_district(
         .is_ok()
         && technology.is_none_or(|tech| tech.era <= player.era)
         && civic.is_none_or(|civic| civic.era <= player.era)
-        && (!matches!(key, "government_plaza" | "diplomatic_quarter")
-            || !game.districts.iter().any(|(_, district)| {
-                district.kind == key
-                    && game
-                        .cities
-                        .get(district.city)
-                        .is_some_and(|city| city.owner == major)
-            }))
+        && (!matches!(
+            key,
+            DistrictKind::GovernmentPlaza | DistrictKind::DiplomaticQuarter
+        ) || !game.districts.iter().any(|(_, district)| {
+            district.kind == key
+                && game
+                    .cities
+                    .get(district.city)
+                    .is_some_and(|city| city.owner == major)
+        }))
 }
 
 fn boosts<'a>(

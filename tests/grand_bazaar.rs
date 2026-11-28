@@ -1,4 +1,5 @@
 //! Independent public-rule regressions; these do not establish native Civ VI parity.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, GameConfig, Simulator, city_economy,
     civilization::CivilizationSelection,
@@ -49,7 +50,9 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
     sim.game.board.cliff_edges.clear();
-    for (_, player) in sim.game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut sim.game.board.plots {
         tile.resource = None;
     }
@@ -57,7 +60,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
     let district = sim.game.districts.insert(District {
         city,
         plot: site,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         construction: ConstructionStatus::Complete,
         buildings: ["market".into()].into(),
         ..Default::default()
@@ -174,7 +177,7 @@ fn purchased_bazaar_inherits_bank_economy_and_accumulates_one_per_local_type() {
         before_gold + 500
     );
     assert_eq!(def.prerequisite_building.as_deref(), Some("market"));
-    assert_eq!(def.district, "commercial_hub");
+    assert_eq!(def.district, DistrictKind::CommercialHub);
     assert_eq!(
         city_economy::specialist_slots(&sim.rules, &sim.game, district),
         slots + 1

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     action_space::{ActionFamily, Availability, Family},
     content::stock_ruleset,
@@ -59,7 +60,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
     for (owner, city, plot) in [(a, home, PlotId(0)), (b, away, PlotId(5))] {
         let center = g.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -88,7 +89,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
     g.players.get_mut(a).unwrap().units.push(spy);
     let district = g.districts.insert(District {
         city: away,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: PlotId(6),
         ..Default::default()
     });
@@ -163,7 +164,7 @@ fn current_spy_decisions_include_remembered_travel_counterspy_and_promotions() {
     assert!(choices(&r, &g, PlayerId(0)).contains(&Command::Travel { spy, city: away }));
     let owned_district = g.districts.insert(District {
         city: home,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: PlotId(1),
         ..Default::default()
     });
@@ -237,7 +238,10 @@ fn current_spy_decisions_include_remembered_travel_counterspy_and_promotions() {
 fn stock_escape_popup_discloses_exact_completed_route_districts() {
     let (r, mut g, spy, _, away, hub) = fixture();
     let mut transports = Vec::new();
-    for (plot, kind) in [(PlotId(7), "harbor"), (PlotId(8), "aerodrome")] {
+    for (plot, kind) in [
+        (PlotId(7), DistrictKind::Harbor),
+        (PlotId(8), DistrictKind::Aerodrome),
+    ] {
         let d = g.districts.insert(District {
             city: away,
             kind: kind.into(),
@@ -285,7 +289,7 @@ fn stock_escape_popup_discloses_exact_completed_route_districts() {
     g.districts.get_mut(hub).unwrap().pillaged = true;
     g.districts.get_mut(aerodrome).unwrap().construction =
         c6_sim::production::ConstructionStatus::Placed;
-    g.districts.get_mut(harbor).unwrap().kind = "cothon".into();
+    g.districts.get_mut(harbor).unwrap().kind = DistrictKind::Cothon;
     let commands = choices(&r, &g, PlayerId(0));
     for (route, expected) in [
         (EscapeRoute::Foot, true),
@@ -300,8 +304,8 @@ fn stock_escape_popup_discloses_exact_completed_route_districts() {
             expected
         );
     }
-    g.districts.get_mut(hub).unwrap().kind = "suguba".into();
-    g.districts.get_mut(harbor).unwrap().kind = "royal_navy_dockyard".into();
+    g.districts.get_mut(hub).unwrap().kind = DistrictKind::Suguba;
+    g.districts.get_mut(harbor).unwrap().kind = DistrictKind::RoyalNavyDockyard;
     assert_eq!(
         choices(&r, &g, PlayerId(0)),
         vec![Command::Escape {
@@ -488,7 +492,7 @@ fn engine_prepared_mission_and_snapshot_continuation_keep_rng_and_effects() {
         .unwrap();
     let district = sim.game.districts.insert(District {
         city: away,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: district_plot,
         ..Default::default()
     });
@@ -551,12 +555,12 @@ fn recruit_partisans_blocks_both_neighborhoods_until_repair_with_no_deployment()
     let actor = PlayerId(0);
     let defender = PlayerId(1);
     let target_plot = game.districts.get(target).unwrap().plot;
-    game.districts.get_mut(target).unwrap().kind = "neighborhood".into();
+    game.districts.get_mut(target).unwrap().kind = DistrictKind::Neighborhood;
     game.board.get_mut(target_plot).unwrap().district = Some(target);
     let second_plot = PlotId(4);
     let second = game.districts.insert(District {
         city: away,
-        kind: "neighborhood".into(),
+        kind: DistrictKind::Neighborhood,
         plot: second_plot,
         ..Default::default()
     });
@@ -877,12 +881,12 @@ fn many_fogged_agents_enumerate_only_mission_shaped_targets() {
     agent.intel = (1000..1256)
         .map(|n| espionage::DistrictIntel {
             district: DistrictId(n),
-            kind: "unrelated_district".into(),
+            kind: DistrictKind::Aerodrome,
         })
         .collect();
     agent.intel.push(espionage::DistrictIntel {
         district,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
     });
     let actor = PlayerId(0);
     g.players.get_mut(actor).unwrap().visible.clear();
@@ -936,7 +940,7 @@ fn stock_travel_forecast_uses_disclosed_destination_districts_and_game_speed() {
     let harbor = game.districts.insert(District {
         city: away,
         plot: harbor_plot,
-        kind: "cothon".into(),
+        kind: DistrictKind::Cothon,
         pillaged: true,
         ..Default::default()
     });
@@ -944,7 +948,7 @@ fn stock_travel_forecast_uses_disclosed_destination_districts_and_game_speed() {
     let airport = game.districts.insert(District {
         city: away,
         plot: airport_plot,
-        kind: "aerodrome".into(),
+        kind: DistrictKind::Aerodrome,
         construction: ConstructionStatus::Placed,
         ..Default::default()
     });
@@ -980,7 +984,7 @@ fn stock_travel_forecast_uses_disclosed_destination_districts_and_game_speed() {
     assert!(sim.player_view().unwrap().allows(&travel).unwrap());
 
     let hub_plot = sim.game.districts.get(hub).unwrap().plot;
-    sim.game.districts.get_mut(hub).unwrap().kind = "suguba".into();
+    sim.game.districts.get_mut(hub).unwrap().kind = DistrictKind::Suguba;
     sim.game
         .players
         .get_mut(actor)
@@ -1101,7 +1105,7 @@ fn travel_quotes_use_known_road_sea_and_air_access() {
         let airport = game.districts.insert(District {
             city,
             plot,
-            kind: "aerodrome".into(),
+            kind: DistrictKind::Aerodrome,
             ..Default::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(airport);
@@ -1487,7 +1491,7 @@ fn borrowed_escape_and_release_respect_actor_scope_and_preemption() {
     };
     let harbor = game.districts.insert(District {
         city: away,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: PlotId(7),
         ..Default::default()
     });

@@ -184,7 +184,7 @@ pub(super) fn truth_district_purchase_cost(
     };
     let terms = district_purchase_terms(rules, game, city)?;
     if crate::district_pricing::uses_stock_prices(rules) {
-        let price = crate::district_pricing::cost(rules, game, city, kind, true)?;
+        let price = crate::district_pricing::cost(rules, game, city, *kind, true)?;
         return terms.stock_cost(price, currency);
     }
     let locked = game
@@ -198,7 +198,7 @@ pub(super) fn truth_district_purchase_cost(
         });
     let price = match locked {
         Some(d) => d.construction_cost,
-        None => crate::district_pricing::cost(rules, game, city, kind, true)?,
+        None => crate::district_pricing::cost(rules, game, city, *kind, true)?,
     };
     terms.cost(price, currency, game.world.start_era)
 }
@@ -428,7 +428,7 @@ fn district_definition<'r>(
 ) -> Option<&'r DistrictDef> {
     match catalog {
         Some(catalog) => catalog.district_definition(kind),
-        None => rules.districts.get(kind.as_str()),
+        None => rules.districts.get(*kind),
     }
 }
 
@@ -1094,7 +1094,7 @@ struct DistrictFacts<'a> {
     construction: ConstructionStatus,
     construction_cost: Option<i32>,
     city: CityId,
-    kind: &'a DistrictKind,
+    kind: DistrictKind,
     pillaged: bool,
     buildings: Option<&'a BuildingInventory>,
     plot: PlotId,
@@ -1106,7 +1106,7 @@ impl<'a> DistrictFacts<'a> {
             construction: d.construction,
             construction_cost: owned.then_some(d.construction_cost),
             city: d.city,
-            kind: &d.kind,
+            kind: d.kind,
             pillaged: d.pillaged,
             buildings: owned.then_some(&d.buildings),
             plot: d.plot,
@@ -1223,7 +1223,7 @@ impl<'a> PlacementMap<'a> {
                 .and_then(|id| self.game.districts.get(id))
                 .is_some_and(|d| {
                     d.plot == bank
-                        && d.kind == "dam"
+                        && d.kind == DistrictKind::Dam
                         && (crate::production::district_operational(d)
                             || (!placed
                                 && self
@@ -1414,7 +1414,7 @@ impl<'a> PlacementMap<'a> {
             .flat_map(|city| city.districts.iter().copied())
             .filter_map(|id| {
                 let district = self.game.districts.get(id)?;
-                (district.kind == "dam"
+                (district.kind == DistrictKind::Dam
                     && (!placed || crate::production::district_operational(district)))
                 .then_some(district.plot)
             })
@@ -1498,7 +1498,7 @@ impl<'a> PlacementMap<'a> {
             Check::from(civilization::is_kind(
                 rules,
                 ContentKind::District,
-                d.kind,
+                d.kind.as_str(),
                 kind,
             ))
         }
@@ -1575,7 +1575,7 @@ pub(crate) fn confirm_spatial_acquisition(
         }
     }
     if matches!(item, Production::District { kind, .. }
-        if crate::ordinary_content::diplomatic_quarter_district(rules, kind))
+        if crate::ordinary_content::diplomatic_quarter_district(rules, *kind))
     {
         for id in player
             .cities
@@ -1585,7 +1585,7 @@ pub(crate) fn confirm_spatial_acquisition(
             .flat_map(|other| other.districts.iter().copied())
         {
             if let Some(d) = game.districts.get(id)
-                && crate::ordinary_content::diplomatic_quarter_district(rules, &d.kind)
+                && crate::ordinary_content::diplomatic_quarter_district(rules, d.kind)
             {
                 districts.insert(id, DistrictFacts::from_district(d, true));
             }
@@ -1671,12 +1671,12 @@ impl ConstructionContext<'_> {
 
 fn district_unlock(
     content: &ContentAccess<'_>,
-    kind: &str,
+    kind: DistrictKind,
     requirements: &AcquisitionPrerequisites<'_, '_>,
     availability: Option<DistrictAvailability>,
 ) -> Result<(), &'static str> {
     if !availability.map_or_else(
-        || content.available(ContentKind::District, kind),
+        || content.available(ContentKind::District, kind.as_str()),
         |facts| facts.available,
     ) {
         return Err("district unavailable to this civilization");
@@ -1685,7 +1685,14 @@ fn district_unlock(
     requirements
         .district_met(player, || {
             let canal_family = availability.map_or_else(
-                || civilization::is_kind(rules, ContentKind::District, kind, "canal"),
+                || {
+                    civilization::is_kind(
+                        rules,
+                        ContentKind::District,
+                        kind.as_str(),
+                        DistrictKind::Canal.as_str(),
+                    )
+                },
                 |facts| facts.canal_family,
             );
             canal_family
@@ -1704,12 +1711,12 @@ fn ordinary_district_site(
     map: &PlacementMap<'_>,
     plot: PlotId,
     center: PlotId,
-    family: &str,
+    family: DistrictKind,
     uncertain: &mut Option<String>,
     lake_boundary_unconfirmed: &mut bool,
 ) -> Result<(), String> {
     match family {
-        "aqueduct" => {
+        DistrictKind::Aqueduct => {
             if map.geometry.distance(plot, center) != Some(1) {
                 return Err("Aqueduct requires an adjacent City Center".into());
             }
@@ -1751,26 +1758,26 @@ fn ordinary_district_site(
             }
             require(check, missing_source, uncertain)
         }
-        "encampment" | "preserve" => {
+        DistrictKind::Encampment | DistrictKind::Preserve => {
             let adjacent_center =
                 Check::from(map.geometry.distance(plot, center) == Some(1))
                     .or(map.any(map.geometry.neighbors(plot), |p| {
                         map.check(p, |tile| tile.city.is_some())
                     }));
-            let message = if family == "encampment" {
+            let message = if family == DistrictKind::Encampment {
                 "Encampment cannot adjoin a City Center"
             } else {
                 "Preserve cannot adjoin a City Center"
             };
             require(adjacent_center.not(), message, uncertain)
         }
-        "aerodrome" => require(
+        DistrictKind::Aerodrome => require(
             map.check(plot, |p| !p.hills),
             "Aerodrome requires flat land",
             uncertain,
         ),
-        "harbor" | "water_park" => {
-            let message = if family == "harbor" {
+        DistrictKind::Harbor | DistrictKind::WaterPark => {
+            let message = if family == DistrictKind::Harbor {
                 "Harbor requires Coast or Lake next to land and cannot be built on Reef"
             } else {
                 "Water Park requires Coast or Lake next to land and cannot be built on Reef"
@@ -1815,15 +1822,18 @@ fn district_placement<'a>(
         Some(catalog) => catalog.district_entry(kind),
         None => rules
             .districts
-            .get(kind.as_str())
+            .get(*kind)
             .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
     }
     .ok_or("unknown district")?;
     let availability =
         catalog.and_then(|catalog| catalog.infrastructure().district_availability(player, kind));
-    district_unlock(content, kind, &requirements, availability)?;
+    district_unlock(content, *kind, &requirements, availability)?;
     let distance = map.geometry.distance(c.plot, plot);
-    if kind == "city_center" || !c.territory.contains(&plot) || distance.is_none_or(|d| d > 3) {
+    if *kind == DistrictKind::CityCenter
+        || !c.territory.contains(&plot)
+        || distance.is_none_or(|d| d > 3)
+    {
         return Err("invalid district plot".into());
     }
     if facts.protected_plots.contains(&plot) {
@@ -1832,7 +1842,7 @@ fn district_placement<'a>(
     let existing = || map.districts.iter().filter(|(_, d)| d.city == city);
     let placed = existing()
         .find(|(_, d)| {
-            d.plot == plot && d.kind == kind && d.construction == ConstructionStatus::Placed
+            d.plot == plot && d.kind == *kind && d.construction == ConstructionStatus::Placed
         })
         .map(|(&id, _)| id);
     if let Some(id) = placed {
@@ -1849,14 +1859,15 @@ fn district_placement<'a>(
         }) { return Err("Canal site belongs to a wonder commitment".into()); }
         return Ok((Some(id), def));
     }
-    let family = civilization::infrastructure::root(rules, ContentKind::District, kind).ok();
+    let family =
+        civilization::infrastructure::root(rules, ContentKind::District, kind.as_str()).ok();
     let has_family = |family| {
         existing().any(|(_, d)| {
-            civilization::infrastructure::root(rules, ContentKind::District, d.kind).ok()
+            civilization::infrastructure::root(rules, ContentKind::District, d.kind.as_str()).ok()
                 == Some(family)
         })
     };
-    if crate::ordinary_content::government_plaza_district(rules, kind)
+    if crate::ordinary_content::government_plaza_district(rules, *kind)
         && map.districts.values().any(|d| {
             player.cities.contains(&d.city)
                 && crate::ordinary_content::government_plaza_district(rules, d.kind)
@@ -1864,7 +1875,7 @@ fn district_placement<'a>(
     {
         return Err("Government Plaza already present in empire".into());
     }
-    if crate::ordinary_content::diplomatic_quarter_district(rules, kind)
+    if crate::ordinary_content::diplomatic_quarter_district(rules, *kind)
         && map.districts.values().any(|d| {
             player.cities.contains(&d.city)
                 && crate::ordinary_content::diplomatic_quarter_district(rules, d.kind)
@@ -1875,23 +1886,26 @@ fn district_placement<'a>(
     if facts.wonder_sites.contains_key(&plot) {
         return Err("wonder construction site reserves district plot".into());
     }
-    if !bonus && !def.naval_passage && kind != "dam" && family.is_some_and(has_family) {
+    if !bonus && !def.naval_passage && *kind != DistrictKind::Dam && family.is_some_and(has_family)
+    {
         return Err("district already present".into());
     }
-    let exclusion = match family {
-        Some("entertainment_complex") => Some(("water_park", "Water Park")),
-        Some("water_park") => Some(("entertainment_complex", "Entertainment Complex")),
+    let exclusion = match family.and_then(DistrictKind::from_key) {
+        Some(DistrictKind::EntertainmentComplex) => Some((DistrictKind::WaterPark, "Water Park")),
+        Some(DistrictKind::WaterPark) => {
+            Some((DistrictKind::EntertainmentComplex, "Entertainment Complex"))
+        }
         _ => None,
     };
     if let Some((other_family, other_name)) = exclusion
-        && has_family(other_family)
+        && has_family(other_family.as_str())
     {
         return Err(format!("city already has a {other_name}"));
     }
     if def.specialty
         && existing()
             .filter(|(_, d)| {
-                district_definition(rules, catalog, d.kind).is_some_and(|d| d.specialty)
+                district_definition(rules, catalog, &d.kind).is_some_and(|d| d.specialty)
             })
             .count()
             >= crate::city_economy::specialty_district_cap(c.population)
@@ -1909,7 +1923,7 @@ fn district_placement<'a>(
     }
     civilization::complete::validate_new_district_owner(
         rules,
-        kind,
+        *kind,
         has(rules, player, Trait::ReligiousConvert),
     )?;
     let preserve_feature = has(rules, player, Trait::NineDragonRiverDelta);
@@ -1950,7 +1964,7 @@ fn district_placement<'a>(
         "district land/coast placement mismatch",
         uncertain,
     )?;
-    if let Some(family) = family {
+    if let Some(family) = family.and_then(DistrictKind::from_key) {
         ordinary_district_site(
             rules,
             map,
@@ -1961,7 +1975,7 @@ fn district_placement<'a>(
             lake_boundary_unconfirmed,
         )?;
     }
-    if preserve_feature && def.specialty && !def.coastal && kind != "thanh" {
+    if preserve_feature && def.specialty && !def.coastal && *kind != DistrictKind::Thanh {
         require(
             check_tile(tile, |p| {
                 matches!(
@@ -1976,7 +1990,7 @@ fn district_placement<'a>(
     if civilization::is_kind(
         rules,
         ContentKind::District,
-        kind,
+        kind.as_str(),
         crate::space_race::SPACEPORT,
     ) {
         require(
@@ -2001,7 +2015,7 @@ fn district_placement<'a>(
             }
         }
     }
-    if matches!(kind.as_str(), "seowon" | "acropolis") {
+    if matches!(kind, DistrictKind::Seowon | DistrictKind::Acropolis) {
         require(
             check_tile(tile, |p| p.hills),
             "unique district requires hills",
@@ -2013,7 +2027,7 @@ fn district_placement<'a>(
 
 fn assess_district_purchase(
     context: &ConstructionContext<'_>,
-    kind: &str,
+    kind: DistrictKind,
     plot: PlotId,
     placed: Option<DistrictId>,
     currency: Currency,
@@ -2089,14 +2103,13 @@ fn canal_plans(
             .then_some(kind)
         }),
         None => content.rules.districts.iter().find_map(|(key, def)| {
-            (def.naval_passage && content.available(ContentKind::District, key))
+            (def.naval_passage && content.available(ContentKind::District, key.as_str()))
                 .then(|| DistrictKind::from(key))
         }),
     };
     let Some(district_kind) = district_kind else {
         return (vec![], false);
     };
-    let district_name = district_kind.as_str();
     let mut plans = Vec::new();
     let mut unknown = false;
     for axis in 0..3 {
@@ -2165,7 +2178,7 @@ fn canal_plans(
                             let mut next = combination.clone();
                             next.push(CanalDistrictPlan {
                                 plot: side,
-                                kind: district_name.to_owned(),
+                                kind: district_kind,
                                 ports: *ports,
                             });
                             next
@@ -2355,10 +2368,10 @@ fn wonder_placement(
                 map.check(id, |p| p.terrain == TileTerrain::Mountain)
             }),
             AdjacentDistrict(k) => map.any(adjacent.iter().copied(), |id| {
-                if k == "city_center" {
+                if *k == DistrictKind::CityCenter {
                     Check::from(id == c.plot)
                 } else {
-                    map.district(rules, city, id, k, false)
+                    map.district(rules, city, id, k.as_str(), false)
                 }
             }),
             AdjacentBuilding(k) => map.any(adjacent.iter().copied(), |id| {
@@ -2366,7 +2379,7 @@ fn wonder_placement(
             }),
             AdjacentDistrictWithBuilding(district, building) => {
                 map.any(adjacent.iter().copied(), |id| {
-                    map.district(rules, city, id, district, false)
+                    map.district(rules, city, id, district.as_str(), false)
                         .and(map.district(rules, city, id, building, true))
                 })
             }
@@ -2423,7 +2436,7 @@ fn wonder_placement(
                         Some(p) => {
                             if let Some(d) = p.district {
                                 match map.districts.get(&d) {
-                                    Some(d) if d.kind == "harbor" => count += 1,
+                                    Some(d) if d.kind == DistrictKind::Harbor => count += 1,
                                     None => unknown += 1,
                                     _ => {}
                                 }
@@ -2611,7 +2624,7 @@ fn eligibility(
                 || rules.id != crate::content::STOCK_RULESET_ID
                     && scheduled().any(|order| {
                         matches!(order, Production::District { plot, kind, .. }
-                            if *plot == district.plot && kind == district.kind)
+                            if *plot == district.plot && *kind == district.kind)
                     }))
     };
     if !facts.blocked_production.is_empty()
@@ -2701,10 +2714,10 @@ fn eligibility(
                         .filter_map(|id| map.districts.get(id))
                         .any(|district| {
                             district.construction == ConstructionStatus::Complete
-                                && stock_military_district(district.kind.as_str(), Domain::Sea)
+                                && stock_military_district(district.kind, Domain::Sea)
                         })
                 } else {
-                    deployment_district_plots(rules, c, map, "harbor")
+                    deployment_district_plots(rules, c, map, DistrictKind::Harbor)
                         .next()
                         .is_some()
                 };
@@ -2809,11 +2822,11 @@ fn eligibility(
                                 civilization::is_kind(
                                     rules,
                                     ContentKind::District,
-                                    district.kind,
-                                    &d.district,
+                                    district.kind.as_str(),
+                                    d.district.as_str(),
                                 )
                             },
-                            |entry| entry.matches_district(district.kind),
+                            |entry| entry.matches_district(&district.kind),
                         )
                 })
                 .ok_or("building district missing")?;
@@ -2913,7 +2926,7 @@ fn eligibility(
             )?;
             // Completing a placed Dam resolves the race without rechecking
             // the river's placement veto. Selection and purchase still recheck.
-            if kind == "dam"
+            if *kind == DistrictKind::Dam
                 && !(placed.is_some() && matches!(method, AcquisitionMethod::Production))
             {
                 assessment.dam_river_unconfirmed =
@@ -2954,7 +2967,7 @@ fn eligibility(
                     Currency::Gold
                 };
                 assessment.district_purchase = Some(assess_district_purchase(
-                    context, kind, *plot, placed, currency,
+                    context, *kind, *plot, placed, currency,
                 )?);
             }
             return Ok(assessment);
@@ -3076,13 +3089,15 @@ fn eligibility(
                                 civilization::is_kind(
                                     rules,
                                     ContentKind::District,
-                                    district.kind,
-                                    base,
+                                    district.kind.as_str(),
+                                    base.as_str(),
                                 )
                             },
                             |catalog| {
                                 required_district.is_some_and(|id| {
-                                    catalog.infrastructure().matches_district(district.kind, id)
+                                    catalog
+                                        .infrastructure()
+                                        .matches_district(&district.kind, id)
                                 })
                             },
                         )
@@ -3137,7 +3152,8 @@ fn eligibility(
             if !continuing_district_repair && map.contaminated(district.plot) {
                 return Err("repair district is contaminated by fallout".into());
             }
-            if (district.kind == "city_center" && matches!(target, RepairTarget::District(_))
+            if (district.kind == DistrictKind::CityCenter
+                && matches!(target, RepairTarget::District(_))
                 || stock && matches!(target, RepairTarget::Building { .. }))
                 && map.game.units.iter().any(|(id, unit)| {
                     unit.hp > 0
@@ -3153,7 +3169,7 @@ fn eligibility(
                         })
                 })
             {
-                let location = if district.kind == "city_center" {
+                let location = if district.kind == DistrictKind::CityCenter {
                     "City Center"
                 } else {
                     "Building"
@@ -3253,7 +3269,7 @@ fn deployment_district_plots<'a>(
     rules: &'a Ruleset,
     c: &'a City,
     map: &'a PlacementMap<'_>,
-    family: &'a str,
+    family: DistrictKind,
 ) -> impl Iterator<Item = PlotId> + 'a {
     c.districts
         .iter()
@@ -3261,7 +3277,12 @@ fn deployment_district_plots<'a>(
         .filter(move |d| {
             d.construction == ConstructionStatus::Complete
                 && !d.pillaged
-                && civilization::is_kind(rules, ContentKind::District, d.kind, family)
+                && civilization::is_kind(
+                    rules,
+                    ContentKind::District,
+                    d.kind.as_str(),
+                    family.as_str(),
+                )
         })
         .map(|d| d.plot)
 }
@@ -3279,7 +3300,7 @@ fn deployment_candidates(
     if let Some(d) = rules.units.get(key) {
         match d.domain {
             Domain::Sea => {
-                for harbor in deployment_district_plots(rules, c, map, "harbor") {
+                for harbor in deployment_district_plots(rules, c, map, DistrictKind::Harbor) {
                     plots.push(harbor);
                     plots.extend(map.geometry.neighbors(harbor));
                 }
@@ -3291,7 +3312,12 @@ fn deployment_candidates(
                         UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
                     ) =>
             {
-                plots.extend(deployment_district_plots(rules, c, map, "encampment"));
+                plots.extend(deployment_district_plots(
+                    rules,
+                    c,
+                    map,
+                    DistrictKind::Encampment,
+                ));
             }
             _ => {}
         }
@@ -3478,9 +3504,10 @@ impl<'a> GreatPersonPlacement<'a> {
         let mut adjacent = map.geometry.neighbors(city.plot);
         adjacent.sort_unstable();
         if admiral {
-            let mut harbors: Vec<_> = deployment_district_plots(rules, city, map, "harbor")
-                .map(|plot| (plot, map.check(plot, super::is_navigable_water)))
-                .collect();
+            let mut harbors: Vec<_> =
+                deployment_district_plots(rules, city, map, DistrictKind::Harbor)
+                    .map(|plot| (plot, map.check(plot, super::is_navigable_water)))
+                    .collect();
             harbors.sort_unstable_by_key(|(plot, _)| *plot);
             choices.extend(harbors);
             let coast = map.any(adjacent.iter().copied(), |plot| {
@@ -3820,14 +3847,14 @@ pub(super) fn truth_can_place_district(
     game: &Game,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
 ) -> Result<(), String> {
     truth_can_acquire(
         rules,
         game,
         city,
         &Production::District {
-            kind: kind.into(),
+            kind,
             plot,
             layout: Default::default(),
         },
@@ -3846,10 +3873,16 @@ pub(crate) fn uses_stock_surface_recruitment(rules: &Ruleset, key: &str) -> bool
         })
 }
 
-fn stock_military_district(kind: &str, domain: Domain) -> bool {
+fn stock_military_district(kind: DistrictKind, domain: Domain) -> bool {
     match domain {
-        Domain::Land => matches!(kind, "encampment" | "ikanda" | "thanh"),
-        Domain::Sea => matches!(kind, "harbor" | "royal_navy_dockyard" | "cothon"),
+        Domain::Land => matches!(
+            kind,
+            DistrictKind::Encampment | DistrictKind::Ikanda | DistrictKind::Thanh
+        ),
+        Domain::Sea => matches!(
+            kind,
+            DistrictKind::Harbor | DistrictKind::RoyalNavyDockyard | DistrictKind::Cothon
+        ),
         Domain::Air => false,
     }
 }
@@ -3864,7 +3897,7 @@ fn stock_military_districts<'a>(
         .filter_map(|id| game.districts.get(*id))
         .filter(move |district| {
             district.construction == ConstructionStatus::Complete
-                && stock_military_district(district.kind.as_str(), domain)
+                && stock_military_district(district.kind, domain)
         })
 }
 
@@ -3964,18 +3997,18 @@ fn stock_training_site(
     rules: &Ruleset,
     city: &City,
     map: &PlacementMap<'_>,
-    kind: &str,
+    kind: DistrictKind,
 ) -> StockTrainingSite {
     let districts = || {
         city.districts
             .iter()
             .filter_map(|id| map.districts.get(id))
-            .filter(|district| district.kind.as_str() == kind)
+            .filter(|district| district.kind == kind)
     };
     let first_district = districts().next();
     let first_plot = first_district
         .map(|district| district.plot)
-        .or_else(|| (kind == "city_center").then_some(city.plot));
+        .or_else(|| (kind == DistrictKind::CityCenter).then_some(city.plot));
     let contaminated = |plot| map.check(plot, |_| map.contaminated(plot));
     let fallout = if first_district.is_some() {
         map.any(districts().map(|district| district.plot), contaminated)
@@ -4006,7 +4039,7 @@ fn stock_training_available(
     definition: &UnitDef,
     center_access: Check,
 ) -> Check {
-    let center = stock_training_site(rules, city, map, "city_center");
+    let center = stock_training_site(rules, city, map, DistrictKind::CityCenter);
     let inland = if definition.domain == Domain::Sea {
         center_access.not()
     } else {
@@ -4019,7 +4052,7 @@ fn stock_training_available(
         .filter(|district| {
             stock_combatant(definition)
                 && district.construction == ConstructionStatus::Complete
-                && stock_military_district(district.kind.as_str(), definition.domain)
+                && stock_military_district(district.kind, definition.domain)
         })
         .peekable();
     // Each completed military district type contributes its conditions against the Center.
@@ -4031,7 +4064,7 @@ fn stock_training_available(
                 occupied: Check::No,
             },
             |prior, district| {
-                let site = stock_training_site(rules, city, map, district.kind.as_str());
+                let site = stock_training_site(rules, city, map, district.kind);
                 StockTrainingSite {
                     pillaged: prior
                         .pillaged
@@ -4235,7 +4268,7 @@ fn stock_factory_site(
             .is_some_and(|owner| owner.kind != PlayerKind::Major);
     let map = truth_map(game);
     let preferred = stock_military_districts(game, city, definition.domain).filter(|district| {
-        let status = stock_training_site(rules, city, &map, district.kind.as_str());
+        let status = stock_training_site(rules, city, &map, district.kind);
         status.pillaged == Check::No
             && status.contaminated == Check::No
             && (status.occupied == Check::No || ignore_enemy_occupation)
@@ -4589,7 +4622,7 @@ mod tests {
         player.known_plots = plots.into();
 
         let item = Production::District {
-            kind: "dam".into(),
+            kind: DistrictKind::Dam,
             plot: site,
             layout: DistrictLayout::SinglePlot,
         };
@@ -4672,7 +4705,7 @@ mod tests {
             let district = sim.game.districts.insert(District {
                 city: rival_city,
                 plot: bank,
-                kind: "dam".into(),
+                kind: DistrictKind::Dam,
                 ..District::default()
             });
             sim.game.board.get_mut(bank).unwrap().district = Some(district);
@@ -4754,7 +4787,7 @@ mod tests {
         const STRATEGIC: &str = "test_strategic";
         const HARVEST: &str = "test_harvest_without_definition";
         const REVEAL: &str = "test_reveal";
-        const DISTRICT: &str = "test_district";
+        const DISTRICT: DistrictKind = DistrictKind::Aerodrome;
         const WONDER: &str = "test_wonder";
 
         let mut rules = Ruleset::stock();
@@ -4775,7 +4808,7 @@ mod tests {
         strategic.reveal_technology = Some(REVEAL.into());
         rules.resources.insert(STRATEGIC.into(), strategic);
         rules.districts.insert(
-            DISTRICT.into(),
+            DISTRICT,
             DistrictDef {
                 cost: 500,
                 ..Default::default()
@@ -4809,7 +4842,7 @@ mod tests {
             (
                 ConstructionCategory::Districts,
                 Production::District {
-                    kind: DISTRICT.into(),
+                    kind: DISTRICT,
                     plot: site,
                     layout: DistrictLayout::SinglePlot,
                 },
@@ -5035,7 +5068,7 @@ mod tests {
         rules.buildings.insert(
             extension.into(),
             BuildingDef {
-                district: "city_center".into(),
+                district: DistrictKind::CityCenter,
                 cost: 6_000,
                 prerequisite_building: Some("monument".into()),
                 ..BuildingDef::default()
@@ -5072,7 +5105,6 @@ mod tests {
             let snapshot = serde_json::to_vec(&named).unwrap();
             let mut bound = named.clone();
             let names = bound.bind_building_types(rules);
-            bound.bind_district_types(rules);
             let compiled = DecisionRules::new(
                 rules,
                 UnitTypeNames::new(rules),
@@ -5143,7 +5175,7 @@ mod tests {
         rules.buildings.insert(
             custom.into(),
             BuildingDef {
-                district: "city_center".into(),
+                district: DistrictKind::CityCenter,
                 cost: 180,
                 gold_cost: 710,
                 ..BuildingDef::default()
@@ -5282,7 +5314,7 @@ mod tests {
             rules.buildings.insert(
                 key.into(),
                 BuildingDef {
-                    district: "city_center".into(),
+                    district: DistrictKind::CityCenter,
                     cost: 60,
                     ..BuildingDef::default()
                 },
@@ -5388,7 +5420,6 @@ mod tests {
                 }
             }
             game.unbind_building_types();
-            game.unbind_district_types();
             let mut standalone = Simulator {
                 rules: Arc::clone(&sim.rules),
                 game: game.clone(),
@@ -5428,24 +5459,29 @@ mod tests {
         use AcquisitionMethod::{Production as Continue, Queue, QueuePromotion, Selection};
         use ConstructionStatus::{Complete, Placed};
 
-        let branch = "campus_branch";
-        let child = "campus_child";
-        let sibling = "campus_sibling";
-        let undefined = "uninstalled_district";
+        let branch = DistrictKind::Aerodrome;
+        let child = DistrictKind::Hippodrome;
+        let sibling = DistrictKind::Neighborhood;
+        // A stock district removed after founding plays the uninstalled requirement.
+        let undefined = DistrictKind::Observatory;
         let matched = "branch_project";
         let missing = "missing_project";
         let unrestricted = "unrestricted_project";
         let mut rules = Ruleset::stock();
         rules.id = "authored-project-districts".into();
-        for (key, replaces) in [(branch, "campus"), (child, branch), (sibling, "campus")] {
+        for (key, replaces) in [
+            (branch, DistrictKind::Campus),
+            (child, branch),
+            (sibling, DistrictKind::Campus),
+        ] {
             rules
                 .districts
-                .insert(key.into(), rules.districts["campus"].clone());
+                .insert(key, rules.districts[DistrictKind::Campus].clone());
             rules.unique_content.insert(
-                key.into(),
+                key.as_str().into(),
                 civilization::UniqueContent {
                     kind: ContentKind::District,
-                    replaces: Some(replaces.into()),
+                    replaces: Some(replaces.as_str().into()),
                     constructible: true,
                     civilization: Some(if key == sibling { "germany" } else { "rome" }.into()),
                     leader: None,
@@ -5461,7 +5497,7 @@ mod tests {
                 key.into(),
                 ProjectDef {
                     cost: 100,
-                    district: district.map(Into::into),
+                    district,
                     start_resource: (key == missing).then(|| ResourcePayment {
                         resource: "iron".into(),
                         amount: 1,
@@ -5472,11 +5508,9 @@ mod tests {
         }
         let (mut sim, actor, city) = founded_city(rules);
         // Exercise a stale requirement in an independently authored catalog.
-        Arc::make_mut(&mut sim.rules)
-            .projects
-            .get_mut(missing)
-            .unwrap()
-            .district = Some(undefined.into());
+        let authored = Arc::make_mut(&mut sim.rules);
+        authored.districts.remove(undefined);
+        authored.projects.get_mut(missing).unwrap().district = Some(undefined);
         let rules = &sim.rules;
         let plot = sim
             .game
@@ -5519,7 +5553,7 @@ mod tests {
             (missing, undefined, Complete, false, [false; 4]),
             (unrestricted, undefined, Complete, false, [true; 4]),
         ] {
-            let kind = sim.game.district_kind_for_key(actual);
+            let kind = actual;
             let state = sim.game.districts.get_mut(district).unwrap();
             state.kind = kind.clone();
             state.construction = status;
@@ -5767,7 +5801,7 @@ mod tests {
         }
         let district = |cost| District {
             city,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: placed_plot,
             construction: ConstructionStatus::Placed,
             construction_cost: cost,
@@ -5785,14 +5819,14 @@ mod tests {
         sim.game.board.get_mut(placed_plot).unwrap().district = Some(first);
         refresh_visibility(&sim.rules, &mut sim.game);
 
-        let item = |kind: &str, plot| Production::District {
-            kind: kind.into(),
+        let item = |kind: DistrictKind, plot| Production::District {
+            kind,
             plot,
             layout: DistrictLayout::SinglePlot,
         };
-        let placed = item("campus", placed_plot);
-        let other_campus = item("campus", vacant_plot);
-        let hub = item("commercial_hub", vacant_plot);
+        let placed = item(DistrictKind::Campus, placed_plot);
+        let other_campus = item(DistrictKind::Campus, vacant_plot);
+        let hub = item(DistrictKind::CommercialHub, vacant_plot);
         let select_method = ConstructionMethod::Select;
         let buy_method = ConstructionMethod::Purchase(Currency::Gold);
         let view = sim.player_view().unwrap();
@@ -5802,7 +5836,7 @@ mod tests {
         let campuses: Vec<_> = choices
             .into_iter()
             .filter_map(|(choice, _)| {
-                matches!(&choice, Production::District { kind, .. } if kind.as_str() == "campus")
+                matches!(&choice, Production::District { kind, .. } if *kind == DistrictKind::Campus)
                     .then_some(choice)
             })
             .collect();
@@ -5819,7 +5853,8 @@ mod tests {
         );
         let quote = view.assess_construction(city, &placed, buy_method).unwrap();
         let owner_cost =
-            crate::district_pricing::cost(&sim.rules, &sim.game, city, "campus", true).unwrap();
+            crate::district_pricing::cost(&sim.rules, &sim.game, city, DistrictKind::Campus, true)
+                .unwrap();
         let expected_price = owner_cost * 4 / 500 * 500;
         assert_eq!(quote.purchase_cost, Some(expected_price));
         assert_eq!(quote.availability, Availability::Known);

@@ -1,5 +1,6 @@
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as d, CityStateIdentity, Command, GovernorKind, Promotion},
@@ -631,7 +632,7 @@ fn government_infrastructure_loyalty_tracks_construction_pillage_governors_and_t
     let plaza = game.districts.insert(District {
         city,
         plot,
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         construction: ConstructionStatus::Placed,
         ..District::default()
     });
@@ -727,7 +728,7 @@ fn building_dependent_envoy_tiers() {
         fortification: None,
         layout: Default::default(),
         city: c,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: PlotId(1),
         buildings: ["library".into(), "university".into(), "research_lab".into()].into(),
         pillaged: false,
@@ -896,7 +897,7 @@ fn influence_rate_keeps_operational_sources_and_current_anarchy_behavior() {
     player.policies.insert("charismatic_leader".into());
     let quarter = game.districts.insert(District {
         city,
-        kind: "diplomatic_quarter".into(),
+        kind: DistrictKind::DiplomaticQuarter,
         buildings: ["consulate".into(), "chancery".into()].into(),
         ..District::default()
     });
@@ -1094,7 +1095,7 @@ fn special_improvement_conditions_apply_after_loss_of_suzerainty() {
     let district = g.districts.insert(District {
         city: c,
         plot: nearby,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         ..District::default()
     });
     g.board.get_mut(nearby).unwrap().district = Some(district);
@@ -1199,7 +1200,7 @@ fn governor_effect_families_read_city_context() {
     assert_eq!(d::city_housing(&r, &g, c), 0);
     let district = g.districts.insert(District {
         city: c,
-        kind: "aqueduct".into(),
+        kind: DistrictKind::Aqueduct,
         plot: PlotId(1),
         ..District::default()
     });
@@ -1435,7 +1436,7 @@ fn install_training_site(game: &mut Game, city: CityId, keys: &[&str]) -> Distri
         .unwrap();
     let id = game.districts.insert(District {
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         buildings: keys.iter().map(|&key| key.into()).collect(),
         ..District::default()

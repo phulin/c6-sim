@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, GameConfig, Simulator, congress, content::stock_ruleset, diplomacy, environment,
     ids::*, model::*, ordinary_content, setup::new_game, unit_economy, visibility,
@@ -146,7 +147,7 @@ fn aerospace_contractors_supplies_power_and_aluminum_for_operational_spaceports(
     });
     let spaceport = sim.game.districts.insert(District {
         city,
-        kind: "spaceport".into(),
+        kind: DistrictKind::Spaceport,
         plot: PlotId(6),
         ..District::default()
     });

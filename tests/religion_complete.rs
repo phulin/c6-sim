@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -44,7 +45,7 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
             .extend([PlotId(10), PlotId(11)]);
         let d = g.districts.insert(District {
             city: c,
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot: g.cities.get(c).unwrap().plot,
             buildings: ["shrine".into(), "temple".into()].into(),
             ..Default::default()
@@ -804,7 +805,7 @@ fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
     let district = game.districts.insert(District {
         city: unconverted,
         plot,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         ..Default::default()
     });
     game.board.get_mut(plot).unwrap().district = Some(district);
@@ -1837,21 +1838,21 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
                 owner,
                 PlotId(4 * width),
                 origin,
-                "holy_site",
+                DistrictKind::HolySite,
                 &["shrine"][..],
             ),
             (
                 owner,
                 PlotId(5 * width),
                 across_seam,
-                "lavra",
+                DistrictKind::Lavra,
                 &["shrine", "temple", "dar_e_mehr"][..],
             ),
             (
                 rival,
                 PlotId(6 * width),
                 PlotId(3 * width),
-                "holy_site",
+                DistrictKind::HolySite,
                 &["shrine", "temple", "cathedral"][..],
             ),
         ]
@@ -1868,22 +1869,24 @@ fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards()
             });
             game.players.get_mut(owner).unwrap().cities.push(city);
             game.board.get_mut(center).unwrap().city = Some(city);
-            let [_, site] = [(center, "city_center", &[][..]), (site, kind, buildings)].map(
-                |(plot, kind, buildings)| {
-                    let id = game.districts.insert(District {
-                        city,
-                        kind: kind.into(),
-                        plot,
-                        buildings: buildings.iter().map(|&key| key.to_owned()).collect(),
-                        ..Default::default()
-                    });
-                    game.cities.get_mut(city).unwrap().districts.push(id);
-                    let tile = game.board.get_mut(plot).unwrap();
-                    tile.owner = Some(owner);
-                    tile.district = Some(id);
-                    id
-                },
-            );
+            let [_, site] = [
+                (center, DistrictKind::CityCenter, &[][..]),
+                (site, kind, buildings),
+            ]
+            .map(|(plot, kind, buildings)| {
+                let id = game.districts.insert(District {
+                    city,
+                    kind: kind.into(),
+                    plot,
+                    buildings: buildings.iter().map(|&key| key.to_owned()).collect(),
+                    ..Default::default()
+                });
+                game.cities.get_mut(city).unwrap().districts.push(id);
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.owner = Some(owner);
+                tile.district = Some(id);
+                id
+            });
             (city, site)
         });
         religion::building_completed(&mut game, strong_city, "dar_e_mehr");
@@ -1962,24 +1965,24 @@ fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh()
 #[test]
 fn unique_and_custom_holy_site_metadata_support_founding_and_religious_purchases() {
     use c6_sim::civilization::{ContentKind, UniqueContent};
-    for kind in ["lavra", "future_holy_site"] {
+    for kind in [DistrictKind::Lavra, DistrictKind::Ikanda] {
         let (mut r, mut g, a, _) = fixture();
-        if kind == "future_holy_site" {
+        if kind == DistrictKind::Ikanda {
             r.districts
-                .insert(kind.into(), r.districts["holy_site"].clone());
+                .insert(kind, r.districts[DistrictKind::HolySite].clone());
             r.unique_content.insert(
-                kind.into(),
+                kind.as_str().into(),
                 UniqueContent {
                     constructible: true,
                     kind: ContentKind::District,
                     civilization: None,
                     leader: None,
-                    replaces: Some("holy_site".into()),
+                    replaces: Some(DistrictKind::HolySite.as_str().into()),
                 },
             );
         }
         let site = g.cities.get(a).unwrap().districts[0];
-        g.districts.get_mut(site).unwrap().kind = kind.into();
+        g.districts.get_mut(site).unwrap().kind = kind;
         let faith = found(&r, &mut g, a);
         assert_eq!(religion::majority(g.cities.get(a).unwrap()), Some(faith));
         assert!(
@@ -2050,7 +2053,7 @@ fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
     prasat.yields.science = 345;
     rules
         .districts
-        .get_mut("holy_site")
+        .get_mut(DistrictKind::HolySite)
         .unwrap()
         .building_bonus_yields
         .faith = 900;
@@ -2355,7 +2358,7 @@ fn river_goddess_shares_a_live_riverside_district_across_housing_and_amenities()
     let site = game.cities.get(city).unwrap().districts[0];
     let plot = game.board.neighbors(PlotId(10))[0];
     let district = game.districts.get_mut(site).unwrap();
-    district.kind = "lavra".into();
+    district.kind = DistrictKind::Lavra;
     district.plot = plot;
     game.board.get_mut(plot).unwrap().river = false;
     game.board.get_mut(PlotId(10)).unwrap().river = true;
@@ -2428,14 +2431,14 @@ fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties()
     game.cities.get_mut(city).unwrap().religion_followers = [(faith, 4)].into();
     let extra = game.districts.insert(District {
         city,
-        kind: "aqueduct".into(),
+        kind: DistrictKind::Aqueduct,
         plot: PlotId(12),
         construction: ConstructionStatus::Placed,
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(extra);
     assert_eq!(religion::amenities(&rules, &game, city), 0);
-    game.districts.get_mut(extra).unwrap().kind = "campus".into();
+    game.districts.get_mut(extra).unwrap().kind = DistrictKind::Campus;
     assert_eq!(religion::amenities(&rules, &game, other), 0);
     assert_eq!(religion::amenities(&rules, &game, city), 1);
     let district = game.districts.get_mut(extra).unwrap();
@@ -2496,8 +2499,13 @@ fn divine_spark_adds_local_points_before_the_city_multiplier() {
     );
     assert_eq!(points(&rules, &game, "scientist"), 0);
     for (district, building, plot, class) in [
-        ("campus", "library", 12, "scientist"),
-        ("theater_square", "amphitheater", 13, "great_writer"),
+        (DistrictKind::Campus, "library", 12, "scientist"),
+        (
+            DistrictKind::TheaterSquare,
+            "amphitheater",
+            13,
+            "great_writer",
+        ),
     ] {
         let id = game.districts.insert(District {
             city,
@@ -2564,11 +2572,15 @@ fn divine_spark_adds_local_points_before_the_city_multiplier() {
         |game| culture::city_great_people_points(&rules, game, city)[&Class::Scientist];
     assert_eq!(city_points(&game) - city_points(&without_pantheon), 270);
 
-    rules.beliefs.get_mut("divine_spark").unwrap().modifier_rules[1].operations =
-        vec![Add(Value::GreatPersonPoints {
-            class: Class::Scientist,
-            amount: i32::MAX,
-        })];
+    rules
+        .beliefs
+        .get_mut("divine_spark")
+        .unwrap()
+        .modifier_rules[1]
+        .operations = vec![Add(Value::GreatPersonPoints {
+        class: Class::Scientist,
+        amount: i32::MAX,
+    })];
     assert_eq!(
         culture::city_great_people_points(&rules, &game, city)[&Class::Scientist],
         i32::MAX / 100,
@@ -2590,7 +2602,8 @@ fn city_belief_modifiers_reject_unsupported_conditions_and_operations() {
     for (key, condition, operation) in [
         (
             "river_goddess",
-            RecipientCondition::CityOperatingDistrictOnRiver("missing_district".into()),
+            // Removed from the ruleset below.
+            RecipientCondition::CityOperatingDistrictOnRiver(DistrictKind::Observatory),
             Add(Value::Housing(2)),
         ),
         (
@@ -2600,7 +2613,7 @@ fn city_belief_modifiers_reject_unsupported_conditions_and_operations() {
         ),
         (
             "river_goddess",
-            RecipientCondition::CityOperatingDistrictOnRiver("holy_site".into()),
+            RecipientCondition::CityOperatingDistrictOnRiver(DistrictKind::HolySite),
             AddPercent(Value::Amenities(25)),
         ),
         (
@@ -2615,6 +2628,7 @@ fn city_belief_modifiers_reject_unsupported_conditions_and_operations() {
         ),
     ] {
         let mut invalid = rules.clone();
+        invalid.districts.remove(DistrictKind::Observatory);
         let rule = &mut invalid.beliefs.get_mut(key).unwrap().modifier_rules[0];
         rule.conditions = vec![condition];
         rule.operations = vec![operation];
@@ -2951,12 +2965,16 @@ fn founder_yield_modifiers_validate_scope_operations_and_belief_category() {
         .unwrap()
         .founder_yield_modifiers[0];
     effect.operations[0] = Operation::Add(Value::Gold(30));
-    effect.scope = FounderYieldScope::MajorityCityDistricts("missing_district".into());
+    effect.scope = FounderYieldScope::MajorityCityDistricts(DistrictKind::Observatory);
+    let observatory = rules.districts.remove(DistrictKind::Observatory).unwrap();
     assert!(
         validate_game(&rules, &game)
             .unwrap_err()
             .contains("named district to exist")
     );
+    rules
+        .districts
+        .insert(DistrictKind::Observatory, observatory);
 
     rules
         .beliefs
@@ -2986,8 +3004,12 @@ fn unique_founder_districts_use_their_registered_base_families() {
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
     let site = g.cities.get(a).unwrap().districts[0];
-    g.districts.get_mut(site).unwrap().kind = "lavra".into();
-    for (kind, plot) in [("seowon", 12), ("suguba", 13), ("acropolis", 14)] {
+    g.districts.get_mut(site).unwrap().kind = DistrictKind::Lavra;
+    for (kind, plot) in [
+        (DistrictKind::Seowon, 12),
+        (DistrictKind::Suguba, 13),
+        (DistrictKind::Acropolis, 14),
+    ] {
         let id = g.districts.insert(District {
             city: a,
             kind: kind.into(),
@@ -3362,8 +3384,12 @@ fn stock_prophet_founding_settles_completed_sites_against_remaining_pressure() {
     let stonehenge = other_city(13, 4);
     let unfinished = other_city(14, 3);
     for (city, kind, construction) in [
-        (lavra, "lavra", ConstructionStatus::Complete),
-        (unfinished, "holy_site", ConstructionStatus::Placed),
+        (lavra, DistrictKind::Lavra, ConstructionStatus::Complete),
+        (
+            unfinished,
+            DistrictKind::HolySite,
+            ConstructionStatus::Placed,
+        ),
     ] {
         let plot = game.cities.get(city).unwrap().plot;
         let district = game.districts.insert(District {
@@ -3792,7 +3818,10 @@ fn founder_income_stays_suppressed_even_on_zero_remaining_foreign_interval() {
     );
     government_fixture::enter(&r, &mut g, PlayerId(0));
     for left in [3, 1, 0] {
-        g.players.get_mut(PlayerId(0)).unwrap().government_phase = c6_sim::government::GovernmentPhase::Anarchy { remaining_owner_settlements: left };
+        g.players.get_mut(PlayerId(0)).unwrap().government_phase =
+            c6_sim::government::GovernmentPhase::Anarchy {
+                remaining_owner_settlements: left,
+            };
         let before = g.players.get(PlayerId(0)).unwrap().clone();
         religion::on_player_turn(&r, &mut g, PlayerId(0));
         let after = g.players.get(PlayerId(0)).unwrap();
@@ -3801,7 +3830,10 @@ fn founder_income_stays_suppressed_even_on_zero_remaining_foreign_interval() {
             (before.gold.cents(), before.faith)
         );
         assert_eq!(after.research.overflow, before.research.overflow);
-        assert_eq!(after.civic_research.overflow, before.civic_research.overflow);
+        assert_eq!(
+            after.civic_research.overflow,
+            before.civic_research.overflow
+        );
     }
 }
 
@@ -4095,7 +4127,7 @@ fn borrowed_pantheon_matches_authored_air_reward_deployment() {
         .unwrap();
     let aerodrome = game.districts.insert(District {
         city,
-        kind: "aerodrome".into(),
+        kind: DistrictKind::Aerodrome,
         plot: airfield,
         ..Default::default()
     });

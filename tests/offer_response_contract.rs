@@ -1,4 +1,5 @@
 //! Recipient-owned offers are actionable independently of directional map discovery.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command as EngineCommand, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
@@ -481,7 +482,7 @@ fn deal_city(game: &mut Game, owner: PlayerId, center: u32, other_plots: &[u32])
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(district);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     action_space::{
         ActionFamily, Availability, BandNameConstraint, Family, RockBandNameOptions,
@@ -156,7 +157,7 @@ impl<'a> Decisions<'a> {
             else {
                 return true;
             };
-            if district.kind == "city_center" {
+            if district.kind == DistrictKind::CityCenter {
                 return false;
             }
             Some(district)
@@ -170,14 +171,14 @@ impl<'a> Decisions<'a> {
             || district.is_some_and(|district| {
                 (district.construction == ConstructionStatus::Complete
                     && !district.pillaged
-                    && stock_district_venue_bonus(&district.kind, band).0 > 0)
+                    && stock_district_venue_bonus(district.kind, band).0 > 0)
                     || STOCK_VENUE_BUILDINGS.iter().any(|(key, _)| {
                         self.rules.buildings.get(*key).is_some_and(|building| {
                             is_kind(
                                 self.rules,
                                 ContentKind::District,
-                                &district.kind,
-                                &building.district,
+                                district.kind.as_str(),
+                                building.district.as_str(),
                             )
                         })
                     })

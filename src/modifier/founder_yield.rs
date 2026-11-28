@@ -1,10 +1,11 @@
 //! Recurring national yields from the actor's effective religion.
 use super::{Adjustments, Operation, Value};
+use crate::model::DistrictKind;
 use crate::{
     civilization::{ContentKind, is_kind},
     content::STOCK_RULESET_ID,
     ids::PlayerId,
-    model::{Game, Key},
+    model::Game,
     production::district_operational,
     religion::{effective_religion, majority},
     research::ResearchWork,
@@ -27,7 +28,7 @@ pub enum FounderYieldScope {
     MajorityCities,
     MajorityCitiesWithWonder,
     /// Count each operating instance of this district or one of its replacements.
-    MajorityCityDistricts(Key),
+    MajorityCityDistricts(DistrictKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +42,7 @@ pub struct FounderYieldModifier {
 impl FounderYieldModifier {
     pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
         if let FounderYieldScope::MajorityCityDistricts(key) = &self.scope
-            && !rules.districts.contains_key(key)
+            && !rules.districts.contains_key(*key)
         {
             return false;
         }
@@ -101,18 +102,21 @@ pub(crate) fn stock_modifiers(key: &str) -> &'static [FounderYieldModifier] {
             (
                 "stewardship",
                 vec![
-                    effect(MajorityCityDistricts("campus".into()), &[Science(100)]),
-                    effect(MajorityCityDistricts("commercial_hub".into()), &[Gold(100)]),
+                    effect(MajorityCityDistricts(DistrictKind::Campus), &[Science(100)]),
+                    effect(
+                        MajorityCityDistricts(DistrictKind::CommercialHub),
+                        &[Gold(100)],
+                    ),
                 ],
             ),
             (
                 "lay_ministry",
                 vec![
                     effect(
-                        MajorityCityDistricts("theater_square".into()),
+                        MajorityCityDistricts(DistrictKind::TheaterSquare),
                         &[Culture(100)],
                     ),
-                    effect(MajorityCityDistricts("holy_site".into()), &[Faith(100)]),
+                    effect(MajorityCityDistricts(DistrictKind::HolySite), &[Faith(100)]),
                 ],
             ),
             (
@@ -208,7 +212,7 @@ pub(crate) fn recurring_income(rules: &Ruleset, game: &Game, actor: PlayerId) ->
                 .filter(|district| district_operational(district))
             {
                 for (&family, count) in &mut districts {
-                    if is_kind(rules, ContentKind::District, &district.kind, family) {
+                    if is_kind(rules, ContentKind::District, district.kind.as_str(), family) {
                         *count += 1;
                     }
                 }

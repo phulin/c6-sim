@@ -1,4 +1,5 @@
 //! Combat experience through the query and combat command paths.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     air::{self, Command as AirCommand, Target},
     content::stock_ruleset,
@@ -47,14 +48,17 @@ fn fixture_with_speed(
         p.civilization = "rome".into();
         p.government = "oligarchy".into();
         p.government_history = c6_sim::government::initial_history(&p.government);
-        p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &p.government);
+        p.last_adopted_government_by_tier =
+            c6_sim::government::initial_tier_history(&r, &p.government);
     }
     if caesar {
         g.players.get_mut(PlayerId(0)).unwrap().leader = "julius_caesar".into();
     }
     g.players.get_mut(PlayerId(1)).unwrap().kind = opponent;
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         *p = Plot {
             terrain: Terrain::Grassland,
@@ -270,7 +274,7 @@ fn free_city_attacks_scale_reduced_base_experience_and_city_strikes_award_two() 
     let city = city(&mut g, 1, plot.0);
     let center = g.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });

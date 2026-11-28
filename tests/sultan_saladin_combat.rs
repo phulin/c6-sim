@@ -1,4 +1,5 @@
 //! Command-level coverage for ordinary and Sultan Saladin combat adjacency.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/fortified_sites.rs"]
@@ -545,7 +546,8 @@ fn support_ignores_bridge_and_canal_connections() {
         let city = fortified_sites::city(&mut g, 1, PlotId(0));
         g.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
         g.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Grassland;
-        let canal = fortified_sites::district(&r, &mut g, city, "canal", plot, true);
+        let canal =
+            fortified_sites::district(&r, &mut g, city, DistrictKind::Canal.as_str(), plot, true);
         let ports =
             c6_sim::bridges::endpoints(g.board.geometry(), plot, u8::from(!connects)).unwrap();
         g.districts.get_mut(canal).unwrap().layout = DistrictLayout::NavalPassage { ports };
@@ -567,7 +569,7 @@ fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
                 &r,
                 &mut g,
                 city,
-                "encampment",
+                DistrictKind::Encampment.as_str(),
                 plot,
                 true,
             ))
@@ -606,11 +608,11 @@ fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
 #[test]
 fn units_on_third_party_districts_allow_support_and_flanking() {
     for (kind, complete, pillaged) in [
-        ("encampment", true, false),
-        ("oppidum", true, false),
-        ("encampment", false, false),
-        ("encampment", true, true),
-        ("campus", true, false),
+        (DistrictKind::Encampment, true, false),
+        (DistrictKind::Oppidum, true, false),
+        (DistrictKind::Encampment, false, false),
+        (DistrictKind::Encampment, true, true),
+        (DistrictKind::Campus, true, false),
     ] {
         for support in [false, true] {
             let (r, mut g, a, b, _) = arena(false, "horseman", "archer", support);
@@ -618,7 +620,8 @@ fn units_on_third_party_districts_allow_support_and_flanking() {
             // Keep the neutral district undefended so the attack reaches the adjacency modifiers.
             g.systems.tactics.strongest_melee.remove(&PlayerId(2));
             let city = fortified_sites::city(&mut g, 2, PlotId(0));
-            let district = fortified_sites::district(&r, &mut g, city, kind, plot, complete);
+            let district =
+                fortified_sites::district(&r, &mut g, city, kind.as_str(), plot, complete);
             g.districts.get_mut(district).unwrap().pillaged = pillaged;
             check_strength(r, g, a, b, u32::from(support), 2);
         }

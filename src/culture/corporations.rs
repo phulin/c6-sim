@@ -1,5 +1,6 @@
 //! Optional Monopolies and Corporations economy, reconstructed from public rules.
 use super::*;
+use crate::model::DistrictKind;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CorporationState {
     pub enabled: bool,
@@ -496,7 +497,7 @@ pub fn install_corporation_rules(rules: &mut Ruleset) {
         ProjectDef {
             name: "Create New Product".into(),
             cost: 50000,
-            district: Some("city_center".into()),
+            district: Some(DistrictKind::CityCenter),
             requirements: Requirements {
                 technology: Some("economics".into()),
                 ..Requirements::default()

@@ -4,11 +4,12 @@ use c6_sim::{
     environment::{Event, HistoricMoment},
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
+    model::DistrictKind,
     model::{City, Era, Game, Plot, Production, Terrain, Unit},
     production, query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    space_race::{SPACEPORT, SpaceProject, SpaceRacePhase},
+    space_race::{SpaceProject, SpaceRacePhase},
     visibility::refresh_visibility,
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -387,7 +388,7 @@ fn satellite_charting_does_not_award_circumnavigation_or_contact() {
         .territory
         .iter()
         .map(|&plot| Production::District {
-            kind: SPACEPORT.into(),
+            kind: DistrictKind::Spaceport,
             plot,
             layout: Default::default(),
         })

@@ -1,4 +1,5 @@
 //! Independent approximate public-rule profile; no original-engine parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use super::city_state_opening::found_city_state_capital;
@@ -225,7 +226,11 @@ fn conversion_before_transfer_into_the_issuer_cannot_complete_the_quest() {
     );
 }
 
-fn district_order(s: &mut Simulator, actor: PlayerId, kind: &str) -> (CityId, Production, PlotId) {
+fn district_order(
+    s: &mut Simulator,
+    actor: PlayerId,
+    kind: DistrictKind,
+) -> (CityId, Production, PlotId) {
     s.game
         .players
         .get_mut(actor)
@@ -246,7 +251,7 @@ fn district_order(s: &mut Simulator, actor: PlayerId, kind: &str) -> (CityId, Pr
         })
         .unwrap();
     let order = Production::District {
-        kind: kind.into(),
+        kind,
         plot,
         layout: Default::default(),
     };
@@ -265,7 +270,7 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
     let request = |target| {
         Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
             target,
-            quest: Quest::ConstructDistrict("holy_site".into()),
+            quest: Quest::ConstructDistrict(DistrictKind::HolySite),
         }))
     };
     let view = s.player_view().unwrap();
@@ -282,7 +287,7 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
     s.execute(CS, request(B)).unwrap();
     assert_eq!(
         pending(&s, B),
-        Some(&Quest::ConstructDistrict("holy_site".into()))
+        Some(&Quest::ConstructDistrict(DistrictKind::HolySite))
     );
 
     found_capital(&mut s, A);
@@ -297,7 +302,7 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
     let order = Command::SetProduction {
         city,
         production: Production::District {
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot,
             layout: Default::default(),
         },
@@ -315,15 +320,15 @@ fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
     let player = s.game.players.get_mut(A).unwrap();
     player.civilization = "korea".into();
     player.leader = "seondeok".into();
-    let seowon = Quest::ConstructDistrict("seowon".into());
-    let campus = Quest::ConstructDistrict("campus".into());
+    let seowon = Quest::ConstructDistrict(DistrictKind::Seowon);
+    let campus = Quest::ConstructDistrict(DistrictKind::Campus);
     assert!(offers_quest(&s, A, &seowon));
     assert!(!offers_quest(&s, A, &campus));
     assert!(!offers_quest(&s, B, &seowon));
     assert!(!offers_quest(
         &s,
         A,
-        &Quest::ConstructDistrict("city_center".into())
+        &Quest::ConstructDistrict(DistrictKind::CityCenter)
     ));
     let before = s.snapshot_json().unwrap();
     assert!(
@@ -358,7 +363,7 @@ fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
     tile.feature = None;
     tile.resource = None;
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
-    let (city, production, plot) = district_order(&mut s, A, "seowon");
+    let (city, production, plot) = district_order(&mut s, A, DistrictKind::Seowon);
     s.execute(
         A,
         Command::SetProduction {
@@ -411,9 +416,13 @@ fn district_purchase_rewards_its_recipient_and_city_transfer_does_not() {
         player.civilization = "america".into();
         player.leader = "teddy_roosevelt".into();
         found_capital(&mut s, actor);
-        issue(&mut s, actor, Quest::ConstructDistrict("campus".into()));
+        issue(
+            &mut s,
+            actor,
+            Quest::ConstructDistrict(DistrictKind::Campus),
+        );
     }
-    let (city, item, plot) = district_order(&mut s, B, "campus");
+    let (city, item, plot) = district_order(&mut s, B, DistrictKind::Campus);
     let player = s.game.players.get_mut(B).unwrap();
     player.governors.push(c6_sim::model::Governor {
         kind: "reyna".into(),
@@ -445,7 +454,7 @@ fn district_purchase_rewards_its_recipient_and_city_transfer_does_not() {
     assert_eq!(envoys(&s, B), 1);
     assert_eq!(
         pending(&s, A),
-        Some(&Quest::ConstructDistrict("campus".into()))
+        Some(&Quest::ConstructDistrict(DistrictKind::Campus))
     );
     assert_eq!(envoys(&s, A), 0);
 
@@ -455,7 +464,7 @@ fn district_purchase_rewards_its_recipient_and_city_transfer_does_not() {
     finish_round(&mut s);
     assert_eq!(
         pending(&s, A),
-        Some(&Quest::ConstructDistrict("campus".into()))
+        Some(&Quest::ConstructDistrict(DistrictKind::Campus))
     );
     assert_eq!(envoys(&s, A), 0);
     assert!(!resolution(&s, A, true));
@@ -1215,7 +1224,7 @@ fn royal_navy_dockyard_free_galley_completes_victorias_quest() {
     for key in ["sailing", "celestial_navigation"] {
         engine::grant_research(&s.rules, &mut s.game, A, key, false).unwrap();
     }
-    let (_, dockyard, plot) = district_order(&mut s, A, "royal_navy_dockyard");
+    let (_, dockyard, plot) = district_order(&mut s, A, DistrictKind::RoyalNavyDockyard);
     s.game.active_player = A;
     s.execute(
         A,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     engine::{AttackMode, AttackTarget, Obligation, Simulator},
     hex::Board,
@@ -39,7 +40,7 @@ fn core_families_preserve_opening_and_construction_order() {
     rules.buildings.insert(
         "authored_building".into(),
         BuildingDef {
-            district: "city_center".into(),
+            district: DistrictKind::CityCenter,
             cost: 25,
             ..BuildingDef::default()
         },

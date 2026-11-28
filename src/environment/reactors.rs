@@ -188,7 +188,7 @@ fn damage_garrison(rules: &Ruleset, game: &mut Game, id: DistrictId) {
     let district = game.districts.get_mut(id).unwrap();
     if rules
         .districts
-        .get(district.kind.as_str())
+        .get(district.kind)
         .is_some_and(|definition| definition.defensible)
         && let Some(garrison) = district.fortification.as_mut()
     {

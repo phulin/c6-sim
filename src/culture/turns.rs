@@ -6,6 +6,7 @@ use super::tourism::{
 };
 use super::*;
 use crate::content::STOCK_RULESET_ID;
+use crate::model::DistrictKind;
 
 /// Run the Culture turn hooks for standalone callers.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
@@ -349,7 +350,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             "amphitheater",
             "Amphitheater",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             15000,
             "drama_and_poetry",
             None,
@@ -357,7 +358,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             "art_museum",
             "Art Museum",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             29000,
             "humanism",
             Some("amphitheater"),
@@ -365,7 +366,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             "archaeological_museum",
             "Archaeological Museum",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             29000,
             "humanism",
             Some("amphitheater"),
@@ -373,7 +374,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             "broadcast_center",
             "Broadcast Center",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             58000,
             "mass_media",
             None,
@@ -384,7 +385,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             .entry(key.into())
             .or_insert_with(|| BuildingDef {
                 name: name.into(),
-                district: district.into(),
+                district,
                 cost,
                 gold_cost: cost * 4,
                 maintenance: 100,

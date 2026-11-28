@@ -1,5 +1,6 @@
 //! Archaeologist recruitment, home assignment, and collection lifecycle.
 use super::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     culture::{self, Command as Culture, Slot, Work, WorkKind},
     engine::{Command, Currency, Error, Simulator},
@@ -49,7 +50,7 @@ fn fixture(occupied: u8) -> (Simulator, CityId, PlayerId) {
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
         ..Default::default()
     });
@@ -125,7 +126,7 @@ fn museum_district(sim: &Simulator, city: CityId) -> DistrictId {
         .unwrap()
         .districts
         .iter()
-        .find(|id| sim.game.districts.get(**id).unwrap().kind == "theater_square")
+        .find(|id| sim.game.districts.get(**id).unwrap().kind == DistrictKind::TheaterSquare)
         .unwrap()
 }
 #[test]
@@ -526,7 +527,7 @@ fn other_museum(sim: &mut Simulator, owner: PlayerId) -> (CityId, DistrictId) {
     let d = sim.game.districts.insert(District {
         city,
         plot,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
         ..Default::default()
     });
@@ -809,7 +810,14 @@ fn trade_final_fill_retires_collection_at_transaction_boundary() {
         },
     )
     .unwrap();
-    assert_eq!(sim.game.systems.culture.works[2].location.slot().unwrap().city, city);
+    assert_eq!(
+        sim.game.systems.culture.works[2]
+            .location
+            .slot()
+            .unwrap()
+            .city,
+        city
+    );
     assert!(!sim.game.units.contains(id));
     assert!(sim.game.systems.culture.archaeologist_museum.is_empty());
 }
@@ -830,7 +838,8 @@ fn heist_final_fill_retires_collection_at_mission_batch_boundary() {
             city,
             building: "palace".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
     });
     let foreign = PlayerId(1);
     let (source, district) = other_museum(&mut sim, foreign);

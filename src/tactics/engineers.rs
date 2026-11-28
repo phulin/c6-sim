@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{RouteTier, content::STOCK_RULESET_ID, environment::FIRST_RAILROAD_KEY};
 use std::collections::VecDeque;
 
@@ -153,8 +154,12 @@ pub(super) fn contribution_site(
                 .unique_content
                 .get(kind.as_str())
                 .and_then(|d| d.replaces.as_deref())
-                .unwrap_or(kind);
-            (crate::canals::is_canal(rules, kind) || matches!(base, "aqueduct" | "dam"))
+                .unwrap_or(kind.as_str());
+            (crate::canals::is_canal(rules, *kind)
+                || matches!(
+                    DistrictKind::from_key(base),
+                    Some(DistrictKind::Aqueduct | DistrictKind::Dam)
+                ))
                 && distance_to(*plot).is_some_and(|d| d <= 1)
         }
         Production::Building(kind) => kind.as_str() == "flood_barrier",

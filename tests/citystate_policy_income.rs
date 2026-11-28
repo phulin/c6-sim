@@ -1,5 +1,6 @@
 //! Independent public-reference approximation, without native-parity claims.
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use crate::owner_activation::next_activation;
@@ -165,7 +166,7 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
     let c = city(&s);
     Arc::make_mut(&mut s.rules)
         .districts
-        .get_mut("city_center")
+        .get_mut(DistrictKind::CityCenter)
         .unwrap()
         .base_yields += Yields {
         food: 2000,
@@ -265,7 +266,7 @@ fn raj_trade_route_gold_does_not_require_suzerainty() {
     });
     let center = s.game.districts.insert(District {
         city: destination,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..District::default()
     });
@@ -953,7 +954,7 @@ fn actual_margaret_mead_activation_credits_instant_science_and_culture_without_s
     let district = s.game.districts.insert(District {
         city: foreign,
         plot,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         ..Default::default()
     });
     s.game
@@ -1021,7 +1022,7 @@ fn lay_ministry_uses_national_culture_once_in_actual_settlement() {
     let district = s.game.districts.insert(District {
         city: c,
         plot: PlotId(0),
-        kind: "acropolis".into(),
+        kind: DistrictKind::Acropolis,
         ..Default::default()
     });
     s.game.cities.get_mut(c).unwrap().districts.push(district);

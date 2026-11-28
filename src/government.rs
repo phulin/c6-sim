@@ -362,8 +362,8 @@ pub(crate) fn city_production_percent(rules: &Ruleset, game: &Game, city: CityId
                     crate::civilization::is_kind(
                         rules,
                         crate::civilization::ContentKind::District,
-                        &d.kind,
-                        kind,
+                        d.kind.as_str(),
+                        kind.as_str(),
                     )
                 })
         })

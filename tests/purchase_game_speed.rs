@@ -1,4 +1,5 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Command, Currency, Simulator},
@@ -67,7 +68,7 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: "suguba".into(),
+        kind: DistrictKind::Suguba,
         construction: ConstructionStatus::Complete,
         ..Default::default()
     });
@@ -389,7 +390,7 @@ fn purchase_quotes_share_owner_terms_and_keep_each_city_discount() {
     let mut encampment = District {
         city,
         plot,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         ..Default::default()
     };
     encampment.buildings.install("barracks".into());

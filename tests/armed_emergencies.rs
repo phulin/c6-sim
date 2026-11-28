@@ -1,4 +1,5 @@
 //! Independent public-reference emergency scenarios; no original-engine parity claim.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
     air::{self, Device, Launcher},
@@ -33,7 +34,9 @@ fn fixture() -> (Ruleset, Game) {
     game.cities = Default::default();
     game.districts = Default::default();
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut game.board.plots {
         *tile = Plot::default();
     }
@@ -86,7 +89,7 @@ fn city(game: &mut Game, owner: u32, plot: u32) -> CityId {
     }
     let center = game.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -1074,7 +1077,13 @@ fn military_healing_prize_reaches_round_recovery_in_target_territory() {
     game.units.get_mut(u).unwrap().hp = 40;
     game.units.get_mut(u).unwrap().fortified = true;
     game.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
-    let last = game.players.iter().filter(|(_, p)| p.alive).last().unwrap().0;
+    let last = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive)
+        .last()
+        .unwrap()
+        .0;
     game.active_player = last;
     let cities: Vec<_> = game.cities.ids().collect();
     for city in cities {
@@ -1439,7 +1448,10 @@ fn stationary_units_follow_capture_claim_and_raze_owner_changes_without_reviving
             game.units.get(own).unwrap().movement_start,
             Some(MovementPoints::from_whole(3))
         );
-        game.cities.get_mut(capital).unwrap().owner_before_occupation = Some(PlayerId(2));
+        game.cities
+            .get_mut(capital)
+            .unwrap()
+            .owner_before_occupation = Some(PlayerId(2));
         game.systems.pending_captures.insert(
             capital,
             c6_sim::systems::PendingCapture {

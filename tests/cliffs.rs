@@ -1,4 +1,5 @@
 //! Public-documentation simulator profile, without original-engine comparison.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, cliffs,
     engine::{AttackMode, AttackTarget, MovementResult},
@@ -418,7 +419,7 @@ fn own_operational_harbor_bypasses_but_enemy_pillaged_and_removed_harbors_do_not
     });
     let district = s.game.districts.insert(District {
         city,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: SEA,
         construction: ConstructionStatus::Complete,
         ..Default::default()

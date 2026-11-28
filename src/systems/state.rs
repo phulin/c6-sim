@@ -12,9 +12,6 @@ pub struct SystemsState {
     pub(crate) building_names:
         Option<std::sync::Arc<crate::rules::compiled_buildings::BuildingNames>>,
     #[serde(skip)]
-    pub(crate) district_types:
-        Option<std::sync::Arc<crate::rules::compiled_districts::DistrictTypeNames>>,
-    #[serde(skip)]
     pub(crate) improvement_types:
         Option<std::sync::Arc<crate::rules::compiled_improvements::ImprovementTypeNames>>,
     #[serde(skip)]

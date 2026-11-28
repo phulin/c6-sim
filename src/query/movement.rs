@@ -1,5 +1,6 @@
 //! Movement costs from owned unit abilities and the facts of a single step.
 use super::{Entry, EntryKnowledge, EntryOptions, Landing};
+use crate::model::DistrictKind;
 use crate::{
     MovementPoints, RouteTier,
     content::STOCK_RULESET_ID,
@@ -1093,8 +1094,8 @@ pub(crate) fn embark_facility(game: &Game, plot: &Plot) -> bool {
             .and_then(|id| game.districts.get(id))
             .is_some_and(|district| {
                 matches!(
-                    district.kind.as_str(),
-                    "harbor" | "cothon" | "royal_navy_dockyard"
+                    district.kind,
+                    DistrictKind::Harbor | DistrictKind::Cothon | DistrictKind::RoyalNavyDockyard
                 ) && crate::production::district_operational(district)
             })
 }
@@ -1385,7 +1386,7 @@ pub(crate) fn defensible_district_on_tile<'a>(
     game.districts.get(tile.district?).filter(|district| {
         rules
             .districts
-            .get(district.kind.as_str())
+            .get(district.kind)
             .is_some_and(|definition| definition.defensible)
     })
 }

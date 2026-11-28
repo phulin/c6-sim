@@ -1,4 +1,5 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
+use crate::model::DistrictKind;
 mod catalog;
 pub(crate) mod chokepoint_circumcircle;
 pub(crate) mod chokepoint_edge_selection;
@@ -683,7 +684,7 @@ fn tile_yields_from_wonders<'a>(
     y
 }
 /// Public natural-wonder-only adjacency contribution in the standard profile.
-pub fn district_adjacency(game: &Game, plot: PlotId, kind: &str) -> i32 {
+pub fn district_adjacency(game: &Game, plot: PlotId, kind: DistrictKind) -> i32 {
     use crate::rules::DistrictAdjacencySource;
     let wonders: Vec<_> = adjacent_instances(game, plot).collect();
     crate::standard_rules::district_adjacency_rules(kind)
@@ -745,7 +746,7 @@ fn current_city_amenities(game: &Game, city: CityId) -> i32 {
             .iter()
             .filter_map(|d| game.districts.get(*d))
             .any(|d| {
-                d.kind == "entertainment_complex"
+                d.kind == DistrictKind::EntertainmentComplex
                     && adjacent_instances(game, d.plot)
                         .any(|(_, w, _)| w.kind == NaturalWonder::Pamukkale)
             }),
@@ -1387,21 +1388,27 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
                 score += 1
             }
             if let Some(d) = district {
-                score += match d.kind.as_str() {
-                    "holy_site"
-                    | "lavra"
-                    | "theater_square"
-                    | "acropolis"
-                    | "entertainment_complex"
-                    | "street_carnival"
-                    | "hippodrome"
-                    | "water_park"
-                    | "copacabana"
-                    | "preserve"
-                    | "dam"
-                    | "canal" => 1,
-                    "industrial_zone" | "hansa" | "oppidum" | "encampment" | "ikanda" | "thanh"
-                    | "aerodrome" | "spaceport" => -1,
+                score += match d.kind {
+                    DistrictKind::HolySite
+                    | DistrictKind::Lavra
+                    | DistrictKind::TheaterSquare
+                    | DistrictKind::Acropolis
+                    | DistrictKind::EntertainmentComplex
+                    | DistrictKind::StreetCarnival
+                    | DistrictKind::Hippodrome
+                    | DistrictKind::WaterPark
+                    | DistrictKind::Copacabana
+                    | DistrictKind::Preserve
+                    | DistrictKind::Dam
+                    | DistrictKind::Canal => 1,
+                    DistrictKind::IndustrialZone
+                    | DistrictKind::Hansa
+                    | DistrictKind::Oppidum
+                    | DistrictKind::Encampment
+                    | DistrictKind::Ikanda
+                    | DistrictKind::Thanh
+                    | DistrictKind::Aerodrome
+                    | DistrictKind::Spaceport => -1,
                     _ => 0,
                 };
             }
@@ -1616,7 +1623,12 @@ pub(crate) fn grant_lysefjord_training_promotions(
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| {
             crate::production::district_operational(d)
-                && is_kind(rules, ContentKind::District, &d.kind, "harbor")
+                && is_kind(
+                    rules,
+                    ContentKind::District,
+                    d.kind.as_str(),
+                    DistrictKind::Harbor.as_str(),
+                )
         })
         .flat_map(|d| adjacent_instances(game, d.plot))
         .filter_map(|(id, wonder, _)| (wonder.kind == NaturalWonder::Lysefjord).then_some(id))
@@ -2317,10 +2329,14 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             city,
             item: Production::District { kind, plot, .. },
             ..
-        } if family(rules, kind) == "aerodrome"
+        } if DistrictKind::from_key(family(rules, kind.as_str()))
+            == Some(DistrictKind::Aerodrome)
             && game.cities.get(*city).is_some_and(|c| c.owner == *actor)
             && game.districts.iter().any(|(_, d)| {
-                d.city == *city && d.plot == *plot && family(rules, &d.kind) == "aerodrome"
+                d.city == *city
+                    && d.plot == *plot
+                    && DistrictKind::from_key(family(rules, d.kind.as_str()))
+                        == Some(DistrictKind::Aerodrome)
             }) =>
         {
             (*actor, *plot)
@@ -2718,6 +2734,9 @@ mod tests {
             (yields.food, yields.production, yields.science),
             (200, 100, 200)
         );
-        assert_eq!(district_adjacency(&game, source, "holy_site"), 600);
+        assert_eq!(
+            district_adjacency(&game, source, DistrictKind::HolySite),
+            600
+        );
     }
 }

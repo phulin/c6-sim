@@ -411,7 +411,7 @@ fn score_plot(
                 .get(neighbor)
                 .and_then(|tile| tile.district)
                 .and_then(|district| game.districts.get(district))
-                .and_then(|district| rules.districts.get(district.kind.as_str()))
+                .and_then(|district| rules.districts.get(district.kind))
                 .is_some_and(|district| district.housing > 0)
         });
         if clears_appeal {

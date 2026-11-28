@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -47,7 +48,7 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
             .extend([PlotId(10), PlotId(11)]);
         let d = g.districts.insert(District {
             city: c,
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot: g.cities.get(c).unwrap().plot,
             buildings: ["shrine".into(), "temple".into()].into(),
             ..Default::default()
@@ -1181,7 +1182,7 @@ fn holy_site_prayers_boost_only_the_active_city_source() {
     });
     let other_site = game.districts.insert(District {
         city: other,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         plot: other_plot,
         ..Default::default()
     });
@@ -1760,7 +1761,7 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
     let plot = g.cities.get(a).unwrap().plot;
     let neighbor = g.board.neighbors(plot)[0];
     g.board.get_mut(neighbor).unwrap().terrain = Terrain::Mountain;
-    let base = c6_sim::query::district_adjacency(&r, &g, plot, "holy_site").faith;
+    let base = c6_sim::query::district_adjacency(&r, &g, plot, DistrictKind::HolySite).faith;
     g.world
         .religions
         .get_mut(faith)
@@ -1789,7 +1790,7 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
 
     let campus = g.districts.insert(District {
         city: a,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: g.board.neighbors(plot)[1],
         ..Default::default()
     });
@@ -2103,7 +2104,7 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
     let second_site = game.districts.insert(District {
         city: second,
         plot: weaker,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         buildings: ["shrine".into()].into(),
         ..District::default()
     });
@@ -2114,7 +2115,7 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
         .push(second_site);
     game.board.get_mut(weaker).unwrap().district = Some(second_site);
     game.board.get_mut(weaker).unwrap().owner = Some(PlayerId(0));
-    for kind in ["holy_site", "lavra"] {
+    for kind in [DistrictKind::HolySite, DistrictKind::Lavra] {
         rules
             .districts
             .get_mut(kind)
@@ -2137,7 +2138,7 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
     // Ordinary Holy Sites leave the defender's territorial +15.
     check_damage(&game, -15);
     for id in [strongest, hostile, second_site] {
-        game.districts.get_mut(id).unwrap().kind = "lavra".into();
+        game.districts.get_mut(id).unwrap().kind = DistrictKind::Lavra;
     }
     let mut reserved = game.clone();
     let district = reserved.districts.get_mut(strongest).unwrap();
@@ -2145,11 +2146,17 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
     district.buildings = BuildingInventory::default();
     reserved.districts.get_mut(second_site).unwrap().buildings = BuildingInventory::default();
     assert_eq!(
-        c6_sim::query::district_adjacency(&rules, &reserved, to, "lavra").faith,
+        c6_sim::query::district_adjacency(&rules, &reserved, to, DistrictKind::Lavra).faith,
         0
     );
     assert_eq!(
-        c6_sim::query::starting_district_adjacency(&rules, &reserved, to, "lavra").faith,
+        c6_sim::query::starting_district_adjacency(
+            &rules,
+            &reserved,
+            to,
+            DistrictKind::Lavra.as_str()
+        )
+        .faith,
         0
     );
     check_damage(&reserved, -16);

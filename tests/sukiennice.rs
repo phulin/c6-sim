@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -23,7 +24,9 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(width, 1, false, Plot::default());
     g.units = Default::default();
     g.cities = Default::default();
@@ -80,7 +83,7 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let capital = g.players.get(owner).unwrap().capital.is_none();
     let center = g.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -108,7 +111,7 @@ fn start(r: &Ruleset, g: &mut Game, u: UnitId, b: CityId) -> TradeRouteId {
 fn install(g: &mut Game, city: CityId) -> DistrictId {
     let d = g.districts.insert(District {
         city,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: g.cities.get(city).unwrap().plot,
         ..Default::default()
     });

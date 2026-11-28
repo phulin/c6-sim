@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -70,7 +71,7 @@ fn stock_city_capture_displaces_spies_from_rebuilt_territory() {
         &sim.rules,
         &mut sim.game,
         city,
-        "government_plaza",
+        DistrictKind::GovernmentPlaza.as_str(),
         PlotId(40),
         true,
     );
@@ -359,13 +360,20 @@ fn assert_city_capture_garrison_cleanup(attacker_kind: PlayerKind) {
     let first_plot = sim.game.districts.get(first).unwrap().plot;
     let pillaged_plot = sim.game.districts.get(second).unwrap().plot;
     let campus_plot = PlotId(40);
-    support::district(&sim.rules, &mut sim.game, city, "campus", campus_plot, true);
+    support::district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        DistrictKind::Campus.as_str(),
+        campus_plot,
+        true,
+    );
     let zero_hp_plot = PlotId(56);
     let zero_hp_site = support::district(
         &sim.rules,
         &mut sim.game,
         city,
-        "encampment",
+        DistrictKind::Encampment.as_str(),
         zero_hp_plot,
         true,
     );

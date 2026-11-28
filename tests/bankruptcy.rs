@@ -1,5 +1,6 @@
 //! Treasury bankruptcy exercised through real EndTurn settlement.
 use super::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
@@ -1056,7 +1057,7 @@ fn npc_city(sim: &mut Simulator, owner: PlayerId) -> c6_sim::ids::CityId {
     let district = sim.game.districts.insert(c6_sim::model::District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         buildings: ["monument".into()].into(),
         ..Default::default()
     });
@@ -1157,7 +1158,11 @@ fn stock_free_cities_collect_income_pay_upkeep_and_clear_bankruptcy() {
     let building_cost = 700;
     set_cost(&mut sim, "archer", unit_cost);
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.districts.get_mut("city_center").unwrap().maintenance = district_cost;
+    rules
+        .districts
+        .get_mut(DistrictKind::CityCenter)
+        .unwrap()
+        .maintenance = district_cost;
     rules.buildings.get_mut("monument").unwrap().maintenance = building_cost;
     let upkeep = unit_cost + district_cost + building_cost;
     let savings = 2000;

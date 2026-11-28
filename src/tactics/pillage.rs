@@ -1,52 +1,67 @@
 //! Gathering Storm pillage rewards. No random selection or hidden policy decisions.
 use super::*;
+use crate::model::DistrictKind;
 use crate::modifier::{PillageRewardChannel, pillage_reward_percent};
 pub use crate::rules::Plunder;
 use crate::yields::Yields;
 /// Base plunder amounts for installed stock districts and improvements.
 pub fn plunder(kind: &str, district: bool) -> Option<Plunder> {
-    use Plunder::*;
-    Some(if district {
-        match kind {
-            "campus" | "industrial_zone" | "spaceport" | "hansa" => Science(25),
-            "theater_square" | "acropolis" | "government_plaza" | "diplomatic_quarter" => {
-                Culture(25)
-            }
-            "holy_site" | "lavra" => Faith(25),
-            "commercial_hub"
-            | "harbor"
-            | "aerodrome"
-            | "canal"
-            | "neighborhood"
-            | "aqueduct"
-            | "preserve"
-            | "bath"
-            | "mbanza"
-            | "royal_navy_dockyard"
-            | "cothon"
-            | "suguba" => Gold(50),
-            "entertainment_complex" | "street_carnival" | "water_park" | "copacabana" => {
-                Healing(50)
-            }
-            "dam" => Healing(0),
-            _ => return Option::None,
-        }
+    if district {
+        DistrictKind::from_key(kind).and_then(district_plunder)
     } else {
-        match kind {
-            "route" | "feitoria" | "fort" | "roman_fort" | "airstrip" | "missile_silo"
-            | "ski_resort" | "pa" => None,
-            "farm" | "fishing_boats" | "fishery" | "city_park" | "seastead" | "ice_hockey_rink"
-            | "terrace_farm" | "golf_course" | "kampung" | "stepwell" | "outback_station"
-            | "mekewap" | "cahokia_mounds" | "hacienda" => Healing(50),
-            "quarry" | "plantation" | "alcazar" | "colossal_head" | "kurgan" | "monastery"
-            | "mahavihara" | "moai" | "nazca_line" | "nubian_pyramid" | "rock_hewn_church"
-            | "sphinx" | "pasture" | "camp" | "chateau" | "open_air_museum" | "polder"
-            | "chemamull" | "pairidaeza" | "batey" => Faith(25),
-            "mine" | "lumber_mill" | "oil_well" | "offshore_oil_rig" | "solar_farm"
-            | "wind_farm" | "offshore_wind_farm" | "geothermal_plant" | "seaside_resort"
-            | "great_wall" | "ziggurat" | "industry" | "corporation" => Gold(50),
-            _ => return Option::None,
-        }
+        improvement_plunder(kind)
+    }
+}
+
+fn district_plunder(kind: DistrictKind) -> Option<Plunder> {
+    use Plunder::*;
+    Some(match kind {
+        DistrictKind::Campus
+        | DistrictKind::IndustrialZone
+        | DistrictKind::Spaceport
+        | DistrictKind::Hansa => Science(25),
+        DistrictKind::TheaterSquare
+        | DistrictKind::Acropolis
+        | DistrictKind::GovernmentPlaza
+        | DistrictKind::DiplomaticQuarter => Culture(25),
+        DistrictKind::HolySite | DistrictKind::Lavra => Faith(25),
+        DistrictKind::CommercialHub
+        | DistrictKind::Harbor
+        | DistrictKind::Aerodrome
+        | DistrictKind::Canal
+        | DistrictKind::Neighborhood
+        | DistrictKind::Aqueduct
+        | DistrictKind::Preserve
+        | DistrictKind::Bath
+        | DistrictKind::Mbanza
+        | DistrictKind::RoyalNavyDockyard
+        | DistrictKind::Cothon
+        | DistrictKind::Suguba => Gold(50),
+        DistrictKind::EntertainmentComplex
+        | DistrictKind::StreetCarnival
+        | DistrictKind::WaterPark
+        | DistrictKind::Copacabana => Healing(50),
+        DistrictKind::Dam => Healing(0),
+        _ => return Option::None,
+    })
+}
+
+fn improvement_plunder(kind: &str) -> Option<Plunder> {
+    use Plunder::*;
+    Some(match kind {
+        "route" | "feitoria" | "fort" | "roman_fort" | "airstrip" | "missile_silo"
+        | "ski_resort" | "pa" => None,
+        "farm" | "fishing_boats" | "fishery" | "city_park" | "seastead" | "ice_hockey_rink"
+        | "terrace_farm" | "golf_course" | "kampung" | "stepwell" | "outback_station"
+        | "mekewap" | "cahokia_mounds" | "hacienda" => Healing(50),
+        "quarry" | "plantation" | "alcazar" | "colossal_head" | "kurgan" | "monastery"
+        | "mahavihara" | "moai" | "nazca_line" | "nubian_pyramid" | "rock_hewn_church"
+        | "sphinx" | "pasture" | "camp" | "chateau" | "open_air_museum" | "polder"
+        | "chemamull" | "pairidaeza" | "batey" => Faith(25),
+        "mine" | "lumber_mill" | "oil_well" | "offshore_oil_rig" | "solar_farm" | "wind_farm"
+        | "offshore_wind_farm" | "geothermal_plant" | "seaside_resort" | "great_wall"
+        | "ziggurat" | "industry" | "corporation" => Gold(50),
+        _ => return Option::None,
     })
 }
 /// Apply research progress, Game Speed and the pillager's active policy in order.
@@ -120,12 +135,16 @@ pub(super) fn scale_reward(
 
 pub(super) fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Option<Plunder> {
     if district {
-        if kind == "oppidum" {
+        if DistrictKind::from_key(kind) == Some(DistrictKind::Oppidum) {
             return None;
         }
         plunder(kind, true)
             .or_else(|| plunder(base_kind(rules, kind), true))
-            .or_else(|| crate::canals::is_canal(rules, kind).then_some(Plunder::Gold(50)))
+            .or_else(|| {
+                DistrictKind::from_key(kind)
+                    .is_some_and(|k| crate::canals::is_canal(rules, k))
+                    .then_some(Plunder::Gold(50))
+            })
     } else if kind == "route" {
         Some(Plunder::None)
     } else {
@@ -149,7 +168,7 @@ pub(super) fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Op
 /// building can be targeted only if no other intact building depends on it.
 pub(crate) fn district_target_allowed<'a>(
     rules: &Ruleset,
-    kind: &str,
+    kind: DistrictKind,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
     buildings: impl Iterator<Item = &'a str>,
@@ -160,7 +179,7 @@ pub(crate) fn district_target_allowed<'a>(
 
 fn district_target_reward<'a>(
     rules: &Ruleset,
-    kind: &str,
+    kind: DistrictKind,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
     mut buildings: impl Iterator<Item = &'a str>,
@@ -177,23 +196,28 @@ fn district_target_reward<'a>(
 
 fn district_reward(
     rules: &Ruleset,
-    kind: &str,
+    kind: DistrictKind,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
 ) -> Option<Plunder> {
     if construction != crate::production::ConstructionStatus::Complete || pillaged {
         return None;
     }
-    reward_for_kind(rules, kind, true)
+    reward_for_kind(rules, kind.as_str(), true)
 }
 
 fn building_is_exposed<'a>(
     rules: &Ruleset,
-    kind: &str,
+    kind: DistrictKind,
     buildings: impl Iterator<Item = &'a str>,
     target: &str,
 ) -> bool {
-    if kind == "oppidum" || matches!(base_kind(rules, kind), "city_center" | "encampment") {
+    if kind == DistrictKind::Oppidum
+        || matches!(
+            DistrictKind::from_key(base_kind(rules, kind.as_str())),
+            Some(DistrictKind::CityCenter | DistrictKind::Encampment)
+        )
+    {
         return false;
     }
     let mut present = false;
@@ -250,7 +274,7 @@ pub(super) fn prepare_infrastructure_pillage(
             let district = game.districts.get(tile.district?)?;
             let reward = district_target_reward(
                 rules,
-                &district.kind,
+                district.kind,
                 district.construction,
                 district.pillaged,
                 district.buildings.unpillaged().map(String::as_str),
@@ -545,8 +569,8 @@ pub(super) fn direct_district_target(
     if !crate::production::district_operational(district) {
         return None;
     }
-    let def = rules.districts.get(district.kind.as_str())?;
-    if !def.defensible && district.kind != "city_center" {
+    let def = rules.districts.get(district.kind)?;
+    if !def.defensible && district.kind != DistrictKind::CityCenter {
         let building = district
             .buildings
             .unpillaged()
@@ -605,7 +629,7 @@ pub(super) fn pillage_buildings_on<'a>(
     let district = game.districts.get(id)?;
     district_reward(
         rules,
-        &district.kind,
+        district.kind,
         district.construction,
         district.pillaged,
     )

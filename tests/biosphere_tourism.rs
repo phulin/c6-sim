@@ -1,4 +1,5 @@
 //! Public-reference approximate rules; these tests make no native-parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -79,13 +80,13 @@ fn district(
     s: &mut Simulator,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     buildings: &[&str],
 ) -> DistrictId {
     let d = s.game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind,
         buildings: buildings.iter().map(|x| (*x).into()).collect(),
         ..Default::default()
     });
@@ -112,7 +113,7 @@ fn completion_unlocks_all_five_unworked_sources_without_demand() {
     ]) {
         installation(&mut s, *id, kind);
     }
-    district(&mut s, c, p[4], "dam", &["hydroelectric_dam"]);
+    district(&mut s, c, p[4], DistrictKind::Dam, &["hydroelectric_dam"]);
     assert_eq!(environment::effective_power(&s.rules, &s.game, c).demand, 0);
     assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 16);
     assert_eq!(tourism(&s, c), 0);
@@ -126,7 +127,7 @@ fn completion_unlocks_all_five_unworked_sources_without_demand() {
         .unwrap();
     s.game.cities.get_mut(c).unwrap().territory.insert(neighbor);
     s.game.board.get_mut(neighbor).unwrap().owner = Some(PlayerId(0));
-    district(&mut s, c, neighbor, "neighborhood", &[]);
+    district(&mut s, c, neighbor, DistrictKind::Neighborhood, &[]);
     s.game.board.get_mut(plot).unwrap().river = true;
     s.game
         .players
@@ -156,7 +157,7 @@ fn completion_unlocks_all_five_unworked_sources_without_demand() {
 fn live_operation_reyna_radius_and_ownership_share_generation() {
     let (mut s, c, p) = fixture();
     installation(&mut s, p[0], "solar_farm");
-    let hydro = district(&mut s, c, p[1], "dam", &["hydroelectric_dam"]);
+    let hydro = district(&mut s, c, p[1], DistrictKind::Dam, &["hydroelectric_dam"]);
     wonder(&mut s, c, p[5]);
     s.game
         .players
@@ -304,7 +305,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
         c6_sim::government::initial_tier_history(&s.rules, &a.government);
     a.civics.insert("exodus_imperative".into());
     a.policies.insert("future_victory_science".into());
-    let spaceport = district(&mut s, c, p[1], "spaceport", &[]);
+    let spaceport = district(&mut s, c, p[1], DistrictKind::Spaceport, &[]);
     let cs = s.game.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
@@ -328,7 +329,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
         &mut s,
         c,
         p[2],
-        "harbor",
+        DistrictKind::Harbor,
         &["lighthouse", "shipyard", "seaport"],
     );
     let sources = environment::renewable_generation(&s.rules, &s.game, c);
@@ -480,7 +481,13 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
     let (mut s, c, p) = fixture();
     installation(&mut s, p[0], "solar_farm");
     wonder(&mut s, c, p[5]);
-    district(&mut s, c, p[1], "theater_square", &["film_studio"]);
+    district(
+        &mut s,
+        c,
+        p[1],
+        DistrictKind::TheaterSquare,
+        &["film_studio"],
+    );
     let a = PlayerId(0);
     let b = PlayerId(1);
     s.game
@@ -600,7 +607,7 @@ fn tourism_belongs_to_generating_city_and_excludes_plants_and_projects() {
         &mut s,
         c,
         p[1],
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         &["coal_power_plant", "oil_power_plant", "nuclear_power_plant"],
     );
     s.game

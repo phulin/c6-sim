@@ -49,6 +49,7 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         model::{City, District},
         rules::Ruleset,
@@ -78,7 +79,7 @@ mod tests {
         let district = game.districts.insert(District {
             city,
             plot,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             buildings: ["library".into()].into(),
             ..Default::default()
         });

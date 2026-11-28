@@ -1,5 +1,6 @@
 //! Feature clearing and charged worker operations.
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -444,8 +445,10 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
         let command = Command::SetProduction {
             city,
             production: Production::District {
-                kind: "campus".into(),
-                plot, layout: Default::default() },
+                kind: DistrictKind::Campus,
+                plot,
+                layout: Default::default(),
+            },
         };
         assert!(sim.validate(actor, &command).is_err());
         research(&mut sim, actor, feature);
@@ -467,8 +470,10 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
     let command = Command::SetProduction {
         city,
         production: Production::District {
-            kind: "campus".into(),
-            plot, layout: Default::default() },
+            kind: DistrictKind::Campus,
+            plot,
+            layout: Default::default(),
+        },
     };
     assert!(sim.validate(actor, &command).is_err());
     sim.game
@@ -491,8 +496,10 @@ fn vietnam_preserves_features_but_still_requires_bonus_resource_removal_tech() {
     let command = Command::SetProduction {
         city,
         production: Production::District {
-            kind: "campus".into(),
-            plot, layout: Default::default() },
+            kind: DistrictKind::Campus,
+            plot,
+            layout: Default::default(),
+        },
     };
     sim.game.board.get_mut(plot).unwrap().resource = Some("stone".into());
     assert!(sim.validate(actor, &command).is_err());
@@ -524,7 +531,8 @@ fn feature_requiring_wonder_keeps_placement_requirement_and_removal_gate() {
         city,
         production: Production::Wonder {
             kind: "chichen_itza".into(),
-            plot, layout: Default::default(),
+            plot,
+            layout: Default::default(),
         },
     };
     assert!(sim.validate(actor, &command).is_err());
@@ -641,8 +649,10 @@ fn district_purchase_records_only_new_destructive_sites() {
         });
         sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
         let item = Production::District {
-            kind: "campus".into(),
-            plot, layout: Default::default() };
+            kind: DistrictKind::Campus,
+            plot,
+            layout: Default::default(),
+        };
         let before = vegetation_fixture::removed(&sim.game);
         if placed {
             c6_sim::production::select(&sim.rules, &mut sim.game, city, item.clone()).unwrap();

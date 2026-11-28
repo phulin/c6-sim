@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     content::stock_ruleset,
     culture::{self, Class, Command as CultureCommand, Payment, Slot, Target},
@@ -76,7 +77,7 @@ fn city(game: &mut Game, owner: PlayerId, plot: u32, population: u32) -> CityId 
     tile.city = Some(city);
     let district = game.districts.insert(District {
         city,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         plot,
         buildings: ["amphitheater".into()].into(),
         ..Default::default()
@@ -243,7 +244,7 @@ fn court_of_love_flip_clears_foreign_fortifications_and_keeps_legal_visitors() {
     let (rules, mut game, target) = placement_fixture(&[6, 7, 8]);
     let encampment = game.districts.insert(District {
         city: target,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot: PlotId(6),
         fortification: Some(Default::default()),
         ..Default::default()
@@ -638,7 +639,7 @@ fn add_deployment_city_center(game: &mut Game, city: CityId) {
     let state = game.cities.get_mut(city).unwrap();
     let center = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: state.plot,
         ..Default::default()
     });
@@ -738,7 +739,10 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
     };
     d::validate(&rules, &game, FOREIGN, &response).unwrap();
     d::apply(&rules, &mut game, FOREIGN, response);
-    assert_eq!(game.systems.culture.works[0].location.slot().unwrap().city, target);
+    assert_eq!(
+        game.systems.culture.works[0].location.slot().unwrap().city,
+        target
+    );
     assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, 0);
     game.players
         .get_mut(E)
@@ -784,7 +788,10 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
     game.rng.gameplay = c6_sim::rng::Rng::new(seed);
     game.turn += 8;
     espionage::on_player_turn(&rules, &mut game, E);
-    assert_eq!(game.systems.culture.works[0].location.slot().unwrap().city, source);
+    assert_eq!(
+        game.systems.culture.works[0].location.slot().unwrap().city,
+        source
+    );
     assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
     let district = game.cities.get(source).unwrap().districts[0];
     game.districts
@@ -885,7 +892,7 @@ fn pending_accession_simulator() -> (c6_sim::Simulator, CityId) {
     // The loyalty fixtures need no actual theater content. For a validated
     // snapshot, give each synthetic city its required linked city-center district.
     for (_, district) in game.districts.iter_mut() {
-        district.kind = "city_center".into();
+        district.kind = DistrictKind::CityCenter;
         district.buildings = Default::default();
     }
     for (id, district) in game.districts.iter() {

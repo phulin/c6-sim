@@ -1,5 +1,6 @@
 //! Mission math shared by authoritative resolution and public estimates.
 use super::*;
+use crate::model::DistrictKind;
 
 const DICE_COMBINATIONS: u32 = 6 * 6 * 6;
 // Counts of three-dice sums strictly below each threshold from 3 through 19.
@@ -157,16 +158,16 @@ pub(super) fn updated_siphon_estimate(city_gold: i32, turns: u32, stored: i64) -
 }
 
 impl EscapeRoute {
-    pub(super) fn stock_district(self) -> &'static str {
-        self.district().unwrap_or("city_center")
+    pub(super) fn stock_district(self) -> DistrictKind {
+        self.district().unwrap_or(DistrictKind::CityCenter)
     }
 
-    pub(super) fn district(self) -> Option<&'static str> {
+    pub(super) fn district(self) -> Option<DistrictKind> {
         match self {
             Self::Foot => None,
-            Self::Vehicle => Some("commercial_hub"),
-            Self::Boat => Some("harbor"),
-            Self::Air => Some("aerodrome"),
+            Self::Vehicle => Some(DistrictKind::CommercialHub),
+            Self::Boat => Some(DistrictKind::Harbor),
+            Self::Air => Some(DistrictKind::Aerodrome),
         }
     }
 
@@ -190,14 +191,14 @@ impl EscapeRoute {
     }
 }
 
-const POLICE_DISTRICTS: [(&str, u16); 7] = [
-    ("city_center", 1),
-    ("harbor", 3),
-    ("aerodrome", 4),
-    ("commercial_hub", 2),
-    ("royal_navy_dockyard", 3),
-    ("cothon", 3),
-    ("suguba", 2),
+const POLICE_DISTRICTS: [(DistrictKind, u16); 7] = [
+    (DistrictKind::CityCenter, 1),
+    (DistrictKind::Harbor, 3),
+    (DistrictKind::Aerodrome, 4),
+    (DistrictKind::CommercialHub, 2),
+    (DistrictKind::RoyalNavyDockyard, 3),
+    (DistrictKind::Cothon, 3),
+    (DistrictKind::Suguba, 2),
 ];
 
 pub(super) fn completed_districts(game: &Game, city: CityId) -> impl Iterator<Item = &District> {
@@ -232,9 +233,10 @@ pub(super) fn stock_escape_outcome(
                 candidate,
             )
         };
-        let present = kind == "city_center"
-            || completed_districts(game, city)
-                .any(|d| matches(&d.kind, kind) || matches(kind, &d.kind));
+        let present = kind == DistrictKind::CityCenter
+            || completed_districts(game, city).any(|d| {
+                matches(d.kind.as_str(), kind.as_str()) || matches(kind.as_str(), d.kind.as_str())
+            });
         (kind, if present { weight } else { 0 })
     });
     let mut ticket = game

@@ -1,4 +1,5 @@
 //! Golden Gate Bridge traversal and lifecycle regressions.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -73,7 +74,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
         .districts
         .iter()
         .copied()
-        .find(|id| sim.game.districts.get(*id).unwrap().kind == "city_center")
+        .find(|id| sim.game.districts.get(*id).unwrap().kind == DistrictKind::CityCenter)
         .unwrap();
     sim.game.districts.get_mut(center_district).unwrap().plot = center;
     sim.game.board.get_mut(center).unwrap().district = Some(center_district);
@@ -428,7 +429,7 @@ fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId,
         });
         let district = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -1281,7 +1282,7 @@ fn bridge_people_callbacks_target_only_the_entering_surface_and_loss_embarks_dec
     });
     let refuge_center = game.districts.insert(District {
         city: refuge,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: ends[0],
         ..Default::default()
     });

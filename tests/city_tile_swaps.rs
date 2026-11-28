@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -161,7 +162,7 @@ fn campus(city: CityId, plot: PlotId) -> Command {
     Command::SetProduction {
         city,
         production: Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot,
             layout: DistrictLayout::SinglePlot,
         },
@@ -418,7 +419,7 @@ fn renewable_power_follows_the_tile_and_each_city_transfer_follows_its_territory
         let district = sim.game.districts.insert(District {
             city,
             plot: district_plot,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             buildings: ["library".into(), "university".into(), "research_lab".into()]
                 .into_iter()
                 .collect(),
@@ -553,7 +554,7 @@ fn stock_culture_bomb_reclaims_the_owner_slot_of_an_incomplete_district() {
         .technologies
         .insert("writing".into());
     let district_order = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: DistrictLayout::default(),
     };

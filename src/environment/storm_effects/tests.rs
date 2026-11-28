@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     hex::Board,
     model::{City, Feature, Governor, Improvement, Plot, StandingOrder, Terrain},
@@ -57,10 +58,15 @@ fn set_improvement(game: &mut Game, key: &str) {
     });
 }
 
-fn set_district(game: &mut Game, city: CityId, kind: &str, buildings: &[&str]) -> DistrictId {
+fn set_district(
+    game: &mut Game,
+    city: CityId,
+    kind: DistrictKind,
+    buildings: &[&str],
+) -> DistrictId {
     let id = game.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind,
         plot: OUTLYING,
         buildings: buildings.iter().map(|&key| key.to_owned()).collect(),
         ..District::default()
@@ -375,7 +381,12 @@ fn hurricane_lowland_overrides_are_unscaled_on_half_strength_passes() {
         let owner = game.active_player;
         let city = add_city(&mut game, owner);
         set_improvement(&mut game, "farm");
-        let district = set_district(&mut game, city, "campus", &["library", "university"]);
+        let district = set_district(
+            &mut game,
+            city,
+            DistrictKind::Campus,
+            &["library", "university"],
+        );
         game.systems
             .environment
             .hazards
@@ -413,10 +424,15 @@ fn building_row_selects_one_by_cost_and_preserves_protected_worship() {
     let mut game = fixture(&rules, 8);
     let owner = game.active_player;
     let city = add_city(&mut game, owner);
-    let campus = set_district(&mut game, city, "campus", &["library", "university"]);
+    let campus = set_district(
+        &mut game,
+        city,
+        DistrictKind::Campus,
+        &["library", "university"],
+    );
     let mut protected = game.clone();
     let district = protected.districts.get_mut(campus).unwrap();
-    district.kind = "holy_site".into();
+    district.kind = DistrictKind::HolySite;
     district.buildings = ["shrine".to_owned(), "dar_e_mehr".to_owned()]
         .into_iter()
         .collect();
@@ -447,7 +463,12 @@ fn defensible_district_skips_single_building_damage_but_allows_district_damage()
     let mut game = fixture(&rules, 8);
     let owner = game.active_player;
     let city = add_city(&mut game, owner);
-    let encampment = set_district(&mut game, city, "encampment", &["barracks", "armory"]);
+    let encampment = set_district(
+        &mut game,
+        city,
+        DistrictKind::Encampment,
+        &["barracks", "armory"],
+    );
     let mut lowland = game.clone();
     lowland
         .systems

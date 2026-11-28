@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -28,7 +29,9 @@ fn fixture() -> (Simulator, UnitId, PlotId, PlotId, Vec<PlotId>) {
         player.units.clear();
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut game.board.plots {
         *plot = Default::default();
     }
@@ -176,7 +179,7 @@ fn machu_picchu_replaces_a_tunnel_source() {
     let center = sim.game.districts.insert(District {
         city,
         plot: from,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     sim.game

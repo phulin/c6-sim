@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::modifier::{
     Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, Value,
 };
@@ -1098,7 +1099,12 @@ pub(crate) fn governor_housing_sources(
             HousingEffect::WaterWorksDistricts(district_count(
                 game,
                 city,
-                &["neighborhood", "aqueduct", "bath", "mbanza"],
+                &[
+                    DistrictKind::Neighborhood.as_str(),
+                    DistrictKind::Aqueduct.as_str(),
+                    DistrictKind::Bath.as_str(),
+                    DistrictKind::Mbanza.as_str(),
+                ],
             )),
         );
     }
@@ -1110,7 +1116,11 @@ pub fn city_amenities(_rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     if !governor_has(game, city, GovernorKind::Liang, Some(Promotion::WaterWorks)) {
         return 0;
     }
-    district_count(game, city, &["canal", "dam"])
+    district_count(
+        game,
+        city,
+        &[DistrictKind::Canal.as_str(), DistrictKind::Dam.as_str()],
+    )
 }
 fn district_count(game: &Game, city: CityId, kinds: &[&str]) -> i32 {
     game.cities.get(city).map_or(0, |c| {
@@ -1254,12 +1264,12 @@ pub(crate) fn modify_city_yields_for_build(
                             game.districts.get(id).is_some_and(|d| {
                                 crate::production::district_operational(d)
                                     && !matches!(
-                                        d.kind.as_str(),
-                                        "city_center"
-                                            | "aqueduct"
-                                            | "dam"
-                                            | "canal"
-                                            | "neighborhood"
+                                        d.kind,
+                                        DistrictKind::CityCenter
+                                            | DistrictKind::Aqueduct
+                                            | DistrictKind::Dam
+                                            | DistrictKind::Canal
+                                            | DistrictKind::Neighborhood
                                     )
                             })
                         })
@@ -1342,14 +1352,15 @@ pub fn border_growth_percent(game: &Game, city: CityId) -> i32 {
 
 /// Extra adjacency yields; caller adds this to the ordinary district adjacency.
 pub fn adjacency_bonus(game: &Game, city: CityId, kind: &str, base: Yields) -> Yields {
-    if matches!(kind, "commercial_hub" | "harbor")
-        && governor_has(
-            game,
-            city,
-            GovernorKind::Reyna,
-            Some(Promotion::Harbormaster),
-        )
-    {
+    if matches!(
+        DistrictKind::from_key(kind),
+        Some(DistrictKind::CommercialHub | DistrictKind::Harbor)
+    ) && governor_has(
+        game,
+        city,
+        GovernorKind::Reyna,
+        Some(Promotion::Harbormaster),
+    ) {
         Yields {
             gold: base.gold,
             ..Yields::ZERO

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 
 pub(super) fn land_target(tile: &Plot) -> bool {
     !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean)
@@ -191,7 +192,7 @@ impl<'a> StockRaid<'a> {
         if district.is_some_and(|district| {
             rules
                 .districts
-                .get(district.kind.as_str())
+                .get(district.kind)
                 .is_some_and(|d| d.defensible)
         }) {
             return None;
@@ -253,7 +254,7 @@ impl<'a> StockRaid<'a> {
             PillageTarget::Improvement
         } else {
             let district = district?;
-            if district.kind == "city_center"
+            if district.kind == DistrictKind::CityCenter
                 || tile.wonder.is_some()
                 || game
                     .cities

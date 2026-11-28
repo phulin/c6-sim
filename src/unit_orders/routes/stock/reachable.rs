@@ -389,6 +389,7 @@ fn traverse(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         hex::Board,
         model::{City, District, Terrain, Unit},
@@ -517,7 +518,7 @@ mod tests {
 
     fn enemy_district(
         game: &mut Game,
-        kind: &str,
+        kind: DistrictKind,
         plot: PlotId,
         center: PlotId,
         construction: ConstructionStatus,
@@ -538,7 +539,7 @@ mod tests {
         center_tile.owner = Some(RIVAL);
         let id = game.insert_district(District {
             city,
-            kind: kind.into(),
+            kind,
             plot,
             construction,
             pillaged,
@@ -574,30 +575,36 @@ mod tests {
     fn operation_can_continue_from_empty_hostile_district_on_the_next_turn() {
         let [a, b, c, wall, rival_city] = [0, 1, 2, 3, 4].map(PlotId);
         for (kind, center, construction, pillaged, visible) in [
-            ("city_center", b, ConstructionStatus::Complete, false, true),
             (
-                "encampment",
+                DistrictKind::CityCenter,
+                b,
+                ConstructionStatus::Complete,
+                false,
+                true,
+            ),
+            (
+                DistrictKind::Encampment,
                 rival_city,
                 ConstructionStatus::Complete,
                 false,
                 true,
             ),
             (
-                "encampment",
+                DistrictKind::Encampment,
                 rival_city,
                 ConstructionStatus::Complete,
                 true,
                 true,
             ),
             (
-                "encampment",
+                DistrictKind::Encampment,
                 rival_city,
                 ConstructionStatus::Placed,
                 false,
                 true,
             ),
             (
-                "encampment",
+                DistrictKind::Encampment,
                 rival_city,
                 ConstructionStatus::Complete,
                 false,
@@ -774,7 +781,7 @@ mod tests {
 
             let city = enemy_district(
                 &mut game,
-                "city_center",
+                DistrictKind::CityCenter,
                 target,
                 target,
                 ConstructionStatus::Complete,
@@ -886,7 +893,7 @@ mod tests {
         let (rules, mut game, mover) = defense_fixture(Board::new(3, 1, false, Plot::default()), a);
         let city = enemy_district(
             &mut game,
-            "city_center",
+            DistrictKind::CityCenter,
             b,
             b,
             ConstructionStatus::Complete,
@@ -958,7 +965,7 @@ mod tests {
 
         enemy_district(
             &mut game,
-            "encampment",
+            DistrictKind::Encampment,
             c,
             PlotId(14),
             ConstructionStatus::Placed,
@@ -976,7 +983,7 @@ mod tests {
         let (rules, mut game, mover) = defense_fixture(board, a);
         enemy_district(
             &mut game,
-            "encampment",
+            DistrictKind::Encampment,
             source,
             rival_city,
             ConstructionStatus::Complete,

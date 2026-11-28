@@ -1,4 +1,5 @@
 //! Public-documentation-inspired, approximate Gathering Storm environment and ages.
+use crate::model::DistrictKind;
 use crate::{
     geography,
     ids::*,
@@ -711,7 +712,7 @@ pub(crate) fn city_yield_adjustment_with_power(
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     for district in city_districts(game, city, c) {
         let adjacency = std::cell::LazyCell::new(|| {
-            query::district_adjacency(rules, game, district.plot, &district.kind)
+            query::district_adjacency(rules, game, district.plot, district.kind)
         });
         for building in power::power_buildings(district, stock) {
             electronics_factory |= building == "electronics_factory";
@@ -747,9 +748,10 @@ pub(crate) fn city_yield_adjustment_with_power(
             if let Some(definition) = definition {
                 let family = rules
                     .unique_content
-                    .get(&definition.district)
+                    .get(definition.district.as_str())
                     .and_then(|content| content.replaces.as_deref())
-                    .unwrap_or(&definition.district);
+                    .and_then(DistrictKind::from_key)
+                    .unwrap_or(definition.district);
                 extra = query::apply_yield_percent(
                     extra,
                     crate::ordinary_content::building_yield_percent(rules, game, city, family),
@@ -1082,10 +1084,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         for &city in &p.cities {
             for (id, d) in game.districts.iter().filter(|(_, d)| d.city == city) {
                 if dedication == Some(Dedication::Monumentality)
-                    && rules
-                        .districts
-                        .get(d.kind.as_str())
-                        .is_some_and(|def| def.specialty)
+                    && rules.districts.get(d.kind).is_some_and(|def| def.specialty)
                 {
                     milestones.push((format!("dedication-district:{}", id.0), 1));
                 }
@@ -1102,7 +1101,8 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                         }
                     }
                 }
-                if dedication == Some(Dedication::SkyAndStars) && d.kind == "aerodrome" {
+                if dedication == Some(Dedication::SkyAndStars) && d.kind == DistrictKind::Aerodrome
+                {
                     for b in d.buildings.unpillaged() {
                         milestones.push((format!("aerodrome-building:{}:{b}", id.0), 1));
                     }
@@ -2240,7 +2240,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             "oil_power_plant",
             "Oil Power Plant",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             360,
             "electricity",
             Some("factory"),
@@ -2252,7 +2252,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         (
             "flood_barrier",
             "Flood Barrier",
-            "city_center",
+            DistrictKind::CityCenter,
             80,
             "computers",
             None,
@@ -2261,7 +2261,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     ] {
         rules.buildings.entry(key.into()).or_insert(BuildingDef {
             name: name.into(),
-            district: district.into(),
+            district,
             cost: cost * 100,
             gold_cost: cost * 400,
             prerequisite_building: prior.map(str::to_owned),
@@ -2279,7 +2279,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         .entry("hydroelectric_dam".into())
         .or_insert(BuildingDef {
             name: "Hydroelectric Dam".into(),
-            district: "dam".into(),
+            district: DistrictKind::Dam,
             cost: 44000,
             gold_cost: 176000,
             maintenance: 100,
@@ -2341,7 +2341,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             .or_insert(crate::rules::ProjectDef {
                 name: name.into(),
                 cost: cost * 100,
-                district: Some("industrial_zone".into()),
+                district: Some(DistrictKind::IndustrialZone),
                 requirements: req(tech),
                 ..Default::default()
             });
@@ -2352,7 +2352,7 @@ pub fn install_rules(rules: &mut Ruleset) {
         .or_insert(crate::rules::ProjectDef {
             name: "Carbon Recapture".into(),
             cost: 40000,
-            district: Some("industrial_zone".into()),
+            district: Some(DistrictKind::IndustrialZone),
             requirements: Requirements {
                 civic: Some("global_warming_mitigation".into()),
                 ..Default::default()

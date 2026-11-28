@@ -382,6 +382,7 @@ pub(crate) fn forget_city(game: &mut Game, city: CityId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         culture::{Slot, Work, WorkKind, WorkLocation},
         engine::{Command, Simulator, initialize_first_activation},
@@ -547,15 +548,15 @@ mod tests {
             });
             self.game.players.get_mut(owner).unwrap().cities.push(city);
             self.game.board.get_mut(PlotId(center)).unwrap().city = Some(city);
-            self.district(city, center, "city_center");
+            self.district(city, center, DistrictKind::CityCenter);
             city
         }
 
-        fn district(&mut self, city: CityId, plot: u32, kind: &str) -> DistrictId {
+        fn district(&mut self, city: CityId, plot: u32, kind: DistrictKind) -> DistrictId {
             let plot = PlotId(plot);
             let district = self.game.insert_district(District {
                 city,
-                kind: kind.into(),
+                kind,
                 plot,
                 ..District::default()
             });
@@ -604,7 +605,7 @@ mod tests {
     fn samples_only_revealed_defensive_sites_even_after_base_city_was_cached() {
         let mut f = Fixture::new();
         let city = f.city(MAJOR, 4);
-        let encampment = f.district(city, 2, "encampment");
+        let encampment = f.district(city, 2, DistrictKind::Encampment);
         let center = f.game.board.get(PlotId(4)).unwrap().district.unwrap();
         f.game.systems.tactics.strongest_melee.insert(MAJOR, 20);
         f.game.cities.get_mut(city).unwrap().hp = 0;
@@ -632,7 +633,7 @@ mod tests {
     fn fog_sweep_resamples_live_sites_and_retains_removed_district_ids() {
         let mut f = Fixture::new();
         let city = f.city(MAJOR, 0);
-        let encampment = f.district(city, 1, "encampment");
+        let encampment = f.district(city, 1, DistrictKind::Encampment);
         f.game.systems.tactics.strongest_melee.insert(MAJOR, 20);
         f.reveal(1, false);
         f.reveal(0, false);
@@ -646,7 +647,7 @@ mod tests {
         assert_eq!(resampled.district, first.district);
         assert_eq!(resampled.defense_q8, 17 * 256);
         lifecycle::remove_district(&f.rules, &mut f.game, encampment);
-        let replacement = f.district(city, 1, "encampment");
+        let replacement = f.district(city, 1, DistrictKind::Encampment);
         f.sweep();
         assert_eq!(f.records()[0].defensive_districts[0], resampled);
         assert_eq!(f.records()[0].defensive_districts[2].district, replacement);
@@ -697,7 +698,7 @@ mod tests {
     fn wall_strength_and_strike_follow_each_sites_remaining_outer_defense() {
         let mut f = Fixture::new();
         let city = f.city(MAJOR, 0);
-        let encampment = f.district(city, 1, "encampment");
+        let encampment = f.district(city, 1, DistrictKind::Encampment);
         let center = f.game.board.get(PlotId(0)).unwrap().district.unwrap();
         f.game.systems.tactics.strongest_melee.insert(MAJOR, 30);
         f.game.systems.tactics.strongest_ranged.insert(MAJOR, 22);
@@ -758,7 +759,7 @@ mod tests {
     fn signed_q8_defense_is_summed_before_flooring_and_strike_does_not_count() {
         let mut f = Fixture::new();
         let city = f.city(MAJOR, 0);
-        f.district(city, 1, "encampment");
+        f.district(city, 1, DistrictKind::Encampment);
         f.reveal(0, true);
         f.reveal(1, true);
         let mut knowledge = f.records()[0].clone();
@@ -807,7 +808,7 @@ mod tests {
         let mut f = Fixture::new();
         let first = f.city(MAJOR, 0);
         let second = f.city(OTHER_MAJOR, 2);
-        f.district(second, 9, "campus");
+        f.district(second, 9, DistrictKind::Campus);
 
         f.reveal(9, true);
         assert_eq!(f.ids(), [second]);
@@ -831,8 +832,8 @@ mod tests {
     fn first_sample_per_activation_survives_save_and_deduplicates_districts() {
         let mut f = Fixture::new();
         let city = f.city(MAJOR, 0);
-        f.district(city, 1, "campus");
-        f.district(city, 2, "commercial_hub");
+        f.district(city, 1, DistrictKind::Campus);
+        f.district(city, 2, DistrictKind::CommercialHub);
         f.reveal(0, true);
         let original = f.records()[0].clone();
 
@@ -994,7 +995,7 @@ mod tests {
         let mut f = Fixture::new();
         let first_id = f.city(MAJOR, 11);
         let second_id = f.city(OTHER_MAJOR, 5);
-        f.district(first_id, 7, "campus");
+        f.district(first_id, 7, DistrictKind::Campus);
         let player = f.game.players.get_mut(f.observer).unwrap();
         player.discovered.extend([PlotId(7), PlotId(5)]);
         player.known_plots.insert(PlotId(7), Plot::default());

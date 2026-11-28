@@ -1,3 +1,4 @@
+use crate::model::DistrictKind;
 use crate::{
     civilization::{self, ContentKind},
     geography::{self, NaturalWonder},
@@ -60,7 +61,7 @@ pub(super) fn ordinary_adjacency<'a>(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     definition: &DistrictDef,
     district: Option<&District>,
     pantheon_modifiers: impl Iterator<Item = &'a DistrictAdjacencyYieldModifier>,
@@ -113,7 +114,7 @@ pub(super) fn ordinary_adjacency<'a>(
         ..OrdinaryAdjacency::default()
     };
     // The Hansa inherits the ordinary pair but uses its own infrastructure and resource rows.
-    let stock_hansa = stock && kind == "hansa";
+    let stock_hansa = stock && kind == DistrictKind::Hansa;
     for rule in definition
         .adjacency_rules
         .iter()
@@ -135,7 +136,12 @@ pub(super) fn ordinary_adjacency<'a>(
                     NaturalWonderKind(kind) => n.natural_wonder == Some(*kind),
                     WorldWonder => n.plot.wonder.is_some(),
                     DistrictFamily(family) => n.operating_district().is_some_and(|d| {
-                        civilization::is_kind(rules, ContentKind::District, &d.kind, family)
+                        civilization::is_kind(
+                            rules,
+                            ContentKind::District,
+                            d.kind.as_str(),
+                            family.as_str(),
+                        )
                     }),
                     Improvement(kind) => n
                         .plot
@@ -170,8 +176,11 @@ pub(super) fn ordinary_adjacency<'a>(
         for neighbor in neighbors() {
             if neighbor.operating_district().is_some_and(|district| {
                 matches!(
-                    district.kind.as_str(),
-                    "commercial_hub" | "aqueduct" | "dam" | "canal"
+                    district.kind,
+                    DistrictKind::CommercialHub
+                        | DistrictKind::Aqueduct
+                        | DistrictKind::Dam
+                        | DistrictKind::Canal
                 )
             }) {
                 out.amount = out.amount.saturating_add(200);
@@ -186,7 +195,7 @@ pub(super) fn ordinary_adjacency<'a>(
     }
     // A source such as the Government Plaza contributes in addition to its usual district count.
     out.contribution = neighbors()
-        .filter_map(|n| rules.districts.get(n.operating_district()?.kind.as_str()))
+        .filter_map(|n| rules.districts.get(n.operating_district()?.kind))
         .map(|d| d.adjacency_contribution_percent)
         .fold(0, i32::saturating_add);
     let pantheon_yields = pantheon_modifiers

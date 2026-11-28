@@ -1,4 +1,5 @@
 //! Public-rules regressions for the approximate GS El Escorial profile.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
     civilization::{self, Ability, traits::Trait},
@@ -68,7 +69,7 @@ fn fixture() -> (Ruleset, Game, [CityId; 2], [ReligionId; 3]) {
         tile.owner = Some(owner);
         let site = g.districts.insert(District {
             city,
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot,
             buildings: ["shrine".into(), "temple".into()].into(),
             ..Default::default()
@@ -551,7 +552,7 @@ fn full_purge_survives_validated_simulator_snapshot_and_following_upkeep() {
     let site = s.game.districts.insert(District {
         city,
         plot,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         buildings: ["shrine".into(), "temple".into()].into(),
         ..Default::default()
     });

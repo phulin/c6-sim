@@ -2,13 +2,13 @@
 use super::*;
 use crate::action_space::{PolicyLoadoutOptions, PolicyOption};
 use crate::culture::{self, Class};
-use crate::model::InstalledPolicies;
+use crate::model::{DistrictKind, InstalledPolicies};
 use std::cmp::Reverse;
 
 pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
     match condition {
         CityCondition::District(key) | CityCondition::NoDistrict(key) => {
-            rules.districts.contains_key(key)
+            rules.districts.contains_key(*key)
         }
         CityCondition::Building(key) => rules.buildings.contains_key(key),
         CityCondition::BuildingEither(a, b) => {
@@ -37,7 +37,7 @@ pub(crate) fn validate_policy_definition(
     {
         return Err(format!("invalid policy eligibility: {key}"));
     }
-    let district = |key: &Key| rules.districts.contains_key(key);
+    let district = |key: &DistrictKind| rules.districts.contains_key(*key);
     let building = |key: &Key| rules.buildings.contains_key(key);
     let selector_valid = |selector: &ProductionSelector| match selector {
         ProductionSelector::Unit(key) => rules.units.contains_key(key),

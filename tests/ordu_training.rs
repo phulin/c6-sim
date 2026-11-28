@@ -1,4 +1,5 @@
 //! Public-rule Ordu scenarios in the approximate simulator; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -43,7 +44,9 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
         ],
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(
         12,
         12,
@@ -72,7 +75,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     let center = g.districts.insert(District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     let territory: std::collections::BTreeSet<_> = (0..g.board.plots.len())
@@ -115,15 +118,24 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
                     .neighbors(*p)
                     .iter()
                     .all(|p| visible.contains(p))
-                && query::can_place_district(&sim.rules, &sim.game, city, *p, "encampment").is_ok()
+                && query::can_place_district(
+                    &sim.rules,
+                    &sim.game,
+                    city,
+                    *p,
+                    DistrictKind::Encampment,
+                )
+                .is_ok()
         })
         .unwrap();
     build(
         &mut sim,
         city,
         Production::District {
-            kind: "encampment".into(),
-            plot: site, layout: Default::default() },
+            kind: DistrictKind::Encampment,
+            plot: site,
+            layout: Default::default(),
+        },
     );
     let district = sim.game.board.get(site).unwrap().district.unwrap();
     build(&mut sim, city, Production::Building("ordu".into()));
@@ -407,7 +419,9 @@ fn free_grants_do_not_receive_city_instruction() {
             city,
             item: Production::Wonder {
                 kind: "training_grant".into(),
-                plot, layout: Default::default() },
+                plot,
+                layout: Default::default(),
+            },
             source: engine::ProductionSource::Grant,
             plaza_legacy_resolved: false,
         },

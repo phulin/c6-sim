@@ -1,4 +1,5 @@
 //! Political configuration timing, pricing, and available commands.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     action_space::{ActionFamily, PolicyLoadoutOptions, PolicyOption},
@@ -1150,7 +1151,7 @@ fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
         &mut s,
         city,
         Production::District {
-            kind: "government_plaza".into(),
+            kind: DistrictKind::GovernmentPlaza,
             plot: plots[0],
             layout: Default::default(),
         },

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 #[path = "support/vegetation.rs"]
@@ -133,7 +134,7 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     }
     let hub_id = sim.game.districts.insert(District {
         city,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: hub,
         ..Default::default()
     });

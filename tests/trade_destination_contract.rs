@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -97,7 +98,7 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let capital = g.players.get(owner).unwrap().capital.is_none();
     let center = g.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -600,7 +601,7 @@ fn destination_port_permission_does_not_extend_to_other_cities() {
     player.technologies.insert("shipbuilding".into());
     let harbor = g.districts.insert(District {
         city: harbor_city,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: PlotId(9),
         ..Default::default()
     });
@@ -611,7 +612,11 @@ fn destination_port_permission_does_not_extend_to_other_cities() {
     trade::establish_post(&r, &mut g, harbor_city, actor);
     assert_route_available(&r, &g, trader, harbor_city, true);
     assert_route_available(&r, &g, trader, other_city, true);
-    for kind in ["harbor", "royal_navy_dockyard", "cothon"] {
+    for kind in [
+        DistrictKind::Harbor,
+        DistrictKind::RoyalNavyDockyard,
+        DistrictKind::Cothon,
+    ] {
         let district = g.districts.get_mut(harbor).unwrap();
         district.kind = kind.into();
         district.construction = c6_sim::production::ConstructionStatus::Complete;
@@ -735,7 +740,7 @@ fn stock_trade_prefers_a_sea_detour_to_a_hard_domain_switch() {
         .insert("shipbuilding".into());
     let harbor = game.districts.insert(District {
         city: destination,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: harbor_plot,
         ..Default::default()
     });
@@ -868,7 +873,7 @@ fn stock_destination_harbor_gives_exactly_three_edges_after_departure() {
             let plot = PlotId(harbor_x);
             let harbor = game.districts.insert(District {
                 city: destination,
-                kind: "harbor".into(),
+                kind: DistrictKind::Harbor,
                 plot,
                 ..Default::default()
             });
@@ -895,7 +900,7 @@ fn stock_trade_options_do_not_use_an_unseen_new_harbor() {
     let plot = PlotId(9);
     let harbor = game.districts.insert(District {
         city: destination,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot,
         ..Default::default()
     });

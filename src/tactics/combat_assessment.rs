@@ -257,7 +257,7 @@ impl<'a> Disclosed<'a> {
     pub(super) fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
         crate::canals::disclosed_naval_passage(rules, self.tile(plot), self.visible(plot), |id| {
             self.district(id, plot).is_some_and(|district| {
-                crate::canals::is_canal(rules, district.kind.as_str())
+                crate::canals::is_canal(rules, district.kind)
                     && crate::production::district_operational(district)
             })
         })
@@ -889,7 +889,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         self.attacker
             .rules
             .districts
-            .get(district.kind.as_str())
+            .get(district.kind)
             .filter(|definition| definition.defensible)?;
         Some((
             AttackTarget::District(id),

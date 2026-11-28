@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
 
@@ -1163,7 +1164,7 @@ fn active_building_bans_block_construction_choices_until_expiry() {
         Enactment {
             resolution: Resolution::UrbanDevelopment,
             side: Side::B,
-            target: Target::District("campus".into()),
+            target: Target::District(DistrictKind::Campus),
             expires: 3,
         },
         Enactment {
@@ -1175,7 +1176,7 @@ fn active_building_bans_block_construction_choices_until_expiry() {
         Enactment {
             resolution: Resolution::UrbanDevelopment,
             side: Side::A,
-            target: Target::District("holy_site".into()),
+            target: Target::District(DistrictKind::HolySite),
             expires: 10,
         },
     ];
@@ -1204,9 +1205,9 @@ fn active_building_bans_block_construction_choices_until_expiry() {
     tile.owner = Some(actor);
     tile.city = Some(city);
     for ((kind, buildings), plot) in [
-        ("campus", &[][..]),
-        ("industrial_zone", &["workshop", "factory"][..]),
-        ("holy_site", &[][..]),
+        (DistrictKind::Campus, &[][..]),
+        (DistrictKind::IndustrialZone, &["workshop", "factory"][..]),
+        (DistrictKind::HolySite, &[][..]),
     ]
     .into_iter()
     .zip(game.board.neighbors(center))
@@ -1237,7 +1238,8 @@ fn active_building_bans_block_construction_choices_until_expiry() {
         sim.game.turn = turn;
         let view = sim.player_view().unwrap();
         for (kind, def) in &sim.rules.buildings {
-            let banned = (def.district == "campus" && turn < 3) || (kind == coal && turn < 5);
+            let banned =
+                (def.district == DistrictKind::Campus && turn < 3) || (kind == coal && turn < 5);
             let item = Production::Building(kind.into());
             assert_eq!(production_allowed(&sim.rules, &sim.game, &item), !banned);
         }

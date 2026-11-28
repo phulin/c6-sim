@@ -1,5 +1,6 @@
 //! Approximate city economy with explicit citizen policy and deterministic borders.
 //! See `docs/city-economy.md` for city rules and approximations.
+use crate::model::DistrictKind;
 mod assignments;
 pub(crate) mod policy;
 mod reconciliation;
@@ -1656,7 +1657,12 @@ pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {
 }
 
 /// Shared fresh production quote; physical district sites retain their placement cost.
-pub fn district_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {
+pub fn district_cost(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: DistrictKind,
+) -> Option<i32> {
     crate::district_pricing::cost(rules, game, city, kind, false)
 }
 pub fn specialty_district_cap(population: u32) -> usize {

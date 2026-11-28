@@ -1,5 +1,6 @@
 //! Contextual civilization trade rules.
 use super::*;
+use crate::model::DistrictKind;
 
 pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
     let Some(p) = g.players.get(actor) else {
@@ -38,7 +39,7 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
             .iter()
             .filter(|(_, d)| {
                 crate::production::district_completed(d)
-                    && crate::ordinary_content::government_plaza_district(r, &d.kind)
+                    && crate::ordinary_content::government_plaza_district(r, d.kind)
                     && g.cities.get(d.city).is_some_and(|c| c.owner == actor)
             })
             .map(|(_, d)| {
@@ -47,9 +48,9 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
                     .buildings
                     .installed()
                     .filter(|key| {
-                        r.buildings
-                            .get(*key)
-                            .is_some_and(|b| crate::ordinary_content::government_plaza_district(r, &b.district))
+                        r.buildings.get(*key).is_some_and(|b| {
+                            crate::ordinary_content::government_plaza_district(r, b.district)
+                        })
                     })
                     .count()
             })
@@ -74,7 +75,7 @@ pub fn trade_allowed(
                     .districts
                     .iter()
                     .filter_map(|id| g.districts.get(*id))
-                    .any(|d| family(r, &d.kind) == "harbor"))
+                    .any(|d| family(r, d.kind.as_str()) == DistrictKind::Harbor.as_str()))
     {
         return Err("Portuguese routes require an international coastal city or Harbor".into());
     }
@@ -120,11 +121,7 @@ pub fn trade_yields(r: &Ruleset, g: &Game, origin: CityId, destination: CityId) 
             .districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .filter(|d| {
-                r.districts
-                    .get(d.kind.as_str())
-                    .is_some_and(|d| d.specialty)
-            })
+            .filter(|d| r.districts.get(d.kind).is_some_and(|d| d.specialty))
             .count() as i32;
         out += y(0, 0, 3 * n, 0, 0, 0);
     }
@@ -133,11 +130,7 @@ pub fn trade_yields(r: &Ruleset, g: &Game, origin: CityId, destination: CityId) 
             .districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .filter(|d| {
-                r.districts
-                    .get(d.kind.as_str())
-                    .is_some_and(|d| d.specialty)
-            })
+            .filter(|d| r.districts.get(d.kind).is_some_and(|d| d.specialty))
             .count() as i32;
         if !foreign {
             out += y(0, 0, 2 * districts, districts, districts, 0);

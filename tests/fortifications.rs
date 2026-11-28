@@ -1,4 +1,5 @@
 //! Combat and lifecycle regressions for fortified sites.
+use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
 #[path = "support/upgrade_replacement.rs"]
@@ -197,7 +198,7 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
         &s.rules,
         &mut s.game,
         city,
-        "encampment",
+        DistrictKind::Encampment.as_str(),
         PlotId(103),
         true,
     ));
@@ -357,7 +358,14 @@ fn stock_siege_projects_from_a_visible_unit_or_hostile_defensible_district() {
         .remove(&source);
     s.game.board.get_mut(gap).unwrap().terrain = Terrain::Coast;
     s.game.units.get_mut(warrior).unwrap().hp = 0;
-    let ward = district(&s.rules, &mut s.game, own_city, "encampment", source, true);
+    let ward = district(
+        &s.rules,
+        &mut s.game,
+        own_city,
+        DistrictKind::Encampment.as_str(),
+        source,
+        true,
+    );
     assert!(f::under_siege(&s.rules, &s.game, site));
     s.game.districts.get_mut(ward).unwrap().pillaged = true;
     assert!(!f::under_siege(&s.rules, &s.game, site));
@@ -454,7 +462,14 @@ fn stock_round_close_uses_sight_after_a_fallout_casualty() {
     let (mut s, owner_city, _, _, _) = fixture();
     let owner = PlayerId(0);
     let home = PlotId(103);
-    let ward = district(&s.rules, &mut s.game, owner_city, "encampment", home, true);
+    let ward = district(
+        &s.rules,
+        &mut s.game,
+        owner_city,
+        DistrictKind::Encampment.as_str(),
+        home,
+        true,
+    );
     let site = S::District(ward);
     let ring = s.game.board.neighbors(home);
     for &plot in &ring[1..] {
@@ -530,7 +545,7 @@ fn stock_round_close_waits_until_world_congress_resolves() {
             Command::System(SystemCommand::Congress(Ballot::Vote {
                 agenda: 0,
                 side: Side::A,
-                target: Target::District("campus".into()),
+                target: Target::District(DistrictKind::Campus),
                 votes: 1,
             })),
         )
@@ -574,7 +589,14 @@ fn capacity_inventory_steel_injury_and_new_site_profile() {
     assert_eq!(view(&s, S::City(c)).remaining, 320);
     assert_eq!(view(&s, S::District(d)).remaining, 400);
     let plot = PlotId(56);
-    let new = district(&s.rules, &mut s.game, c, "encampment", plot, true);
+    let new = district(
+        &s.rules,
+        &mut s.game,
+        c,
+        DistrictKind::Encampment.as_str(),
+        plot,
+        true,
+    );
     assert_eq!(view(&s, S::District(new)).remaining, 320);
     assert!(
         !c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false)
@@ -590,11 +612,11 @@ fn capacity_inventory_steel_injury_and_new_site_profile() {
             .is_installed("ancient_walls")
     );
     for (key, yes) in [
-        ("encampment", true),
-        ("ikanda", true),
-        ("thanh", true),
-        ("oppidum", true),
-        ("industrial_zone", false),
+        (DistrictKind::Encampment, true),
+        (DistrictKind::Ikanda, true),
+        (DistrictKind::Thanh, true),
+        (DistrictKind::Oppidum, true),
+        (DistrictKind::IndustrialZone, false),
     ] {
         assert_eq!(s.rules.districts[key].defensible, yes, "{key}");
     }
@@ -1044,17 +1066,36 @@ fn city_defense_uses_completed_unpillaged_district_strength_values() {
     let (mut sim, _, city, _, _) = fixture();
     let defense = |sim: &Simulator| tactics::city_defense_strength(&sim.rules, &sim.game, city);
     let baseline = defense(&sim);
-    for (kind, plot) in [("preserve", 23), ("bath", 24), ("canal", 25), ("dam", 26)] {
-        district(&sim.rules, &mut sim.game, city, kind, PlotId(plot), true);
+    for (kind, plot) in [
+        (DistrictKind::Preserve, 23),
+        (DistrictKind::Bath, 24),
+        (DistrictKind::Canal, 25),
+        (DistrictKind::Dam, 26),
+    ] {
+        district(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            kind.as_str(),
+            PlotId(plot),
+            true,
+        );
     }
     assert_eq!(defense(&sim), baseline);
 
-    let seowon = district(&sim.rules, &mut sim.game, city, "seowon", PlotId(37), false);
+    let seowon = district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        DistrictKind::Seowon.as_str(),
+        PlotId(37),
+        false,
+    );
     let neighborhood = district(
         &sim.rules,
         &mut sim.game,
         city,
-        "neighborhood",
+        DistrictKind::Neighborhood.as_str(),
         PlotId(54),
         true,
     );
@@ -1067,12 +1108,12 @@ fn city_defense_uses_completed_unpillaged_district_strength_values() {
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
     rules
         .districts
-        .get_mut("seowon")
+        .get_mut(DistrictKind::Seowon)
         .unwrap()
         .city_strength_modifier = Some(0);
     rules
         .districts
-        .get_mut("dam")
+        .get_mut(DistrictKind::Dam)
         .unwrap()
         .city_strength_modifier = Some(7);
     assert_eq!(defense(&sim), baseline + 7);
@@ -1573,7 +1614,7 @@ fn damaged_placed_encampment_round_trips_and_can_finish_construction() {
         .gold
         .set_cents(10_000);
     let item = Production::District {
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         layout: Default::default(),
     };
@@ -1707,7 +1748,14 @@ fn cooldown_counts_only_positive_damage_to_completed_sites() {
     walls(&mut s.game, c, 1);
     s.game.turn = 10;
     s.game.cities.get_mut(c).unwrap().outer_defense.damage = 300;
-    let placed = district(&s.rules, &mut s.game, c, "encampment", PlotId(70), false);
+    let placed = district(
+        &s.rules,
+        &mut s.game,
+        c,
+        DistrictKind::Encampment.as_str(),
+        PlotId(70),
+        false,
+    );
     f::apply_layers(&s.rules, &mut s.game, S::District(placed), 0, 1, false);
     assert_eq!(view(&s, S::District(placed)).last_damage_turn, Some(10));
     f::apply_layers(&s.rules, &mut s.game, S::District(d), 0, 0, false);
@@ -2699,7 +2747,7 @@ fn real_placed_shell_completion_preserves_inner_injury_and_inherits_outer_injury
     s.game.cities.get_mut(home).unwrap().territory.insert(plot);
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     let item = c6_sim::model::Production::District {
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         layout: Default::default(),
     };
@@ -2853,7 +2901,14 @@ fn fractional_repair_credit_does_not_follow_the_city_when_switching_orders() {
     production::add(&s.rules, &mut s.game, c, 5).unwrap();
     assert_eq!(view(&s, S::City(c)).damage, 4);
 
-    let joined = district(&s.rules, &mut s.game, c, "encampment", PlotId(70), true);
+    let joined = district(
+        &s.rules,
+        &mut s.game,
+        c,
+        DistrictKind::Encampment.as_str(),
+        PlotId(70),
+        true,
+    );
     assert_eq!(view(&s, S::District(joined)).damage, 4);
     production::add(&s.rules, &mut s.game, c, 1000).unwrap();
     let city = s.game.cities.get(c).unwrap();
@@ -2884,14 +2939,14 @@ fn ownership_role_conversion_adds_and_removes_real_components_without_injury_res
     s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "zulu".into();
     s.game.players.get_mut(PlayerId(0)).unwrap().leader = "shaka".into();
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(0)).unwrap();
-    assert_eq!(s.game.districts.get(d).unwrap().kind, "ikanda");
+    assert_eq!(s.game.districts.get(d).unwrap().kind, DistrictKind::Ikanda);
     assert_eq!(view(&s, S::District(d)).inner_hp, old_hp);
     assert_eq!(view(&s, S::District(d)).damage, 60);
     let industrial = district(
         &s.rules,
         &mut s.game,
         c,
-        "industrial_zone",
+        DistrictKind::IndustrialZone.as_str(),
         PlotId(72),
         true,
     );
@@ -2907,12 +2962,15 @@ fn ownership_role_conversion_adds_and_removes_real_components_without_injury_res
     s.game.players.get_mut(PlayerId(1)).unwrap().leader = "ambiorix".into();
     s.game.cities.get_mut(c).unwrap().outer_defense.damage = 45;
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(1)).unwrap();
-    assert_eq!(s.game.districts.get(industrial).unwrap().kind, "oppidum");
+    assert_eq!(
+        s.game.districts.get(industrial).unwrap().kind,
+        DistrictKind::Oppidum
+    );
     assert_eq!(view(&s, S::District(industrial)).damage, 45);
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, c, PlayerId(0)).unwrap();
     assert_eq!(
         s.game.districts.get(industrial).unwrap().kind,
-        "industrial_zone"
+        DistrictKind::IndustrialZone
     );
     assert!(
         s.game
@@ -3122,7 +3180,7 @@ fn foreign_open_borders_still_blocked_and_generic_district_is_not_combat_target(
         &s.rules,
         &mut s.game,
         c,
-        "industrial_zone",
+        DistrictKind::IndustrialZone.as_str(),
         generic_plot,
         true,
     );
@@ -3255,7 +3313,7 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .unwrap()
         .resources
         .insert("coal".into(), 10);
-    s.game.districts.get_mut(d).unwrap().kind = "oppidum".into();
+    s.game.districts.get_mut(d).unwrap().kind = DistrictKind::Oppidum;
     for key in ["workshop", "factory", "coal_power_plant"] {
         s.game
             .districts
@@ -3264,7 +3322,14 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
             .buildings
             .install(key.into());
     }
-    let campus = district(&s.rules, &mut s.game, c, "campus", PlotId(72), true);
+    let campus = district(
+        &s.rules,
+        &mut s.game,
+        c,
+        DistrictKind::Campus.as_str(),
+        PlotId(72),
+        true,
+    );
     s.game
         .districts
         .get_mut(campus)
@@ -3737,7 +3802,7 @@ fn stock_major_capture_clears_aircraft_at_defensive_sites_before_lost_base_evacu
         &sim.rules,
         &mut sim.game,
         city,
-        "aerodrome",
+        DistrictKind::Aerodrome.as_str(),
         PlotId(40),
         true,
     );

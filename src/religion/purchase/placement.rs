@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::query::construction::{
     stock_enemy_occupies, stock_late_land_training_available, stock_recruitment_formation_occupies,
     stock_recruitment_slot_free, stock_recruitment_terrain, truth_unit_recruitment,
@@ -27,7 +28,7 @@ pub(super) fn stock_purchase_plot(
         .iter()
         .filter_map(|id| game.districts.get(*id))
     {
-        if district_is(rules, &district.kind, "holy_site")
+        if district_is(rules, district.kind, DistrictKind::HolySite)
             && crate::production::district_operational(district)
             && !stock_enemy_occupies(rules, game, state.owner, district.plot, |_| true)
         {

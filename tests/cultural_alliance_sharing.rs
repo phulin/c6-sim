@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     culture::{self, CityBonusKind, Slot, Work, WorkKind},
@@ -145,9 +146,9 @@ fn partner_city(game: &mut Game) -> CityId {
     city
 }
 
-fn district(game: &mut Game, city: CityId, kind: &str, plot: PlotId) -> DistrictId {
+fn district(game: &mut Game, city: CityId, kind: DistrictKind, plot: PlotId) -> DistrictId {
     let id = game.districts.insert(District {
-        kind: kind.into(),
+        kind: kind,
         plot,
         city,
         ..District::default()
@@ -170,12 +171,15 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
     let (mut sim, a_city) = fixture();
     let b_cities = [partner_city(&mut sim.game), partner_city(&mut sim.game)];
     let rules = Arc::make_mut(&mut sim.rules);
-    let square = rules.districts.get_mut("theater_square").unwrap();
+    let square = rules
+        .districts
+        .get_mut(DistrictKind::TheaterSquare)
+        .unwrap();
     square.base_yields.culture = 110;
     square.adjacency_rules.clear();
     for city in b_cities {
         let plot = neutral_plot(&sim.game);
-        district(&mut sim.game, city, "theater_square", plot);
+        district(&mut sim.game, city, DistrictKind::TheaterSquare, plot);
     }
     let donor_religion = sim.game.world.religions.insert(Religion {
         founder: B,
@@ -452,10 +456,10 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
     let plot = neutral_plot(&sim.game);
     let neighbor = sim.game.board.neighbors(plot)[0];
     assert!(sim.game.board.set_river(plot, neighbor, true));
-    district(&mut sim.game, b_city, "campus", plot);
+    district(&mut sim.game, b_city, DistrictKind::Campus, plot);
     let campus = Arc::make_mut(&mut sim.rules)
         .districts
-        .get_mut("campus")
+        .get_mut(DistrictKind::Campus)
         .unwrap();
     campus.adjacency.science = 107;
     campus.adjacency_rules = vec![DistrictAdjacencyRule {

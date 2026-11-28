@@ -1,4 +1,5 @@
 //! Independent approximate public-reference government profile; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -104,11 +105,11 @@ fn adopt(s: &mut Simulator, key: &str) {
     .unwrap();
     configuration_fixture::repair(s, s.game.active_player);
 }
-fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: &str) -> DistrictId {
+fn district(s: &mut Simulator, city: CityId, plot: PlotId, kind: DistrictKind) -> DistrictId {
     let id = s.game.districts.insert(District {
         city,
         plot,
-        kind: key.into(),
+        kind,
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(id);
@@ -143,7 +144,8 @@ fn neutral(s: &mut Simulator) {
     let p = s.game.players.get_mut(s.game.active_player).unwrap();
     p.government = "neutral".into();
     p.government_history = c6_sim::government::initial_history("neutral");
-    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, "neutral");
+    p.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&s.rules, "neutral");
     p.government_phase = c6_sim::government::GovernmentPhase::Stable;
     p.policies.clear();
     configuration_fixture::repair(s, s.game.active_player);
@@ -413,8 +415,8 @@ fn autocracy_counted_buildings_and_target_only_production() {
     let (mut s, c, plots) = fixture(Ruleset::stock());
     neutral(&mut s);
     s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
-    let plaza = district(&mut s, c, plots[0], "government_plaza");
-    let quarter = district(&mut s, c, plots[1], "diplomatic_quarter");
+    let plaza = district(&mut s, c, plots[0], DistrictKind::GovernmentPlaza);
+    let quarter = district(&mut s, c, plots[1], DistrictKind::DiplomaticQuarter);
     s.game
         .districts
         .get_mut(plaza)
@@ -479,7 +481,7 @@ fn republican_non_specialty_district_and_monarchic_operating_wall_families() {
     let a = query::amenities(&s.rules, &s.game, c);
     adopt(&mut s, "classical_republic");
     assert_eq!(query::housing(&s.rules, &s.game, c), h);
-    let d = district(&mut s, c, p[0], "aqueduct");
+    let d = district(&mut s, c, p[0], DistrictKind::Aqueduct);
     let mut control = paired(&s);
     neutral(&mut control);
     assert_eq!(
@@ -490,7 +492,7 @@ fn republican_non_specialty_district_and_monarchic_operating_wall_families() {
     s.game.districts.get_mut(d).unwrap().pillaged = true;
     assert_eq!(query::housing(&s.rules, &s.game, c), h);
     adopt(&mut s, "monarchy");
-    let center = district(&mut s, c, p[1], "city_center");
+    let center = district(&mut s, c, p[1], DistrictKind::CityCenter);
     for (i, wall) in ["ancient_walls", "medieval_walls", "renaissance_walls"]
         .into_iter()
         .enumerate()
@@ -734,7 +736,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
         &Production::Unit("warrior".into())
     ));
     let center = s.game.cities.get(c).unwrap().plot;
-    let chapel = district(&mut s, c, center, "government_plaza");
+    let chapel = district(&mut s, c, center, DistrictKind::GovernmentPlaza);
     s.game
         .districts
         .get_mut(chapel)
@@ -783,8 +785,8 @@ fn grand_masters_chapel_quotes_follow_pillage_across_cities() {
         ..Default::default()
     });
     s.game.players.get_mut(actor).unwrap().cities.push(other);
-    district(&mut s, other, plots[2], "suguba");
-    let chapel = district(&mut s, capital, plots[0], "government_plaza");
+    district(&mut s, other, plots[2], DistrictKind::Suguba);
+    let chapel = district(&mut s, capital, plots[0], DistrictKind::GovernmentPlaza);
     s.game
         .districts
         .get_mut(chapel)
@@ -842,7 +844,7 @@ fn online_stock_unit_and_building_faith_quotes_preserve_raw_remainders() {
     let actor = s.game.active_player;
     s.game.systems.environment.speed_percent = 50;
     adopt(&mut s, "theocracy");
-    let chapel = district(&mut s, city, plots[0], "government_plaza");
+    let chapel = district(&mut s, city, plots[0], DistrictKind::GovernmentPlaza);
     s.game
         .districts
         .get_mut(chapel)
@@ -881,7 +883,7 @@ fn online_stock_unit_and_building_faith_quotes_preserve_raw_remainders() {
         .districts
         .iter()
         .copied()
-        .find(|&id| s.game.districts.get(id).unwrap().kind == "city_center")
+        .find(|&id| s.game.districts.get(id).unwrap().kind == DistrictKind::CityCenter)
         .unwrap();
     s.game
         .districts
@@ -1148,7 +1150,7 @@ fn oligarchy_class_strength_installed_xp_and_real_attack() {
 fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
-    let walls = district(&mut s, c, p[0], "city_center");
+    let walls = district(&mut s, c, p[0], DistrictKind::CityCenter);
     s.game
         .districts
         .get_mut(walls)
@@ -1381,7 +1383,7 @@ fn installed_trade_alliance_influence_and_gpp_clauses_remove_without_fallback() 
     );
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
-    let campus = district(&mut s, c, p[0], "campus");
+    let campus = district(&mut s, c, p[0], DistrictKind::Campus);
     s.game
         .districts
         .get_mut(campus)
@@ -1408,7 +1410,7 @@ fn government_and_legacy_membership_stay_distinct() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
     adopt(&mut s, "monarchy");
-    let plaza = district(&mut s, c, p[0], "government_plaza");
+    let plaza = district(&mut s, c, p[0], DistrictKind::GovernmentPlaza);
     s.game
         .districts
         .get_mut(plaza)
@@ -1507,13 +1509,15 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
                 promotions: promotions.into_iter().map(Into::into).collect(),
                 ..Governor::default()
             });
-        district(&mut s, c, p[0], "suguba");
+        district(&mut s, c, p[0], DistrictKind::Suguba);
         let plot = p
             .into_iter()
-            .find(|plot| query::can_place_district(&s.rules, &s.game, c, *plot, "campus").is_ok())
+            .find(|plot| {
+                query::can_place_district(&s.rules, &s.game, c, *plot, DistrictKind::Campus).is_ok()
+            })
             .unwrap();
         let item = Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot,
             layout: Default::default(),
         };
@@ -1562,7 +1566,7 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
                 .get(s.game.board.get(plot).unwrap().district.unwrap())
                 .unwrap()
                 .kind,
-            "campus"
+            DistrictKind::Campus
         );
     }
 }
@@ -1571,7 +1575,7 @@ fn congress_and_city_purchase_percent_stack_in_documented_stages() {
     use c6_sim::congress::{Enactment, Resolution, Side, Target};
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
-    district(&mut s, c, p[0], "suguba");
+    district(&mut s, c, p[0], DistrictKind::Suguba);
     let item = Production::Unit("warrior".into());
     let stock = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
     adopt(&mut s, "democracy");
@@ -1746,7 +1750,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
     });
     c6_sim::religion::force_majority(&mut s.game, c, faith);
     s.game.players.get_mut(PlayerId(0)).unwrap().religion = Some(faith);
-    let holy = district(&mut s, c, p[0], "holy_site");
+    let holy = district(&mut s, c, p[0], DistrictKind::HolySite);
     s.game
         .districts
         .get_mut(holy)
@@ -1792,7 +1796,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         .unwrap()
         .civics
         .extend(["conservation".into(), "cold_war".into()]);
-    district(&mut s, c, p[1], "suguba");
+    district(&mut s, c, p[1], DistrictKind::Suguba);
     for rock in [false, true] {
         let item = Production::Unit(if rock { "rock_band" } else { "naturalist" }.into());
         let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, true).unwrap();

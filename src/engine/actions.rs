@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::research::{self, ResearchKind};
 use crate::{
     city_economy, civilization,
@@ -21,7 +22,10 @@ use crate::{
 use std::{borrow::Borrow, collections::BTreeSet};
 
 mod armed_advance;
-#[allow(dead_code, reason = "the City Assault planner will consume the forecast")]
+#[allow(
+    dead_code,
+    reason = "the City Assault planner will consume the forecast"
+)]
 mod city_attack_forecast;
 mod combat_placement;
 mod forced_retreat;
@@ -546,7 +550,6 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             )?;
             let mut item = item.clone();
             item.bind_building_kind(game.systems.building_names.as_ref());
-            item.bind_district_kind(game.systems.district_types.as_ref());
             let faith = *currency == Currency::Faith;
             let assessment = query::purchase_assessment(rules, game, *city, &item, faith, catalog)?;
             let (currency_cost, placement) = if let Some(plan) = assessment.district_purchase {
@@ -1481,9 +1484,8 @@ pub(super) fn apply(
         }
         PreparedAction::SelectProduction(plan) => {
             let (city, item) = plan.order();
-            let rating = crate::npc::city_state_improvements::selected_order_rating(
-                rules, game, city, item,
-            );
+            let rating =
+                crate::npc::city_state_improvements::selected_order_rating(rules, game, city, item);
             crate::production::apply_direct_selection(rules, game, plan);
             if let Some(rating) = rating {
                 crate::npc::city_state_improvements::remember_selected_order(game, city, rating);
@@ -3577,7 +3579,7 @@ pub(super) fn complete_production(
             };
             crate::canals::district_completed(rules, game, id);
             crate::district_pricing::refresh_type(rules, game, actor, &kind);
-            if kind == "dam" {
+            if kind == DistrictKind::Dam {
                 crate::environment::on_dam_completed(rules, game, city, plot);
             }
             crate::environment::refresh_city_free_power(rules, game, city);
@@ -3588,7 +3590,7 @@ pub(super) fn complete_production(
                     rules,
                     game.world.start_era,
                     player,
-                    &kind,
+                    kind,
                 );
                 for building in buildings {
                     game.districts
@@ -3868,7 +3870,7 @@ fn found_city(
         && rules
             .buildings
             .get("ancient_walls")
-            .is_some_and(|walls| walls.district == "city_center"))
+            .is_some_and(|walls| walls.district == DistrictKind::CityCenter))
     .then(|| "ancient_walls".into());
     let buildings = civilization::founding_buildings(rules, player, first_city)
         .into_iter()
@@ -3876,7 +3878,7 @@ fn found_city(
             rules,
             start,
             player,
-            "city_center",
+            DistrictKind::CityCenter,
         ))
         .chain(starting_walls)
         .collect();
@@ -3887,7 +3889,7 @@ fn found_city(
     let mut donors: BTreeSet<_> = donors.into_iter().collect();
     let district = game.insert_district(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         buildings,
         ..District::default()

@@ -1,4 +1,5 @@
 //! Scored competition scheduling, ballots, scoring, and prize integration.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     congress::{self as c, Agenda, Resolution, ScoredKind, Session, Side, Target},
     content::stock_ruleset,
@@ -61,15 +62,15 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
         let tile = game.board.get_mut(plot).unwrap();
         tile.owner = Some(actor);
         tile.city = Some(city);
-        district(&mut game, city, "city_center", &[]);
+        district(&mut game, city, DistrictKind::CityCenter, &[]);
     }
     game.players.get_mut(PlayerId(0)).unwrap().civilization = "sweden".into();
     (rules, game)
 }
 
-fn district(game: &mut Game, city: CityId, kind: &str, buildings: &[&str]) -> DistrictId {
+fn district(game: &mut Game, city: CityId, kind: DistrictKind, buildings: &[&str]) -> DistrictId {
     let center = game.cities.get(city).unwrap().plot;
-    let plot = if kind == "city_center" {
+    let plot = if kind == DistrictKind::CityCenter {
         center
     } else {
         game.board
@@ -85,7 +86,7 @@ fn district(game: &mut Game, city: CityId, kind: &str, buildings: &[&str]) -> Di
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         buildings: buildings.iter().map(|key| (*key).into()).collect(),
         ..Default::default()
     });
@@ -293,7 +294,12 @@ fn competition_awards_before_completion_round_contributions_at_every_speed() {
         let actor = PlayerId(0);
         let city = game.players.get(actor).unwrap().cities[0];
         let kind = ScoredKind::WorldGames;
-        district(&mut game, city, "entertainment_complex", &["stadium"]);
+        district(
+            &mut game,
+            city,
+            DistrictKind::EntertainmentComplex,
+            &["stadium"],
+        );
         open_session_for(&rules, &mut game, kind);
         let opened = game.systems.congress.session.as_ref().unwrap().opened;
         assert_eq!(opened, game.turn);
@@ -480,8 +486,13 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    let campus = district(&mut game, city, "observatory", &[]);
-    let stadium = district(&mut game, city, "entertainment_complex", &["stadium"]);
+    let campus = district(&mut game, city, DistrictKind::Observatory, &[]);
+    let stadium = district(
+        &mut game,
+        city,
+        DistrictKind::EntertainmentComplex,
+        &["stadium"],
+    );
     assert!(!c::competition_project_allowed(
         &game,
         actor,
@@ -548,7 +559,12 @@ fn world_games_projects_passive_scores_and_tourism_use_real_consumers() {
         .buildings
         .set_pillaged("stadium", false);
     assert_eq!(c::competition_tourism(&rules, &game, city), 400);
-    let aquatic_center = district(&mut game, city, "water_park", &["aquatic_center"]);
+    let aquatic_center = district(
+        &mut game,
+        city,
+        DistrictKind::WaterPark,
+        &["aquatic_center"],
+    );
     assert_eq!(c::competition_tourism(&rules, &game, city), 600);
     game.districts
         .get_mut(aquatic_center)
@@ -616,22 +632,42 @@ fn stock_world_games_counts_installed_replacements_only_when_exact_base_is_absen
     }
     let [first, second, third, _] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
         .map(|actor| game.players.get(actor).unwrap().cities[0]);
-    let stadium = district(&mut game, first, "entertainment_complex", &["stadium"]);
+    let stadium = district(
+        &mut game,
+        first,
+        DistrictKind::EntertainmentComplex,
+        &["stadium"],
+    );
     district(
         &mut game,
         first,
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
         &["test_stadium_a", "test_stadium_b"],
     );
-    district(&mut game, first, "water_park", &["test_aquatic_center"]);
+    district(
+        &mut game,
+        first,
+        DistrictKind::WaterPark,
+        &["test_aquatic_center"],
+    );
     let replacements = district(
         &mut game,
         second,
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
         &["test_stadium_a", "test_stadium_b"],
     );
-    district(&mut game, second, "water_park", &["aquatic_center"]);
-    let incomplete = district(&mut game, third, "entertainment_complex", &["stadium"]);
+    district(
+        &mut game,
+        second,
+        DistrictKind::WaterPark,
+        &["aquatic_center"],
+    );
+    let incomplete = district(
+        &mut game,
+        third,
+        DistrictKind::EntertainmentComplex,
+        &["stadium"],
+    );
     game.districts.get_mut(incomplete).unwrap().construction =
         production::ConstructionStatus::Placed;
     let stadium = game.districts.get_mut(stadium).unwrap();
@@ -798,7 +834,7 @@ fn climate_decommission_scores_and_removes_the_installed_plant() {
             )
             .is_err()
         );
-        let zone = district(&mut game, city, "industrial_zone", &[plant]);
+        let zone = district(&mut game, city, DistrictKind::IndustrialZone, &[plant]);
         game.systems.environment.reactor_age.insert(zone, 12);
         complete(&rules, &mut game, city, &project);
         assert!(
@@ -935,7 +971,7 @@ fn stock_worlds_fair_truncates_each_project_credit_after_the_balance_clamp() {
     let (mut rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    district(&mut game, city, "campus", &[]);
+    district(&mut game, city, DistrictKind::Campus, &[]);
     let key = "campus_research_grants";
     let project = rules.projects.get_mut(key).unwrap();
     project.district_economy = None;
@@ -992,11 +1028,11 @@ fn stock_worlds_fair_counts_aggregated_recurring_income_until_completion() {
     let (mut rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    district(&mut game, city, "campus", &["library"]);
-    district(&mut game, city, "holy_site", &[]);
+    district(&mut game, city, DistrictKind::Campus, &["library"]);
+    district(&mut game, city, DistrictKind::HolySite, &[]);
     rules
         .districts
-        .get_mut("campus")
+        .get_mut(DistrictKind::Campus)
         .unwrap()
         .great_people_points = vec![(Class::Scientist, 75)];
     rules
@@ -1111,7 +1147,7 @@ fn stock_worlds_fair_ignores_alfred_nobel_and_spent_points() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    let campus = district(&mut game, city, "campus", &["library"]);
+    let campus = district(&mut game, city, DistrictKind::Campus, &["library"]);
     start(&rules, &mut game, ScoredKind::WorldsFair);
     culture::on_player_turn(&rules, &mut game, actor);
     let score = game.systems.congress.scored[0].scores[&actor];
@@ -1180,7 +1216,7 @@ fn worlds_fair_adds_free_points_to_each_class() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    district(&mut game, city, "campus", &["library"]);
+    district(&mut game, city, DistrictKind::Campus, &["library"]);
     start(&rules, &mut game, ScoredKind::WorldsFair);
     culture::on_player_turn(&rules, &mut game, actor);
     assert!(game.systems.congress.scored[0].scores[&actor] > 0);
@@ -1243,7 +1279,7 @@ fn stock_nobel_physics_and_literature_score_whole_points_per_award() {
         let player = game.players.get_mut(actor).unwrap();
         let city = player.cities[0];
         player.technologies.insert("writing".into());
-        district(&mut game, city, "campus", &[]);
+        district(&mut game, city, DistrictKind::Campus, &[]);
         let project = rules.projects.get_mut(key).unwrap();
         project.district_economy = None;
         project.great_person_class = Some(qualifying[0].key().into());
@@ -1335,7 +1371,7 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
     let actor = PlayerId(0);
     start(&rules, &mut game, ScoredKind::NobelPeace);
     let city = game.players.get(actor).unwrap().cities[0];
-    district(&mut game, city, "holy_site", &["pagoda"]);
+    district(&mut game, city, DistrictKind::HolySite, &["pagoda"]);
     let partner = PlayerId(1);
     let alliance_key = Diplomacy::key(actor, partner);
     game.systems.diplomacy.alliances.insert(
@@ -1471,7 +1507,12 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    district(&mut game, city, "campus", &["madrasa", "research_lab"]);
+    district(
+        &mut game,
+        city,
+        DistrictKind::Campus,
+        &["madrasa", "research_lab"],
+    );
     let plot = game.cities.get(city).unwrap().plot;
     game.board.get_mut(plot).unwrap().resource = Some("iron".into());
     game.players
@@ -1510,21 +1551,21 @@ fn stock_iss_uses_exact_district_counts_before_falling_back_to_replacements() {
     let (rules, mut game) = fixture();
     let first = game.players.get(PlayerId(0)).unwrap().cities[0];
     let second = game.players.get(PlayerId(1)).unwrap().cities[0];
-    let exact = district(&mut game, first, "campus", &[]);
+    let exact = district(&mut game, first, DistrictKind::Campus, &[]);
     game.districts.get_mut(exact).unwrap().pillaged = true;
     for city in [first, second] {
-        district(&mut game, city, "seowon", &[]);
-        let pillaged = district(&mut game, city, "seowon", &[]);
+        district(&mut game, city, DistrictKind::Seowon, &[]);
+        let pillaged = district(&mut game, city, DistrictKind::Seowon, &[]);
         game.districts.get_mut(pillaged).unwrap().pillaged = true;
     }
-    district(&mut game, second, "observatory", &[]);
-    let incomplete = district(&mut game, second, "campus", &[]);
+    district(&mut game, second, DistrictKind::Observatory, &[]);
+    let incomplete = district(&mut game, second, DistrictKind::Campus, &[]);
     game.districts.get_mut(incomplete).unwrap().construction =
         production::ConstructionStatus::Placed;
-    let incomplete = district(&mut game, second, "spaceport", &[]);
+    let incomplete = district(&mut game, second, DistrictKind::Spaceport, &[]);
     game.districts.get_mut(incomplete).unwrap().construction =
         production::ConstructionStatus::Placed;
-    let spaceport = district(&mut game, first, "spaceport", &[]);
+    let spaceport = district(&mut game, first, DistrictKind::Spaceport, &[]);
     game.districts.get_mut(spaceport).unwrap().pillaged = true;
     start(&rules, &mut game, ScoredKind::InternationalSpaceStation);
     game.turn += 1;
@@ -1540,8 +1581,8 @@ fn iss_passive_and_project_scores_propagate_space_prizes() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    district(&mut game, city, "seowon", &[]);
-    let spaceport = district(&mut game, city, "spaceport", &[]);
+    district(&mut game, city, DistrictKind::Seowon, &[]);
+    let spaceport = district(&mut game, city, DistrictKind::Spaceport, &[]);
     start(&rules, &mut game, ScoredKind::InternationalSpaceStation);
     game.turn += 1;
     c::on_round(&rules, &mut game);
@@ -1694,7 +1735,12 @@ fn literature_prize_changes_concert_tourism_for_an_already_purchased_band() {
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
     let foreign = game.players.get(PlayerId(3)).unwrap().cities[0];
-    let venue = district(&mut game, foreign, "theater_square", &["amphitheater"]);
+    let venue = district(
+        &mut game,
+        foreign,
+        DistrictKind::TheaterSquare,
+        &["amphitheater"],
+    );
     let player = game.players.get_mut(actor).unwrap();
     player.faith = 500_000.into();
     player.civics.insert("cold_war".into());
@@ -1740,7 +1786,12 @@ fn competition_clock_replays_and_prizes_do_not_score_the_closed_competition() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
-    district(&mut game, city, "entertainment_complex", &["stadium"]);
+    district(
+        &mut game,
+        city,
+        DistrictKind::EntertainmentComplex,
+        &["stadium"],
+    );
     start(&rules, &mut game, ScoredKind::WorldGames);
     for _ in 0..15 {
         game.turn += 1;

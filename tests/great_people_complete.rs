@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -54,16 +55,16 @@ fn fixture() -> (Ruleset, Game, CityId) {
     g.board.get_mut(PlotId(65)).unwrap().owner = Some(PlayerId(0));
     g.board.get_mut(PlotId(65)).unwrap().city = Some(c);
     for kind in [
-        "city_center",
-        "campus",
-        "commercial_hub",
-        "industrial_zone",
-        "holy_site",
-        "theater_square",
-        "harbor",
-        "spaceport",
-        "entertainment_complex",
-        "aerodrome",
+        DistrictKind::CityCenter,
+        DistrictKind::Campus,
+        DistrictKind::CommercialHub,
+        DistrictKind::IndustrialZone,
+        DistrictKind::HolySite,
+        DistrictKind::TheaterSquare,
+        DistrictKind::Harbor,
+        DistrictKind::Spaceport,
+        DistrictKind::EntertainmentComplex,
+        DistrictKind::Aerodrome,
     ] {
         let d = g.districts.insert(District {
             city: c,
@@ -97,7 +98,7 @@ fn activate(r: &Ruleset, g: &mut Game, id: u32, target: Target) {
     culture::validate(r, g, PlayerId(0), &cmd).unwrap();
     culture::apply(r, g, PlayerId(0), cmd);
 }
-fn district(g: &Game, c: CityId, kind: &str) -> DistrictId {
+fn district(g: &Game, c: CityId, kind: DistrictKind) -> DistrictId {
     *g.cities
         .get(c)
         .unwrap()
@@ -518,7 +519,7 @@ fn add_retreat_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let city = add_stacking_city(game, owner, plot);
     let center = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..District::default()
     });
@@ -539,7 +540,7 @@ fn admiral_transfer_requires_a_free_maritime_slot_and_city_center_origin() {
     let harbor_plot = PlotId(90);
     let harbor = game.districts.insert(District {
         city: destination,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: harbor_plot,
         ..District::default()
     });
@@ -943,7 +944,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
             .iter()
             .any(|e| matches!(e,PersonEffect::Building(k) if k=="lighthouse"))
         {
-            target = Target::District(district(&g, c, "harbor"));
+            target = Target::District(district(&g, c, DistrictKind::Harbor));
         }
         if effects
             .iter()
@@ -953,18 +954,18 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 &g,
                 c,
                 if d.id == "joseph_paxton" {
-                    "entertainment_complex"
+                    DistrictKind::EntertainmentComplex
                 } else if d.id == "hildegard_of_bingen" {
-                    "holy_site"
+                    DistrictKind::HolySite
                 } else if d.id == "marina_raskova" {
-                    "aerodrome"
+                    DistrictKind::Aerodrome
                 } else {
-                    "industrial_zone"
+                    DistrictKind::IndustrialZone
                 },
             ));
         }
         if effects.iter().any(|e| matches!(e, PersonEffect::Relic)) {
-            let id = district(&g, c, "holy_site");
+            let id = district(&g, c, DistrictKind::HolySite);
             g.districts
                 .get_mut(id)
                 .unwrap()
@@ -989,7 +990,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 g.players.get_mut(host).unwrap().cities.push(foreign);
                 let site = g.districts.insert(District {
                     city: foreign,
-                    kind: "campus".into(),
+                    kind: DistrictKind::Campus,
                     plot,
                     ..District::default()
                 });
@@ -1011,7 +1012,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 target = Target::District(site);
             }
             culture::ActivationSite::OwnedTheaterWithArtifacts => {
-                let site = district(&g, c, "theater_square");
+                let site = district(&g, c, DistrictKind::TheaterSquare);
                 g.board.get_mut(plot).unwrap().district = Some(site);
                 g.systems.culture.works.push(culture::Work {
                     name: "Current city artifact".into(),
@@ -1023,15 +1024,16 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                         city: c,
                         building: "palace".into(),
                         index: 0,
-                    }.into(),
+                    }
+                    .into(),
                 });
                 target = Target::District(site);
             }
             culture::ActivationSite::OwnedHarbor | culture::ActivationSite::OwnedCityCenter => {
                 let kind = if d.activation_site == culture::ActivationSite::OwnedHarbor {
-                    "harbor"
+                    DistrictKind::Harbor
                 } else {
-                    "city_center"
+                    DistrictKind::CityCenter
                 };
                 let site = district(&g, c, kind);
                 g.board.get_mut(plot).unwrap().district = Some(site);
@@ -1057,11 +1059,16 @@ fn every_noncreator_can_activate_its_real_effect_family() {
         );
     }
 }
-fn loyalty_retirement_site(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+fn loyalty_retirement_site(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: DistrictKind,
+) -> DistrictId {
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind,
         ..District::default()
     });
     let city = game.cities.get_mut(city).unwrap();
@@ -1070,7 +1077,7 @@ fn loyalty_retirement_site(game: &mut Game, city: CityId, plot: PlotId, kind: &s
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(city.owner);
     tile.district = Some(district);
-    if kind != "city_center" {
+    if kind != DistrictKind::CityCenter {
         tile.terrain = Terrain::Coast;
     }
     district
@@ -1081,15 +1088,15 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
     use c6_sim::{MovementPoints, engine::Simulator, production::ConstructionStatus};
 
     for (key, kind) in [
-        ("togo_heihachiro", "harbor"),
-        ("sudirman", "city_center"),
-        ("aethelflaed", "city_center"),
+        ("togo_heihachiro", DistrictKind::Harbor),
+        ("sudirman", DistrictKind::CityCenter),
+        ("aethelflaed", DistrictKind::CityCenter),
     ] {
         let (rules, mut game, city) = fixture();
         game.districts = Store::new();
         game.cities.get_mut(city).unwrap().districts.clear();
         let actor = game.active_player;
-        let naval = kind == "harbor";
+        let naval = kind == DistrictKind::Harbor;
         let center = game.cities.get(city).unwrap().plot;
         let (correct, start) = if naval {
             (PlotId(66), center)
@@ -1098,9 +1105,9 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
         };
         let site = loyalty_retirement_site(&mut game, city, correct, kind);
         let (wrong, wrong_kind) = if naval {
-            (center, "city_center")
+            (center, DistrictKind::CityCenter)
         } else {
-            (PlotId(66), "harbor")
+            (PlotId(66), DistrictKind::Harbor)
         };
         let wrong_site = loyalty_retirement_site(&mut game, city, wrong, wrong_kind);
         let foreign = add_stacking_city(&mut game, PlayerId(1), PlotId(88));
@@ -1221,9 +1228,9 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
             player.civilization = "england".into();
             player.leader = "victoria".into();
             check(&sim, &aliases, true);
-            sim.game.districts.get_mut(site).unwrap().kind = "royal_navy_dockyard".into();
+            sim.game.districts.get_mut(site).unwrap().kind = DistrictKind::RoyalNavyDockyard;
             check(&sim, &aliases, true);
-            sim.game.districts.get_mut(site).unwrap().kind = "cothon".into();
+            sim.game.districts.get_mut(site).unwrap().kind = DistrictKind::Cothon;
             check(&sim, &aliases, false);
         }
     }
@@ -1234,9 +1241,9 @@ fn loyalty_retirements_grant_recurring_loyalty_through_all_site_aliases() {
     use c6_sim::{diplomacy, engine::Simulator};
 
     for (key, kind, amount) in [
-        ("togo_heihachiro", "harbor", 6),
-        ("sudirman", "city_center", 6),
-        ("aethelflaed", "city_center", 2),
+        ("togo_heihachiro", DistrictKind::Harbor, 6),
+        ("sudirman", DistrictKind::CityCenter, 6),
+        ("aethelflaed", DistrictKind::CityCenter, 2),
     ] {
         let (rules, mut game, city) = fixture();
         game.districts = Store::new();
@@ -1244,8 +1251,8 @@ fn loyalty_retirements_grant_recurring_loyalty_through_all_site_aliases() {
         let actor = game.active_player;
         let center = game.cities.get(city).unwrap().plot;
         let other_city = add_stacking_city(&mut game, actor, PlotId(88));
-        let plot = if kind == "harbor" {
-            loyalty_retirement_site(&mut game, city, center, "city_center");
+        let plot = if kind == DistrictKind::Harbor {
+            loyalty_retirement_site(&mut game, city, center, DistrictKind::CityCenter);
             PlotId(66)
         } else {
             center
@@ -1312,7 +1319,7 @@ fn aethelflaed_retires_without_granting_a_knight_and_city_transfer_clears_her_lo
     let center = game.cities.get(city).unwrap().plot;
     game.districts = Store::new();
     game.cities.get_mut(city).unwrap().districts.clear();
-    loyalty_retirement_site(&mut game, city, center, "city_center");
+    loyalty_retirement_site(&mut game, city, center, DistrictKind::CityCenter);
     add_retreat_city(&mut game, actor, PlotId(88));
     let warrior = stacking_unit(&mut game, actor, "warrior", center);
     let rest_of_loyalty = 6;
@@ -1517,9 +1524,9 @@ fn tupac_records_musketman_replacements_and_trader_grants_leave_strengths_unchan
     player.civilization = "spain".into();
     player.leader = "philip_ii".into();
     let center = game.cities.get(city).unwrap().plot;
-    let city_center = district(&game, city, "city_center");
-    let campus = district(&game, city, "campus");
-    let commercial_hub = district(&game, city, "commercial_hub");
+    let city_center = district(&game, city, DistrictKind::CityCenter);
+    let campus = district(&game, city, DistrictKind::Campus);
+    let commercial_hub = district(&game, city, DistrictKind::CommercialHub);
     let city_state = game.cities.get_mut(city).unwrap();
     city_state.districts = vec![city_center, campus, commercial_hub];
     for (site, plot) in [(campus, PlotId(66)), (commercial_hub, PlotId(67))] {
@@ -1641,7 +1648,7 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
     let city = add_stacking_city(&mut game, host, center);
     let campus = game.districts.insert(District {
         city,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: district_plot,
         ..District::default()
     });
@@ -1745,7 +1752,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
     activate(&r, &mut g, id, Target::City(c));
     assert!(
         g.districts
-            .get(district(&g, c, "campus"))
+            .get(district(&g, c, DistrictKind::Campus))
             .unwrap()
             .buildings
             .is_installed("library")
@@ -2054,7 +2061,7 @@ fn alfred_nobel_scales_lifetime_recruitment_credit_at_activation() {
             .unwrap();
         let campus = sim.game.districts.insert(District {
             city,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot,
             ..District::default()
         });
@@ -2764,7 +2771,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         culture::corporation_city_bonus(&g, c, culture::IndustryBonus::Science),
         30
     );
-    let hub = district(&g, c, "commercial_hub");
+    let hub = district(&g, c, DistrictKind::CommercialHub);
     g.districts
         .get_mut(hub)
         .unwrap()
@@ -3021,13 +3028,13 @@ fn standalone_great_person_recruitment_saves_a_shared_plot_entry() {
 fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
     let (mut r, mut g, c) = fixture();
     let actor = PlayerId(0);
-    let campus = district(&g, c, "campus");
+    let campus = district(&g, c, DistrictKind::Campus);
     g.districts.get_mut(campus).unwrap().buildings.extend([
         "library".into(),
         "university".into(),
         "research_lab".into(),
     ]);
-    let theater = district(&g, c, "theater_square");
+    let theater = district(&g, c, DistrictKind::TheaterSquare);
     g.districts.get_mut(theater).unwrap().buildings.extend([
         "amphitheater".into(),
         "art_museum".into(),
@@ -3112,7 +3119,10 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
         ..City::default()
     });
     game.players.get_mut(actor).unwrap().cities.push(city);
-    for (kind, plot) in [("city_center", center), ("campus", campus_plot)] {
+    for (kind, plot) in [
+        (DistrictKind::CityCenter, center),
+        (DistrictKind::Campus, campus_plot),
+    ] {
         let district = game.districts.insert(District {
             city,
             kind: kind.into(),
@@ -3125,8 +3135,8 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
         tile.district = Some(district);
     }
     game.board.get_mut(center).unwrap().city = Some(city);
-    let capital_campus = district(&game, capital, "campus");
-    let second_campus = district(&game, city, "campus");
+    let capital_campus = district(&game, capital, DistrictKind::Campus);
+    let second_campus = district(&game, city, DistrictKind::Campus);
     for campus in [capital_campus, second_campus] {
         game.districts
             .get_mut(campus)
@@ -3208,21 +3218,21 @@ fn stock_building_policies_award_only_their_class_for_operating_families() {
     let cases = [
         (
             "invention",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             Class::Engineer,
             400,
             &[("workshop", 200)][..],
         ),
         (
             "frescoes",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             Class::Artist,
             200,
             &[("art_museum", 200), ("archaeological_museum", 0)],
         ),
         (
             "nobel_prize",
-            "campus",
+            DistrictKind::Campus,
             Class::Scientist,
             0,
             &[
@@ -3233,7 +3243,7 @@ fn stock_building_policies_award_only_their_class_for_operating_families() {
         ),
         (
             "nobel_prize",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             Class::Engineer,
             0,
             &[
@@ -3245,7 +3255,7 @@ fn stock_building_policies_award_only_their_class_for_operating_families() {
         ),
         (
             "symphonies",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             Class::Musician,
             400,
             &[("film_studio", 400)],
@@ -3355,7 +3365,7 @@ fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
 fn culture_options_use_observed_local_targets_and_work_locks() {
     use c6_sim::{action_space::Availability, engine};
     let (rules, mut game, city) = fixture();
-    let theater = district(&game, city, "theater_square");
+    let theater = district(&game, city, DistrictKind::TheaterSquare);
     game.districts
         .get_mut(theater)
         .unwrap()
@@ -3378,7 +3388,8 @@ fn culture_options_use_observed_local_targets_and_work_locks() {
             city,
             building: "art_museum".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
     });
     game.systems.culture.work_created_turn.insert(0, game.turn);
     let known = game
@@ -3467,7 +3478,7 @@ fn culture_options_target_visible_city_state_district_without_private_buildings(
     game.board.get_mut(PlotId(14)).unwrap().city = Some(city);
     let harbor = game.districts.insert(District {
         city,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: PlotId(15),
         buildings: ["lighthouse".into()].into(),
         ..District::default()
@@ -3677,7 +3688,7 @@ fn stock_land_move_retreats_naturalist_archaeologist_and_rock_band() {
         stacking_unit(&mut game, owner, "builder", fallback);
         let victim = stacking_unit(&mut game, owner, kind, target);
         if kind == "archaeologist" {
-            let theater = district(&game, home, "theater_square");
+            let theater = district(&game, home, DistrictKind::TheaterSquare);
             game.districts
                 .get_mut(theater)
                 .unwrap()
@@ -3740,7 +3751,7 @@ fn stock_great_admiral_can_retreat_to_a_water_park() {
     }
     let id = game.districts.insert(District {
         city,
-        kind: "water_park".into(),
+        kind: DistrictKind::WaterPark,
         plot: park,
         ..District::default()
     });
@@ -4074,7 +4085,10 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
     let actor = PlayerId(0);
     let key = "campus_research_grants";
     for (_, district) in game.districts.iter_mut() {
-        district.pillaged = !matches!(district.kind.as_str(), "city_center" | "campus");
+        district.pillaged = !matches!(
+            district.kind,
+            DistrictKind::CityCenter | DistrictKind::Campus
+        );
     }
     culture::initialize_people_races(&mut game);
     let candidate = culture::candidate(&game, Class::Scientist).unwrap();

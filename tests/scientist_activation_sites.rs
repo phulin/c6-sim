@@ -1,4 +1,5 @@
 //! Independent public-prose approximation; these are simulator contract tests.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::systems::SystemCommand;
@@ -68,7 +69,12 @@ fn fixture(key: &str, foreign: bool) -> (Simulator, CityId, DistrictId) {
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: if foreign { "campus" } else { "theater_square" }.into(),
+        kind: if foreign {
+            DistrictKind::Campus
+        } else {
+            DistrictKind::TheaterSquare
+        }
+        .into(),
         buildings: if foreign {
             Default::default()
         } else {
@@ -171,12 +177,17 @@ fn artifact(sim: &mut Simulator, city: CityId, index: u8) {
             city,
             building: "archaeological_museum".into(),
             index,
-        }.into(),
+        }
+        .into(),
     });
 }
 #[test]
 fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
-    for kind in ["campus", "seowon", "observatory"] {
+    for kind in [
+        DistrictKind::Campus,
+        DistrictKind::Seowon,
+        DistrictKind::Observatory,
+    ] {
         let (mut sim, city, district) = fixture("margaret_mead", true);
         sim.game.districts.get_mut(district).unwrap().kind = kind.into();
         borders(&mut sim, HOST, ACTOR);
@@ -227,11 +238,23 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
                 .any(|event| event == "culture action completed")
         );
         assert_eq!(
-            sim.game.players.get(ACTOR).unwrap().research.overflow.hundredths(),
+            sim.game
+                .players
+                .get(ACTOR)
+                .unwrap()
+                .research
+                .overflow
+                .hundredths(),
             science.hundredths() + 100_000
         );
         assert_eq!(
-            sim.game.players.get(ACTOR).unwrap().civic_research.overflow.hundredths(),
+            sim.game
+                .players
+                .get(ACTOR)
+                .unwrap()
+                .civic_research
+                .overflow
+                .hundredths(),
             culture.hundredths() + 100_000
         );
         assert_eq!(
@@ -343,7 +366,13 @@ fn mary_counts_current_local_inventory_and_keeps_empire_artifact_tourism() {
         sim.execute(ACTOR, command(Target::District(district)))
             .unwrap();
         assert_eq!(
-            sim.game.players.get(ACTOR).unwrap().research.overflow.hundredths(),
+            sim.game
+                .players
+                .get(ACTOR)
+                .unwrap()
+                .research
+                .overflow
+                .hundredths(),
             science.hundredths() + i32::from(count) * 35_000
         );
         assert_eq!(sim.game.systems.culture.people[0].charges, 0);
@@ -366,10 +395,18 @@ fn current_inventory_changes_update_activation_choices() {
     let before = sim.snapshot_json().unwrap();
     assert!(!options(&sim).is_empty());
     assert_eq!(before, sim.snapshot_json().unwrap());
-    if let c6_sim::culture::WorkLocation::Slotted(slot) = &mut sim.game.systems.culture.works[0].location { slot.city = sim.game.players.get(HOST).unwrap().cities[0]; }
+    if let c6_sim::culture::WorkLocation::Slotted(slot) =
+        &mut sim.game.systems.culture.works[0].location
+    {
+        slot.city = sim.game.players.get(HOST).unwrap().cities[0];
+    }
     assert!(options(&sim).is_empty());
     rejected(&mut sim, Target::District(district));
-    if let c6_sim::culture::WorkLocation::Slotted(slot) = &mut sim.game.systems.culture.works[0].location { slot.city = city; }
+    if let c6_sim::culture::WorkLocation::Slotted(slot) =
+        &mut sim.game.systems.culture.works[0].location
+    {
+        slot.city = city;
+    }
     assert!(!options(&sim).is_empty());
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
     assert!(options(&sim).is_empty());
@@ -420,7 +457,7 @@ fn mead_suzerain_qualifies_but_other_city_state_and_own_campus_do_not() {
     sim.execute(ACTOR, command(Target::District(district)))
         .unwrap();
     let (mut sim, city, district) = fixture("margaret_mead", false);
-    sim.game.districts.get_mut(district).unwrap().kind = "campus".into();
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Campus;
     assert!(options(&sim).is_empty());
     rejected(&mut sim, Target::City(city));
 }
@@ -457,7 +494,11 @@ fn mead_requires_a_visible_campus_for_activation_choices() {
 fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
     let (mut sim, city, district) = fixture("mary_leakey", false);
     artifact(&mut sim, city, 0);
-    if let c6_sim::culture::WorkLocation::Slotted(slot) = &mut sim.game.systems.culture.works[0].location { slot.building = "palace".into(); }
+    if let c6_sim::culture::WorkLocation::Slotted(slot) =
+        &mut sim.game.systems.culture.works[0].location
+    {
+        slot.building = "palace".into();
+    }
     assert!(!options(&sim).is_empty());
     sim.game.systems.culture.destroyed_works.insert(0);
     assert!(options(&sim).is_empty());
@@ -484,7 +525,7 @@ fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
     let other_district = sim.game.districts.insert(District {
         city: other,
         plot: other_plot,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         buildings: ["archaeological_museum".into()].into(),
         ..Default::default()
     });
@@ -525,7 +566,7 @@ fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
     )
     .unwrap();
     assert!(!options(&sim).is_empty());
-    sim.game.districts.get_mut(district).unwrap().kind = "acropolis".into();
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Acropolis;
     let center = sim.game.cities.get(city).unwrap().plot;
     rejected(&mut sim, Target::Plot(center));
     sim.execute(
@@ -599,9 +640,9 @@ fn mary_foreign_wrong_family_unbuilt_and_pillaged_sites_reject_but_pillaged_inve
     rejected(&mut sim, Target::District(district));
     assert!(options(&sim).is_empty());
     sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Complete;
-    sim.game.districts.get_mut(district).unwrap().kind = "campus".into();
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Campus;
     rejected(&mut sim, Target::City(city));
-    sim.game.districts.get_mut(district).unwrap().kind = "theater_square".into();
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::TheaterSquare;
     sim.game.cities.get_mut(city).unwrap().owner = HOST;
     rejected(&mut sim, Target::District(district));
     assert!(options(&sim).is_empty());
@@ -620,7 +661,13 @@ fn mary_foreign_wrong_family_unbuilt_and_pillaged_sites_reject_but_pillaged_inve
     sim.execute(ACTOR, command(Target::District(district)))
         .unwrap();
     assert_eq!(
-        sim.game.players.get(ACTOR).unwrap().research.overflow.hundredths(),
+        sim.game
+            .players
+            .get(ACTOR)
+            .unwrap()
+            .research
+            .overflow
+            .hundredths(),
         science.hundredths() + 35_000
     );
 }
@@ -629,8 +676,8 @@ fn mary_foreign_wrong_family_unbuilt_and_pillaged_sites_reject_but_pillaged_inve
 fn contextual_sites_follow_installed_custom_replacement_metadata() {
     use c6_sim::civilization::{ContentKind, UniqueContent};
     for (person, family, foreign) in [
-        ("margaret_mead", "campus", true),
-        ("mary_leakey", "theater_square", false),
+        ("margaret_mead", DistrictKind::Campus, true),
+        ("mary_leakey", DistrictKind::TheaterSquare, false),
     ] {
         let (mut sim, city, district) = fixture(person, foreign);
         if foreign {
@@ -638,22 +685,22 @@ fn contextual_sites_follow_installed_custom_replacement_metadata() {
         } else {
             artifact(&mut sim, city, 0);
         }
-        let actual = "fixture_contextual_replacement";
+        let actual = DistrictKind::Aerodrome;
         let rules = Arc::make_mut(&mut sim.rules);
         rules
             .districts
-            .insert(actual.into(), rules.districts[family].clone());
+            .insert(actual, rules.districts[family].clone());
         rules.unique_content.insert(
-            actual.into(),
+            actual.as_str().into(),
             UniqueContent {
                 kind: ContentKind::District,
                 civilization: None,
                 leader: None,
                 constructible: true,
-                replaces: Some(family.into()),
+                replaces: Some(family.to_string()),
             },
         );
-        sim.game.districts.get_mut(district).unwrap().kind = actual.into();
+        sim.game.districts.get_mut(district).unwrap().kind = actual;
         assert!(!options(&sim).is_empty());
         assert!(
             sim.validate(ACTOR, &command(Target::District(district)))
@@ -663,16 +710,16 @@ fn contextual_sites_follow_installed_custom_replacement_metadata() {
         // must immediately change observed options and authoritative admission.
         Arc::make_mut(&mut sim.rules)
             .unique_content
-            .get_mut(actual)
+            .get_mut(actual.as_str())
             .unwrap()
-            .replaces = Some("commercial_hub".into());
+            .replaces = Some(DistrictKind::CommercialHub.to_string());
         assert!(options(&sim).is_empty());
         rejected(&mut sim, Target::District(district));
         Arc::make_mut(&mut sim.rules)
             .unique_content
-            .get_mut(actual)
+            .get_mut(actual.as_str())
             .unwrap()
-            .replaces = Some(family.into());
+            .replaces = Some(family.to_string());
         sim.execute(ACTOR, command(Target::District(district)))
             .unwrap();
         assert_eq!(sim.game.systems.culture.people[0].charges, 0);

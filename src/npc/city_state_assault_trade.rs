@@ -144,6 +144,7 @@ pub(crate) fn refresh(rules: &Ruleset, game: &mut Game, actor: PlayerId, known_c
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         hex::Board,
         ids::PlotId,
@@ -245,7 +246,7 @@ mod tests {
         });
         let district = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..District::default()
         });
@@ -332,7 +333,7 @@ mod tests {
         let plot = PlotId(4);
         let harbor = f.game.districts.insert(District {
             city: target,
-            kind: "harbor".into(),
+            kind: DistrictKind::Harbor,
             plot,
             ..District::default()
         });

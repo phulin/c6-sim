@@ -1,4 +1,5 @@
 //! Independent approximate public-reference availability; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -758,7 +759,7 @@ fn enable_land_formations(s: &mut Simulator, actor: PlayerId, city: CityId) {
     let district = s.game.districts.insert(District {
         fortification: Some(Default::default()),
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         buildings: [
             "barracks".into(),
@@ -920,7 +921,7 @@ fn successor_affordability_uses_city_resource_discounts_and_purchase_currency() 
     tile.city = Some(second);
     let chapel = s.game.districts.insert(District {
         city,
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         buildings: ["grand_masters_chapel".into()].into(),
         ..Default::default()
     });

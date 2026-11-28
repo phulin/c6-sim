@@ -534,6 +534,7 @@ fn draw<T>(rng: &mut Rng, candidates: &mut Vec<T>) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::policy::StockPolicy;
     use crate::{
         engine::Simulator,
@@ -1623,7 +1624,7 @@ mod tests {
         let aerodrome = sim.game.districts.insert(crate::model::District {
             city,
             plot,
-            kind: "aerodrome".into(),
+            kind: DistrictKind::Aerodrome,
             ..Default::default()
         });
         city_data.districts.push(aerodrome);
@@ -1721,7 +1722,7 @@ mod tests {
         let aerodrome = sim.game.districts.insert(District {
             city,
             plot,
-            kind: "aerodrome".into(),
+            kind: DistrictKind::Aerodrome,
             ..Default::default()
         });
         city_data.districts.push(aerodrome);
@@ -1984,7 +1985,7 @@ mod tests {
         );
         let alternate_center = sim.game.insert_district(crate::model::District {
             city: alternate,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot: second_city_plot,
             ..Default::default()
         });
@@ -2007,7 +2008,7 @@ mod tests {
         .unwrap();
         let district = sim.game.insert_district(crate::model::District {
             city,
-            kind: "encampment".into(),
+            kind: DistrictKind::Encampment,
             plot: district_plot,
             fortification: Some(Default::default()),
             ..Default::default()

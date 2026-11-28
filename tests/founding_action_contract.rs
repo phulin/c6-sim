@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -1110,7 +1111,7 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
         .extend(["writing".into(), "masonry".into()]);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let district = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: campus,
         layout: Default::default(),
     };

@@ -1,5 +1,6 @@
 //! Stock scheduled storm plot effects, in authored row order.
 use super::{DisasterKind, DisasterOccurrence, HazardMetadata, refresh_city_free_power};
+use crate::model::DistrictKind;
 use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{District, Game, Unit},
@@ -327,8 +328,7 @@ impl DisasterPlot {
                 && tile.city.is_none()
                 && game.districts.get(id).is_some_and(|district| {
                     Some(district.city) == city
-                        && district.kind != "city_center"
-                        && district.kind != "wonder"
+                        && district.kind != DistrictKind::CityCenter
                         && crate::production::district_completed(district)
                 })
         });
@@ -404,7 +404,7 @@ impl DisasterPlot {
         let district = game.districts.get_mut(id).unwrap();
         if rules
             .districts
-            .get(district.kind.as_str())
+            .get(district.kind)
             .is_none_or(|def| def.defensible)
         {
             return false;

@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
@@ -10,8 +11,8 @@ use c6_sim::{
     model::{City, District, Feature, Game, Improvement, Plot, Production, Religion, Terrain},
     modifier::{
         AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
-        DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, YieldChannel,
-        Operation, RecipientCondition, RecipientKind, Rule, Value,
+        DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, Operation, RecipientCondition,
+        RecipientKind, Rule, Value, YieldChannel,
     },
     ordinary_content::{self, PolicyEffect},
     production::{self, ConstructionStatus},
@@ -73,16 +74,16 @@ fn add_city(game: &mut Game, plot: PlotId) -> CityId {
     });
     game.players.get_mut(OWNER).unwrap().cities.push(city);
     game.board.get_mut(plot).unwrap().city = Some(city);
-    add_district(game, city, plot, "city_center");
+    add_district(game, city, plot, DistrictKind::CityCenter);
     city
 }
 
-fn add_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+fn add_district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind) -> DistrictId {
     claim(game, city, plot);
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind,
         ..District::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
@@ -100,11 +101,13 @@ fn improve(game: &mut Game, plot: PlotId, kind: &str) {
 #[test]
 fn campus_and_holy_site_count_their_own_features_and_separate_pairs() {
     let (rules, mut game, city, plot, adjacent) = fixture();
-    let campus = |game: &Game| query::district_adjacency(&rules, game, plot, "campus").science;
-    let holy = |game: &Game| query::district_adjacency(&rules, game, plot, "holy_site").faith;
+    let campus =
+        |game: &Game| query::district_adjacency(&rules, game, plot, DistrictKind::Campus).science;
+    let holy =
+        |game: &Game| query::district_adjacency(&rules, game, plot, DistrictKind::HolySite).faith;
     game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
     game.board.get_mut(adjacent[1]).unwrap().feature = Some(Feature::Woods);
-    add_district(&mut game, city, adjacent[2], "commercial_hub");
+    add_district(&mut game, city, adjacent[2], DistrictKind::CommercialHub);
     assert_eq!((campus(&game), holy(&game)), (0, 0));
 
     game.board.get_mut(adjacent[3]).unwrap().feature = Some(Feature::Woods);
@@ -112,7 +115,12 @@ fn campus_and_holy_site_count_their_own_features_and_separate_pairs() {
     assert_eq!((campus(&game), holy(&game)), (0, 100));
 
     game.board.get_mut(adjacent[4]).unwrap().feature = Some(Feature::Rainforest);
-    let unfinished = add_district(&mut game, city, adjacent[5], "entertainment_complex");
+    let unfinished = add_district(
+        &mut game,
+        city,
+        adjacent[5],
+        DistrictKind::EntertainmentComplex,
+    );
     game.districts.get_mut(unfinished).unwrap().construction = ConstructionStatus::Placed;
     assert_eq!((campus(&game), holy(&game)), (100, 100));
     game.districts.get_mut(unfinished).unwrap().construction = ConstructionStatus::Complete;
@@ -142,7 +150,7 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
         game.board.get_mut(id).unwrap().feature = Some(Feature::Woods);
     }
     game.board.get_mut(PlotId(10)).unwrap().feature = Some(Feature::Rainforest);
-    let holy_site = rules.districts.get_mut("holy_site").unwrap();
+    let holy_site = rules.districts.get_mut(DistrictKind::HolySite).unwrap();
     holy_site.adjacency_rules = vec![
         DistrictAdjacencyRule {
             source: DistrictAdjacencySource::Feature(Feature::Woods),
@@ -158,11 +166,12 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
     game.players.get_mut(OWNER).unwrap().pantheon = Some("sacred_path".into());
 
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "holy_site").faith,
+        query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite).faith,
         -100
     );
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, "holy_site").faith,
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::HolySite.as_str())
+            .faith,
         -100
     );
 }
@@ -170,14 +179,13 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
 #[test]
 fn stock_pantheons_add_one_faith_per_matching_tile_with_legacy_fallback() {
     let (mut rules, mut game, _, plot, adjacent) = fixture();
-    rules
-        .districts
-        .insert("nested_lavra".into(), rules.districts["lavra"].clone());
-    let mut replacement = rules.unique_content["lavra"].clone();
-    replacement.replaces = Some("lavra".into());
-    rules
-        .unique_content
-        .insert("nested_lavra".into(), replacement);
+    rules.districts.insert(
+        DistrictKind::Ikanda,
+        rules.districts[DistrictKind::Lavra].clone(),
+    );
+    let mut replacement = rules.unique_content[DistrictKind::Lavra.as_str()].clone();
+    replacement.replaces = Some(DistrictKind::Lavra.as_str().into());
+    rules.unique_content.insert("ikanda".into(), replacement);
     game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
     for &id in &adjacent[1..3] {
         game.board.get_mut(id).unwrap().terrain = Terrain::Tundra;
@@ -211,14 +219,18 @@ fn stock_pantheons_add_one_faith_per_matching_tile_with_legacy_fallback() {
         *belief = serde_json::from_value(legacy).unwrap();
 
         for rulebook in [&rules, &legacy_rules] {
-            for kind in ["holy_site", "lavra", "nested_lavra"] {
+            for kind in [
+                DistrictKind::HolySite,
+                DistrictKind::Lavra,
+                DistrictKind::Ikanda,
+            ] {
                 assert_eq!(
-                    query::starting_district_adjacency(rulebook, &game, plot, kind).faith,
+                    query::starting_district_adjacency(rulebook, &game, plot, kind.as_str()).faith,
                     faith
                 );
             }
             assert_eq!(
-                query::district_adjacency(rulebook, &game, plot, "campus").faith,
+                query::district_adjacency(rulebook, &game, plot, DistrictKind::Campus).faith,
                 0
             );
         }
@@ -236,24 +248,24 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     for &id in &adjacent[1..3] {
         game.board.get_mut(id).unwrap().terrain = Terrain::Tundra;
     }
-    let modifier = |family: &str, adjacent, operation| DistrictAdjacencyYieldModifier {
+    let modifier = |family: DistrictKind, adjacent, operation| DistrictAdjacencyYieldModifier {
         recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(family.into()),
         adjacent,
         operation,
     };
     let modifiers = vec![
         modifier(
-            "holy_site",
+            DistrictKind::HolySite,
             AdjacentPlotCondition::Terrain(Terrain::Tundra),
             Operation::Add(Value::Faith(125)),
         ),
         modifier(
-            "holy_site",
+            DistrictKind::HolySite,
             AdjacentPlotCondition::Feature(Feature::Rainforest),
             Operation::Add(Value::Faith(-25)),
         ),
         modifier(
-            "campus",
+            DistrictKind::Campus,
             AdjacentPlotCondition::Feature(Feature::Rainforest),
             Operation::Add(Value::Science(75)),
         ),
@@ -269,25 +281,31 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     c6_sim::validation::validate_game(&rules, &game).unwrap();
 
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "campus").science,
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Campus).science,
         75
     );
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, "holy_site").faith,
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::HolySite.as_str())
+            .faith,
         225
     );
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "holy_site").faith,
+        query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite).faith,
         450
     );
     game.board.get_mut(plot).unwrap().owner = None;
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "holy_site").faith,
+        query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite).faith,
         0
     );
 
-    let lavra = add_district(&mut game, city, plot, "lavra");
-    rules.districts.get_mut("lavra").unwrap().base_yields.faith = 137;
+    let lavra = add_district(&mut game, city, plot, DistrictKind::Lavra);
+    rules
+        .districts
+        .get_mut(DistrictKind::Lavra)
+        .unwrap()
+        .base_yields
+        .faith = 137;
     game.districts
         .get_mut(lavra)
         .unwrap()
@@ -324,14 +342,14 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
             expected
         );
         assert_eq!(
-            query::starting_district_adjacency(rulebook, &game, plot, "lavra"),
+            query::starting_district_adjacency(rulebook, &game, plot, DistrictKind::Lavra.as_str()),
             Yields {
                 faith: 225,
                 ..Yields::ZERO
             }
         );
         assert_eq!(
-            query::district_adjacency(rulebook, &game, plot, "lavra"),
+            query::district_adjacency(rulebook, &game, plot, DistrictKind::Lavra),
             Yields {
                 faith: 450,
                 ..Yields::ZERO
@@ -375,7 +393,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
 #[test]
 fn follower_adjacency_copy_rules_override_stock_and_validate_their_scope() {
     let (mut rules, mut game, city, plot, adjacent) = fixture();
-    add_district(&mut game, city, plot, "holy_site");
+    add_district(&mut game, city, plot, DistrictKind::HolySite);
     game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
     let religion = game.world.religions.insert(Religion {
         founder: OWNER,
@@ -397,7 +415,7 @@ fn follower_adjacency_copy_rules_override_stock_and_validate_their_scope() {
     ));
     let authored = Rule {
         recipient: RecipientKind::District,
-        conditions: vec![RecipientCondition::DistrictFamily("holy_site".into())],
+        conditions: vec![RecipientCondition::DistrictFamily(DistrictKind::HolySite)],
         operations: vec![copy],
     };
     assert_eq!(rules.beliefs["work_ethic"].modifier_rules.len(), 1);
@@ -411,10 +429,15 @@ fn follower_adjacency_copy_rules_override_stock_and_validate_their_scope() {
         }
     );
 
+    // Observatory stands in for a family that the ruleset does not install.
+    let observatory = rules.districts.remove(DistrictKind::Observatory).unwrap();
     for (family, operation) in [
-        ("missing", copy),
-        ("lavra", copy),
-        ("holy_site", Operation::Add(Value::Production(100))),
+        (DistrictKind::Observatory, copy),
+        (DistrictKind::Lavra, copy),
+        (
+            DistrictKind::HolySite,
+            Operation::Add(Value::Production(100)),
+        ),
     ] {
         rules.beliefs.get_mut("work_ethic").unwrap().modifier_rules = vec![Rule {
             conditions: vec![RecipientCondition::DistrictFamily(family.into())],
@@ -424,17 +447,25 @@ fn follower_adjacency_copy_rules_override_stock_and_validate_their_scope() {
         let error = c6_sim::validation::validate_game(&rules, &game).unwrap_err();
         assert!(error.starts_with("belief \"work_ethic\" modifier rule [0]"));
     }
+    rules
+        .districts
+        .insert(DistrictKind::Observatory, observatory);
 }
 
 #[test]
 fn pantheon_adjacency_modifiers_validate_the_recipient_and_operation() {
     let (mut rules, game, _, _, _) = fixture();
     let mut modifier = rules.beliefs["sacred_path"].adjacency_modifiers[0].clone();
+    // Observatory stands in for a family that the ruleset does not install.
+    let observatory = rules.districts.remove(DistrictKind::Observatory).unwrap();
     for (family, operation) in [
-        ("missing", Operation::Add(Value::Faith(100))),
-        ("lavra", Operation::Add(Value::Faith(100))),
-        ("holy_site", Operation::AddPercent(Value::Faith(100))),
-        ("holy_site", Operation::Add(Value::Housing(1))),
+        (DistrictKind::Observatory, Operation::Add(Value::Faith(100))),
+        (DistrictKind::Lavra, Operation::Add(Value::Faith(100))),
+        (
+            DistrictKind::HolySite,
+            Operation::AddPercent(Value::Faith(100)),
+        ),
+        (DistrictKind::HolySite, Operation::Add(Value::Housing(1))),
     ] {
         modifier.recipient = DistrictAdjacencyRecipient::OwnedDistrictFamily(family.into());
         modifier.operation = operation;
@@ -448,6 +479,9 @@ fn pantheon_adjacency_modifiers_validate_the_recipient_and_operation() {
             Err("belief \"sacred_path\" invalid adjacency modifier [0]".into())
         );
     }
+    rules
+        .districts
+        .insert(DistrictKind::Observatory, observatory);
     rules
         .beliefs
         .get_mut("sacred_path")
@@ -492,11 +526,11 @@ fn natural_wonder_tiles_supply_explicit_bonuses_and_replace_ordinary_features() 
     )
     .unwrap();
     type YieldComponent = fn(Yields) -> i32;
-    let cases: [(&str, YieldComponent, i32); 4] = [
-        ("campus", |y: Yields| y.science, 1100),
-        ("holy_site", |y: Yields| y.faith, 1300),
-        ("commercial_hub", |y: Yields| y.gold, 400),
-        ("theater_square", |y: Yields| y.culture, 400),
+    let cases: [(DistrictKind, YieldComponent, i32); 4] = [
+        (DistrictKind::Campus, |y: Yields| y.science, 1100),
+        (DistrictKind::HolySite, |y: Yields| y.faith, 1300),
+        (DistrictKind::CommercialHub, |y: Yields| y.gold, 400),
+        (DistrictKind::TheaterSquare, |y: Yields| y.culture, 400),
     ];
     for (kind, channel, expected) in cases {
         assert_eq!(
@@ -509,16 +543,18 @@ fn natural_wonder_tiles_supply_explicit_bonuses_and_replace_ordinary_features() 
 #[test]
 fn commercial_hub_uses_its_own_river_edges_and_operating_harbor_replacements() {
     let (rules, mut game, city, plot, adjacent) = fixture();
-    let gold = |game: &Game| query::district_adjacency(&rules, game, plot, "commercial_hub").gold;
+    let gold = |game: &Game| {
+        query::district_adjacency(&rules, game, plot, DistrictKind::CommercialHub).gold
+    };
     assert!(game.board.set_river(adjacent[0], adjacent[1], true));
     assert_eq!(gold(&game), 0);
     assert!(game.board.set_river(plot, adjacent[0], true));
     assert!(game.board.set_river(plot, adjacent[1], true));
     assert_eq!(gold(&game), 200);
     game.board.get_mut(adjacent[2]).unwrap().terrain = Terrain::Coast;
-    let cothon = add_district(&mut game, city, adjacent[2], "cothon");
+    let cothon = add_district(&mut game, city, adjacent[2], DistrictKind::Cothon);
     assert_eq!(gold(&game), 400);
-    add_district(&mut game, city, adjacent[3], "campus");
+    add_district(&mut game, city, adjacent[3], DistrictKind::Campus);
     assert_eq!(gold(&game), 500);
     game.districts.get_mut(cothon).unwrap().pillaged = true;
     assert_eq!(gold(&game), 200);
@@ -528,7 +564,8 @@ fn commercial_hub_uses_its_own_river_edges_and_operating_harbor_replacements() {
 fn harbor_uses_city_centers_and_revealed_coastal_resources_only() {
     let (rules, mut game, _, plot, adjacent) = fixture();
     game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-    let gold = |game: &Game| query::district_adjacency(&rules, game, plot, "harbor").gold;
+    let gold =
+        |game: &Game| query::district_adjacency(&rules, game, plot, DistrictKind::Harbor).gold;
     add_city(&mut game, adjacent[0]);
     for (index, terrain, key) in [
         (1, Terrain::Coast, "fish"),
@@ -554,11 +591,12 @@ fn harbor_uses_city_centers_and_revealed_coastal_resources_only() {
 #[test]
 fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_improvement_pairs() {
     let (rules, mut game, city, plot, adjacent) = fixture();
-    let production =
-        |game: &Game| query::district_adjacency(&rules, game, plot, "industrial_zone").production;
+    let production = |game: &Game| {
+        query::district_adjacency(&rules, game, plot, DistrictKind::IndustrialZone).production
+    };
     improve(&mut game, adjacent[0], "mine");
     improve(&mut game, adjacent[1], "lumber_mill");
-    let bath = add_district(&mut game, city, adjacent[2], "bath");
+    let bath = add_district(&mut game, city, adjacent[2], DistrictKind::Bath);
     assert_eq!(production(&game), 200);
     improve(&mut game, adjacent[3], "mine");
     improve(&mut game, adjacent[4], "lumber_mill");
@@ -586,8 +624,8 @@ fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_impr
 
     game.board.get_mut(adjacent[4]).unwrap().improvement = None;
     game.board.get_mut(adjacent[5]).unwrap().improvement = None;
-    add_district(&mut game, city, adjacent[4], "dam");
-    add_district(&mut game, city, adjacent[5], "canal");
+    add_district(&mut game, city, adjacent[4], DistrictKind::Dam);
+    add_district(&mut game, city, adjacent[5], DistrictKind::Canal);
     assert_eq!(production(&game), 800);
     game.districts.get_mut(bath).unwrap().pillaged = true;
     assert_eq!(production(&game), 600);
@@ -596,10 +634,11 @@ fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_impr
 #[test]
 fn theater_square_counts_completed_world_wonders_and_operational_entertainment_families() {
     let (rules, mut game, city, plot, adjacent) = fixture();
-    let culture =
-        |game: &Game| query::district_adjacency(&rules, game, plot, "theater_square").culture;
-    let carnival = add_district(&mut game, city, adjacent[0], "street_carnival");
-    let copacabana = add_district(&mut game, city, adjacent[1], "copacabana");
+    let culture = |game: &Game| {
+        query::district_adjacency(&rules, game, plot, DistrictKind::TheaterSquare).culture
+    };
+    let carnival = add_district(&mut game, city, adjacent[0], DistrictKind::StreetCarnival);
+    let copacabana = add_district(&mut game, city, adjacent[1], DistrictKind::Copacabana);
     game.districts.get_mut(carnival).unwrap().construction = ConstructionStatus::Placed;
     game.districts.get_mut(copacabana).unwrap().pillaged = true;
 
@@ -635,17 +674,17 @@ fn theater_square_counts_completed_world_wonders_and_operational_entertainment_f
 #[test]
 fn installed_rules_round_trip_and_produce_the_same_science_in_queries_and_settlement() {
     let (mut rules, mut game, city, plot, adjacent) = fixture();
-    let encoded = serde_json::to_value(&rules.districts["campus"]).unwrap();
+    let encoded = serde_json::to_value(&rules.districts[DistrictKind::Campus]).unwrap();
     let decoded: DistrictDef = serde_json::from_value(encoded.clone()).unwrap();
     assert_eq!(
         decoded.adjacency_rules,
-        rules.districts["campus"].adjacency_rules
+        rules.districts[DistrictKind::Campus].adjacency_rules
     );
     let mut invalid = encoded;
     invalid["adjacency_rules"][0]["per"] = 0.into();
     assert!(serde_json::from_value::<DistrictDef>(invalid).is_err());
 
-    let campus = add_district(&mut game, city, plot, "campus");
+    let campus = add_district(&mut game, city, plot, DistrictKind::Campus);
     game.districts.get_mut(campus).unwrap().construction = ConstructionStatus::Placed;
     game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
     for &id in &adjacent[1..3] {
@@ -656,16 +695,16 @@ fn installed_rules_round_trip_and_produce_the_same_science_in_queries_and_settle
     player.policies.insert("natural_philosophy".into());
     let baseline = query::city_yields(&rules, &game, city).science;
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "campus"),
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Campus),
         Yields::ZERO
     );
     game.districts.get_mut(campus).unwrap().construction = ConstructionStatus::Complete;
-    let campus_def = rules.districts.get_mut("campus").unwrap();
+    let campus_def = rules.districts.get_mut(DistrictKind::Campus).unwrap();
     campus_def
         .adjacency_rules
         .retain(|rule| rule.source != DistrictAdjacencySource::Mountain);
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "campus").science,
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Campus).science,
         200
     );
     assert_eq!(
@@ -709,16 +748,22 @@ fn installed_rules_round_trip_and_produce_the_same_science_in_queries_and_settle
 fn stock_adjacency_cards_target_the_documented_district_families() {
     let rules = Ruleset::stock();
     for (key, expected) in [
-        ("aesthetics", &["theater_square"][..]),
-        ("collectivism", &["industrial_zone"][..]),
-        ("craftsmen", &["industrial_zone"][..]),
-        ("economic_union", &["commercial_hub", "harbor"][..]),
-        ("five_year_plan", &["campus", "industrial_zone"][..]),
-        ("natural_philosophy", &["campus"][..]),
-        ("naval_infrastructure", &["harbor"][..]),
-        ("scripture", &["holy_site"][..]),
-        ("sports_media", &["theater_square"][..]),
-        ("town_charters", &["commercial_hub"][..]),
+        ("aesthetics", &[DistrictKind::TheaterSquare][..]),
+        ("collectivism", &[DistrictKind::IndustrialZone][..]),
+        ("craftsmen", &[DistrictKind::IndustrialZone][..]),
+        (
+            "economic_union",
+            &[DistrictKind::CommercialHub, DistrictKind::Harbor][..],
+        ),
+        (
+            "five_year_plan",
+            &[DistrictKind::Campus, DistrictKind::IndustrialZone][..],
+        ),
+        ("natural_philosophy", &[DistrictKind::Campus][..]),
+        ("naval_infrastructure", &[DistrictKind::Harbor][..]),
+        ("scripture", &[DistrictKind::HolySite][..]),
+        ("sports_media", &[DistrictKind::TheaterSquare][..]),
+        ("town_charters", &[DistrictKind::CommercialHub][..]),
     ] {
         let families: Vec<_> = rules.policies[key]
             .effects
@@ -732,7 +777,7 @@ fn stock_adjacency_cards_target_the_documented_district_families() {
                         *operation,
                         Operation::AddPercent(Value::DistrictAdjacency(100))
                     );
-                    Some(family.as_str())
+                    Some(*family)
                 }
                 PolicyEffect::Adjacency(..) => panic!("{key} uses the legacy effect"),
                 _ => None,
@@ -750,13 +795,21 @@ fn adjacency_policy_rules_validate_the_district_and_percentage_operation() {
         serde_json::from_value(serde_json::to_value(stock).unwrap()).unwrap();
     assert_eq!(&decoded, stock);
 
+    // Observatory stands in for a family that the ruleset does not install.
+    let observatory = rules.districts.remove(DistrictKind::Observatory).unwrap();
     for (family, operation) in [
         (
-            "missing",
+            DistrictKind::Observatory,
             Operation::AddPercent(Value::DistrictAdjacency(100)),
         ),
-        ("holy_site", Operation::Add(Value::DistrictAdjacency(100))),
-        ("holy_site", Operation::AddPercent(Value::Faith(100))),
+        (
+            DistrictKind::HolySite,
+            Operation::Add(Value::DistrictAdjacency(100)),
+        ),
+        (
+            DistrictKind::HolySite,
+            Operation::AddPercent(Value::Faith(100)),
+        ),
     ] {
         rules.policies.get_mut("scripture").unwrap().effects[0] =
             PolicyEffect::DistrictAdjacencyModifier(DistrictAdjacencyModifier {
@@ -768,18 +821,21 @@ fn adjacency_policy_rules_validate_the_district_and_percentage_operation() {
             Err("invalid policy effect: scripture".into())
         );
     }
+    rules
+        .districts
+        .insert(DistrictKind::Observatory, observatory);
 }
 
 #[test]
 fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
     let (mut rules, mut game, city, plot, adjacent) = fixture();
-    let lavra = add_district(&mut game, city, plot, "lavra");
+    let lavra = add_district(&mut game, city, plot, DistrictKind::Lavra);
     game.districts
         .get_mut(lavra)
         .unwrap()
         .buildings
         .install("shrine".into());
-    let def = rules.districts.get_mut("lavra").unwrap();
+    let def = rules.districts.get_mut(DistrictKind::Lavra).unwrap();
     def.base_yields.faith = 137;
     def.adjacency.faith = 101;
     game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
@@ -806,7 +862,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
     };
     for rulebook in [&rules, &legacy_rules] {
         assert_eq!(
-            query::district_adjacency(rulebook, &game, plot, "lavra"),
+            query::district_adjacency(rulebook, &game, plot, DistrictKind::Lavra),
             expected
         );
         assert_eq!(
@@ -824,13 +880,18 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         panic!("Scripture must install a typed adjacency modifier");
     };
     modifier.operation = Operation::AddPercent(Value::DistrictAdjacency(50));
-    effects.push(PolicyEffect::Adjacency("holy_site".into(), 50));
+    effects.push(PolicyEffect::Adjacency(DistrictKind::HolySite, 50));
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "lavra"),
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
         expected
     );
     assert_eq!(
-        ordinary_content::district_adjacency_percent(&rules, &game, OWNER, "campus"),
+        ordinary_content::district_adjacency_percent(
+            &rules,
+            &game,
+            OWNER,
+            DistrictKind::Campus.as_str()
+        ),
         0
     );
 
@@ -839,14 +900,14 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         ..Yields::ZERO
     };
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, "lavra"),
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Lavra.as_str()),
         starting
     );
     game.players.get_mut(OWNER).unwrap().government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,
     };
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "lavra"),
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
         starting
     );
 }
@@ -855,7 +916,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
 fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
     let (mut rules, mut game, city, plot, adjacent) = fixture();
     game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-    add_district(&mut game, city, plot, "cothon");
+    add_district(&mut game, city, plot, DistrictKind::Cothon);
     for &id in &adjacent[..2] {
         let tile = game.board.get_mut(id).unwrap();
         tile.terrain = Terrain::Coast;
@@ -878,7 +939,7 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
         ..Yields::ZERO
     };
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "cothon"),
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Cothon),
         starting
     );
     game.players
@@ -887,11 +948,11 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
         .civics
         .insert("naval_tradition".into());
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, plot, "cothon"),
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Cothon.as_str()),
         starting
     );
     assert_eq!(
-        query::district_adjacency(&rules, &game, plot, "cothon"),
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Cothon),
         Yields {
             gold: 400,
             science: 400,

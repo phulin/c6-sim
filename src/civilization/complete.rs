@@ -4,6 +4,7 @@ use super::{
     Ability, ContentKind,
     traits::{Trait, has},
 };
+use crate::model::DistrictKind;
 use crate::{culture::Class, ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,7 +29,7 @@ pub struct UnitState {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlayerState {
-    pub first_districts: BTreeSet<String>,
+    pub first_districts: BTreeSet<DistrictKind>,
     pub conquered_cities: BTreeSet<CityId>,
     pub technology_eras: BTreeSet<Era>,
     pub foreign_posts: BTreeSet<PlayerId>,

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     congress::{Enactment, Resolution, Side, Target},
     diplomacy,
@@ -91,7 +92,7 @@ fn install_project_district(
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: def.district.as_ref().unwrap().into(),
+        kind: def.district.unwrap(),
         ..Default::default()
     });
     c.districts.push(district);
@@ -558,11 +559,15 @@ fn founder_activation_spreads_pressure_before_completing_its_selected_project() 
 #[test]
 fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
     for (key, replacement, wrong_district) in [
-        ("bread_and_circuses", "street_carnival", "water_park"),
+        (
+            "bread_and_circuses",
+            DistrictKind::StreetCarnival,
+            DistrictKind::WaterPark,
+        ),
         (
             "bread_and_circuses_coastal",
-            "copacabana",
-            "entertainment_complex",
+            DistrictKind::Copacabana,
+            DistrictKind::EntertainmentComplex,
         ),
     ] {
         let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
@@ -582,9 +587,9 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
 
         let district = install_project_district(&mut sim, actor, city, key);
         let site = sim.game.districts.get_mut(district).unwrap();
-        site.kind = wrong_district.into();
+        site.kind = wrong_district;
         assert!(sim.validate(actor, &select).is_err());
-        sim.game.districts.get_mut(district).unwrap().kind = replacement.into();
+        sim.game.districts.get_mut(district).unwrap().kind = replacement;
         assert!(
             sim.player_view()
                 .unwrap()

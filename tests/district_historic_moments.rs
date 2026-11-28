@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -65,7 +66,7 @@ fn add_city(game: &mut Game, owner: PlayerId, q: i32) -> (CityId, PlotId) {
     player.cities.push(city);
     player.capital.get_or_insert(city);
     game.board.get_mut(center).unwrap().city = Some(city);
-    install_district(game, city, center, "city_center");
+    install_district(game, city, center, DistrictKind::CityCenter);
 
     let plot = game.board.id_at(Hex { q: q + 2, r: 3 }).unwrap();
     claim(game, city, plot);
@@ -78,10 +79,10 @@ fn claim(game: &mut Game, city: CityId, plot: PlotId) {
     game.board.get_mut(plot).unwrap().owner = Some(c.owner);
 }
 
-fn install_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+fn install_district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind) -> DistrictId {
     claim(game, city, plot);
     let id = game.districts.insert(District {
-        kind: kind.into(),
+        kind: kind,
         city,
         plot,
         ..District::default()
@@ -91,9 +92,9 @@ fn install_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> 
     id
 }
 
-fn district_order(kind: &str, plot: PlotId) -> Production {
+fn district_order(kind: DistrictKind, plot: PlotId) -> Production {
     Production::District {
-        kind: kind.into(),
+        kind: kind,
         plot,
         layout: Default::default(),
     }
@@ -111,7 +112,7 @@ fn unlock(game: &mut Game, city: CityId, req: &Requirements) {
 fn select(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
     match item {
         Production::District { kind, .. } => {
-            unlock(game, city, &rules.districts[kind.as_str()].requirements)
+            unlock(game, city, &rules.districts[*kind].requirements)
         }
         Production::Building(key) => {
             unlock(game, city, &rules.buildings[key.as_str()].requirements)
@@ -181,18 +182,24 @@ fn splendid_campus_uses_unmultiplied_adjacency_when_construction_finishes() {
     player.policies.insert("natural_philosophy".into());
 
     set_adjacent_terrain(&mut game, low_plot, 2, Terrain::Mountain);
-    build(&rules, &mut game, low, district_order("campus", low_plot));
+    build(
+        &rules,
+        &mut game,
+        low,
+        district_order(DistrictKind::Campus, low_plot),
+    );
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, low_plot, "campus").science,
+        query::starting_district_adjacency(&rules, &game, low_plot, DistrictKind::Campus.as_str())
+            .science,
         200
     );
     assert_eq!(
-        query::district_adjacency(&rules, &game, low_plot, "campus").science,
+        query::district_adjacency(&rules, &game, low_plot, DistrictKind::Campus).science,
         400
     );
     assert!(moments(&game, A).is_empty());
 
-    let order = district_order("campus", high_plot);
+    let order = district_order(DistrictKind::Campus, high_plot);
     set_adjacent_terrain(&mut game, high_plot, 2, Terrain::Mountain);
     select(&rules, &mut game, high, &order);
     assert!(moments(&game, A).is_empty());
@@ -204,14 +211,14 @@ fn splendid_campus_uses_unmultiplied_adjacency_when_construction_finishes() {
         &rules,
         &mut game,
         later,
-        district_order("campus", later_plot),
+        district_order(DistrictKind::Campus, later_plot),
     );
     assert_eq!(
         moments(&game, A),
         [(
             HistoricMoment::DistrictAdjacency {
                 city: high,
-                kind: "campus".into(),
+                kind: DistrictKind::Campus.to_string(),
                 adjacency: 3,
             },
             3,
@@ -244,14 +251,18 @@ fn purchasing_a_harbor_uses_starting_adjacency_before_harbormaster() {
             ..Governor::default()
         });
         game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
-        unlock(&mut game, city, &rules.districts["harbor"].requirements);
+        unlock(
+            &mut game,
+            city,
+            &rules.districts[DistrictKind::Harbor].requirements,
+        );
         c6_sim::visibility::refresh_visibility(&rules, &mut game);
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
         sim.execute(
             A,
             Command::Purchase {
                 city,
-                item: district_order("harbor", plot),
+                item: district_order(DistrictKind::Harbor, plot),
                 currency: Currency::Gold,
             },
         )
@@ -259,11 +270,12 @@ fn purchasing_a_harbor_uses_starting_adjacency_before_harbormaster() {
         let Simulator { rules, game } = sim;
         let starting = 200 + 100 * resources as i32;
         assert_eq!(
-            query::starting_district_adjacency(&rules, &game, plot, "harbor").gold,
+            query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Harbor.as_str())
+                .gold,
             starting
         );
         assert_eq!(
-            query::district_adjacency(&rules, &game, plot, "harbor").gold,
+            query::district_adjacency(&rules, &game, plot, DistrictKind::Harbor).gold,
             starting * 2
         );
         let awarded = moments(&game, A);
@@ -275,7 +287,7 @@ fn purchasing_a_harbor_uses_starting_adjacency_before_harbormaster() {
                 [(
                     HistoricMoment::DistrictAdjacency {
                         city,
-                        kind: "harbor".into(),
+                        kind: DistrictKind::Harbor.to_string(),
                         adjacency: 4,
                     },
                     3,
@@ -296,14 +308,14 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
         &rules,
         &mut game,
         holy,
-        district_order("holy_site", holy_plot),
+        district_order(DistrictKind::HolySite, holy_plot),
     );
     assert_eq!(
         moments(&game, A),
         [(
             HistoricMoment::DistrictAdjacency {
                 city: holy,
-                kind: "holy_site".into(),
+                kind: DistrictKind::HolySite.to_string(),
                 adjacency: 3,
             },
             3,
@@ -318,17 +330,23 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
         &rules,
         &mut game,
         korea,
-        district_order("seowon", korea_plot),
+        district_order(DistrictKind::Seowon, korea_plot),
     );
     assert_eq!(
-        query::starting_district_adjacency(&rules, &game, korea_plot, "seowon").science,
+        query::starting_district_adjacency(
+            &rules,
+            &game,
+            korea_plot,
+            DistrictKind::Seowon.as_str()
+        )
+        .science,
         400
     );
     assert_eq!(
         moments(&game, B),
         [(
             HistoricMoment::UniqueInfrastructure {
-                key: "seowon".into(),
+                key: DistrictKind::Seowon.to_string(),
             },
             4,
         )]
@@ -347,20 +365,20 @@ fn neighborhood_awards_civilization_and_world_firsts_once_across_reload() {
         &rules,
         &mut game,
         first,
-        district_order("neighborhood", first_plot),
+        district_order(DistrictKind::Neighborhood, first_plot),
     );
     let mut game: Game = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
     build(
         &rules,
         &mut game,
         second,
-        district_order("neighborhood", second_plot),
+        district_order(DistrictKind::Neighborhood, second_plot),
     );
     build(
         &rules,
         &mut game,
         repeat,
-        district_order("neighborhood", repeat_plot),
+        district_order(DistrictKind::Neighborhood, repeat_plot),
     );
     assert_eq!(
         moments(&game, A),
@@ -401,13 +419,13 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
         &rules,
         &mut game,
         kongo,
-        district_order("mbanza", kongo_plot),
+        district_order(DistrictKind::Mbanza, kongo_plot),
     );
     assert_eq!(
         moments(&game, B),
         [(
             HistoricMoment::UniqueInfrastructure {
-                key: "mbanza".into(),
+                key: DistrictKind::Mbanza.to_string(),
             },
             4,
         )]
@@ -417,7 +435,7 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
         &rules,
         &mut game,
         city,
-        district_order("neighborhood", plot),
+        district_order(DistrictKind::Neighborhood, plot),
     );
     assert_eq!(
         moments(&game, A),
@@ -435,11 +453,17 @@ fn atomic_start_keeps_the_civilization_first_and_mbanza_stays_unique() {
 #[test]
 fn all_four_district_families_award_on_their_first_full_buildout() {
     for (kind, tier_keys) in [
-        ("aerodrome", &["hangar", "airport"][..]),
-        ("encampment", &["barracks", "armory", "military_academy"]),
-        ("entertainment_complex", &["arena", "zoo", "stadium"]),
+        (DistrictKind::Aerodrome, &["hangar", "airport"][..]),
         (
-            "water_park",
+            DistrictKind::Encampment,
+            &["barracks", "armory", "military_academy"],
+        ),
+        (
+            DistrictKind::EntertainmentComplex,
+            &["arena", "zoo", "stadium"],
+        ),
+        (
+            DistrictKind::WaterPark,
             &["ferris_wheel", "aquarium", "aquatic_center"],
         ),
     ] {
@@ -462,7 +486,7 @@ fn all_four_district_families_award_on_their_first_full_buildout() {
             [(
                 HistoricMoment::DistrictFullyDeveloped {
                     city,
-                    kind: kind.into(),
+                    kind: kind.to_string(),
                 },
                 3,
             )]
@@ -473,9 +497,9 @@ fn all_four_district_families_award_on_their_first_full_buildout() {
 #[test]
 fn alternative_and_replacement_tiers_count_even_when_pillaged() {
     for (civilization, district_kind, first_tier) in [
-        ("rome", "encampment", "stable"),
-        ("mongolia", "encampment", "ordu"),
-        ("zulu", "ikanda", "barracks"),
+        ("rome", DistrictKind::Encampment, "stable"),
+        ("mongolia", DistrictKind::Encampment, "ordu"),
+        ("zulu", DistrictKind::Ikanda, "barracks"),
     ] {
         let (rules, mut game) = fixture();
         let player = game.players.get_mut(A).unwrap();
@@ -495,7 +519,7 @@ fn alternative_and_replacement_tiers_count_even_when_pillaged() {
             moments(&game, A).contains(&(
                 HistoricMoment::DistrictFullyDeveloped {
                     city,
-                    kind: "encampment".into(),
+                    kind: DistrictKind::Encampment.to_string(),
                 },
                 3,
             )),
@@ -511,8 +535,8 @@ fn transfer_and_repairs_do_not_count_but_completing_the_acquired_district_does()
     let (full, full_plot) = add_city(&mut game, A, 5);
     let (partial, partial_plot) = add_city(&mut game, A, 9);
     let _receiving_capital = add_city(&mut game, B, 13);
-    let full_district = install_district(&mut game, full, full_plot, "encampment");
-    install_district(&mut game, partial, partial_plot, "encampment");
+    let full_district = install_district(&mut game, full, full_plot, DistrictKind::Encampment);
+    install_district(&mut game, partial, partial_plot, DistrictKind::Encampment);
     for city in [full, partial] {
         build_tier(&rules, &mut game, city, "barracks");
         build_tier(&rules, &mut game, city, "armory");
@@ -547,7 +571,7 @@ fn transfer_and_repairs_do_not_count_but_completing_the_acquired_district_does()
         [(
             HistoricMoment::DistrictFullyDeveloped {
                 city: partial,
-                kind: "encampment".into(),
+                kind: DistrictKind::Encampment.to_string(),
             },
             3,
         )]

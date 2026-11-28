@@ -1,4 +1,5 @@
 //! Unit attention and route orders.
+use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
 
@@ -1178,11 +1179,18 @@ fn stock_religious_rest_and_repair_uses_raw_district_and_building_faith() {
     let plot = sim.game.board.neighbors(home)[0];
     let city = sim.game.players.get(OWNER).unwrap().cities[0];
     let rules = Arc::make_mut(&mut sim.rules);
-    let holy_site = rules.districts.get_mut("holy_site").unwrap();
+    let holy_site = rules.districts.get_mut(DistrictKind::HolySite).unwrap();
     holy_site.base_yields.faith = 0;
     holy_site.adjacency.faith = 0;
     rules.buildings.get_mut("dar_e_mehr").unwrap().yields.faith = 0;
-    let site = fortified_sites::district(&sim.rules, &mut sim.game, city, "holy_site", plot, true);
+    let site = fortified_sites::district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        DistrictKind::HolySite.as_str(),
+        plot,
+        true,
+    );
     sim.game
         .districts
         .get_mut(site)
@@ -1219,7 +1227,14 @@ fn religious_rest_and_repair_checks_full_health_during_automation() {
     let plot = center(&sim);
     let city = sim.game.players.get(OWNER).unwrap().cities[0];
     let site = sim.game.board.neighbors(plot)[0];
-    let site = fortified_sites::district(&sim.rules, &mut sim.game, city, "holy_site", site, true);
+    let site = fortified_sites::district(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        DistrictKind::HolySite.as_str(),
+        site,
+        true,
+    );
     sim.game
         .districts
         .get_mut(site)

@@ -1,5 +1,6 @@
 //! Public-documentation-based identity and bounded abilities, not exact game parity.
 //! Registered identities explicitly list abilities this simulation does not implement.
+use crate::model::DistrictKind;
 use crate::{
     model::{Feature, Key, Player, Plot, Production, Terrain},
     modifier::Modifier,
@@ -122,7 +123,7 @@ pub enum Ability {
         yields: Yields,
     },
     DistrictProduction {
-        district: Option<Key>,
+        district: Option<DistrictKind>,
         percent: i32,
     },
     UnitClassProduction {
@@ -416,9 +417,9 @@ pub fn production_percent(rules: &Ruleset, player: &Player, production: &Product
             (
                 Ability::DistrictProduction { district, percent },
                 Production::District { kind, .. },
-            ) if district
-                .as_ref()
-                .is_none_or(|d| is_kind(rules, ContentKind::District, kind, d)) =>
+            ) if district.as_ref().is_none_or(|d| {
+                is_kind(rules, ContentKind::District, kind.as_str(), d.as_str())
+            }) =>
             {
                 Some(*percent)
             }

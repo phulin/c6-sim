@@ -868,6 +868,7 @@ pub(super) fn finish_if_no_surviving_majors(game: &mut Game, trace: &mut Vec<Str
 #[cfg(test)]
 mod publication_tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         air::{Aircraft, Base},
         civilization::CivilizationSelection,
@@ -1084,7 +1085,7 @@ mod publication_tests {
         assert_eq!(waiting.production_bank.queue, [warrior, monument]);
 
         let place_campus = append(Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: waiting.plot,
             layout: Default::default(),
         });

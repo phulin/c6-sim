@@ -1,4 +1,5 @@
 //! Approximate, deterministic diplomatic rules. Decisions are external commands.
+use crate::model::DistrictKind;
 pub(crate) mod agendas;
 mod alliances;
 pub(crate) mod border_expulsion;
@@ -274,7 +275,7 @@ pub enum Quest {
     TrainUnit(String),
     ConvertReligion,
     Research(String),
-    ConstructDistrict(String),
+    ConstructDistrict(DistrictKind),
     TradeRoute,
     /// A particular live outpost; centralized removal resolves this before plot reuse.
     DestroyBarbarianOutpost(PlotId),
@@ -441,15 +442,15 @@ fn eligible_quest_kind(
         }
         Quest::ConstructDistrict(k) => game.players.get(*target).is_some_and(|player| {
             use civilization::traits::{Trait, has};
-            k != "city_center"
-                && civilization::content_available(rules, player, ContentKind::District, k)
+            *k != DistrictKind::CityCenter
+                && civilization::content_available(rules, player, ContentKind::District, k.as_str())
                 && civilization::complete::validate_new_district_owner(
                     rules,
-                    k,
+                    *k,
                     has(rules, player, Trait::ReligiousConvert),
                 )
                 .is_ok()
-                && !owns_completed_district(rules, game, *target, k)
+                && !owns_completed_district(rules, game, *target, *k)
         }),
         Quest::TradeRoute => !has_active_route_to(game, *target, actor),
         Quest::DestroyBarbarianOutpost(plot) => nearby_quest_outpost(game, actor, *plot),
@@ -1196,15 +1197,20 @@ pub(crate) fn neutralize_governors_of_kind(
         }
     }
 }
-fn owns_completed_district(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> bool {
+fn owns_completed_district(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: DistrictKind,
+) -> bool {
     game.districts.iter().any(|(_, d)| {
         crate::production::district_completed(d)
             && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
             && civilization::infrastructure::same_family(
                 rules,
                 ContentKind::District,
-                &d.kind,
-                kind,
+                d.kind.as_str(),
+                kind.as_str(),
             )
     })
 }

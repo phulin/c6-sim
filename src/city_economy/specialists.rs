@@ -1,10 +1,11 @@
 //! Specialist capacity and output at the district plot.
+use crate::model::DistrictKind;
 use crate::{model::District, rules::Ruleset, yields::Yields};
 
 pub(super) fn jobs(rules: &Ruleset, district: &District) -> (u32, Yields) {
     let Some(baseline) = rules
         .districts
-        .get(district.kind.as_str())
+        .get(district.kind)
         .and_then(|d| d.specialist_yields)
     else {
         return (0, Yields::ZERO);
@@ -26,7 +27,7 @@ pub(super) fn workforce_capacity_bound(rules: &Ruleset, district: &District) -> 
     if !crate::production::district_completed(district)
         || !rules
             .districts
-            .get(district.kind.as_str())
+            .get(district.kind)
             .is_some_and(|d| d.specialist_yields.is_some())
     {
         return 0;
@@ -40,8 +41,8 @@ pub(super) fn workforce_capacity_bound(rules: &Ruleset, district: &District) -> 
                     && same_family(
                         rules,
                         ContentKind::District,
-                        &building.district,
-                        &district.kind,
+                        building.district.as_str(),
+                        district.kind.as_str(),
                     ))
         })
         .fold(0_u32, |slots, (_, building)| {
@@ -53,7 +54,7 @@ pub(super) fn workforce_capacity_bound(rules: &Ruleset, district: &District) -> 
 pub(super) fn stock_worker_yields(rules: &Ruleset, district: &District) -> Yields {
     let Some(baseline) = rules
         .districts
-        .get(district.kind.as_str())
+        .get(district.kind)
         .and_then(|d| d.specialist_yields)
     else {
         return Yields::ZERO;
@@ -78,13 +79,13 @@ pub(crate) fn install(rules: &mut Ruleset) {
         faith,
     };
     for (key, baseline) in [
-        ("campus", y(0, 0, 0, 200, 0, 0)),
-        ("holy_site", y(0, 0, 0, 0, 0, 200)),
-        ("theater_square", y(0, 0, 0, 0, 200, 0)),
-        ("commercial_hub", y(0, 0, 400, 0, 0, 0)),
-        ("harbor", y(100, 0, 200, 0, 0, 0)),
-        ("industrial_zone", y(0, 200, 0, 0, 0, 0)),
-        ("encampment", y(0, 100, 200, 0, 0, 0)),
+        (DistrictKind::Campus, y(0, 0, 0, 200, 0, 0)),
+        (DistrictKind::HolySite, y(0, 0, 0, 0, 0, 200)),
+        (DistrictKind::TheaterSquare, y(0, 0, 0, 0, 200, 0)),
+        (DistrictKind::CommercialHub, y(0, 0, 400, 0, 0, 0)),
+        (DistrictKind::Harbor, y(100, 0, 200, 0, 0, 0)),
+        (DistrictKind::IndustrialZone, y(0, 200, 0, 0, 0, 0)),
+        (DistrictKind::Encampment, y(0, 100, 200, 0, 0, 0)),
     ] {
         rules
             .districts
@@ -171,8 +172,11 @@ pub(crate) fn install(rules: &mut Ruleset) {
         })
         .collect();
     for (key, base) in replacements {
-        if let Some(baseline) = rules.districts.get(&base).map(|d| d.specialist_yields)
-            && let Some(district) = rules.districts.get_mut(&key)
+        if let Some(baseline) = DistrictKind::from_key(&base)
+            .and_then(|base| rules.districts.get(base))
+            .map(|d| d.specialist_yields)
+            && let Some(district) =
+                DistrictKind::from_key(&key).and_then(|key| rules.districts.get_mut(key))
         {
             district.specialist_yields = baseline;
         }

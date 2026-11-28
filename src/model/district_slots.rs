@@ -1,5 +1,6 @@
 use super::{District, Game};
 use crate::ids::{CityId, DistrictId, PlayerId, PlotId};
+use crate::model::DistrictKind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -177,7 +178,7 @@ impl Game {
         sites: Vec<DistrictSlotSite>,
     ) {
         let state = self.cities.get(city).unwrap();
-        let center = |site: &DistrictSlotSite| matches!(site, DistrictSlotSite::District(id) if self.districts.get(*id).is_some_and(|d| d.kind == "city_center"));
+        let center = |site: &DistrictSlotSite| matches!(site, DistrictSlotSite::District(id) if self.districts.get(*id).is_some_and(|d| d.kind == DistrictKind::CityCenter));
         let replay = sites
             .iter()
             .filter(|site| center(site))

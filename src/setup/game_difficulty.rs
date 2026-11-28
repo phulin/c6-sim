@@ -1,5 +1,6 @@
 //! Game Difficulty configuration. See `docs/getting-started.md#game-difficulty`.
 use super::{GameConfig, StartEra};
+use crate::model::DistrictKind;
 use crate::{
     civilization::{self, ContentKind},
     ids::{CityId, PlayerId},
@@ -200,7 +201,7 @@ pub(super) fn validate_catalog(
         && !rules
             .buildings
             .get("ancient_walls")
-            .is_some_and(|walls| walls.district == "city_center")
+            .is_some_and(|walls| walls.district == DistrictKind::CityCenter)
     {
         return Err("this Game Difficulty requires Ancient Walls for City-States".into());
     }

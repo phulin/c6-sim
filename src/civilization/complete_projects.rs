@@ -1,5 +1,6 @@
 //! Unique projects and their explicit identity/placement gates.
 use super::*;
+use crate::model::DistrictKind;
 pub fn install_projects(r: &mut Ruleset) {
     for (key, name, process) in [
         ("lijia_food", "Lijia (Food)", ProjectProcess::Food),
@@ -17,17 +18,27 @@ pub fn install_projects(r: &mut Ruleset) {
         );
     }
     for (key, name, district, cost) in [
-        ("court_festival", "Court Festival", "theater_square", 65),
-        ("carnival", "Carnival", "street_carnival", 65),
-        ("water_carnival", "Carnival (Coastal)", "copacabana", 65),
-        ("move_capital", "Move Capital", "cothon", 260),
+        (
+            "court_festival",
+            "Court Festival",
+            DistrictKind::TheaterSquare,
+            65,
+        ),
+        ("carnival", "Carnival", DistrictKind::StreetCarnival, 65),
+        (
+            "water_carnival",
+            "Carnival (Coastal)",
+            DistrictKind::Copacabana,
+            65,
+        ),
+        ("move_capital", "Move Capital", DistrictKind::Cothon, 260),
     ] {
         r.projects.insert(
             key.into(),
             ProjectDef {
                 name: name.into(),
                 cost: cost * 100,
-                district: Some(district.into()),
+                district: Some(district),
                 ..Default::default()
             },
         );

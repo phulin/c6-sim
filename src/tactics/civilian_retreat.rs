@@ -1,3 +1,4 @@
+use crate::model::DistrictKind;
 use crate::{
     MovementPoints,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -51,7 +52,11 @@ pub(crate) fn destination(
             .filter_map(|site| match site {
                 DistrictSlotSite::District(id) => {
                     let district = game.districts.get(id)?;
-                    Some((district.city, district.plot, district.kind == "city_center"))
+                    Some((
+                        district.city,
+                        district.plot,
+                        district.kind == DistrictKind::CityCenter,
+                    ))
                 }
                 DistrictSlotSite::Wonder(plot) if domain == Domain::Sea => {
                     let site = game.world.wonder_sites.get(&plot)?;
@@ -182,7 +187,7 @@ mod tests {
         });
         let center = game.insert_district(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..District::default()
         });
@@ -277,7 +282,7 @@ mod tests {
             game.players.get_mut(owner).unwrap().cities.push(city);
             let id = game.insert_district(District {
                 city,
-                kind: "city_center".into(),
+                kind: DistrictKind::CityCenter,
                 plot,
                 ..District::default()
             });
@@ -292,7 +297,7 @@ mod tests {
         game.players.get_mut(owner).unwrap().capital = Some(capital);
         let removed = game.insert_district(District {
             city: capital,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: PlotId(13),
             ..District::default()
         });

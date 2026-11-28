@@ -1,7 +1,8 @@
 use super::{Operation, Value, Values};
+use crate::model::DistrictKind;
 use crate::{
     ids::PlayerId,
-    model::{Feature, Game, Key, Plot, Terrain},
+    model::{Feature, Game, Plot, Terrain},
     ordinary_content::{PolicyEffect, active_policy_effects},
     rules::Ruleset,
     yields::Yields,
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DistrictAdjacencyRecipient {
     /// Applies to the policy owner's districts with this effective family key.
-    OwnedDistrictFamily(Key),
+    OwnedDistrictFamily(DistrictKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,10 +28,10 @@ impl DistrictAdjacencyModifier {
             .is_some_and(|(family, _)| rules.districts.contains_key(family))
     }
 
-    fn term(&self) -> Option<(&str, i32)> {
+    fn term(&self) -> Option<(DistrictKind, i32)> {
         let DistrictAdjacencyRecipient::OwnedDistrictFamily(family) = &self.recipient;
         match self.operation {
-            Operation::AddPercent(Value::DistrictAdjacency(percent)) => Some((family, percent)),
+            Operation::AddPercent(Value::DistrictAdjacency(percent)) => Some((*family, percent)),
             _ => None,
         }
     }
@@ -65,16 +66,16 @@ impl DistrictAdjacencyYieldModifier {
     pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
         let DistrictAdjacencyRecipient::OwnedDistrictFamily(family) = &self.recipient;
         self.yield_value().is_some()
-            && rules.districts.contains_key(family)
+            && rules.districts.contains_key(*family)
             && rules
                 .unique_content
-                .get(family)
+                .get(family.as_str())
                 .is_none_or(|unique| unique.replaces.is_none())
     }
 
     pub(crate) fn applies_to(&self, family: &str) -> bool {
         let DistrictAdjacencyRecipient::OwnedDistrictFamily(target) = &self.recipient;
-        target == family
+        target.as_str() == family
     }
 
     fn yield_value(&self) -> Option<Value> {
@@ -103,8 +104,10 @@ pub(crate) fn policy_district_adjacency_percent(
 ) -> i32 {
     active_policy_effects(rules, game, owner)
         .filter_map(|effect| match effect {
-            PolicyEffect::DistrictAdjacencyModifier(modifier) => modifier.term(),
-            PolicyEffect::Adjacency(family, percent) => Some((family, *percent)),
+            PolicyEffect::DistrictAdjacencyModifier(modifier) => modifier
+                .term()
+                .map(|(kind, percent)| (kind.as_str(), percent)),
+            PolicyEffect::Adjacency(family, percent) => Some((family.as_str(), *percent)),
             _ => None,
         })
         .filter_map(|(target, percent)| (target == family).then_some(percent))

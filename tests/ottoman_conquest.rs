@@ -1,4 +1,5 @@
 //! Independent public-rules profile; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
@@ -53,7 +54,9 @@ fn fixture_with_population(population: u32) -> (Simulator, CityId) {
         p.known_plots.clear();
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for t in &mut game.board.plots {
         t.terrain = Terrain::Grassland;
         t.hills = false;
@@ -167,7 +170,7 @@ fn janissary_training_and_purchases_apply_the_founding_city_population_rule() {
     let plot = s.game.board.neighbors(center)[0];
     let plaza = s.game.districts.insert(District {
         city: founded,
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         plot,
         buildings: ["grand_masters_chapel".into()].into(),
         ..Default::default()

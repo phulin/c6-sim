@@ -1,5 +1,6 @@
 //! Public-documentation scenarios for the independent approximate simulator.
 use crate::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     civilization::traits,
@@ -31,7 +32,9 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(12, 12, false, Plot::default());
     for id in g.units.ids().collect::<Vec<_>>() {
         g.units.remove(id);
@@ -54,7 +57,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
     });
     let district = g.districts.insert(District {
         city,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         plot: PlotId(64),
         ..Default::default()
     });
@@ -66,7 +69,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
     g.cities.get_mut(city).unwrap().districts.push(district);
     let center = g.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: PlotId(65),
         ..Default::default()
     });
@@ -311,7 +314,7 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
         .collect();
     let district = sim.game.districts.insert(District {
         city,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         plot: candidates[2],
         ..Default::default()
     });
@@ -380,7 +383,7 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
     let yields = query::city_yields(&sim.rules, &sim.game, city);
     let faith = sim.game.players.get(actor).unwrap().faith.hundredths();
     let gold = sim.game.players.get(actor).unwrap().gold.cents();
-    let theater_square_upkeep = sim.rules.districts["theater_square"].maintenance;
+    let theater_square_upkeep = sim.rules.districts[DistrictKind::TheaterSquare].maintenance;
     let lifetime_culture = sim
         .game
         .systems

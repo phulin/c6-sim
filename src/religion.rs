@@ -1,4 +1,5 @@
 //! Religion founding, beliefs, and conversion. See `docs/culture.md#religion`.
+use crate::model::DistrictKind;
 mod apostle_decisions;
 mod beliefs;
 mod choices;
@@ -280,8 +281,13 @@ fn near(game: &Game, a: PlotId, b: PlotId, radius: u32) -> bool {
 fn city_center_in_reach(actor: PlayerId, city_owner: PlayerId, distance: Option<u32>) -> bool {
     distance == Some(1) || (distance == Some(0) && city_owner == actor)
 }
-fn district_is(rules: &Ruleset, key: &str, base: &str) -> bool {
-    crate::civilization::is_kind(rules, crate::civilization::ContentKind::District, key, base)
+fn district_is(rules: &Ruleset, key: DistrictKind, base: DistrictKind) -> bool {
+    crate::civilization::is_kind(
+        rules,
+        crate::civilization::ContentKind::District,
+        key.as_str(),
+        base.as_str(),
+    )
 }
 fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {
@@ -304,7 +310,7 @@ fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {
             game.districts.get(*id).is_some_and(|d| {
-                district_is(rules, &d.kind, "holy_site")
+                district_is(rules, d.kind, DistrictKind::HolySite)
                     && crate::production::district_operational(d)
             })
         })
@@ -314,7 +320,7 @@ fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
 fn has_completed_holy_site(rules: &Ruleset, game: &Game, city: &City) -> bool {
     city.districts.iter().any(|id| {
         game.districts.get(*id).is_some_and(|district| {
-            district_is(rules, &district.kind, "holy_site")
+            district_is(rules, district.kind, DistrictKind::HolySite)
                 && crate::production::district_completed(district)
         })
     })
@@ -376,7 +382,7 @@ fn theological_sanctuary(rules: &Ruleset, game: &Game, actor: PlayerId, tile: &P
             .district
             .and_then(|id| game.districts.get(id))
             .is_some_and(|d| {
-                district_is(rules, &d.kind, "encampment")
+                district_is(rules, d.kind, DistrictKind::Encampment)
                     && game.cities.get(d.city).is_some_and(|c| c.owner != actor)
             })
 }

@@ -1,4 +1,5 @@
 //! Public-reference approximate Gathering Storm governments; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -105,11 +106,11 @@ fn adopt(s: &mut Simulator, key: &str) {
     )
     .unwrap();
 }
-fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: &str) -> DistrictId {
+fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: DistrictKind) -> DistrictId {
     let id = s.game.districts.insert(District {
         city,
         plot,
-        kind: key.into(),
+        kind: key,
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(id);
@@ -144,7 +145,8 @@ fn neutral(s: &mut Simulator) {
     let p = s.game.players.get_mut(s.game.active_player).unwrap();
     p.government = "neutral".into();
     p.government_history = c6_sim::government::initial_history("neutral");
-    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, "neutral");
+    p.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&s.rules, "neutral");
     p.government_phase = c6_sim::government::GovernmentPhase::Stable;
     p.policies.clear();
 }
@@ -236,7 +238,7 @@ fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
 fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     s.game.cities.get_mut(c).unwrap().amenities_bonus = -1;
-    district(&mut s, c, p[0], "campus");
+    district(&mut s, c, p[0], DistrictKind::Campus);
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -346,7 +348,7 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
 #[test]
 fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
     let (mut s, c, p) = fixture(Ruleset::stock());
-    district(&mut s, c, p[0], "campus");
+    district(&mut s, c, p[0], DistrictKind::Campus);
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -420,7 +422,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
 #[test]
 fn space_project_and_continuous_process_use_same_project_rate() {
     let (mut s, c, p) = fixture(Ruleset::stock());
-    district(&mut s, c, p[0], "spaceport");
+    district(&mut s, c, p[0], DistrictKind::Spaceport);
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -484,11 +486,16 @@ fn digital_amenities_and_culture_share_operational_specialty_count() {
     rules.governments.get_mut("neutral").unwrap().modifiers =
         rules.governments["digital_democracy"].modifiers.clone();
     s.rules = Arc::new(rules);
-    for (n, key) in ["campus", "commercial_hub", "suguba", "aqueduct"]
-        .iter()
-        .enumerate()
+    for (n, key) in [
+        DistrictKind::Campus,
+        DistrictKind::CommercialHub,
+        DistrictKind::Suguba,
+        DistrictKind::Aqueduct,
+    ]
+    .iter()
+    .enumerate()
     {
-        district(&mut s, c, p[n], key);
+        district(&mut s, c, p[n], *key);
     }
     let a = s.game.cities.get(c).unwrap().districts.clone();
     s.game.districts.get_mut(a[1]).unwrap().pillaged = true;
@@ -677,9 +684,9 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
         query::player_recurring_science(&s.rules, &s.game, PlayerId(0)),
         baseline_science * 90 / 100
     );
-    let hub = district(&mut s, c, p[0], "suguba");
-    let encampment = district(&mut s, c, p[1], "encampment");
-    let campus = district(&mut s, c, p[2], "campus");
+    let hub = district(&mut s, c, p[0], DistrictKind::Suguba);
+    let encampment = district(&mut s, c, p[1], DistrictKind::Encampment);
+    let campus = district(&mut s, c, p[2], DistrictKind::Campus);
     neutral(&mut s);
     let baseline = query::city_yields(&s.rules, &s.game, c);
     adopt(&mut s, "corporate_libertarianism");
@@ -747,7 +754,7 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
     assert!(!income.contains_key("uranium"));
     // A covered deposit remains connected but does not have an extracting improvement.
     s.game.board.get_mut(p[1]).unwrap().improvement = None;
-    district(&mut s, c, p[1], "campus");
+    district(&mut s, c, p[1], DistrictKind::Campus);
     assert_eq!(
         unit_economy::resource_income(&s.rules, &s.game, PlayerId(0))["iron"],
         5
@@ -803,12 +810,16 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     // A definition-authored adjacency gives a precise nonzero Kenzo source.
     let mut rules = (*s.rules).clone();
-    rules.districts.get_mut("campus").unwrap().base_yields = Yields {
+    rules
+        .districts
+        .get_mut(DistrictKind::Campus)
+        .unwrap()
+        .base_yields = Yields {
         science: 200,
         ..Yields::ZERO
     };
     s.rules = Arc::new(rules);
-    district(&mut s, c, p[0], "campus");
+    district(&mut s, c, p[0], DistrictKind::Campus);
     s.game.board.get_mut(p[1]).unwrap().terrain = Terrain::Mountain;
     s.game
         .systems
@@ -834,9 +845,20 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .insert("environmentalism".into());
     adopt(&mut s, "synthetic_technocracy");
     s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
-    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government,
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .government_history = c6_sim::government::initial_history(
+        &s.game.players.get_mut(PlayerId(1)).unwrap().government,
     );
-    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+        &s.rules,
+        &s.game.players.get_mut(PlayerId(1)).unwrap().government,
     );
     s.game
         .players
@@ -871,9 +893,20 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
                 "synthetic_technocracy"
             }
             .into();
-            s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government,
+            s.game
+                .players
+                .get_mut(PlayerId(1))
+                .unwrap()
+                .government_history = c6_sim::government::initial_history(
+                &s.game.players.get_mut(PlayerId(1)).unwrap().government,
             );
-            s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+            s.game
+                .players
+                .get_mut(PlayerId(1))
+                .unwrap()
+                .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+                &s.rules,
+                &s.game.players.get_mut(PlayerId(1)).unwrap().government,
             );
             s.game.systems.diplomacy.treaties.clear();
             if borders {
@@ -932,7 +965,7 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
         environment::renewable_generation(&s.rules, &s.game, c).government,
         21
     );
-    district(&mut s, c, p[0], "campus");
+    district(&mut s, c, p[0], DistrictKind::Campus);
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -1098,8 +1131,8 @@ fn corporate_all_strategic_types_use_deposits_not_inventory_and_respect_caps() {
 #[test]
 fn custom_digital_and_corporate_capabilities_scale_and_clear_without_key_fallback() {
     let (mut s, c, p) = fixture(Ruleset::stock());
-    district(&mut s, c, p[0], "campus");
-    district(&mut s, c, p[1], "commercial_hub");
+    district(&mut s, c, p[0], DistrictKind::Campus);
+    district(&mut s, c, p[1], DistrictKind::CommercialHub);
     let unit = add_unit(&mut s, PlayerId(0), p[2], "warrior");
     let mut rules = (*s.rules).clone();
     let mut digital = rules.governments["digital_democracy"].clone();
@@ -1177,7 +1210,7 @@ fn custom_digital_and_corporate_capabilities_scale_and_clear_without_key_fallbac
 #[test]
 fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     let (mut s, c, p) = fixture(Ruleset::stock());
-    district(&mut s, c, p[0], "campus");
+    district(&mut s, c, p[0], DistrictKind::Campus);
     s.game.board.get_mut(p[1]).unwrap().terrain = Terrain::Mountain;
     s.game.world.wonders.insert("pyramids".into(), c);
     s.game
@@ -1255,20 +1288,46 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
 #[test]
 fn government_return_suppresses_tier4_power_production_and_reopens_slots() {
     let (mut s, c, p) = fixture(Ruleset::stock());
-    district(&mut s, c, p[0], "campus");
-    s.game.players.get_mut(PlayerId(0)).unwrap().technologies.insert("writing".into());
+    district(&mut s, c, p[0], DistrictKind::Campus);
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("writing".into());
     adopt(&mut s, "synthetic_technocracy");
-    order(&mut s, c, Production::Project("campus_research_grants".into()),
+    order(
+        &mut s,
+        c,
+        Production::Project("campus_research_grants".into()),
     );
     let active = query::production_yield(&s.rules, &s.game, c, 1000);
     assert!(active > 1000);
-    assert_eq!(environment::renewable_generation(&s.rules, &s.game, c).government, 3);
+    assert_eq!(
+        environment::renewable_generation(&s.rules, &s.game, c).government,
+        3
+    );
     adopt(&mut s, "digital_democracy");
     adopt(&mut s, "synthetic_technocracy");
-    assert_eq!(environment::renewable_generation(&s.rules, &s.game, c).government, 0);
+    assert_eq!(
+        environment::renewable_generation(&s.rules, &s.game, c).government,
+        0
+    );
     assert_eq!(query::production_yield(&s.rules, &s.game, c, 1000), 1000);
-    assert_eq!(ordinary_content::policy_slots(&s.rules, &s.game, PlayerId(0)).unwrap(), [0; 4]);
-    for _ in 0..3 { end(&mut s); end(&mut s); }
-    assert_eq!(environment::renewable_generation(&s.rules, &s.game, c).government, 3);
-    assert_eq!(ordinary_content::policy_slots(&s.rules, &s.game, PlayerId(0)).unwrap(), [1,3,1,5]);
+    assert_eq!(
+        ordinary_content::policy_slots(&s.rules, &s.game, PlayerId(0)).unwrap(),
+        [0; 4]
+    );
+    for _ in 0..3 {
+        end(&mut s);
+        end(&mut s);
+    }
+    assert_eq!(
+        environment::renewable_generation(&s.rules, &s.game, c).government,
+        3
+    );
+    assert_eq!(
+        ordinary_content::policy_slots(&s.rules, &s.game, PlayerId(0)).unwrap(),
+        [1, 3, 1, 5]
+    );
 }

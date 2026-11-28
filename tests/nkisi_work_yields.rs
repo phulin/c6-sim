@@ -1,5 +1,6 @@
 //! Public-reference Nkisi scenarios for the independent approximate simulator.
 use crate::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     civilization::{Ability, traits::Trait},
@@ -56,14 +57,15 @@ fn work(g: &mut Game, city: CityId, building: &str, index: u8, kind: WorkKind) {
             city,
             building: building.into(),
             index,
-        }.into(),
+        }
+        .into(),
     });
 }
-fn district(g: &mut Game, city: CityId, kind: &str, building: &str) -> DistrictId {
+fn district(g: &mut Game, city: CityId, kind: DistrictKind, building: &str) -> DistrictId {
     let plot = g.cities.get(city).unwrap().plot;
     let id = g.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind,
         plot,
         buildings: [building.into()].into_iter().collect(),
         ..Default::default()
@@ -142,7 +144,7 @@ fn themed_museums_double_all_nkisi_yields_without_relic_multipliers() {
         ("archaeological_museum", WorkKind::Artifact),
     ] {
         let (r, mut g, city) = fixture();
-        district(&mut g, city, "theater_square", building);
+        district(&mut g, city, DistrictKind::TheaterSquare, building);
         for i in 0..3 {
             work(&mut g, city, building, i, kind);
         }
@@ -157,7 +159,7 @@ fn themed_museums_double_all_nkisi_yields_without_relic_multipliers() {
 #[test]
 fn replacement_storage_retains_work_bonuses_when_pillaged() {
     let (r, mut g, city) = fixture();
-    let id = district(&mut g, city, "holy_site", "stave_church");
+    let id = district(&mut g, city, DistrictKind::HolySite, "stave_church");
     work(&mut g, city, "stave_church", 0, WorkKind::Relic);
     assert!(
         culture::slots(&g, city)
@@ -223,7 +225,7 @@ fn reliquaries_triples_total_relic_faith_and_st_basil_changes_only_tourism() {
 #[test]
 fn moves_capture_and_custom_trait_definitions_follow_current_owner_and_location() {
     let (mut r, mut g, city) = fixture();
-    district(&mut g, city, "holy_site", "stave_church");
+    district(&mut g, city, DistrictKind::HolySite, "stave_church");
     work(&mut g, city, "palace", 0, WorkKind::Relic);
     let actor = g.cities.get(city).unwrap().owner;
     let move_work = culture::Command::MoveWork {
@@ -242,7 +244,10 @@ fn moves_capture_and_custom_trait_definitions_follow_current_owner_and_location(
     g.players.get_mut(foreign).unwrap().leader = "trajan".into();
     engine::transfer_city(&r, &mut g, city, foreign).unwrap();
     assert_eq!(culture::city_yields(&r, &g, city).faith, 400);
-    assert_eq!(g.systems.culture.works[0].location.slot().unwrap().city, city);
+    assert_eq!(
+        g.systems.culture.works[0].location.slot().unwrap().city,
+        city
+    );
     let mut custom = r.civilizations["rome"].clone();
     custom.abilities.push(Ability::Rule(Trait::Nkisi));
     r.civilizations.insert("custom_nkisi".into(), custom);

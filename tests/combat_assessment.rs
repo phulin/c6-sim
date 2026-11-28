@@ -1,4 +1,5 @@
 //! Admission/discovery regressions for this independent approximate simulator.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints as Mp,
     action_space::{ActionFamily, Availability},
@@ -545,7 +546,7 @@ fn a_neutral_district_checks_historical_defense_even_while_pillaged() {
     });
     sim.game.players.get_mut(neutral).unwrap().cities.push(city);
     let district = sim.game.districts.insert(District {
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         city,
         plot,
         pillaged: true,
@@ -759,7 +760,7 @@ fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
     let site = s.game.districts.insert(District {
         city,
         plot: site_plot,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         construction: c6_sim::production::ConstructionStatus::Complete,
         fortification: Some(Default::default()),
         ..Default::default()
@@ -912,7 +913,7 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
     let center = base.game.districts.insert(District {
         city,
         plot: from,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     base.game
@@ -1312,7 +1313,7 @@ fn stock_melee_charges_escorts_when_a_fortified_site_holds() {
             let id = sim.game.districts.insert(District {
                 city,
                 plot: to,
-                kind: "encampment".into(),
+                kind: DistrictKind::Encampment,
                 construction: c6_sim::production::ConstructionStatus::Complete,
                 fortification: Some(Default::default()),
                 ..Default::default()

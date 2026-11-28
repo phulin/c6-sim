@@ -242,7 +242,7 @@ fn trajan_founding_builds_monument_and_snapshot_keeps_identity() {
     let game = new_game_with_roster(&rules, config, &roster).unwrap();
     for (key, definition) in &rules.buildings {
         assert!(
-            rules.districts.contains_key(&definition.district),
+            rules.districts.contains_key(definition.district),
             "building {key} missing district {}",
             definition.district
         );

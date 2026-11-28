@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     civilization::CivilizationSelection,
@@ -180,7 +181,12 @@ fn every_start_era_initializes_a_valid_deterministic_opening_with_prior_civic_re
         let occupancy: BTreeSet<_> = game
             .units
             .iter()
-            .map(|(_, u)| (u.plot, query::stacking_layer(rules.units[u.kind.as_str()].class)))
+            .map(|(_, u)| {
+                (
+                    u.plot,
+                    query::stacking_layer(rules.units[u.kind.as_str()].class),
+                )
+            })
             .collect();
         assert_eq!(occupancy.len(), units);
         let sim = Simulator::new(rules.clone(), game).unwrap();
@@ -523,7 +529,7 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
         .copied()
         .find(|&plot| {
             let draft = Production::District {
-                kind: "campus".into(),
+                kind: DistrictKind::Campus,
                 plot,
                 layout: Default::default(),
             };
@@ -538,7 +544,7 @@ fn starting_settlers_deliver_saved_grants_and_later_cities_keep_the_founding_pro
         })
         .unwrap();
     let campus = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     };
@@ -691,7 +697,11 @@ fn renaissance_start_waits_for_the_first_regular_congress_at_each_game_speed() {
         game.turn = first_due;
         c6_sim::congress::on_round(&rules, &mut game);
         assert!(game.systems.congress.session.is_none(), "{speed:?}");
-        assert!(c6_sim::congress::open_voting(&rules, &mut game, &mut Vec::new()));
+        assert!(c6_sim::congress::open_voting(
+            &rules,
+            &mut game,
+            &mut Vec::new()
+        ));
         assert_eq!(
             game.systems.congress.session.as_ref().unwrap().opened,
             first_due

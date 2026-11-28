@@ -1,5 +1,6 @@
 //! Broad official identity catalog with bounded, public-documentation-based mechanics.
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
+use crate::model::DistrictKind;
 use crate::{
     civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent},
     model::{Feature, Terrain},
@@ -985,15 +986,15 @@ fn install_traits(r: &mut Ruleset) {
             "hojo_tokimune",
             vec![
                 DistrictProduction {
-                    district: Some("encampment".into()),
+                    district: Some(DistrictKind::Encampment),
                     percent: 100,
                 },
                 DistrictProduction {
-                    district: Some("holy_site".into()),
+                    district: Some(DistrictKind::HolySite),
                     percent: 100,
                 },
                 DistrictProduction {
-                    district: Some("theater_square".into()),
+                    district: Some(DistrictKind::TheaterSquare),
                     percent: 100,
                 },
             ],
@@ -2347,6 +2348,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
     ] {
+        let has_base = r.buildings.contains_key(base);
         let mut d = r.buildings.get(base).cloned().unwrap_or_default();
         d.name = name.into();
         d.cost = cost * 100;
@@ -2355,13 +2357,12 @@ fn install_infrastructure(r: &mut Ruleset) {
         d.yields = y(food, prod, gold, science, culture, faith);
         d.housing = housing;
         d.amenities = amenities;
-        if d.district.is_empty() {
+        if !has_base {
             d.district = if id == "palgum" || id == "tsikhe" {
-                "city_center"
+                DistrictKind::CityCenter
             } else {
-                "theater_square"
-            }
-            .into();
+                DistrictKind::TheaterSquare
+            };
         }
         if id == "marae" {
             d.maintenance = 0;
@@ -2379,10 +2380,10 @@ fn install_infrastructure(r: &mut Ruleset) {
     // official conditional adjacency rules and triggered effects remain gaps.
     for (id, name, civ, base, cost, tech, civic, housing, amenities) in [
         (
-            "street_carnival",
+            DistrictKind::StreetCarnival,
             "Street Carnival",
             "brazil",
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             27,
             "",
             "games_and_recreation",
@@ -2390,10 +2391,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             2,
         ),
         (
-            "copacabana",
+            DistrictKind::Copacabana,
             "Copacabana",
             "brazil",
-            "water_park",
+            DistrictKind::WaterPark,
             27,
             "",
             "natural_history",
@@ -2401,10 +2402,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             2,
         ),
         (
-            "hippodrome",
+            DistrictKind::Hippodrome,
             "Hippodrome",
             "byzantium",
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             27,
             "",
             "games_and_recreation",
@@ -2412,10 +2413,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             3,
         ),
         (
-            "royal_navy_dockyard",
+            DistrictKind::RoyalNavyDockyard,
             "Royal Navy Dockyard",
             "england",
-            "harbor",
+            DistrictKind::Harbor,
             27,
             "celestial_navigation",
             "",
@@ -2423,10 +2424,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "oppidum",
+            DistrictKind::Oppidum,
             "Oppidum",
             "gaul",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             27,
             "iron_working",
             "",
@@ -2434,10 +2435,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "hansa",
+            DistrictKind::Hansa,
             "Hansa",
             "germany",
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             27,
             "apprenticeship",
             "",
@@ -2445,10 +2446,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "acropolis",
+            DistrictKind::Acropolis,
             "Acropolis",
             "greece",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             27,
             "",
             "drama_and_poetry",
@@ -2456,10 +2457,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "mbanza",
+            DistrictKind::Mbanza,
             "Mbanza",
             "kongo",
-            "neighborhood",
+            DistrictKind::Neighborhood,
             54,
             "",
             "guilds",
@@ -2467,24 +2468,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "seowon", "Seowon", "korea", "campus", 27, "writing", "", 0, 0,
-        ),
-        (
-            "suguba",
-            "Suguba",
-            "mali",
-            "commercial_hub",
-            27,
-            "currency",
-            "",
-            0,
-            0,
-        ),
-        (
-            "observatory",
-            "Observatory",
-            "maya",
-            "campus",
+            DistrictKind::Seowon,
+            "Seowon",
+            "korea",
+            DistrictKind::Campus,
             27,
             "writing",
             "",
@@ -2492,10 +2479,32 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "cothon",
+            DistrictKind::Suguba,
+            "Suguba",
+            "mali",
+            DistrictKind::CommercialHub,
+            27,
+            "currency",
+            "",
+            0,
+            0,
+        ),
+        (
+            DistrictKind::Observatory,
+            "Observatory",
+            "maya",
+            DistrictKind::Campus,
+            27,
+            "writing",
+            "",
+            0,
+            0,
+        ),
+        (
+            DistrictKind::Cothon,
             "Cothon",
             "phoenicia",
-            "harbor",
+            DistrictKind::Harbor,
             27,
             "celestial_navigation",
             "",
@@ -2503,10 +2512,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "bath",
+            DistrictKind::Bath,
             "Bath",
             "rome",
-            "aqueduct",
+            DistrictKind::Aqueduct,
             18,
             "engineering",
             "",
@@ -2514,10 +2523,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             1,
         ),
         (
-            "lavra",
+            DistrictKind::Lavra,
             "Lavra",
             "russia",
-            "holy_site",
+            DistrictKind::HolySite,
             27,
             "astrology",
             "",
@@ -2525,10 +2534,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "thanh",
+            DistrictKind::Thanh,
             "Thanh",
             "vietnam",
-            "encampment",
+            DistrictKind::Encampment,
             27,
             "bronze_working",
             "",
@@ -2536,10 +2545,10 @@ fn install_infrastructure(r: &mut Ruleset) {
             0,
         ),
         (
-            "ikanda",
+            DistrictKind::Ikanda,
             "Ikanda",
             "zulu",
-            "encampment",
+            DistrictKind::Encampment,
             27,
             "bronze_working",
             "",
@@ -2549,34 +2558,54 @@ fn install_infrastructure(r: &mut Ruleset) {
     ] {
         let mut d = r.districts.get(base).cloned().unwrap_or_default();
         d.name = name.into();
-        d.defensible = matches!(id, "encampment" | "ikanda" | "thanh" | "oppidum");
+        d.defensible = matches!(
+            id,
+            DistrictKind::Encampment
+                | DistrictKind::Ikanda
+                | DistrictKind::Thanh
+                | DistrictKind::Oppidum
+        );
         d.cost = cost * 100;
         d.requirements = req(tech, civic);
         d.housing = housing;
         d.amenities = amenities;
-        d.naval_full_heal = id == "cothon";
-        d.naval_training_movement = i32::from(id == "royal_navy_dockyard");
-        d.foreign_continent_loyalty = if id == "royal_navy_dockyard" { 4 } else { 0 };
-        d.land_formation_training = id == "ikanda";
-        if id == "ikanda" {
+        d.naval_full_heal = id == DistrictKind::Cothon;
+        d.naval_training_movement = i32::from(id == DistrictKind::RoyalNavyDockyard);
+        d.foreign_continent_loyalty = if id == DistrictKind::RoyalNavyDockyard {
+            4
+        } else {
+            0
+        };
+        d.land_formation_training = id == DistrictKind::Ikanda;
+        if id == DistrictKind::Ikanda {
             d.building_bonus_yields = y(0, 0, 2, 1, 0, 0);
         }
-        d.great_person_expenditure_tiles = u32::from(id == "lavra");
-        if id == "mbanza" {
+        d.great_person_expenditure_tiles = u32::from(id == DistrictKind::Lavra);
+        if id == DistrictKind::Mbanza {
             d.base_yields = y(2, 0, 4, 0, 0, 0);
         }
-        if id == "thanh" {
+        if id == DistrictKind::Thanh {
             d.flight_culture_adjacency_tourism = true;
             d.specialty = false;
             d.discount_count = false;
             d.discount = crate::district_pricing::Discount::None;
             d.population_required = 0;
         }
-        if matches!(id, "copacabana" | "cothon" | "royal_navy_dockyard") {
+        if matches!(
+            id,
+            DistrictKind::Copacabana | DistrictKind::Cothon | DistrictKind::RoyalNavyDockyard
+        ) {
             d.coastal = true;
         }
-        r.districts.insert(id.into(), d);
-        unique(r, id, ContentKind::District, civ, "", base);
+        r.districts.insert(id, d);
+        unique(
+            r,
+            id.as_str(),
+            ContentKind::District,
+            civ,
+            "",
+            base.as_str(),
+        );
     }
     for (
         id,
@@ -2936,10 +2965,10 @@ fn install_infrastructure(r: &mut Ruleset) {
         Feature::Geothermal,
         Feature::Reef,
     ];
-    mission.adjacency_effects = ["campus", "holy_site"]
+    mission.adjacency_effects = [DistrictKind::Campus, DistrictKind::HolySite]
         .into_iter()
         .map(|family| crate::rules::ImprovementAdjacencyEffect {
-            source: crate::rules::ImprovementAdjacencySource::District(family.into()),
+            source: crate::rules::ImprovementAdjacencySource::District(family),
             yields: y(0, 0, 0, 1, 0, 0),
             tourism: 0,
         })
@@ -3048,7 +3077,7 @@ fn install_generated_content(r: &mut Ruleset) {
         "queens_bibliotheque".into(),
         BuildingDef {
             name: "Queen's Bibliotheque".into(),
-            district: "government_plaza".into(),
+            district: DistrictKind::GovernmentPlaza,
             cost: 21700,
             requirements: req("", ""),
             maintenance: 200,

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::{ContentKind, UniqueContent},
     culture::{Person, PersonLocation},
@@ -52,7 +53,7 @@ fn building(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) -> Distri
     let kind = rules
         .buildings
         .get(key)
-        .map_or("holy_site", |def| def.district.as_str());
+        .map_or(DistrictKind::HolySite, |def| def.district);
     if let Some(id) = game
         .cities
         .get(city)
@@ -312,7 +313,9 @@ fn worship_scope_and_production_categories_remain_restricted() {
             "electronics_factory",
             Production::Wonder {
                 kind: "pyramids".into(),
-                plot: PlotId(3), layout: Default::default() },
+                plot: PlotId(3),
+                layout: Default::default(),
+            },
             Production::Unit("warrior".into()),
         ),
     ] {

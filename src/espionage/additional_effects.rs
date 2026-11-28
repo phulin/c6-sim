@@ -1,5 +1,6 @@
 //! Mission effects enter the same gameplay stores and transitions as ordinary actions.
 use super::*;
+use crate::model::DistrictKind;
 use crate::{culture::WorkKind, research::ResearchKind};
 
 pub(super) struct Operation {
@@ -328,7 +329,8 @@ fn recruit_partisans(
     for spy in game.systems.espionage.spies.values_mut().filter(|spy| {
         spy.owner == actor && location(&spy.status).is_some_and(|(host, _)| host == city)
     }) {
-        spy.intel.retain(|site| site.kind != "neighborhood");
+        spy.intel
+            .retain(|site| site.kind != DistrictKind::Neighborhood);
     }
     let plot = game.districts.get(district).unwrap().plot;
     spawn_partisans(rules, game, plot);

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -348,7 +349,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
             &s.game,
             city,
             &Production::District {
-                kind: "campus".into(),
+                kind: DistrictKind::Campus,
                 plot,
                 layout: Default::default()
             }

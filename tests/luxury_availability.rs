@@ -1,4 +1,5 @@
 //! Approximate public-rule luxury connections and commitments; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -567,7 +568,7 @@ fn manufactured_great_person_grant_is_independent_and_lease_safe() {
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         ..Default::default()
     });
     sim.game

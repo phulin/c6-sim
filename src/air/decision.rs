@@ -1,5 +1,6 @@
 //! Air order admission reads only the player's disclosed facts.
 use super::*;
+use crate::model::DistrictKind;
 use crate::visibility::{self, intelligence::PlayerEntityKnowledge};
 
 #[derive(Clone, Copy)]
@@ -49,8 +50,8 @@ impl<'a> ObservedUnit<'a> {
     }
 }
 
-pub(super) struct VisibleDistrict<'a> {
-    pub kind: &'a str,
+pub(super) struct VisibleDistrict {
+    pub kind: DistrictKind,
     pub plot: PlotId,
     pub construction: crate::production::ConstructionStatus,
     pub pillaged: bool,
@@ -106,7 +107,7 @@ impl<'a> Facts<'a> {
             .flatten()
     }
 
-    pub fn visible_district(self, id: DistrictId) -> Option<VisibleDistrict<'a>> {
+    pub fn visible_district(self, id: DistrictId) -> Option<VisibleDistrict> {
         let district = {
             let Self {
                 game,
@@ -124,14 +125,14 @@ impl<'a> Facts<'a> {
             {
                 let district = sightings.districts.current(id)?;
                 VisibleDistrict {
-                    kind: &district.kind,
+                    kind: district.kind,
                     plot: district.plot,
                     construction: district.construction,
                     pillaged: district.pillaged,
                 }
             } else {
                 VisibleDistrict {
-                    kind: &district.kind,
+                    kind: district.kind,
                     plot: district.plot,
                     construction: district.construction,
                     pillaged: district.pillaged,
@@ -256,7 +257,7 @@ impl<'a> Facts<'a> {
         Some((game.cities.get(district.city)?.owner, visible.plot))
     }
 
-    pub fn strike_district(self, id: DistrictId) -> Option<(PlayerId, VisibleDistrict<'a>)> {
+    pub fn strike_district(self, id: DistrictId) -> Option<(PlayerId, VisibleDistrict)> {
         let district = self.game.districts.get(id)?;
         let owner = self.game.cities.get(district.city)?.owner;
         let visible = self.visible_district(id)?;

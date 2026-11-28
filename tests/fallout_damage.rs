@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator, air,
     engine::Command,
@@ -618,7 +619,7 @@ fn fallout_exposes_a_spy_at_the_mission_district_and_spares_a_traveling_spy() {
     let district = sim.game.districts.insert(District {
         city,
         plot: district_plot,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         ..District::default()
     });
     sim.game

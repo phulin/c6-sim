@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     city_economy,
     engine::{Command, Simulator, complete_city_production, grant_research},
@@ -200,11 +201,12 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
         .iter()
         .copied()
         .find(|plot| {
-            query::can_place_district(&sim.rules, &sim.game, city, *plot, "campus").is_ok()
+            query::can_place_district(&sim.rules, &sim.game, city, *plot, DistrictKind::Campus)
+                .is_ok()
         })
         .unwrap();
     let campus = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     };
@@ -302,16 +304,18 @@ fn district_reservation_survives_research_and_restore_with_current_purchase_pric
         .iter()
         .copied()
         .find(|plot| {
-            query::can_place_district(&sim.rules, &sim.game, city, *plot, "campus").is_ok()
+            query::can_place_district(&sim.rules, &sim.game, city, *plot, DistrictKind::Campus)
+                .is_ok()
         })
         .unwrap();
     let item = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     };
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, actor);
-    let cost_basis = city_economy::district_cost(&sim.rules, &sim.game, city, "campus").unwrap();
+    let cost_basis =
+        city_economy::district_cost(&sim.rules, &sim.game, city, DistrictKind::Campus).unwrap();
     let cost = cost_basis;
     let expected_purchase_price = |production| production * 4 / 500 * 500;
     let price =
@@ -348,7 +352,8 @@ fn district_reservation_survives_research_and_restore_with_current_purchase_pric
         .extend(sim.rules.technologies.keys().cloned());
     player.research = Default::default();
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, actor);
-    let new_basis = city_economy::district_cost(&sim.rules, &sim.game, city, "campus").unwrap();
+    let new_basis =
+        city_economy::district_cost(&sim.rules, &sim.game, city, DistrictKind::Campus).unwrap();
     assert!(new_basis > cost_basis);
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();

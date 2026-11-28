@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -557,7 +558,12 @@ fn equal_damage_does_not_trigger_knockback() {
 }
 #[test]
 fn authored_city_center_and_encampment_protect_defenders() {
-    for district in [None, Some("encampment"), Some("ikanda"), Some("thanh")] {
+    for district in [
+        None,
+        Some(DistrictKind::Encampment),
+        Some(DistrictKind::Ikanda),
+        Some(DistrictKind::Thanh),
+    ] {
         let (mut sim, a, d) = battle();
         std::sync::Arc::make_mut(&mut sim.rules).id = "authored-winged-hussar".into();
         sim.game.ruleset_id = sim.rules.id.clone();

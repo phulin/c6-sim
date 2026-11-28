@@ -1,4 +1,5 @@
 //! Approximate, public-documentation-inspired air operations. Decisions are external.
+use crate::model::DistrictKind;
 mod airlift;
 pub(crate) use airlift::{
     Plan as AirliftPlan, apply_prepared as apply_airlift, prepare as prepare_airlift,
@@ -221,7 +222,7 @@ fn base_details(
             .districts
             .get(id)
             .filter(|d| {
-                d.kind == "aerodrome"
+                d.kind == DistrictKind::Aerodrome
                     && crate::production::district_completed(d)
                     && (allow_pillaged || !d.pillaged)
             })
@@ -264,9 +265,9 @@ fn base_details(
 }
 
 pub(crate) fn district_air_slots(game: &Game, id: DistrictId, district: &District) -> usize {
-    let base = match district.kind.as_str() {
-        "city_center" => 1,
-        "aerodrome" => {
+    let base = match district.kind {
+        DistrictKind::CityCenter => 1,
+        DistrictKind::Aerodrome => {
             2 + usize::from(district.building_operational("hangar"))
                 + usize::from(district.building_operational("airport"))
         }
@@ -540,7 +541,9 @@ pub fn can_deploy(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -
 fn completed_aerodrome(game: &Game, city: CityId) -> Option<DistrictId> {
     game.cities.get(city)?.districts.iter().copied().find(|id| {
         game.districts.get(*id).is_some_and(|d| {
-            d.city == city && d.kind == "aerodrome" && crate::production::district_completed(d)
+            d.city == city
+                && d.kind == DistrictKind::Aerodrome
+                && crate::production::district_completed(d)
         })
     })
 }
@@ -2011,7 +2014,7 @@ pub(crate) fn city_transfer_bases(
         .chain(city.districts.iter().filter_map(|&id| {
             game.districts
                 .get(id)
-                .filter(|district| district.kind == "aerodrome")
+                .filter(|district| district.kind == DistrictKind::Aerodrome)
                 .map(|district| (Base::Aerodrome(id), district.plot))
         }))
         .chain(
@@ -2060,9 +2063,9 @@ impl StockTransferAirBases {
                     return None;
                 };
                 let district = game.districts.get(id)?;
-                let base = match district.kind.as_str() {
-                    "city_center" => center,
-                    "aerodrome" => Base::Aerodrome(id),
+                let base = match district.kind {
+                    DistrictKind::CityCenter => center,
+                    DistrictKind::Aerodrome => Base::Aerodrome(id),
                     _ => return None,
                 };
                 Some((base, district.plot))

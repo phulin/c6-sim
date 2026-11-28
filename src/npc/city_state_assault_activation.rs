@@ -427,6 +427,7 @@ pub(crate) fn refreshed_enemy_team_strength(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         Command, Simulator,
         congress::{Enactment, Resolution, Side, Target as CongressTarget},
@@ -636,7 +637,7 @@ mod tests {
         });
         let district = game.insert_district(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..District::default()
         });
@@ -810,7 +811,7 @@ mod tests {
         let plot = PlotId(51);
         let mut theater = District {
             city: f.target,
-            kind: "theater_square".into(),
+            kind: DistrictKind::TheaterSquare,
             plot,
             ..District::default()
         };

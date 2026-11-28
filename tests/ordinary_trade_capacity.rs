@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -89,7 +90,7 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let capital = g.players.get(owner).unwrap().capital.is_none();
     let center = g.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -112,13 +113,13 @@ fn capacity(r: &Ruleset, g: &Game) -> usize {
 fn install(
     g: &mut Game,
     city: CityId,
-    kind: &str,
+    kind: DistrictKind,
     building: Option<&str>,
     plot: u32,
 ) -> DistrictId {
     let id = g.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind,
         plot: PlotId(plot),
         buildings: building.into_iter().map(str::to_string).collect(),
         ..Default::default()
@@ -185,7 +186,7 @@ fn initial_slot_requires_installed_completed_foreign_trade() {
 fn buildings_complete_purchase_and_repair_without_district_slots() {
     let (r, mut g, a, _, _) = fixture(8);
     unlock(&r, &mut g);
-    let d = install(&mut g, a, "commercial_hub", None, 1);
+    let d = install(&mut g, a, DistrictKind::CommercialHub, None, 1);
     assert_eq!(capacity(&r, &g), 1);
     for status in [ConstructionStatus::Placed, ConstructionStatus::Complete] {
         g.districts.get_mut(d).unwrap().construction = status;
@@ -258,11 +259,25 @@ fn city_max_sources_replacements_mixed_pillage_and_custom_definitions() {
     for first in ["market", "lighthouse"] {
         let (mut r, mut g, a, b, _) = fixture(9);
         let (kind, other_kind, other) = if first == "market" {
-            ("suguba", "royal_navy_dockyard", "lighthouse")
+            (
+                DistrictKind::Suguba,
+                DistrictKind::RoyalNavyDockyard,
+                "lighthouse",
+            )
         } else {
-            ("royal_navy_dockyard", "suguba", "market")
+            (
+                DistrictKind::RoyalNavyDockyard,
+                DistrictKind::Suguba,
+                "market",
+            )
         };
-        install(&mut g, a, "commercial_hub", Some("grand_bazaar"), 3);
+        install(
+            &mut g,
+            a,
+            DistrictKind::CommercialHub,
+            Some("grand_bazaar"),
+            3,
+        );
         assert_eq!(capacity(&r, &g), 1); // Bank replacement alone supplies no slot.
         let d = install(&mut g, a, kind, Some(first), 1);
         assert_eq!(capacity(&r, &g), 2);
@@ -281,9 +296,15 @@ fn city_max_sources_replacements_mixed_pillage_and_custom_definitions() {
             .unwrap()
             .buildings
             .set_pillaged(first, false);
-        install(&mut g, b, "commercial_hub", Some("sukiennice"), 6);
+        install(
+            &mut g,
+            b,
+            DistrictKind::CommercialHub,
+            Some("sukiennice"),
+            6,
+        );
         assert_eq!(capacity(&r, &g), 3);
-        install(&mut g, b, "harbor", Some("lighthouse"), 7);
+        install(&mut g, b, DistrictKind::Harbor, Some("lighthouse"), 7);
         assert_eq!(capacity(&r, &g), 3); // Sukiennice and Lighthouse also do not stack.
         for key in ["market", "lighthouse", "sukiennice"] {
             r.buildings
@@ -314,7 +335,13 @@ fn city_max_sources_replacements_mixed_pillage_and_custom_definitions() {
 fn captured_foreign_unique_follows_current_owner_and_disabled_state() {
     for pillaged in [false, true] {
         let (r, mut g, a, _, _) = fixture(8);
-        let d = install(&mut g, a, "commercial_hub", Some("sukiennice"), 1);
+        let d = install(
+            &mut g,
+            a,
+            DistrictKind::CommercialHub,
+            Some("sukiennice"),
+            1,
+        );
         g.districts
             .get_mut(d)
             .unwrap()
@@ -357,7 +384,7 @@ fn completed_wonder_capacity_follows_capture_without_canceling_unrelated_routes(
     let captor = PlayerId(1);
     let host = city(&mut g, owner, PlotId(2));
     let other_destination = city(&mut g, owner, PlotId(7));
-    let hub = install(&mut g, host, "commercial_hub", Some("market"), 3);
+    let hub = install(&mut g, host, DistrictKind::CommercialHub, Some("market"), 3);
     let site = PlotId(4);
     g.cities.get_mut(host).unwrap().territory.insert(site);
     g.board.get_mut(site).unwrap().owner = Some(owner);
@@ -545,7 +572,13 @@ fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() 
         &Command::ChangeOrigin { trader, city: b },
     )
     .unwrap();
-    let d = install(&mut sim.game, a, "commercial_hub", Some("market"), 1);
+    let d = install(
+        &mut sim.game,
+        a,
+        DistrictKind::CommercialHub,
+        Some("market"),
+        1,
+    );
     assert!(query::can_produce(&sim.rules, &sim.game, a, &item).is_ok());
     sim.execute(PlayerId(0), buy(a, item)).unwrap();
     assert_eq!(
@@ -562,7 +595,7 @@ fn idle_traders_fill_acquisition_capacity_but_can_establish_and_change_origin() 
 fn current_owned_trader_orders_reserve_capacity_in_other_cities() {
     let (r, mut g, a, b, _) = fixture(8);
     unlock(&r, &mut g);
-    install(&mut g, a, "commercial_hub", Some("market"), 1);
+    install(&mut g, a, DistrictKind::CommercialHub, Some("market"), 1);
     let rival = city(&mut g, PlayerId(1), PlotId(4));
     let actor = PlayerId(0);
     let era = g.systems.environment.eras.entry(actor).or_default();
@@ -689,7 +722,7 @@ fn capacity_loss_drops_trader_orders_and_preserves_work_for_later_reselection() 
     g.units.remove(trader);
     g.players.get_mut(PlayerId(0)).unwrap().units.clear();
     let item = Production::Unit("trader".into());
-    let d = install(&mut g, a, "commercial_hub", Some("market"), 1);
+    let d = install(&mut g, a, DistrictKind::CommercialHub, Some("market"), 1);
     ready(&r, &mut g, a, item.clone());
     production::select(&r, &mut g, b, item.clone()).unwrap();
     production::add(&r, &mut g, b, 125).unwrap();
@@ -753,7 +786,7 @@ fn capacity_loss_drops_trader_orders_and_preserves_work_for_later_reselection() 
 fn capacity_loss_preserves_routes_and_roundtrips_without_auto_decisions() {
     let (r, mut g, a, b, trader) = fixture(10);
     let c = city(&mut g, PlayerId(0), PlotId(4));
-    let d = install(&mut g, c, "commercial_hub", Some("market"), 5);
+    let d = install(&mut g, c, DistrictKind::CommercialHub, Some("market"), 5);
     let second = g.units.insert(Unit {
         owner: PlayerId(0),
         kind: "trader".into(),

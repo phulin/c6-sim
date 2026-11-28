@@ -1,4 +1,5 @@
 //! Public-rule coverage for the independent approximate simulator.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -62,7 +63,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
     let district = s.game.districts.insert(District {
         fortification: Some(Default::default()),
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         buildings: [
             "barracks".into(),
@@ -95,7 +96,7 @@ fn order(kind: &str, formation: UnitFormation) -> Production {
 fn install_training_district(
     s: &mut Simulator,
     city: CityId,
-    kind: &str,
+    kind: DistrictKind,
     buildings: BuildingInventory,
 ) -> DistrictId {
     let center = s.game.cities.get(city).unwrap().plot;
@@ -108,7 +109,7 @@ fn install_training_district(
         .unwrap();
     let district = s.game.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind,
         plot,
         buildings,
         ..District::default()
@@ -448,7 +449,7 @@ fn intact_academy_admits_formations_through_the_city_center() {
     install_training_district(
         &mut s,
         city,
-        "government_plaza",
+        DistrictKind::GovernmentPlaza,
         ["grand_masters_chapel".into()].into(),
     );
     let center = s.game.cities.get(city).unwrap().plot;
@@ -592,7 +593,7 @@ fn training_experience_follows_intact_building_families_and_unit_eligibility() {
     install_training_district(
         &mut s,
         city,
-        "harbor",
+        DistrictKind::Harbor,
         ["lighthouse".into(), "shipyard".into(), "seaport".into()].into(),
     );
     check_training_experience(
@@ -613,7 +614,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
     let aerodrome = install_training_district(
         &mut s,
         city,
-        "aerodrome",
+        DistrictKind::Aerodrome,
         ["hangar".into(), "airport".into()].into(),
     );
     let actor = s.game.active_player;
@@ -845,7 +846,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     let chapel = s.game.districts.insert(District {
         city,
         plot,
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         buildings: ["grand_masters_chapel".into()].into(),
         ..Default::default()
     });
@@ -1148,7 +1149,7 @@ fn quick_formation_fixture(kind: &str) -> (Simulator, CityId, DistrictId) {
     }
     let policy = if kind == "frigate" {
         let district = s.game.districts.get_mut(facility).unwrap();
-        district.kind = "harbor".into();
+        district.kind = DistrictKind::Harbor;
         district.buildings = ["lighthouse".into(), "shipyard".into(), "seaport".into()].into();
         for plot in neighbors.into_iter().filter(|&plot| plot != reserve_plot) {
             s.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
@@ -1160,7 +1161,7 @@ fn quick_formation_fixture(kind: &str) -> (Simulator, CityId, DistrictId) {
     install_training_district(
         &mut s,
         city,
-        "government_plaza",
+        DistrictKind::GovernmentPlaza,
         ["grand_masters_chapel".into()].into(),
     );
     configuration_fixture::select(&mut s, actor, &[policy]);
@@ -1264,7 +1265,7 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
 fn ikanda_buildings_yields_and_formation_rate_stack_only_when_operational() {
     let (mut s, city, district) = fixture();
     let a = s.game.active_player;
-    s.game.districts.get_mut(district).unwrap().kind = "ikanda".into();
+    s.game.districts.get_mut(district).unwrap().kind = DistrictKind::Ikanda;
     s.game
         .districts
         .get_mut(district)
@@ -1304,13 +1305,13 @@ fn ikanda_buildings_yields_and_formation_rate_stack_only_when_operational() {
         .buildings
         .remove("military_academy");
     let with = query::city_yields(&s.rules, &s.game, city);
-    s.game.districts.get_mut(district).unwrap().kind = "encampment".into();
+    s.game.districts.get_mut(district).unwrap().kind = DistrictKind::Encampment;
     let without = query::city_yields(&s.rules, &s.game, city);
     assert_eq!(with.gold - without.gold, 400);
     assert_eq!(with.science - without.science, 200);
     assert_eq!(query::production_yield(&s.rules, &s.game, city, 100), 100);
     assert!(query::can_produce(&s.rules, &s.game, city, &corps).is_err());
-    s.game.districts.get_mut(district).unwrap().kind = "ikanda".into();
+    s.game.districts.get_mut(district).unwrap().kind = DistrictKind::Ikanda;
     s.game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(query::production_yield(&s.rules, &s.game, city, 100), 100);
     assert!(query::can_produce(&s.rules, &s.game, city, &corps).is_err());
@@ -1339,11 +1340,11 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
     install_training_district(
         &mut s,
         city,
-        "government_plaza",
+        DistrictKind::GovernmentPlaza,
         ["grand_masters_chapel".into()].into(),
     );
     let corps = order("swordsman", UnitFormation::CorpsOrFleet);
-    s.game.districts.get_mut(district).unwrap().kind = "ikanda".into();
+    s.game.districts.get_mut(district).unwrap().kind = DistrictKind::Ikanda;
     for academy_pillaged in [false, true] {
         let (production_cost, expected_gold, expected_faith, iron) = if academy_pillaged {
             (13_500, 54_000, 27_000, 30)
@@ -1484,7 +1485,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     p.civics.clear();
     configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
-    d.kind = "harbor".into();
+    d.kind = DistrictKind::Harbor;
     d.buildings = ["lighthouse".into(), "shipyard".into(), "seaport".into()].into();
     let center = s.game.cities.get(city).unwrap().plot;
     for plot in s.game.board.neighbors(center) {
@@ -1529,7 +1530,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     p.civics.insert("mercenaries".into());
     configuration_fixture::repair(&mut s, a);
     let d = s.game.districts.get_mut(district).unwrap();
-    d.kind = "ikanda".into();
+    d.kind = DistrictKind::Ikanda;
     d.buildings.remove("military_academy");
     assert!(
         query::can_produce(
@@ -1841,7 +1842,7 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
     let old = s.game.districts.get(district).unwrap().plot;
     s.game.board.get_mut(old).unwrap().district = None;
     let d = s.game.districts.get_mut(district).unwrap();
-    d.kind = "harbor".into();
+    d.kind = DistrictKind::Harbor;
     d.plot = harbor;
     d.buildings = ["lighthouse".into(), "shipyard".into(), "seaport".into()].into();
     let t = s.game.board.get_mut(harbor).unwrap();

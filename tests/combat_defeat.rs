@@ -1,4 +1,5 @@
 //! End-to-end command regressions for the simulator's shared military defeat policy.
+use c6_sim::model::DistrictKind;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -404,7 +405,7 @@ fn stock_district_melee_winner_pillages_the_encampment_and_keeps_its_city() {
     let parent_city = city(&mut game, 1, PlotId(100));
     let district = game.districts.insert(District {
         city: parent_city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         fortification: Some(c6_sim::fortifications::DistrictFortification {
             inner_hp: 10,
@@ -733,7 +734,7 @@ fn stock_plot_melee_resolves_an_exposed_standalone_great_person() {
             let city = city(&mut game, 1, home);
             let center = game.districts.insert(District {
                 city,
-                kind: "city_center".into(),
+                kind: DistrictKind::CityCenter,
                 plot: home,
                 ..District::default()
             });
@@ -831,7 +832,7 @@ fn a_naval_defender_in_a_canal_preempts_a_land_melee_attack_on_support() {
     let city = city(&mut game, 1, PlotId(0));
     let canal = game.districts.insert(District {
         city,
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         plot: to,
         layout: DistrictLayout::NavalPassage { ports },
         ..District::default()
@@ -910,7 +911,7 @@ fn a_direct_land_melee_attack_resolves_civilian_retreat_before_advancing() {
             let city = city(&mut game, 1, home);
             let center = game.districts.insert(District {
                 city,
-                kind: "city_center".into(),
+                kind: DistrictKind::CityCenter,
                 plot: home,
                 ..District::default()
             });

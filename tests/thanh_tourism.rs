@@ -1,4 +1,5 @@
 //! Synthetic public-reference tests; no original-game parity claims.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     culture::{self, CityBonusKind},
     hex::Board,
@@ -25,7 +26,9 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(12, 12, false, Plot::default());
     g.systems.geography = Default::default();
     let city = g.cities.insert(City {
@@ -38,12 +41,21 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
     });
     g.players.get_mut(PlayerId(0)).unwrap().cities.push(city);
     let mut thanh = DistrictId::default();
-    for (kind, plot) in [("thanh", PlotId(64)), ("city_center", PlotId(65))] {
+    for (kind, plot) in [
+        (DistrictKind::Thanh, PlotId(64)),
+        (DistrictKind::CityCenter, PlotId(65)),
+    ] {
         let d = g.districts.insert(District {
             city,
             kind: kind.into(),
-            fortification: matches!(kind, "encampment" | "ikanda" | "thanh" | "oppidum")
-                .then(Default::default),
+            fortification: matches!(
+                kind,
+                DistrictKind::Encampment
+                    | DistrictKind::Ikanda
+                    | DistrictKind::Thanh
+                    | DistrictKind::Oppidum
+            )
+            .then(Default::default),
             plot,
             ..Default::default()
         });
@@ -51,7 +63,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
         let tile = g.board.get_mut(plot).unwrap();
         tile.owner = Some(PlayerId(0));
         tile.district = Some(d);
-        if kind == "thanh" {
+        if kind == DistrictKind::Thanh {
             thanh = d;
         }
     }
@@ -71,7 +83,7 @@ fn source(r: &Ruleset, g: &Game, p: PlayerId) -> i64 {
 fn flight_uses_current_modified_adjacency_excluding_building_and_city_culture() {
     let (mut r, mut g, city, d) = fixture();
     assert_eq!(
-        query::district_adjacency(&r, &g, PlotId(64), "thanh").culture,
+        query::district_adjacency(&r, &g, PlotId(64), DistrictKind::Thanh).culture,
         200
     );
     assert_eq!(source(&r, &g, PlayerId(0)), 0);
@@ -81,7 +93,7 @@ fn flight_uses_current_modified_adjacency_excluding_building_and_city_culture() 
         target: Target::City,
         condition: Condition::Always,
         effect: Effect::DistrictAdjacencyPercent {
-            district: "encampment".into(),
+            district: DistrictKind::Encampment,
             percent: 100,
         },
     });
@@ -115,7 +127,7 @@ fn flight_uses_current_modified_adjacency_excluding_building_and_city_culture() 
 #[test]
 fn capability_defaults_serializes_and_custom_definitions_control_conversion() {
     let (mut r, mut g, _, d) = fixture();
-    let mut json = serde_json::to_value(r.districts.get("thanh").unwrap()).unwrap();
+    let mut json = serde_json::to_value(r.districts.get(DistrictKind::Thanh).unwrap()).unwrap();
     assert_eq!(json["flight_culture_adjacency_tourism"], true);
     json.as_object_mut()
         .unwrap()
@@ -130,14 +142,14 @@ fn capability_defaults_serializes_and_custom_definitions_control_conversion() {
         per: std::num::NonZeroU8::MIN,
         percent: 100,
     });
-    r.districts.insert("custom".into(), custom);
-    g.districts.get_mut(d).unwrap().kind = "custom".into();
+    r.districts.insert(DistrictKind::Aerodrome, custom);
+    g.districts.get_mut(d).unwrap().kind = DistrictKind::Aerodrome;
     fly(&mut g, PlayerId(0));
-    let expected = query::district_adjacency(&r, &g, PlotId(64), "custom").culture;
+    let expected = query::district_adjacency(&r, &g, PlotId(64), DistrictKind::Aerodrome).culture;
     assert!(expected > 0);
     assert_eq!(source(&r, &g, PlayerId(0)), i64::from(expected));
     r.districts
-        .get_mut("custom")
+        .get_mut(DistrictKind::Aerodrome)
         .unwrap()
         .flight_culture_adjacency_tourism = false;
     assert_eq!(source(&r, &g, PlayerId(0)), 0);

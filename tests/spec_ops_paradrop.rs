@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
@@ -250,7 +251,7 @@ fn owned_airfields_enable_adjacent_and_direct_launches_up_to_twelve() {
     let district = sim.game.districts.insert(District {
         city,
         plot: ADJACENT,
-        kind: "aerodrome".into(),
+        kind: DistrictKind::Aerodrome,
         construction: ConstructionStatus::Placed,
         ..Default::default()
     });
@@ -367,7 +368,7 @@ fn occupation_of_the_launch_airfield_does_not_use_aircraft_rules() {
             let district = sim.game.districts.insert(District {
                 city,
                 plot: ADJACENT,
-                kind: "aerodrome".into(),
+                kind: DistrictKind::Aerodrome,
                 ..Default::default()
             });
             sim.game
@@ -640,7 +641,7 @@ fn stock_landing_checks_defensible_district_admission_separately_from_health() {
     let district = sim.game.districts.insert(District {
         city,
         plot: SEVEN_WRAPPED,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         fortification: Some(c6_sim::fortifications::DistrictFortification {
             inner_hp: 0,
             ..Default::default()

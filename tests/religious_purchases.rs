@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     action_space::{ActionFamily, Availability},
@@ -54,7 +55,7 @@ fn fixture() -> Fixture {
     let site = sim.game.districts.insert(District {
         city,
         plot,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         buildings: ["shrine".into(), "temple".into()].into(),
         ..Default::default()
     });
@@ -345,7 +346,7 @@ fn stale_choice_is_rejected_if_the_city_loses_a_purchase_prerequisite() {
         religion,
     } = fixture();
     let d = sim.game.districts.get_mut(site).unwrap();
-    d.kind = "lavra".into();
+    d.kind = DistrictKind::Lavra;
     d.buildings.remove("temple");
     d.buildings.install("prasat".into());
     let command = order(city, "apostle");
@@ -453,7 +454,7 @@ fn warrior_monk_preflight_uses_holy_site_and_center_and_factory_can_use_encampme
     let district = sim.game.districts.insert(District {
         city,
         plot: encampment,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         ..Default::default()
     });
     let tile = sim.game.board.get_mut(encampment).unwrap();

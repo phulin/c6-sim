@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator, environment,
     geography::{NaturalWonder, place_wonder},
@@ -131,7 +132,7 @@ fn sea_trade_can_use_a_channel_after_it_thaws() {
     for (plot, city) in [(PlotId(0), a), (PlotId(5), b)] {
         let district = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..District::default()
         });
@@ -182,7 +183,7 @@ fn iced_coast_is_unworkable_and_rejects_harbor_placement() {
     let harbor = Command::SetProduction {
         city,
         production: Production::District {
-            kind: "harbor".into(),
+            kind: DistrictKind::Harbor,
             plot: coast,
             layout: Default::default(),
         },

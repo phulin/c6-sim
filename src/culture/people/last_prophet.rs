@@ -4,6 +4,7 @@ use crate::content::STOCK_RULESET_ID;
 #[cfg(test)]
 use crate::culture::roster::stock_timeline_definitions;
 use crate::culture::roster::stock_timeline_ids;
+use crate::model::DistrictKind;
 
 pub(crate) fn check_last_prophet(rules: &Ruleset, game: &mut Game) {
     if rules.id != STOCK_RULESET_ID
@@ -135,7 +136,7 @@ pub(super) fn stock_prophet_placement(
                 .is_some_and(|district| {
                     rules
                         .districts
-                        .get(district.kind.as_str())
+                        .get(district.kind)
                         .is_some_and(|def| def.defensible)
                 });
         if defensible || !crate::diplomacy::has_open_borders(rules, game, owner, actor) {
@@ -160,7 +161,8 @@ pub(super) fn stock_prophet_destination(game: &Game, actor: PlayerId) -> Option<
         .filter(|city| {
             city.districts.iter().any(|&id| {
                 game.districts.get(id).is_some_and(|district| {
-                    district.kind == "holy_site" && crate::production::district_completed(district)
+                    district.kind == DistrictKind::HolySite
+                        && crate::production::district_completed(district)
                 })
             })
         })
@@ -500,35 +502,35 @@ mod tests {
             (
                 sites[0],
                 15,
-                "city_center",
+                DistrictKind::CityCenter,
                 crate::production::ConstructionStatus::Complete,
                 false,
             ),
             (
                 sites[1],
                 12,
-                "lavra",
+                DistrictKind::Lavra,
                 crate::production::ConstructionStatus::Complete,
                 false,
             ),
             (
                 sites[2],
                 10,
-                "holy_site",
+                DistrictKind::HolySite,
                 crate::production::ConstructionStatus::Placed,
                 false,
             ),
             (
                 sites[3],
                 8,
-                "holy_site",
+                DistrictKind::HolySite,
                 crate::production::ConstructionStatus::Complete,
                 true,
             ),
             (
                 sites[4],
                 8,
-                "holy_site",
+                DistrictKind::HolySite,
                 crate::production::ConstructionStatus::Complete,
                 false,
             ),

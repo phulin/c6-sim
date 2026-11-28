@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 
 pub(super) fn kill(rules: &Ruleset, game: &mut Game, id: UnitId) {
     crate::lifecycle::remove_unit(rules, game, id);
@@ -392,8 +393,8 @@ fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
         crate::civilization::is_kind(
             rules,
             crate::civilization::ContentKind::District,
-            &district.kind,
-            "neighborhood",
+            district.kind.as_str(),
+            DistrictKind::Neighborhood.as_str(),
         )
     };
     let neighborhood_pillaged = game.cities.get(city).is_some_and(|city| {
@@ -415,27 +416,25 @@ fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
         .filter(|(_, d)| d.city == city)
         .filter_map(|(district, d)| {
             let kind = if escaping && travel::stock(rules) {
-                crate::production::district_completed(d).then_some(d.kind.as_str())?
+                crate::production::district_completed(d).then_some(d.kind)?
             } else if !escaping && completed_commercial_hub(rules, d) {
-                "commercial_hub"
+                DistrictKind::CommercialHub
             } else if !crate::production::district_operational(d) {
                 return None;
             } else if neighborhood(d) {
                 if neighborhood_pillaged {
                     return None;
                 }
-                "neighborhood"
+                DistrictKind::Neighborhood
             } else {
                 rules
                     .unique_content
                     .get(d.kind.as_str())
                     .and_then(|u| u.replaces.as_deref())
-                    .unwrap_or(d.kind.as_str())
+                    .and_then(DistrictKind::from_key)
+                    .unwrap_or(d.kind)
             };
-            Some(DistrictIntel {
-                district,
-                kind: kind.into(),
-            })
+            Some(DistrictIntel { district, kind })
         })
         .collect();
     let s = game.systems.espionage.spies.get_mut(&id).unwrap();

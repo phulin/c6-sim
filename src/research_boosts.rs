@@ -1,4 +1,5 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
+use crate::model::DistrictKind;
 use crate::{
     engine::{GameEvent, ProductionSource},
     ids::PlayerId,
@@ -429,7 +430,8 @@ fn matches_completion_event(
             },
             Condition::AtLeast(Metric::CompletedDistricts(required), _),
         ) => game.players.get(*actor).is_some_and(|player| {
-            replacement_for(rules, player, ContentKind::District, required) == kind.as_str()
+            replacement_for(rules, player, ContentKind::District, required.as_str())
+                == kind.as_str()
         }),
         _ => true,
     }
@@ -809,7 +811,7 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
         }
         C::AtLeast(M::Buildings(key), _) => (!rules.buildings.contains_key(*key)).then_some(*key),
         C::AtLeast(M::Districts(key) | M::CompletedDistricts(key), _) => {
-            (!rules.districts.contains_key(*key)).then_some(*key)
+            (!rules.districts.contains_key(*key)).then_some(key.as_str())
         }
         C::AtLeast(
             M::Improvements(key)
@@ -838,7 +840,10 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
         C::Civic(key) => (!rules.civics.contains_key(*key)).then_some(*key),
         C::ForeignContinentAirfield => {
             return [
-                (!rules.districts.contains_key("aerodrome"), "aerodrome"),
+                (
+                    !rules.districts.contains_key(DistrictKind::Aerodrome),
+                    DistrictKind::Aerodrome.as_str(),
+                ),
                 (!rules.improvements.contains_key("airstrip"), "airstrip"),
             ]
             .into_iter()
@@ -1077,7 +1082,7 @@ mod tests {
             game.players.get_mut(actor).unwrap().cities.push(city);
             let harbor = game.districts.insert(District {
                 city,
-                kind: "harbor".into(),
+                kind: DistrictKind::Harbor,
                 plot: PlotId(index as u32),
                 pillaged: index == 0,
                 construction,
@@ -1094,11 +1099,11 @@ mod tests {
             }
         }
         let city = game.players.get(actor).unwrap().cities[1];
-        let completed = |kind: &str| GameEvent::ProductionCompleted {
+        let completed = |kind: DistrictKind| GameEvent::ProductionCompleted {
             actor,
             city,
             item: Production::District {
-                kind: kind.into(),
+                kind,
                 plot: PlotId(1),
                 layout: Default::default(),
             },
@@ -1106,12 +1111,12 @@ mod tests {
             plaza_legacy_resolved: false,
         };
         assert!(
-            !apply_completion_triggers(&rules, &mut game, &completed("campus"))
+            !apply_completion_triggers(&rules, &mut game, &completed(DistrictKind::Campus))
                 .iter()
                 .any(|boost| boost.key == "cartography")
         );
         assert!(
-            apply_completion_triggers(&rules, &mut game, &completed("harbor"))
+            apply_completion_triggers(&rules, &mut game, &completed(DistrictKind::Harbor))
                 .iter()
                 .any(|boost| boost.key == "cartography")
         );

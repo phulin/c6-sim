@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, RouteTier,
     action_space::{ActionFamily, Availability},
@@ -70,7 +71,12 @@ fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitI
     id
 }
 
-fn add_district(game: &mut Game, plot: PlotId, kind: &str, buildings: &[&str]) -> DistrictId {
+fn add_district(
+    game: &mut Game,
+    plot: PlotId,
+    kind: DistrictKind,
+    buildings: &[&str],
+) -> DistrictId {
     let city = game.cities.insert(City {
         owner: ENEMY,
         plot: PlotId(game.board.width * 10),
@@ -80,7 +86,7 @@ fn add_district(game: &mut Game, plot: PlotId, kind: &str, buildings: &[&str]) -
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind,
         buildings: buildings.iter().map(|key| (*key).to_owned()).collect(),
         ..Default::default()
     });
@@ -280,7 +286,7 @@ fn direct_pillage_prioritizes_improvements_then_greatest_building_cost() {
     let district = add_district(
         &mut sim.game,
         ORIGIN,
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         &["workshop", "factory", "coal_power_plant"],
     );
     let tile = sim.game.board.get_mut(ORIGIN).unwrap();
@@ -321,7 +327,7 @@ fn direct_pillage_prioritizes_improvements_then_greatest_building_cost() {
 fn direct_pillage_marks_a_defensible_district_without_damaging_its_buildings() {
     let mut sim = fixture();
     let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
-    let district = add_district(&mut sim.game, ORIGIN, "oppidum", &["workshop"]);
+    let district = add_district(&mut sim.game, ORIGIN, DistrictKind::Oppidum, &["workshop"]);
     let state = sim.game.districts.get_mut(district).unwrap();
     state.construction = ConstructionStatus::Placed;
     let fortification = c6_sim::fortifications::DistrictFortification::default();
@@ -407,7 +413,7 @@ fn direct_encampment_pillage_keeps_intact_barracks_economy() {
     let encampment = sim.game.districts.insert(District {
         city,
         plot: site,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         buildings: ["barracks".into()].into(),
         fortification: Some(fortification.clone()),
         ..Default::default()
@@ -537,7 +543,12 @@ fn direct_encampment_pillage_keeps_intact_barracks_economy() {
 fn direct_pillage_breaks_worship_building_cost_ties_in_definition_order() {
     let mut sim = fixture();
     let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
-    let district = add_district(&mut sim.game, ORIGIN, "holy_site", &["stupa", "wat"]);
+    let district = add_district(
+        &mut sim.game,
+        ORIGIN,
+        DistrictKind::HolySite,
+        &["stupa", "wat"],
+    );
     assert_eq!(
         sim.rules.buildings["stupa"].cost,
         sim.rules.buildings["wat"].cost
@@ -556,7 +567,7 @@ fn direct_pillage_breaks_worship_building_cost_ties_in_definition_order() {
 fn empty_government_plaza_offers_direct_district_pillage() {
     let mut sim = fixture();
     let unit = add_unit(&mut sim.game, ACTOR, "slinger", ORIGIN);
-    let district = add_district(&mut sim.game, ORIGIN, "government_plaza", &[]);
+    let district = add_district(&mut sim.game, ORIGIN, DistrictKind::GovernmentPlaza, &[]);
     refresh_visibility(&sim.rules, &mut sim.game);
 
     let absent = Command::Pillage {
@@ -624,10 +635,10 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
     add_district(
         &mut sim.game,
         plots[2],
-        "diplomatic_quarter",
+        DistrictKind::DiplomaticQuarter,
         &["consulate"],
     );
-    add_district(&mut sim.game, plots[3], "campus", &["library"]);
+    add_district(&mut sim.game, plots[3], DistrictKind::Campus, &["library"]);
     let targets = [
         PillageTarget::Improvement,
         PillageTarget::Improvement,
@@ -654,7 +665,7 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     let chapel = add_district(
         &mut sim.game,
         PlotId(1),
-        "government_plaza",
+        DistrictKind::GovernmentPlaza,
         &["grand_masters_chapel"],
     );
     let city = sim.game.districts.get(chapel).unwrap().city;
@@ -672,10 +683,13 @@ fn grand_masters_chapel_adds_fixed_faith_after_positive_pillage_rewards() {
     };
     let (yields, healing) = quote("farm", false);
     assert_eq!((yields.faith, healing), (1500, 75));
-    let (yields, _) = quote("aqueduct", true);
+    let (yields, _) = quote(DistrictKind::Aqueduct.as_str(), true);
     assert!(yields.gold > 0);
     assert_eq!(yields.faith, 3000);
-    assert_eq!(quote("dam", true), (c6_sim::yields::Yields::ZERO, 0));
+    assert_eq!(
+        quote(DistrictKind::Dam.as_str(), true),
+        (c6_sim::yields::Yields::ZERO, 0)
+    );
     assert_eq!(quote("fort", false), (c6_sim::yields::Yields::ZERO, 0));
 
     let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
@@ -935,9 +949,20 @@ fn tile_pillage_progress_uses_the_pillagers_more_advanced_research_tree() {
     player.civics = ["military_training".into()].into();
     player.policies = ["raid".into()].into();
     sim.game.systems.environment.speed_percent = 67;
-    let (yields, _) = tactics::pillage_reward(rules, &sim.game, ACTOR, "campus", true).unwrap();
+    let (yields, _) =
+        tactics::pillage_reward(rules, &sim.game, ACTOR, DistrictKind::Campus.as_str(), true)
+            .unwrap();
     assert_eq!(yields.science, 5500);
-    assert!(tactics::pillage_reward(rules, &sim.game, ACTOR, "oppidum", true).is_none());
+    assert!(
+        tactics::pillage_reward(
+            rules,
+            &sim.game,
+            ACTOR,
+            DistrictKind::Oppidum.as_str(),
+            true
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -1060,23 +1085,23 @@ fn pillage_reward_modifier_requires_an_additive_reward_percentage() {
 #[test]
 fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_award() {
     let ally = PlayerId(2);
-    let replacement = "test_lock";
-    let family = "test_district";
+    let replacement = DistrictKind::Ikanda;
+    let family = DistrictKind::Aerodrome;
     for coastal in [false, true] {
         let mut sim = fixture_with_players(3);
         let rules = Arc::make_mut(&mut sim.rules);
-        rules.districts.insert(family.into(), Default::default());
+        rules.districts.insert(family, Default::default());
         rules
             .districts
-            .insert(replacement.into(), rules.districts["canal"].clone());
+            .insert(replacement, rules.districts[DistrictKind::Canal].clone());
         rules.unique_content.insert(
-            replacement.into(),
+            replacement.as_str().into(),
             UniqueContent {
                 constructible: true,
                 kind: ContentKind::District,
                 civilization: None,
                 leader: None,
-                replaces: Some(family.into()),
+                replaces: Some(family.as_str().into()),
             },
         );
         sim.game.players.get_mut(ACTOR).unwrap().leader = "gilgamesh".into();
@@ -1190,7 +1215,12 @@ fn coastal_raids_use_actual_prerequisites_and_visible_guards() {
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
     let plot = sim.game.board.neighbors(ORIGIN)[0];
     let unit = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
-    let district = add_district(&mut sim.game, plot, "campus", &["library", "university"]);
+    let district = add_district(
+        &mut sim.game,
+        plot,
+        DistrictKind::Campus,
+        &["library", "university"],
+    );
     refresh_visibility(&sim.rules, &mut sim.game);
 
     let raid = |target| Command::CoastalRaid { unit, plot, target };
@@ -1680,7 +1710,7 @@ fn stock_coastal_raid_retreats_great_admiral_and_linked_prophet() {
         sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
         let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
         let (person, expected, target) = if admiral {
-            add_district(&mut sim.game, destination, "harbor", &[]);
+            add_district(&mut sim.game, destination, DistrictKind::Harbor, &[]);
             sim.game.board.get_mut(destination).unwrap().terrain = Terrain::Coast;
             let person = add_raid_person(
                 &mut sim.game,
@@ -1702,7 +1732,7 @@ fn stock_coastal_raid_retreats_great_admiral_and_linked_prophet() {
                 PillageTarget::GreatPerson(person),
             )
         } else {
-            let center = add_district(&mut sim.game, destination, "city_center", &[]);
+            let center = add_district(&mut sim.game, destination, DistrictKind::CityCenter, &[]);
             let city = sim.game.districts.get(center).unwrap().city;
             let record = sim.game.cities.get_mut(city).unwrap();
             record.plot = destination;
@@ -1771,7 +1801,7 @@ fn stock_coastal_raid_resolves_physical_retreat_before_any_other_target() {
             .unwrap();
         sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
         if can_retreat {
-            let center = add_district(&mut sim.game, destination, "city_center", &[]);
+            let center = add_district(&mut sim.game, destination, DistrictKind::CityCenter, &[]);
             let city = sim.game.districts.get(center).unwrap().city;
             let record = sim.game.cities.get_mut(city).unwrap();
             record.plot = destination;
@@ -1896,8 +1926,13 @@ fn foreign_building_changes_outside_the_raid_footprint_are_indistinguishable() {
     };
     let distant_visible = at_distance(2);
     let hidden = at_distance(6);
-    let visible_district = add_district(&mut sim.game, distant_visible, "campus", &["library"]);
-    let hidden_district = add_district(&mut sim.game, hidden, "campus", &["library"]);
+    let visible_district = add_district(
+        &mut sim.game,
+        distant_visible,
+        DistrictKind::Campus,
+        &["library"],
+    );
+    let hidden_district = add_district(&mut sim.game, hidden, DistrictKind::Campus, &["library"]);
     refresh_visibility(&sim.rules, &mut sim.game);
     let disclosed = |sim: &Simulator| {
         let view = sim.player_view().unwrap();

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
     air::{self, Base},
@@ -209,7 +210,7 @@ fn priority_target_checks_current_district_defensibility() {
     });
     let district = sim.game.districts.insert(District {
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         construction: ConstructionStatus::Complete,
         ..District::default()

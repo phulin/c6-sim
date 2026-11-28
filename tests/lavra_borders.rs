@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -54,13 +55,13 @@ fn fixture() -> (Simulator, CityId, DistrictId, DistrictId) {
     assert!(plots.len() >= 3);
     let mut ids = vec![];
     for (plot, kind, buildings) in [
-        (plots[0], "lavra", vec!["shrine", "temple"]),
+        (plots[0], DistrictKind::Lavra, vec!["shrine", "temple"]),
         (
             plots[1],
-            "theater_square",
+            DistrictKind::TheaterSquare,
             vec!["amphitheater", "art_museum", "broadcast_center"],
         ),
-        (plots[2], "campus", vec!["library"]),
+        (plots[2], DistrictKind::Campus, vec!["library"]),
     ] {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
@@ -259,16 +260,16 @@ fn definition_authority_and_operating_state_control_the_reward() {
             2 => {
                 Arc::make_mut(&mut sim.rules)
                     .districts
-                    .get_mut("lavra")
+                    .get_mut(DistrictKind::Lavra)
                     .unwrap()
                     .great_person_expenditure_tiles = 0
             }
             _ => {
                 // The installed capability, not the district's spelling or civilization, is authoritative.
-                sim.game.districts.get_mut(lavra).unwrap().kind = "holy_site".into();
+                sim.game.districts.get_mut(lavra).unwrap().kind = DistrictKind::HolySite;
                 Arc::make_mut(&mut sim.rules)
                     .districts
-                    .get_mut("holy_site")
+                    .get_mut(DistrictKind::HolySite)
                     .unwrap()
                     .great_person_expenditure_tiles = 2;
             }
@@ -415,7 +416,10 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
     player.civilization = "rome".into();
     player.leader = "trajan".into();
     engine::transfer_city(&sim.rules, &mut sim.game, city, other).unwrap();
-    assert_eq!(sim.game.districts.get(lavra).unwrap().kind, "holy_site");
+    assert_eq!(
+        sim.game.districts.get(lavra).unwrap().kind,
+        DistrictKind::HolySite
+    );
     let plot = sim.game.districts.get(theater).unwrap().plot;
     let size = sim.game.cities.get(city).unwrap().territory.len();
     // An old owner's person cannot receive territory by activating in a captured city.
@@ -433,7 +437,10 @@ fn capture_follows_current_owner_and_outside_city_activations_do_not_borrow_lavr
     assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
     // The replacement city claims Russia's five extra starter plots.
     engine::transfer_city(&sim.rules, &mut sim.game, city, actor).unwrap();
-    assert_eq!(sim.game.districts.get(lavra).unwrap().kind, "lavra");
+    assert_eq!(
+        sim.game.districts.get(lavra).unwrap().kind,
+        DistrictKind::Lavra
+    );
     let transferred_size = sim.game.cities.get(city).unwrap().territory.len();
     assert_eq!(transferred_size, size + 5);
     culture::on_person_expenditure(&sim.rules, &mut sim.game, other, plot);
@@ -570,7 +577,7 @@ fn activation_in_another_city_and_defeat_never_borrow_a_lavra() {
     tile.terrain = Terrain::Grassland;
     let theater = sim.game.districts.insert(District {
         city: other,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         plot,
         buildings: ["amphitheater".into()].into(),
         ..Default::default()

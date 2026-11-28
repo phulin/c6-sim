@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -17,9 +18,7 @@ use c6_sim::{
     research_boosts::Historical,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
-    space_race::{
-        self, EXPEDITION_DESTINATION, Expedition, SPACEPORT, SpaceProject, SpaceRacePhase,
-    },
+    space_race::{self, EXPEDITION_DESTINATION, Expedition, SpaceProject, SpaceRacePhase},
     systems::{CaptureDisposition, SystemCommand},
     visibility,
 };
@@ -90,7 +89,7 @@ fn fixture_with_players(
     site.hills = true;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let item = Production::District {
-        kind: SPACEPORT.into(),
+        kind: DistrictKind::Spaceport,
         plot,
         layout: Default::default(),
     };
@@ -263,7 +262,7 @@ fn found_city_near(sim: &mut Simulator, actor: PlayerId, near: Option<(PlotId, u
 fn install_district(
     sim: &mut Simulator,
     city: CityId,
-    kind: &str,
+    kind: DistrictKind,
     buildings: &[&str],
 ) -> DistrictId {
     let c = sim.game.cities.get(city).unwrap();
@@ -276,7 +275,7 @@ fn install_district(
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         buildings: buildings.iter().map(|&key| key.into()).collect(),
         ..Default::default()
     });
@@ -466,7 +465,13 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     let culture = sim.game.players.get(actor).unwrap().civic_research.overflow;
     complete(&mut sim, city);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().civic_research.overflow.hundredths(),
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .civic_research
+            .overflow
+            .hundredths(),
         culture.hundredths() + 10 * science
     );
     sim.execute(actor, project_order(city, SpaceProject::MarsColony))
@@ -1005,7 +1010,12 @@ fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
         ..Default::default()
     });
     // Supply enough ordinary city Production to finish from the staged investment.
-    install_district(&mut sim, city, "industrial_zone", &["workshop", "factory"]);
+    install_district(
+        &mut sim,
+        city,
+        DistrictKind::IndustrialZone,
+        &["workshop", "factory"],
+    );
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
         actor,
@@ -1244,13 +1254,13 @@ fn city_transfer_between_activations_stalls_only_the_former_owners_expedition() 
     let industrial_zone = install_district(
         &mut sim,
         capital,
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         &["workshop", "factory", "coal_power_plant"],
     );
     let power_plant = sim.game.districts.get(industrial_zone).unwrap().plot;
     let city = found_city_near(&mut sim, actor, Some((power_plant, 6)));
     for id in [capital, city] {
-        install_district(&mut sim, id, SPACEPORT, &[]);
+        install_district(&mut sim, id, DistrictKind::Spaceport, &[]);
     }
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civic_research.selected = None;
@@ -1589,11 +1599,11 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
 fn new_terrestrial_lasers_contribute_from_their_own_powered_cities() {
     let (mut sim, actor, city, _) = fixture(None);
     let other_city = found_additional_city(&mut sim, actor);
-    install_district(&mut sim, other_city, SPACEPORT, &[]);
+    install_district(&mut sim, other_city, DistrictKind::Spaceport, &[]);
     install_district(
         &mut sim,
         city,
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         &["factory", "coal_power_plant"],
     );
     launch_to_mars(&mut sim, actor, city);
@@ -1660,7 +1670,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
     install_district(
         &mut sim,
         city,
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         &["factory", "coal_power_plant"],
     );
     environment::refresh_city_power(&sim.rules, &mut sim.game, city);

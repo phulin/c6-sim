@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::CivilizationSelection,
@@ -160,7 +161,7 @@ fn pillage(sim: &mut Simulator, plot: PlotId, target: PillageTarget) {
 fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     let (mut sim, city, plot) = fixture();
     let plaza = sim.game.districts.insert(District {
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         city,
         plot,
         buildings: ["ancestral_hall".into()].into_iter().collect(),
@@ -237,7 +238,7 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
         &mut sim,
         city,
         Production::District {
-            kind: "diplomatic_quarter".into(),
+            kind: DistrictKind::DiplomaticQuarter,
             plot,
             layout: Default::default(),
         },

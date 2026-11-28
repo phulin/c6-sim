@@ -1,4 +1,5 @@
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -1186,8 +1187,11 @@ fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
 #[test]
 fn stock_free_city_repairs_districts_then_buildings_in_definition_order() {
     let (mut sim, city, owner) = reinforcement_fixture_with(|sim, city| {
-        for (kind, plot) in [("encampment", PlotId(69)), ("campus", PlotId(70))] {
-            let id = support::district(&sim.rules, &mut sim.game, city, kind, plot, true);
+        for (kind, plot) in [
+            (DistrictKind::Encampment, PlotId(69)),
+            (DistrictKind::Campus, PlotId(70)),
+        ] {
+            let id = support::district(&sim.rules, &mut sim.game, city, kind.as_str(), plot, true);
             sim.game.districts.get_mut(id).unwrap().pillaged = true;
         }
         let center = support::center(&sim.game, city);
@@ -1241,9 +1245,22 @@ fn stock_free_city_repairs_districts_then_buildings_in_definition_order() {
 #[test]
 fn stock_free_city_skips_a_district_type_with_an_intact_instance() {
     let (mut sim, city, owner) = reinforcement_fixture_with(|sim, city| {
-        let pillaged =
-            support::district(&sim.rules, &mut sim.game, city, "campus", PlotId(69), true);
-        support::district(&sim.rules, &mut sim.game, city, "campus", PlotId(70), true);
+        let pillaged = support::district(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            DistrictKind::Campus.as_str(),
+            PlotId(69),
+            true,
+        );
+        support::district(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            DistrictKind::Campus.as_str(),
+            PlotId(70),
+            true,
+        );
         sim.game.districts.get_mut(pillaged).unwrap().pillaged = true;
         let center = support::center(&sim.game, city);
         let buildings = &mut sim.game.districts.get_mut(center).unwrap().buildings;

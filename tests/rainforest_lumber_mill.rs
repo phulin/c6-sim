@@ -1,4 +1,5 @@
 //! Public-documentation-based approximate charged worker operations.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -183,7 +184,8 @@ fn retained_feature_yields_adjacency_appeal_charges_repair_and_snapshot() {
     sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Rainforest);
     let before = c6_sim::query::tile_yields(&sim.rules, &sim.game, plot);
     let center = sim.game.cities.get(city).unwrap().plot;
-    let adjacency = c6_sim::query::district_adjacency(&sim.rules, &sim.game, center, "campus");
+    let adjacency =
+        c6_sim::query::district_adjacency(&sim.rules, &sim.game, center, DistrictKind::Campus);
     let appeal = c6_sim::geography::appeal(&sim.rules, &sim.game, center);
     let charges = sim.game.units.get(unit).unwrap().charges;
     choice(&mut sim, actor, command(unit, plot), true);
@@ -197,7 +199,7 @@ fn retained_feature_yields_adjacency_appeal_charges_repair_and_snapshot() {
     assert_eq!(after.food, before.food);
     assert_eq!(after.production, before.production + 200);
     assert_eq!(
-        c6_sim::query::district_adjacency(&sim.rules, &sim.game, center, "campus"),
+        c6_sim::query::district_adjacency(&sim.rules, &sim.game, center, DistrictKind::Campus),
         adjacency
     );
     assert_eq!(

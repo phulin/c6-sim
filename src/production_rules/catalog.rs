@@ -2,6 +2,7 @@
 //! evaluation. Serialized declarations are the canonical unit-rate definitions.
 use super::*;
 use crate::civilization::{Ability, traits::Trait};
+use crate::model::DistrictKind;
 use crate::ordinary_content;
 
 fn rule(
@@ -40,7 +41,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     use ProductionScope::{City, Empire};
     let mut out = Vec::new();
     let mut formation = rule(
-        Source::District("ikanda".into()),
+        Source::District(DistrictKind::Ikanda),
         UnitSelector::Domain(Domain::Land),
         25,
         City,
@@ -106,7 +107,7 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
         City,
     ));
     out.push(rule(
-        Source::District("cothon".into()),
+        Source::District(DistrictKind::Cothon),
         UnitSelector::Any(vec![
             UnitSelector::Key("settler".into()),
             UnitSelector::Domain(Domain::Sea),

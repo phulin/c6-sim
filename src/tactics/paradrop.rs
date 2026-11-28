@@ -1,4 +1,5 @@
 use super::{Command, is_escorted, military, move_escort, on_unit_enter};
+use crate::model::DistrictKind;
 use crate::{
     MovementPoints, air,
     geography::{self, definition},
@@ -98,7 +99,7 @@ impl<'a> Assessment<'a> {
                 View::Borrowed { game, player, .. } => {
                     game.districts.get(district).is_some_and(|site| {
                         site.plot == plot
-                            && site.kind == "aerodrome"
+                            && site.kind == DistrictKind::Aerodrome
                             && crate::production::district_operational(site)
                             && player.cities.contains(&site.city)
                             && game.cities.get(site.city).is_some_and(|city| {

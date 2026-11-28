@@ -1,4 +1,5 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     civilization::complete,
@@ -35,7 +36,13 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
         territory: [plot].into(),
         ..Default::default()
     });
-    district(g, id, plot, "city_center", ConstructionStatus::Complete);
+    district(
+        g,
+        id,
+        plot,
+        DistrictKind::CityCenter,
+        ConstructionStatus::Complete,
+    );
     g.board.get_mut(plot).unwrap().city = Some(id);
     let p = g.players.get_mut(owner).unwrap();
     p.cities.push(id);
@@ -55,16 +62,22 @@ fn district(
     g: &mut Game,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     construction: ConstructionStatus,
 ) -> DistrictId {
     claim(g, city, plot);
     let id = g.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
-        fortification: matches!(kind, "encampment" | "ikanda" | "thanh" | "oppidum")
-            .then(Default::default),
+        kind,
+        fortification: matches!(
+            kind,
+            DistrictKind::Encampment
+                | DistrictKind::Ikanda
+                | DistrictKind::Thanh
+                | DistrictKind::Oppidum
+        )
+        .then(Default::default),
         construction,
         construction_cost: 100,
         ..Default::default()
@@ -88,7 +101,9 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(14, 10, false, Plot::default());
     g.units = Default::default();
     g.systems.geography = Default::default();
@@ -222,10 +237,10 @@ fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
     };
 
     for (kind, tech) in [
-        ("encampment", "bronze_working"),
-        ("campus", "writing"),
-        ("industrial_zone", "apprenticeship"),
-        ("holy_site", "astrology"),
+        (DistrictKind::Encampment, "bronze_working"),
+        (DistrictKind::Campus, "writing"),
+        (DistrictKind::IndustrialZone, "apprenticeship"),
+        (DistrictKind::HolySite, "astrology"),
     ] {
         let (mut sim, own, _, _) = fixture();
         let warrior = foreign_warrior(&mut sim.game);
@@ -243,13 +258,13 @@ fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
         });
         sim.game.cities.get_mut(own).unwrap().governor = Some("reyna".into());
         match kind {
-            "campus" => sim.game.systems.congress.active.push(Enactment {
+            DistrictKind::Campus => sim.game.systems.congress.active.push(Enactment {
                 resolution: Resolution::BorderControl,
                 side: Side::A,
                 target: Target::Player(POLAND),
                 expires: sim.game.turn + 10,
             }),
-            "industrial_zone" => {
+            DistrictKind::IndustrialZone => {
                 sim.game
                     .systems
                     .culture
@@ -257,7 +272,7 @@ fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
                     .empire
                     .insert(POLAND, [(EmpireBonusKind::IndustrialCultureBomb, 1)].into());
             }
-            "holy_site" => {
+            DistrictKind::HolySite => {
                 let faith = religion(&mut sim.game, POLAND, own, "Polish faith");
                 sim.game
                     .world
@@ -290,7 +305,7 @@ fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
         assert_eq!(sim.game.rng, rng);
         let completed = format!("Completed {kind}");
         let mut expected = [completed.as_str(), EXPELLED];
-        if kind == "holy_site" {
+        if kind == DistrictKind::HolySite {
             expected.swap(0, 1);
         }
         let reported: Vec<_> = report
@@ -450,8 +465,9 @@ fn encampment_waits_for_actual_completion_and_does_not_repeat() {
     let (mut sim, own, foreign, engineer) = fixture();
     let faith = religion(&mut sim.game, POLAND, own, "Polish faith");
     let item = Production::District {
-        kind: "encampment".into(),
-        plot: TRIGGER, layout: Default::default(),
+        kind: DistrictKind::Encampment,
+        plot: TRIGGER,
+        layout: Default::default(),
     };
     assert!(
         sim.game
@@ -505,12 +521,13 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
         &mut sim.game,
         foreign,
         STOLEN,
-        "campus",
+        DistrictKind::Campus,
         ConstructionStatus::Placed,
     );
     let incomplete = Production::District {
-        kind: "campus".into(),
-        plot: STOLEN, layout: Default::default(),
+        kind: DistrictKind::Campus,
+        plot: STOLEN,
+        layout: Default::default(),
     };
     let wonder_plot = sim
         .game
@@ -522,7 +539,8 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
     claim(&mut sim.game, foreign, wonder_plot);
     let wonder = Production::Wonder {
         kind: "pyramids".into(),
-        plot: wonder_plot, layout: Default::default(),
+        plot: wonder_plot,
+        layout: Default::default(),
     };
     let unrelated = Production::Unit("warrior".into());
     let c = sim.game.cities.get_mut(foreign).unwrap();
@@ -568,7 +586,7 @@ fn protected_sites_radius_identity_and_founding_are_respected() {
         &mut sim.game,
         foreign,
         STOLEN,
-        "campus",
+        DistrictKind::Campus,
         ConstructionStatus::Complete,
     );
     let neighbors = sim.game.board.neighbors(TRIGGER);
@@ -809,16 +827,18 @@ fn jadwiga_holy_site_adjacency_is_already_executable() {
         &mut sim.game,
         own,
         holy,
-        "holy_site",
+        DistrictKind::HolySite,
         ConstructionStatus::Complete,
     );
     assert_eq!(
-        c6_sim::query::district_adjacency(&sim.rules, &sim.game, holy, "holy_site").faith,
+        c6_sim::query::district_adjacency(&sim.rules, &sim.game, holy, DistrictKind::HolySite)
+            .faith,
         100
     );
     sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();
     assert_eq!(
-        c6_sim::query::district_adjacency(&sim.rules, &sim.game, holy, "holy_site").faith,
+        c6_sim::query::district_adjacency(&sim.rules, &sim.game, holy, DistrictKind::HolySite)
+            .faith,
         0
     );
 }
@@ -832,7 +852,7 @@ fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
         &mut sim.game,
         own,
         holy,
-        "holy_site",
+        DistrictKind::HolySite,
         ConstructionStatus::Complete,
     );
     sim.game
@@ -851,7 +871,8 @@ fn jadwiga_relic_bonus_persists_through_district_and_building_pillage() {
             city: own,
             building: "temple".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
     });
     let polish = culture::city_yields(&sim.rules, &sim.game, own);
     sim.game.players.get_mut(POLAND).unwrap().leader = "trajan".into();

@@ -1,5 +1,6 @@
 //! Initial conditions for later-era starts. See `docs/getting-started.md#start-era`.
 use super::GameSpeed;
+use crate::model::DistrictKind;
 use crate::{
     civilization::{self, ContentKind},
     geography::{WonderId, WonderInstance, wonder_passable},
@@ -366,7 +367,7 @@ pub(crate) fn free_buildings(
     rules: &Ruleset,
     start: StartEra,
     player: &Player,
-    district: &str,
+    district: DistrictKind,
 ) -> impl Iterator<Item = Key> {
     BUILDINGS
         .iter()
@@ -374,8 +375,12 @@ pub(crate) fn free_buildings(
         .filter_map(move |(_, base)| {
             let key = civilization::replacement_for(rules, player, ContentKind::Building, base);
             let def = rules.buildings.get(key)?;
-            (civilization::is_kind(rules, ContentKind::District, district, &def.district)
-                && civilization::content_available(rules, player, ContentKind::Building, key))
+            (civilization::is_kind(
+                rules,
+                ContentKind::District,
+                district.as_str(),
+                def.district.as_str(),
+            ) && civilization::content_available(rules, player, ContentKind::Building, key))
             .then(|| key.into())
         })
 }

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use super::owner_activation::next_activation;
@@ -98,7 +99,7 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let capital = g.players.get(owner).unwrap().capital.is_none();
     let center = g.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -659,7 +660,7 @@ fn stock_hard_domain_switch_uses_the_remaining_edge_without_a_refill() {
         .insert("celestial_navigation".into());
     let harbor = game.districts.insert(District {
         city: harbor_city,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: PlotId(2),
         ..Default::default()
     });
@@ -800,7 +801,7 @@ fn completed_destination_districts_change_live_domestic_yields() {
     let district_plot = PlotId(3);
     let district = game.districts.insert(District {
         city: destination,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: district_plot,
         construction: Placed,
         ..Default::default()
@@ -887,7 +888,7 @@ fn stock_destination_district_yields_use_actual_installed_district_and_owner() {
 
     let district = game.districts.insert(District {
         city: destination,
-        kind: "seowon".into(),
+        kind: DistrictKind::Seowon,
         plot: PlotId(3),
         pillaged: true,
         ..Default::default()
@@ -897,7 +898,11 @@ fn stock_destination_district_yields_use_actual_installed_district_and_owner() {
         .unwrap()
         .districts
         .push(district);
-    rules.unique_content.get_mut("seowon").unwrap().replaces = Some("theater_square".into());
+    rules
+        .unique_content
+        .get_mut(DistrictKind::Seowon.as_str())
+        .unwrap()
+        .replaces = Some(DistrictKind::TheaterSquare.as_str().into());
     assert_eq!(
         route_yields(&rules, &game),
         Yields {
@@ -905,7 +910,7 @@ fn stock_destination_district_yields_use_actual_installed_district_and_owner() {
             ..foreign_city_center
         }
     );
-    rules.districts.remove("seowon");
+    rules.districts.remove(DistrictKind::Seowon);
     assert_eq!(route_yields(&rules, &game), foreign_city_center);
 
     let city = game.cities.get_mut(destination).unwrap();
@@ -921,14 +926,18 @@ fn authored_destination_district_yields_keep_operating_family_contributions() {
     let route = start(&rules, &mut game, trader, destination);
     let district = game.districts.insert(District {
         city: destination,
-        kind: "seowon".into(),
+        kind: DistrictKind::Seowon,
         plot: PlotId(3),
         ..Default::default()
     });
     let city = game.cities.get_mut(destination).unwrap();
     city.districts = vec![district];
     city.owner = PlayerId(1);
-    rules.unique_content.get_mut("seowon").unwrap().replaces = Some("theater_square".into());
+    rules
+        .unique_content
+        .get_mut(DistrictKind::Seowon.as_str())
+        .unwrap()
+        .replaces = Some(DistrictKind::TheaterSquare.as_str().into());
     let route_yields =
         |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
     let base = Yields {
@@ -1177,7 +1186,7 @@ fn plunder_uses_live_endpoint_yields_and_rounds_before_the_reward_modifier() {
     // These live changes increase the route's origin yields and add destination yields.
     let campus = game.districts.insert(District {
         city: destination,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: PlotId(3),
         ..Default::default()
     });
@@ -1569,12 +1578,12 @@ fn ordinary_plunder_sweeps_enemy_traders_in_plot_entry_order() {
     assert_eq!(game.units.get(first).unwrap().plot, plot);
     let later = add_unit(&mut game, owner, "trader", plot);
     let mut route = game.trade_routes.get(first_route).unwrap().clone();
-    let mut add_route = |trader, endpoint, district: &str| {
+    let mut add_route = |trader, endpoint, district: DistrictKind| {
         let mut itinerary = route.clone();
         let destination = city(&mut game, owner, PlotId(endpoint));
         let district = game.districts.insert(District {
             city: destination,
-            kind: district.into(),
+            kind: district,
             ..Default::default()
         });
         game.cities
@@ -1588,8 +1597,8 @@ fn ordinary_plunder_sweeps_enemy_traders_in_plot_entry_order() {
         itinerary.path_domains.truncate(itinerary.path.len());
         game.trade_routes.insert(itinerary)
     };
-    let later_route = add_route(later, 4, "government_plaza");
-    let entry_route = add_route(entry, 3, "campus");
+    let later_route = add_route(later, 4, DistrictKind::GovernmentPlaza);
+    let entry_route = add_route(entry, 3, DistrictKind::Campus);
 
     let immune_owner = game.players.insert(Player {
         kind: PlayerKind::Major,
@@ -2433,7 +2442,7 @@ fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
     let host = city(&mut game, actor, host_plot);
     let campus = game.districts.insert(District {
         city: host,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: campus_plot,
         buildings: ["library".into(), "university".into()].into(),
         ..Default::default()
@@ -2745,7 +2754,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     let site_plot = PlotId(1);
     let site = game.districts.insert(District {
         city: origin,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         plot: site_plot,
         buildings: ["shrine".into(), "stave_church".into()].into(),
         ..Default::default()
@@ -2872,12 +2881,40 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
 
     game.board.get_mut(PlotId(2)).unwrap().road = c6_sim::RouteTier::Railroad;
     for (city, owner, plot, kind, construction, pillaged) in [
-        (foreign, neighbor, 3, "encampment", Placed, false),
-        (foreign, neighbor, 5, "campus", Complete, false),
-        (foreign, neighbor, 7, "lavra", Complete, false),
-        (foreign, neighbor, 8, "theater_square", Complete, true),
-        (foreign, neighbor, 9, "aqueduct", Complete, false),
-        (domestic, actor, 10, "commercial_hub", Complete, false),
+        (
+            foreign,
+            neighbor,
+            3,
+            DistrictKind::Encampment,
+            Placed,
+            false,
+        ),
+        (foreign, neighbor, 5, DistrictKind::Campus, Complete, false),
+        (foreign, neighbor, 7, DistrictKind::Lavra, Complete, false),
+        (
+            foreign,
+            neighbor,
+            8,
+            DistrictKind::TheaterSquare,
+            Complete,
+            true,
+        ),
+        (
+            foreign,
+            neighbor,
+            9,
+            DistrictKind::Aqueduct,
+            Complete,
+            false,
+        ),
+        (
+            domestic,
+            actor,
+            10,
+            DistrictKind::CommercialHub,
+            Complete,
+            false,
+        ),
     ] {
         let plot = PlotId(plot);
         let district = game.districts.insert(District {
@@ -3023,7 +3060,7 @@ fn follower_trade_modifiers_use_authored_rates_and_fall_back_by_channel() {
         let owner = game.cities.get(city).unwrap().owner;
         let site = game.districts.insert(District {
             city,
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot,
             buildings: ["shrine".into(), "temple".into()].into(),
             ..Default::default()
@@ -3145,10 +3182,12 @@ fn follower_trade_modifier_validation_requires_a_supported_recipient() {
     let mut rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
     let rule = rules.beliefs["religious_community"].modifier_rules[0].clone();
+    // An uninstalled district family.
+    let observatory = rules.districts.remove(DistrictKind::Observatory).unwrap();
     for (index, invalid) in [
         (0, TradeRoute(DestinationIsSourceCity)),
         (1, TradeRoute(Domestic)),
-        (2, TradeRouteDistrictFamily("missing".into())),
+        (2, TradeRouteDistrictFamily(DistrictKind::Observatory)),
     ] {
         let mut invalid_rule = rule.clone();
         invalid_rule.conditions[index] = invalid;
@@ -3163,6 +3202,9 @@ fn follower_trade_modifier_validation_requires_a_supported_recipient() {
             "{error}"
         );
     }
+    rules
+        .districts
+        .insert(DistrictKind::Observatory, observatory);
     let mut invalid_rule = rule.clone();
     invalid_rule.operations = vec![Operation::Add(Value::Food(200))];
     rules
@@ -3212,7 +3254,7 @@ fn great_zimbabwe_counts_live_bonus_resources_within_three_hexes_of_its_origin()
     game.board.get_mut(PlotId(0)).unwrap().resource = Some("silk".into());
     let mut commercial_hub = District {
         city: origin,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: hub,
         ..Default::default()
     };
@@ -3479,7 +3521,7 @@ fn market_economy_preserves_legacy_resource_gold_and_policy_effect_order() {
     }
     let campus = game.districts.insert(District {
         city: destination,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: PlotId(3),
         ..Default::default()
     });
@@ -3870,7 +3912,7 @@ fn stock_tunnel_efficiency_counts_the_origin_and_needs_district_gold() {
     let canal = game.districts.insert(District {
         city: origin,
         plot: canal_plot,
-        kind: "canal".into(),
+        kind: DistrictKind::Canal,
         ..Default::default()
     });
     game.cities.get_mut(origin).unwrap().districts.push(canal);
@@ -3880,7 +3922,7 @@ fn stock_tunnel_efficiency_counts_the_origin_and_needs_district_gold() {
     let district = game.districts.insert(District {
         city: destination,
         plot: PlotId(7),
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         pillaged: true,
         ..Default::default()
     });

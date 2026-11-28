@@ -3,6 +3,7 @@ use super::{
     SelectionPlan, apply_investment, apply_selection, continuous, placed_district,
     plan_queue_activation, release_unstarted, retire_active, unavailable_building_repair,
 };
+use crate::model::DistrictKind;
 use crate::{
     ids::CityId,
     model::{City, DistrictLayout, Game, Production, WonderLayout},
@@ -308,7 +309,6 @@ pub(crate) fn plan_queue_edit(
             );
             if starting || spatial {
                 let mut item = item.clone();
-                item.bind_district_kind(game.systems.district_types.as_ref());
                 item.bind_wonder_kind(game.systems.wonder_types.as_ref());
                 if stock_spatial_order(rules, &item) {
                     let placed = placed_wonder_order(c, &item);
@@ -608,19 +608,16 @@ pub(super) fn validate_queue(
                         .is_some_and(|district| district.layout == *layout)
                 } else {
                     stock
-                        && kind != "city_center"
+                        && *kind != DistrictKind::CityCenter
                         && *plot != c.plot
                         && geometry.distance(c.plot, *plot).is_some_and(|d| d <= 3)
-                        && rules
-                            .districts
-                            .get(kind.as_str())
-                            .is_some_and(|def| match layout {
-                                DistrictLayout::SinglePlot => !def.naval_passage,
-                                DistrictLayout::NavalPassage { ports } => {
-                                    def.naval_passage
-                                        && crate::canals::ports_valid(geometry, *plot, *ports)
-                                }
-                            })
+                        && rules.districts.get(*kind).is_some_and(|def| match layout {
+                            DistrictLayout::SinglePlot => !def.naval_passage,
+                            DistrictLayout::NavalPassage { ports } => {
+                                def.naval_passage
+                                    && crate::canals::ports_valid(geometry, *plot, *ports)
+                            }
+                        })
                 }
             }
             Production::Wonder { .. } if entry.explicit_wonder() => {

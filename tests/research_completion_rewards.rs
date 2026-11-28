@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -53,10 +54,10 @@ fn state_workforce_requires_a_completed_specialty_district() {
     };
 
     for (plot, (kind, construction)) in [
-        ("city_center", ConstructionStatus::Complete),
-        ("aqueduct", ConstructionStatus::Complete),
-        ("thanh", ConstructionStatus::Complete),
-        ("campus", ConstructionStatus::Placed),
+        (DistrictKind::CityCenter, ConstructionStatus::Complete),
+        (DistrictKind::Aqueduct, ConstructionStatus::Complete),
+        (DistrictKind::Thanh, ConstructionStatus::Complete),
+        (DistrictKind::Campus, ConstructionStatus::Placed),
     ]
     .into_iter()
     .enumerate()
@@ -78,7 +79,7 @@ fn state_workforce_requires_a_completed_specialty_district() {
     assert!(eligible(&game));
 
     let district = game.districts.get_mut(specialty).unwrap();
-    district.kind = "lavra".into();
+    district.kind = DistrictKind::Lavra;
     district.pillaged = true;
     assert!(eligible(&game));
 

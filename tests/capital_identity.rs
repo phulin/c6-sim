@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     capital,
     civilization::CivilizationSelection,
@@ -55,7 +56,9 @@ fn fixture_with_city_states(city_states: u32) -> Simulator {
         player.known_plots.clear();
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut game.board.plots {
         tile.terrain = Terrain::Grassland;
         tile.hills = false;
@@ -100,7 +103,7 @@ fn cothon(sim: &mut Simulator, city: CityId) -> DistrictId {
     let plot = sim.game.board.neighbors(plot)[0];
     let district = sim.game.districts.insert(District {
         city,
-        kind: "cothon".into(),
+        kind: DistrictKind::Cothon,
         plot,
         ..Default::default()
     });
@@ -297,7 +300,7 @@ fn stock_palace_strengthens_its_capitals_encampment() {
     let plot = PlotId(102);
     let encampment = sim.game.districts.insert(District {
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         ..Default::default()
     });
@@ -491,7 +494,8 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
             city: old,
             building: "palace".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
     });
     sim.execute(DIDO, move_capital(next)).unwrap();
     assert!(sim.validate(DIDO, &move_capital(parallel)).is_err());
@@ -506,7 +510,14 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     );
     assert_eq!(palace_slots(&sim, old), 0);
     assert_eq!(palace_slots(&sim, next), 1);
-    assert_eq!(sim.game.systems.culture.works[0].location.slot().unwrap().city, next);
+    assert_eq!(
+        sim.game.systems.culture.works[0]
+            .location
+            .slot()
+            .unwrap()
+            .city,
+        next
+    );
     assert!(
         !sim.game
             .districts
@@ -634,7 +645,7 @@ fn move_capital_relocates_a_foreign_held_domination_claim() {
     keep(&mut sim, DIDO, foreign);
     assert_eq!(
         sim.game.districts.get(foreign_cothon).unwrap().kind,
-        "cothon"
+        DistrictKind::Cothon
     );
     assert!(sim.validate(DIDO, &move_capital(foreign)).is_err());
     capture(&mut sim, DIDO, roman_capital);

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -262,7 +263,7 @@ fn stock_air_attack_hits_a_defensible_site_before_armed_residents() {
     let plot = PlotId(3);
     let district = game.districts.insert(District {
         city: defender_city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         fortification: Some(fortifications::DistrictFortification {
             inner_hp: 0,
@@ -901,7 +902,7 @@ fn air_strikes_resolve_city_and_encampment_defense_layers_separately() {
     let plot = PlotId(2);
     let district = g.districts.insert(District {
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         fortification: Some(Default::default()),
         ..Default::default()

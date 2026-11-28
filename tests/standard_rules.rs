@@ -158,7 +158,7 @@ fn ordinary_building_requirements_and_unpowered_values() {
     );
     for (id, building) in &rules.buildings {
         assert!(
-            rules.districts.contains_key(&building.district),
+            rules.districts.contains_key(building.district),
             "{id}: {}",
             building.district
         );

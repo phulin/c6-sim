@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 
@@ -211,13 +212,17 @@ fn training_city(game: &mut Game) -> CityId {
     p.capital = Some(city);
     game.board.get_mut(center).unwrap().city = Some(city);
     for (q, kind, buildings) in [
-        (8, "city_center", &[][..]),
+        (8, DistrictKind::CityCenter, &[][..]),
         (
             9,
-            "encampment",
+            DistrictKind::Encampment,
             &["barracks", "armory", "military_academy"][..],
         ),
-        (7, "harbor", &["lighthouse", "shipyard", "seaport"][..]),
+        (
+            7,
+            DistrictKind::Harbor,
+            &["lighthouse", "shipyard", "seaport"][..],
+        ),
     ] {
         let plot = plot(game, q, 4);
         let district = game.districts.insert(District {
@@ -233,7 +238,7 @@ fn training_city(game: &mut Game) -> CityId {
         let tile = game.board.get_mut(plot).unwrap();
         tile.owner = Some(A);
         tile.district = Some(district);
-        if kind == "harbor" {
+        if kind == DistrictKind::Harbor {
             tile.terrain = Terrain::Coast;
         }
     }

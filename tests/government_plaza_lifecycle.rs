@@ -1,4 +1,5 @@
 //! Government Plaza construction, policy availability and ownership transitions.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -132,7 +133,7 @@ fn plaza(s: &mut Simulator, city: CityId, plot: PlotId) -> DistrictId {
         s,
         city,
         Production::District {
-            kind: "government_plaza".into(),
+            kind: DistrictKind::GovernmentPlaza,
             plot,
             layout: Default::default(),
         },
@@ -652,7 +653,7 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
         &mut s,
         city,
         Production::District {
-            kind: "theater_square".into(),
+            kind: DistrictKind::TheaterSquare,
             plot: theatre_plot,
             layout: Default::default(),
         },
@@ -765,7 +766,7 @@ fn malformed_history_rewards_definitions_and_multiple_physical_plazas_reject() {
     let id = game.districts.insert(District {
         city,
         plot: PlotId(plot.0 + 1),
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
@@ -783,7 +784,7 @@ fn malformed_history_rewards_definitions_and_multiple_physical_plazas_reject() {
 fn physical_uniqueness_reserves_placed_pillaged_sites_and_allows_same_site_resume() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     let item = Production::District {
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         plot,
         layout: Default::default(),
     };
@@ -813,7 +814,7 @@ fn physical_uniqueness_reserves_placed_pillaged_sites_and_allows_same_site_resum
         .cities
         .push(second_city);
     let another = Production::District {
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         plot: second_plot,
         layout: Default::default(),
     };
@@ -1277,7 +1278,7 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
     let (mut s, city, plot) = fixture(Ruleset::stock());
     let id = s.game.districts.insert(District {
         city,
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         plot,
         ..Default::default()
     });
@@ -1411,7 +1412,7 @@ fn queued_completion_keeps_recorded_actor_when_recipient_already_has_a_plaza() {
     let retained = s.game.districts.insert(District {
         city: other,
         plot: other_plot,
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         ..Default::default()
     });
     s.game

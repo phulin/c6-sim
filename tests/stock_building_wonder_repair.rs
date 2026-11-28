@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, GameConfig, Simulator,
     air::{self, Command as Air, Device, Launcher},
@@ -60,7 +61,7 @@ fn claim(sim: &mut Simulator, city: CityId, plot: PlotId) {
 fn campus(sim: &mut Simulator, city: CityId, plot: PlotId) -> DistrictId {
     claim(sim, city, plot);
     let id = sim.game.districts.insert(District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         city,
         plot,
         buildings: ["library".to_owned()].into(),
@@ -226,7 +227,7 @@ fn wonder_prerequisite_building_is_city_wide_and_invalidity_retires_the_order() 
     sim.game.systems.congress.active.push(Enactment {
         resolution: Resolution::UrbanDevelopment,
         side: Side::B,
-        target: Target::District("campus".into()),
+        target: Target::District(DistrictKind::Campus),
         expires: sim.game.turn + 30,
     });
     assert!(!has_choice(
@@ -432,7 +433,7 @@ fn power_projects_discard_only_the_plant_repair_they_supersede() {
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: "industrial_zone".into(),
+        kind: DistrictKind::IndustrialZone,
         buildings: ["workshop".into(), "factory".into(), plant.into()].into(),
         ..Default::default()
     });

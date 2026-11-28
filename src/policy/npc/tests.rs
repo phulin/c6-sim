@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     MovementPoints, Simulator,
     engine::Obligation,
@@ -363,13 +364,13 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
     for (plot, kind, buildings, fortification) in [
         (
             center,
-            "city_center",
+            DistrictKind::CityCenter,
             ["ancient_walls".to_string()].into_iter().collect(),
             None,
         ),
         (
             neighbors[0],
-            "encampment",
+            DistrictKind::Encampment,
             Default::default(),
             Some(Default::default()),
         ),
@@ -1081,7 +1082,7 @@ fn free_city_wander_fixture(home_distance: i32) -> (Simulator, PlayerId, CityId,
     let home = authored_city(&mut sim, actor, home_plot);
     let center = sim.game.insert_district(crate::model::District {
         city: home,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: home_plot,
         ..Default::default()
     });
@@ -1447,7 +1448,7 @@ fn npc_optional_founding_uses_the_draws_after_move_to_representatives() {
     let holy_site = sim.game.districts.insert(District {
         city,
         plot: center,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         ..Default::default()
     });
     let state = sim.game.cities.get_mut(city).unwrap();

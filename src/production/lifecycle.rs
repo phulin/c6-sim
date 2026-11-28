@@ -137,7 +137,6 @@ fn plan_from_source(
     item.bind_unit_kind(&game.units);
     item.bind_project_kind(game.systems.project_names.as_ref());
     item.bind_building_kind(game.systems.building_names.as_ref());
-    item.bind_district_kind(game.systems.district_types.as_ref());
     item.bind_wonder_kind(game.systems.wonder_types.as_ref());
     let from_queue = queue_entry.is_some();
     if c.production.as_ref() == Some(&item) {
@@ -1080,7 +1079,7 @@ fn remove_adjacent_canals(
                 d.city == city
                     && d.plot == neighbor
                     && !district_completed(d)
-                    && crate::canals::is_canal(rules, &d.kind)
+                    && crate::canals::is_canal(rules, d.kind)
             })
         {
             crate::lifecycle::remove_district(rules, game, id);
@@ -1177,8 +1176,8 @@ pub(crate) fn district_order_removed(
             crate::civilization::infrastructure::same_family(
                 rules,
                 crate::civilization::ContentKind::District,
-                &district.kind,
-                &d.district,
+                district.kind.as_str(),
+                d.district.as_str(),
             )
         }),
         _ => false,
@@ -1208,11 +1207,11 @@ pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, distri
             crate::production::wonder_site_removed(rules, game, *plot);
         }
     }
-    let another_dam = district.kind == "dam"
+    let another_dam = district.kind == DistrictKind::Dam
         && game
             .districts
             .iter()
-            .any(|(_, d)| d.city == district.city && d.kind == "dam");
+            .any(|(_, d)| d.city == district.city && d.kind == DistrictKind::Dam);
     let Some(c) = game.cities.get_mut(district.city) else {
         return;
     };
@@ -1656,7 +1655,7 @@ mod tests {
         });
         let center = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });

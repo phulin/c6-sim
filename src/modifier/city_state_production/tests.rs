@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     Command, Simulator,
     city_economy::HappinessLevel,
@@ -17,7 +18,7 @@ use std::sync::Arc;
 fn fixture(mut rules: Ruleset) -> (Simulator, PlayerId, CityId) {
     rules
         .districts
-        .get_mut("city_center")
+        .get_mut(DistrictKind::CityCenter)
         .unwrap()
         .base_yields
         .production = 2;
@@ -281,8 +282,8 @@ fn city_state_military_production_counts_effective_combat_units_once_under_curre
 fn city_state_production_selects_exact_buildings_districts_and_repairs() {
     let (mut sim, owner, city) = fixture(Ruleset::stock());
     let plot = sim.game.cities.get(city).unwrap().plot;
-    let district_item = |kind: &str| Production::District {
-        kind: kind.into(),
+    let district_item = |kind: DistrictKind| Production::District {
+        kind,
         plot,
         layout: Default::default(),
     };
@@ -291,12 +292,12 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
         query::production_yield(&sim.rules, &sim.game, city, 150)
     };
     let categories = [
-        (CityStateCategory::Cultural, "theater_square"),
-        (CityStateCategory::Industrial, "industrial_zone"),
-        (CityStateCategory::Militaristic, "encampment"),
-        (CityStateCategory::Religious, "holy_site"),
-        (CityStateCategory::Scientific, "campus"),
-        (CityStateCategory::Trade, "commercial_hub"),
+        (CityStateCategory::Cultural, DistrictKind::TheaterSquare),
+        (CityStateCategory::Industrial, DistrictKind::IndustrialZone),
+        (CityStateCategory::Militaristic, DistrictKind::Encampment),
+        (CityStateCategory::Religious, DistrictKind::HolySite),
+        (CityStateCategory::Scientific, DistrictKind::Campus),
+        (CityStateCategory::Trade, DistrictKind::CommercialHub),
     ];
     for (category, favored) in categories {
         sim.game
@@ -312,8 +313,8 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
                 if favored == district { 900 } else { 150 }
             );
         }
-        assert_eq!(quote(&mut sim, district_item("harbor")), 900);
-        assert_eq!(quote(&mut sim, district_item("cothon")), 150);
+        assert_eq!(quote(&mut sim, district_item(DistrictKind::Harbor)), 900);
+        assert_eq!(quote(&mut sim, district_item(DistrictKind::Cothon)), 150);
     }
     for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"] {
         assert_eq!(quote(&mut sim, Production::Building(wall.into())), 450);
@@ -346,7 +347,7 @@ fn city_state_production_selects_exact_buildings_districts_and_repairs() {
     sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
     let harbor = sim.game.insert_district(District {
         city,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: coast,
         pillaged: true,
         ..District::default()

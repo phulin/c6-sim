@@ -769,7 +769,7 @@ impl<'a> Orders<'a> {
     ) -> bool {
         pillage::district_target_allowed(
             self.rules,
-            &district.kind,
+            district.kind,
             district.construction,
             district.pillaged,
             buildings.unpillaged().map(String::as_str),

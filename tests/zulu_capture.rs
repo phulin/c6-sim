@@ -1,4 +1,5 @@
 //! Synthetic public-documentation profile; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -65,7 +66,7 @@ fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityI
     });
     let center = g.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });

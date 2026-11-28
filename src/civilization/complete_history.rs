@@ -1,5 +1,6 @@
 //! Contextual civilization history rules.
 use super::*;
+use crate::model::DistrictKind;
 
 /// Research known before the first player decision, independent of city founding.
 pub fn starting_technologies(r: &Ruleset, player: &Player) -> &'static [&'static str] {
@@ -185,14 +186,14 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     }
                 }
                 Production::District { kind, plot, .. } => {
-                    let fam = family(r, kind).to_owned();
-                    if fam == "encampment" && owns(r, g, actor, Trait::GoldenLiberty) {
+                    let fam = DistrictKind::from_key(family(r, kind.as_str())).unwrap_or(*kind);
+                    if fam == DistrictKind::Encampment && owns(r, g, actor, Trait::GoldenLiberty) {
                         log.extend(city_culture_bomb(r, g, actor, city, *plot, true));
                     }
-                    if fam == "harbor" && owns(r, g, actor, Trait::GroteRivieren) {
+                    if fam == DistrictKind::Harbor && owns(r, g, actor, Trait::GroteRivieren) {
                         log.extend(city_culture_bomb(r, g, actor, city, *plot, true));
                     }
-                    if fam != "city_center"
+                    if fam != DistrictKind::CityCenter
                         && owns(r, g, actor, Trait::NinuIluSirum)
                         && g.systems
                             .civilization
@@ -200,16 +201,16 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                             .entry(actor)
                             .or_default()
                             .first_districts
-                            .insert(fam.clone())
+                            .insert(fam)
                     {
-                        if fam != "government_plaza"
-                            && r.districts.get(kind.as_str()).is_some_and(|d| d.specialty)
+                        if fam != DistrictKind::GovernmentPlaza
+                            && r.districts.get(*kind).is_some_and(|d| d.specialty)
                         {
                             let building = r
                                 .buildings
                                 .iter()
                                 .filter(|(key, b)| {
-                                    family(r, &b.district) == fam
+                                    family(r, b.district.as_str()) == fam.as_str()
                                         && crate::query::truth_can_construct_building(
                                             r, g, city, key,
                                         )
@@ -228,16 +229,17 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                             g.players.get_mut(actor).unwrap().unassigned_envoys += 1;
                         }
                     }
-                    if kind == "acropolis" {
+                    if *kind == DistrictKind::Acropolis {
                         g.players.get_mut(actor).unwrap().unassigned_envoys += 1;
                     }
-                    if kind == "oppidum" {
+                    if *kind == DistrictKind::Oppidum {
                         grant_boost(r, g, actor, "apprenticeship", false);
                     }
-                    if owns(r, g, actor, Trait::Emancipation) && fam == "industrial_zone" {
+                    if owns(r, g, actor, Trait::Emancipation) && fam == DistrictKind::IndustrialZone
+                    {
                         free_melee(r, g, actor, c.plot);
                     }
-                    if kind == "royal_navy_dockyard"
+                    if *kind == DistrictKind::RoyalNavyDockyard
                         && owns(r, g, actor, Trait::PaxBritannica)
                         && let Some(key) = best_unit(r, g, actor, UnitClass::NavalMelee)
                     {
@@ -245,7 +247,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                             r, g, actor, &key, *plot, city,
                         );
                     }
-                    if kind == "hippodrome" {
+                    if *kind == DistrictKind::Hippodrome {
                         free_cavalry(r, g, actor, c.plot);
                     }
                 }
@@ -267,16 +269,18 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     if owns(r, g, actor, Trait::Emancipation)
                         && r.buildings
                             .get(kind.as_str())
-                            .is_some_and(|d| d.district == "industrial_zone")
+                            .is_some_and(|d| d.district == DistrictKind::IndustrialZone)
                     {
                         free_melee(r, g, actor, c.plot);
                     }
                     if r.buildings
                         .get(kind.as_str())
-                        .is_some_and(|d| d.district == "entertainment_complex")
-                        && c.districts
-                            .iter()
-                            .any(|id| g.districts.get(*id).is_some_and(|d| d.kind == "hippodrome"))
+                        .is_some_and(|d| d.district == DistrictKind::EntertainmentComplex)
+                        && c.districts.iter().any(|id| {
+                            g.districts
+                                .get(*id)
+                                .is_some_and(|d| d.kind == DistrictKind::Hippodrome)
+                        })
                     {
                         free_cavalry(r, g, actor, c.plot);
                     }
@@ -557,12 +561,16 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .districts
                     .iter()
                     .filter_map(|id| g.districts.get(*id))
-                    .map(|d| family(r, &d.kind).to_owned())
+                    .filter_map(|d| DistrictKind::from_key(family(r, d.kind.as_str())))
                     .collect();
                 for kind in districts {
-                    match kind.as_str() {
-                        "encampment" | "campus" => random_boost(r, g, actor, false, None),
-                        "holy_site" | "theater_square" => random_boost(r, g, actor, true, None),
+                    match kind {
+                        DistrictKind::Encampment | DistrictKind::Campus => {
+                            random_boost(r, g, actor, false, None)
+                        }
+                        DistrictKind::HolySite | DistrictKind::TheaterSquare => {
+                            random_boost(r, g, actor, true, None)
+                        }
                         _ => {}
                     }
                 }

@@ -1,4 +1,5 @@
 //! Gathering Storm-inspired space race and expedition settlement.
+use crate::model::DistrictKind;
 use crate::{
     content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId},
@@ -8,7 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const SPACEPORT: &str = "spaceport";
+pub const SPACEPORT: &str = DistrictKind::Spaceport.as_str();
 /// The Exoplanet Expedition destination in light-years at Standard Game Speed.
 pub const EXPEDITION_DESTINATION: u32 = 50;
 const TERRESTRIAL_POWER: u32 = 5;

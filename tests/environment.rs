@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/vegetation.rs"]
@@ -457,7 +458,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     game.players.get_mut(actor).unwrap().cities.push(city);
     let d = game.districts.insert(District {
         city,
-        kind: "industrial_zone".into(),
+        kind: DistrictKind::IndustrialZone,
         plot,
         buildings: [
             "factory".into(),
@@ -1111,7 +1112,7 @@ fn stock_coastal_flooding_changes_only_the_scheduled_tier() {
     let district = game.districts.insert(District {
         city,
         plot: owned,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         buildings: ["shrine".into(), "dar_e_mehr".into()].into(),
         ..District::default()
     });
@@ -1271,7 +1272,7 @@ fn stock_coastal_submergence_handles_occupants_before_terrain_changes() {
     }
     let target = game.districts.insert(District {
         city,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: spy_plot,
         ..District::default()
     });
@@ -1997,14 +1998,15 @@ fn seeded_maps_offer_a_checked_dam_site_in_the_starting_city() {
                 .iter()
                 .copied()
                 .filter(|&plot| {
-                    query::can_place_district(&rules, &sim.game, city, plot, "dam").is_ok()
+                    query::can_place_district(&rules, &sim.game, city, plot, DistrictKind::Dam)
+                        .is_ok()
                 })
                 .collect();
             sites
                 .into_iter()
                 .find(|&plot| {
                     let production = Production::District {
-                        kind: "dam".into(),
+                        kind: DistrictKind::Dam,
                         plot,
                         layout: Default::default(),
                     };

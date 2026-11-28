@@ -92,7 +92,7 @@ pub fn city_condition<K: AsRef<str>>(
                     && crate::civilization::is_kind(
                         rules,
                         crate::civilization::ContentKind::District,
-                        &d.kind,
+                        d.kind.as_str(),
                         k,
                     )
             })
@@ -143,7 +143,7 @@ pub fn has_district(game: &Game, city: CityId) -> bool {
         .into_iter()
         .flat_map(|c| &c.districts)
         .filter_map(|id| game.districts.get(*id))
-        .any(|d| crate::production::district_operational(d) && d.kind != "city_center")
+        .any(|d| crate::production::district_operational(d) && d.kind != DistrictKind::CityCenter)
 }
 pub fn government_building_count(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
@@ -154,16 +154,19 @@ pub fn government_building_count(rules: &Ruleset, game: &Game, city: CityId) -> 
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| {
             crate::production::district_operational(d)
-                && ["government_plaza", "diplomatic_quarter"]
-                    .iter()
-                    .any(|kind| {
-                        crate::civilization::is_kind(
-                            rules,
-                            crate::civilization::ContentKind::District,
-                            &d.kind,
-                            kind,
-                        )
-                    })
+                && [
+                    DistrictKind::GovernmentPlaza,
+                    DistrictKind::DiplomaticQuarter,
+                ]
+                .iter()
+                .any(|kind| {
+                    crate::civilization::is_kind(
+                        rules,
+                        crate::civilization::ContentKind::District,
+                        d.kind.as_str(),
+                        kind.as_str(),
+                    )
+                })
         })
         .map(|d| d.operating_buildings().count() as i32)
         .sum::<i32>()
@@ -181,10 +184,7 @@ pub fn specialty_district_count(rules: &Ruleset, game: &Game, city: CityId) -> u
         .filter_map(|id| game.districts.get(*id))
         .filter(|d| {
             crate::production::district_operational(d)
-                && rules
-                    .districts
-                    .get(d.kind.as_str())
-                    .is_some_and(|def| def.specialty)
+                && rules.districts.get(d.kind).is_some_and(|def| def.specialty)
         })
         .count() as u32
 }
@@ -682,7 +682,7 @@ pub fn building_yield_percent(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    district: &str,
+    district: DistrictKind,
 ) -> Yields {
     crate::modifier::building_yield_percents(rules, game, city, district)
 }
@@ -706,16 +706,16 @@ pub fn extra_district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind
         })
         .count() as i32
         * 100;
-    match kind {
-        "commercial_hub" => Yields {
+    match DistrictKind::from_key(kind) {
+        Some(DistrictKind::CommercialHub) => Yields {
             gold: n,
             ..Yields::ZERO
         },
-        "theater_square" => Yields {
+        Some(DistrictKind::TheaterSquare) => Yields {
             culture: n,
             ..Yields::ZERO
         },
-        "industrial_zone" => Yields {
+        Some(DistrictKind::IndustrialZone) => Yields {
             production: n,
             ..Yields::ZERO
         },
@@ -958,8 +958,8 @@ pub(crate) fn faith_building_purchase_allowed(
     entertainment_faith_purchase: impl FnOnce() -> bool,
 ) -> bool {
     matches!(
-        building.district.as_str(),
-        "entertainment_complex" | "water_park"
+        building.district,
+        DistrictKind::EntertainmentComplex | DistrictKind::WaterPark
     ) && entertainment_faith_purchase()
 }
 
@@ -1040,18 +1040,25 @@ pub fn adjacency_conversion(
     let mut out = Yields::ZERO;
     for e in active_policy_effects(rules, game, actor) {
         match e {
-            PolicyEffect::IndustrialAdjacencyFood if kind == "industrial_zone" => {
+            PolicyEffect::IndustrialAdjacencyFood
+                if kind == DistrictKind::IndustrialZone.as_str() =>
+            {
                 out.food += adjacency.production
             }
-            PolicyEffect::CampusAdjacencyProduction if kind == "campus" => {
+            PolicyEffect::CampusAdjacencyProduction if kind == DistrictKind::Campus.as_str() => {
                 out.production += adjacency.science
             }
             PolicyEffect::CommercialAdjacencyScience
-                if matches!(kind, "commercial_hub" | "harbor") =>
+                if matches!(
+                    DistrictKind::from_key(kind),
+                    Some(DistrictKind::CommercialHub | DistrictKind::Harbor)
+                ) =>
             {
                 out.science += adjacency.gold
             }
-            PolicyEffect::CampusAdjacencyGold if kind == "campus" => out.gold += adjacency.science,
+            PolicyEffect::CampusAdjacencyGold if kind == DistrictKind::Campus.as_str() => {
+                out.gold += adjacency.science
+            }
             _ => {}
         }
     }
@@ -1098,7 +1105,9 @@ pub fn spaceport_resource_and_power(rules: &Ruleset, game: &Game, city: CityId) 
         && c.districts
             .iter()
             .filter_map(|d| game.districts.get(*d))
-            .any(|d| crate::production::district_operational(d) && d.kind == "spaceport")
+            .any(|d| {
+                crate::production::district_operational(d) && d.kind == DistrictKind::Spaceport
+            })
     {
         3
     } else {

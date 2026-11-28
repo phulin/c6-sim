@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -36,7 +37,9 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;
@@ -394,7 +397,9 @@ fn buildings_pillaged_before_district_and_persist_repair() {
     use c6_sim::{Simulator, engine::Command as EngineCommand, systems::SystemCommand};
     let (r, mut g) = fixture();
     g.world.victory_conditions = VictoryConditions::from_enabled(
-        VictoryKind::ALL.into_iter().filter(|&kind| kind != VictoryKind::Domination),
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
     );
     let u = unit(&mut g, 0, "warrior", 0);
     let owner = PlayerId(1);
@@ -416,13 +421,13 @@ fn buildings_pillaged_before_district_and_persist_repair() {
     let city_center = g.districts.insert(District {
         city: c,
         plot: center,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     let d = g.districts.insert(District {
         city: c,
         plot: campus,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         buildings: ["library".into()].into(),
         construction_cost: 5400,
         ..Default::default()

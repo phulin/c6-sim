@@ -2,6 +2,7 @@
 //! Timings cover one expedition speed query and one pass of Power breakdown
 //! queries over the owned cities, using an existing `PlayerView`.
 //! Run with `cargo run --release --example late_power_bench -- 10000`.
+use c6_sim::model::DistrictKind;
 
 use c6_sim::{
     Simulator,
@@ -118,10 +119,14 @@ fn fixture(rules: &Ruleset) -> Game {
                 industry.push(plant);
             }
             for (site, kind, buildings) in [
-                (plot, "city_center", vec![]),
-                (neighbors[0], "industrial_zone", industry),
-                (neighbors[1], "campus", vec!["university", "research_lab"]),
-                (neighbors[2], "spaceport", vec![]),
+                (plot, DistrictKind::CityCenter, vec![]),
+                (neighbors[0], DistrictKind::IndustrialZone, industry),
+                (
+                    neighbors[1],
+                    DistrictKind::Campus,
+                    vec!["university", "research_lab"],
+                ),
+                (neighbors[2], DistrictKind::Spaceport, vec![]),
             ] {
                 add_district(&mut game, city, site, kind, buildings);
             }
@@ -131,12 +136,18 @@ fn fixture(rules: &Ruleset) -> Game {
     game
 }
 
-fn add_district(game: &mut Game, city: CityId, plot: PlotId, kind: &str, buildings: Vec<&str>) {
+fn add_district(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: DistrictKind,
+    buildings: Vec<&str>,
+) {
     let tile = game.board.get_mut(plot).unwrap();
     assert!(tile.owner.is_none());
     let district = game.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind: kind,
         plot,
         buildings: buildings.into_iter().map(str::to_owned).collect(),
         ..District::default()

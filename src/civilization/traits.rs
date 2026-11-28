@@ -1,6 +1,7 @@
 //! Contextual, public-Civilopedia-based mechanics. This remains an approximate simulator.
 //! Identity checks are confined to catalog installation; gameplay dispatches typed abilities.
 use super::{Ability, ContentKind, abilities, is_kind};
+use crate::model::DistrictKind;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 
@@ -341,11 +342,15 @@ pub fn install(r: &mut Ruleset) {
         }
     }
 }
-fn family<'a>(r: &'a Ruleset, kind: &'a str) -> &'a str {
-    r.unique_content
-        .get(kind)
+fn family(r: &Ruleset, kind: DistrictKind) -> Option<DistrictKind> {
+    match r
+        .unique_content
+        .get(kind.as_str())
         .and_then(|u| u.replaces.as_deref())
-        .unwrap_or(kind)
+    {
+        Some(parent) => DistrictKind::from_key(parent),
+        None => Some(kind),
+    }
 }
 /// Final adjacency, including replacement-specific exceptions. `base` is the engine's ordinary adjacency.
 pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {
@@ -361,6 +366,9 @@ pub(crate) fn district_adjacency_with_sources(
     base: Yields,
     sources: Option<crate::query::district_adjacency::OrdinaryAdjacency>,
 ) -> Yields {
+    let Some(kind) = DistrictKind::from_key(kind) else {
+        return base;
+    };
     let Some(p) = g.board.get(plot) else {
         return base;
     };
@@ -385,12 +393,14 @@ pub(crate) fn district_adjacency_with_sources(
         && (r.id != crate::content::STOCK_RULESET_ID
             || matches!(
                 fam,
-                "campus"
-                    | "holy_site"
-                    | "harbor"
-                    | "commercial_hub"
-                    | "theater_square"
-                    | "industrial_zone"
+                Some(
+                    DistrictKind::Campus
+                        | DistrictKind::HolySite
+                        | DistrictKind::Harbor
+                        | DistrictKind::CommercialHub
+                        | DistrictKind::TheaterSquare
+                        | DistrictKind::IndustrialZone
+                )
             ))
     {
         out += def
@@ -401,14 +411,22 @@ pub(crate) fn district_adjacency_with_sources(
     }
     if has(Trait::GroteRivieren)
         && p.river
-        && matches!(fam, "campus" | "theater_square" | "industrial_zone")
+        && matches!(
+            fam,
+            Some(DistrictKind::Campus | DistrictKind::TheaterSquare | DistrictKind::IndustrialZone)
+        )
     {
         out += def.adjacency.scale_percent(200);
     }
     if has(Trait::LandDownUnder)
         && matches!(
             fam,
-            "campus" | "commercial_hub" | "holy_site" | "theater_square"
+            Some(
+                DistrictKind::Campus
+                    | DistrictKind::CommercialHub
+                    | DistrictKind::HolySite
+                    | DistrictKind::TheaterSquare
+            )
         )
     {
         out += def
@@ -424,7 +442,12 @@ pub(crate) fn district_adjacency_with_sources(
     if has(Trait::Amazon)
         && matches!(
             fam,
-            "campus" | "commercial_hub" | "holy_site" | "theater_square"
+            Some(
+                DistrictKind::Campus
+                    | DistrictKind::CommercialHub
+                    | DistrictKind::HolySite
+                    | DistrictKind::TheaterSquare
+            )
         )
     {
         let amount = sources.map_or_else(
@@ -434,7 +457,7 @@ pub(crate) fn district_adjacency_with_sources(
                     .filter(|p| p.feature == Some(Feature::Rainforest))
                     .count() as i32;
                 rainforests
-                    * if matches!(fam, "campus" | "holy_site") {
+                    * if matches!(fam, Some(DistrictKind::Campus | DistrictKind::HolySite)) {
                         50
                     } else {
                         100
@@ -447,7 +470,12 @@ pub(crate) fn district_adjacency_with_sources(
     if has(Trait::GreatNusantara)
         && matches!(
             fam,
-            "campus" | "holy_site" | "industrial_zone" | "theater_square"
+            Some(
+                DistrictKind::Campus
+                    | DistrictKind::HolySite
+                    | DistrictKind::IndustrialZone
+                    | DistrictKind::TheaterSquare
+            )
         )
     {
         out += def.adjacency.scale_percent(
@@ -458,11 +486,11 @@ pub(crate) fn district_adjacency_with_sources(
                 * 50,
         );
     }
-    if has(Trait::Seowon) && kind == "seowon" {
+    if has(Trait::Seowon) && kind == DistrictKind::Seowon {
         out = y(0, 0, 0, 4 - districts, 0, 0) + def.adjacency.scale_percent(contribution);
         out.science = out.science.max(0);
     }
-    if has(Trait::Observatory) && kind == "observatory" {
+    if has(Trait::Observatory) && kind == DistrictKind::Observatory {
         let mut amount = districts * 50;
         for n in &neighbors {
             if let Some(i) = &n.improvement
@@ -479,7 +507,7 @@ pub(crate) fn district_adjacency_with_sources(
             .adjacency
             .scale_percent(amount.saturating_add(contribution));
     }
-    if has(Trait::Acropolis) && kind == "acropolis" {
+    if has(Trait::Acropolis) && kind == DistrictKind::Acropolis {
         out += def.adjacency.scale_percent(
             sources.map_or(districts * 50, |s| {
                 (districts * 100).saturating_sub(s.district_amount)
@@ -490,16 +518,22 @@ pub(crate) fn district_adjacency_with_sources(
                 .sum::<i32>(),
         );
     }
-    if r.id != crate::content::STOCK_RULESET_ID && has(Trait::Hansa) && kind == "hansa" {
+    if r.id != crate::content::STOCK_RULESET_ID && has(Trait::Hansa) && kind == DistrictKind::Hansa
+    {
         let mut amount = districts * 50;
         for n in &neighbors {
             if n.resource.is_some() {
                 amount += 100;
             }
             if let Some(d) = n.district.and_then(|id| g.districts.get(id))
-                && ["commercial_hub", "aqueduct", "dam", "canal"]
-                    .iter()
-                    .any(|k| is_kind(r, ContentKind::District, &d.kind, k))
+                && [
+                    DistrictKind::CommercialHub,
+                    DistrictKind::Aqueduct,
+                    DistrictKind::Dam,
+                    DistrictKind::Canal,
+                ]
+                .iter()
+                .any(|k| is_kind(r, ContentKind::District, d.kind.as_str(), k.as_str()))
             {
                 amount += 200;
             }
@@ -601,7 +635,7 @@ pub(crate) fn contextual_plot_yields_for(
                     .get(**n)
                     .and_then(|p| p.district)
                     .and_then(|d| g.districts.get(d))
-                    .is_some_and(|d| d.kind == "seowon" && !d.pillaged)
+                    .is_some_and(|d| d.kind == DistrictKind::Seowon && !d.pillaged)
             })
             .count() as i32;
         if nearby > 0 {
@@ -1029,7 +1063,13 @@ pub(crate) fn city_yield_percent_by_type_with_traits(traits: &CityYieldTraits<'_
                 .iter()
                 .filter_map(|id| g.districts.get(*id))
                 .filter(|d| {
-                    !d.pillaged && is_kind(r, ContentKind::District, &d.kind, "industrial_zone")
+                    !d.pillaged
+                        && is_kind(
+                            r,
+                            ContentKind::District,
+                            d.kind.as_str(),
+                            DistrictKind::IndustrialZone.as_str(),
+                        )
                 })
                 .map(|d| d.operating_buildings().count() as i32)
                 .sum::<i32>();

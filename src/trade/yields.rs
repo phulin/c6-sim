@@ -1,6 +1,7 @@
 use super::*;
 use crate::civilization::{ContentKind, is_kind};
 use crate::diplomacy::{GovernorKind, Promotion};
+use crate::model::DistrictKind;
 use crate::modifier::{TradeRouteContext, TradeRouteEndpoint};
 use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope};
 use crate::yields::Yields;
@@ -17,10 +18,10 @@ fn district_yields(rules: &Ruleset, game: &Game, city: &City, foreign: bool) -> 
         return districts
             .filter(|district| {
                 crate::production::district_completed(district)
-                    && rules.districts.contains_key(district.kind.as_str())
+                    && rules.districts.contains_key(district.kind)
             })
             .fold(Yields::ZERO, |total, district| {
-                total + crate::standard_rules::district_trade_route_yields(&district.kind, foreign)
+                total + crate::standard_rules::district_trade_route_yields(district.kind, foreign)
             });
     }
 
@@ -37,36 +38,46 @@ fn district_yields(rules: &Ruleset, game: &Game, city: &City, foreign: bool) -> 
         }
     };
     for d in districts.filter(|d| crate::production::district_operational(d)) {
-        let is = |key| family(rules, &d.kind, key);
+        let is = |key| family(rules, d.kind.as_str(), key);
         if foreign {
-            if is("campus") {
+            if is(DistrictKind::Campus.as_str()) {
                 out.science += 100;
-            } else if is("holy_site") {
+            } else if is(DistrictKind::HolySite.as_str()) {
                 out.faith += 100;
-            } else if is("theater_square") {
+            } else if is(DistrictKind::TheaterSquare.as_str()) {
                 out.culture += 100;
-            } else if is("commercial_hub") || is("harbor") {
+            } else if is(DistrictKind::CommercialHub.as_str()) || is(DistrictKind::Harbor.as_str())
+            {
                 out.gold += 300;
-            } else if is("industrial_zone") || is("encampment") {
+            } else if is(DistrictKind::IndustrialZone.as_str())
+                || is(DistrictKind::Encampment.as_str())
+            {
                 out.production += 100;
-            } else if is("entertainment_complex") || is("water_park") {
+            } else if is(DistrictKind::EntertainmentComplex.as_str())
+                || is(DistrictKind::WaterPark.as_str())
+            {
                 out.food += 100;
-            } else if is("government_plaza") {
+            } else if is(DistrictKind::GovernmentPlaza.as_str()) {
                 out.gold += 200;
-            } else if is("diplomatic_quarter") {
+            } else if is(DistrictKind::DiplomaticQuarter.as_str()) {
                 out.culture += 100;
             }
-        } else if is("campus")
-            || is("holy_site")
-            || is("theater_square")
-            || is("entertainment_complex")
-            || is("water_park")
+        } else if is(DistrictKind::Campus.as_str())
+            || is(DistrictKind::HolySite.as_str())
+            || is(DistrictKind::TheaterSquare.as_str())
+            || is(DistrictKind::EntertainmentComplex.as_str())
+            || is(DistrictKind::WaterPark.as_str())
         {
             out.food += 100;
-        } else if is("industrial_zone") || is("encampment") || is("commercial_hub") || is("harbor")
+        } else if is(DistrictKind::IndustrialZone.as_str())
+            || is(DistrictKind::Encampment.as_str())
+            || is(DistrictKind::CommercialHub.as_str())
+            || is(DistrictKind::Harbor.as_str())
         {
             out.production += 100;
-        } else if is("government_plaza") || is("diplomatic_quarter") {
+        } else if is(DistrictKind::GovernmentPlaza.as_str())
+            || is(DistrictKind::DiplomaticQuarter.as_str())
+        {
             out.food += 100;
             out.production += 100;
         }
@@ -568,7 +579,7 @@ mod tests {
         });
         let center = game.districts.insert(District {
             city: id,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -654,7 +665,7 @@ mod tests {
         let science = origin_yields(&game).science;
         let campus = game.districts.insert(District {
             city: foreign,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             ..District::default()
         });
         game.cities.get_mut(foreign).unwrap().districts.push(campus);

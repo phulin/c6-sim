@@ -1,4 +1,5 @@
 //! Approximate espionage with external mission, escape and promotion decisions.
+use crate::model::DistrictKind;
 mod additional_effects;
 mod assessment;
 mod context;
@@ -132,7 +133,7 @@ fn is_zero(n: &u32) -> bool {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DistrictIntel {
     pub district: DistrictId,
-    pub kind: String,
+    pub kind: DistrictKind,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MissionState {
@@ -192,7 +193,7 @@ pub struct MissionDef {
     pub duration: u32,
     /// Success percentage for a Recruit without modifiers, or 100 for a guaranteed mission.
     pub base_success: u8,
-    pub district: Option<&'static str>,
+    pub district: Option<DistrictKind>,
 }
 pub const MISSIONS: [MissionDef; 13] = [
     MissionDef {
@@ -217,43 +218,43 @@ pub const MISSIONS: [MissionDef; 13] = [
         mission: Mission::SiphonFunds,
         duration: 8,
         base_success: 50,
-        district: Some("commercial_hub"),
+        district: Some(DistrictKind::CommercialHub),
     },
     MissionDef {
         mission: Mission::StealTechBoost,
         duration: 8,
         base_success: 37,
-        district: Some("campus"),
+        district: Some(DistrictKind::Campus),
     },
     MissionDef {
         mission: Mission::GreatWorkHeist,
         duration: 8,
         base_success: 25,
-        district: Some("theater_square"),
+        district: Some(DistrictKind::TheaterSquare),
     },
     MissionDef {
         mission: Mission::DisruptRocketry,
         duration: 8,
         base_success: 25,
-        district: Some("spaceport"),
+        district: Some(DistrictKind::Spaceport),
     },
     MissionDef {
         mission: Mission::BreachDam,
         duration: 8,
         base_success: 25,
-        district: Some("dam"),
+        district: Some(DistrictKind::Dam),
     },
     MissionDef {
         mission: Mission::SabotageProduction,
         duration: 8,
         base_success: 37,
-        district: Some("industrial_zone"),
+        district: Some(DistrictKind::IndustrialZone),
     },
     MissionDef {
         mission: Mission::RecruitPartisans,
         duration: 8,
         base_success: 16,
-        district: Some("neighborhood"),
+        district: Some(DistrictKind::Neighborhood),
     },
     MissionDef {
         mission: Mission::FomentUnrest,
@@ -439,8 +440,8 @@ fn completed_commercial_hub(rules: &Ruleset, district: &District) -> bool {
         && crate::civilization::is_kind(
             rules,
             crate::civilization::ContentKind::District,
-            &district.kind,
-            "commercial_hub",
+            district.kind.as_str(),
+            DistrictKind::CommercialHub.as_str(),
         )
 }
 

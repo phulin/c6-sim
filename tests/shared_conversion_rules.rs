@@ -1,6 +1,7 @@
 //! Shared public-rule conversion profile; no native parity claim.
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity, Quest},
@@ -96,7 +97,7 @@ fn scenario_with_rules(r: Ruleset, plots: [PlotId; 3]) -> (Ruleset, Game, [CityI
         });
         let district = g.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -989,7 +990,7 @@ fn stock_martyr_uses_the_death_plot_and_draws_only_for_a_free_relic_slot() {
     let temple_plot = PlotId(54);
     let holy_site = g.districts.insert(District {
         city: capital,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         plot: temple_plot,
         buildings: ["shrine".into(), "temple".into()].into(),
         ..Default::default()
@@ -1261,7 +1262,7 @@ fn god_of_war_scales_faith_on_unit_defeat() {
         };
         let district = g.districts.insert(District {
             city: c[0],
-            kind: "holy_site".into(),
+            kind: DistrictKind::HolySite,
             plot: holy_site,
             ..Default::default()
         });
@@ -1467,7 +1468,7 @@ fn stock_passive_city_pressure_accumulates_each_speed_scaled_q8_addition() {
     let mut holy_site = game.clone();
     let site = holy_site.districts.insert(District {
         city: source,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         pillaged: true,
         ..Default::default()
     });

@@ -1,8 +1,9 @@
 use super::{Operation, Value, Values};
+use crate::model::DistrictKind;
 use crate::{
     civilization::{ContentKind, infrastructure::same_family, is_kind},
     ids::CityId,
-    model::{Game, Key},
+    model::Game,
     ordinary_content::{
         CityCondition, PolicyEffect, active_policy_effects, city_condition,
         city_condition_references_valid,
@@ -25,7 +26,7 @@ pub enum BuildingYieldCondition {
 #[serde(deny_unknown_fields)]
 pub struct BuildingYieldModifier {
     /// District family of the affected buildings.
-    pub district: Key,
+    pub district: DistrictKind,
     pub condition: BuildingYieldCondition,
     pub operation: Operation,
 }
@@ -34,13 +35,13 @@ const POPULATION: CityCondition = CityCondition::PopulationAtLeast(15);
 const ADJACENCY: i32 = 400;
 
 impl BuildingYieldModifier {
-    pub(crate) fn stock(district: &str, yield_percent: Value) -> [Self; 2] {
+    pub(crate) fn stock(district: DistrictKind, yield_percent: Value) -> [Self; 2] {
         [
             BuildingYieldCondition::City(POPULATION),
             BuildingYieldCondition::DistrictAdjacencyAtLeast(ADJACENCY),
         ]
         .map(|condition| Self {
-            district: district.into(),
+            district,
             condition,
             operation: Operation::AddPercent(yield_percent),
         })
@@ -48,7 +49,7 @@ impl BuildingYieldModifier {
 
     pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
         self.percent().is_some()
-            && rules.districts.contains_key(&self.district)
+            && rules.districts.contains_key(self.district)
             && match &self.condition {
                 BuildingYieldCondition::City(condition) => {
                     city_condition_references_valid(rules, condition)
@@ -69,7 +70,7 @@ pub(crate) fn building_yield_percents(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    district: &str,
+    district: DistrictKind,
 ) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
@@ -81,16 +82,26 @@ pub(crate) fn building_yield_percents(
             .filter(|d| {
                 district_operational(d)
                     && if legacy {
-                        is_kind(rules, ContentKind::District, &d.kind, district)
+                        is_kind(
+                            rules,
+                            ContentKind::District,
+                            d.kind.as_str(),
+                            district.as_str(),
+                        )
                     } else {
-                        same_family(rules, ContentKind::District, &d.kind, district)
+                        same_family(
+                            rules,
+                            ContentKind::District,
+                            d.kind.as_str(),
+                            district.as_str(),
+                        )
                     }
             })
             .any(|d| {
                 let yields = if legacy {
                     district_adjacency(rules, game, d.plot, district)
                 } else {
-                    starting_district_adjacency(rules, game, d.plot, &d.kind)
+                    starting_district_adjacency(rules, game, d.plot, d.kind.as_str())
                 };
                 let amount = match value {
                     Value::Food(_) => yields.food,
@@ -110,7 +121,12 @@ pub(crate) fn building_yield_percents(
         match effect {
             PolicyEffect::BuildingYieldModifier(modifier)
                 if modifier.district == district
-                    || same_family(rules, ContentKind::District, district, &modifier.district) =>
+                    || same_family(
+                        rules,
+                        ContentKind::District,
+                        district.as_str(),
+                        modifier.district.as_str(),
+                    ) =>
             {
                 let Some(value) = modifier.percent() else {
                     continue;
@@ -127,12 +143,12 @@ pub(crate) fn building_yield_percents(
                     total.add(value);
                 }
             }
-            PolicyEffect::BuildingYieldPercent(key, yields) if key == district => {
+            PolicyEffect::BuildingYieldPercent(key, yields) if *key == district => {
                 let legacy_yield = match district {
-                    "commercial_hub" => Some(Value::Gold(0)),
-                    "theater_square" => Some(Value::Culture(0)),
-                    "campus" => Some(Value::Science(0)),
-                    "holy_site" => Some(Value::Faith(0)),
+                    DistrictKind::CommercialHub => Some(Value::Gold(0)),
+                    DistrictKind::TheaterSquare => Some(Value::Culture(0)),
+                    DistrictKind::Campus => Some(Value::Science(0)),
+                    DistrictKind::HolySite => Some(Value::Faith(0)),
                     _ => None,
                 };
                 let population = city_condition(rules, game, city, &POPULATION);

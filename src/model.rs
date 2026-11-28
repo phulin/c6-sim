@@ -14,7 +14,6 @@ use crate::{
     rules::{
         PolicySlot, Ruleset,
         compiled_buildings::{BuildingNames, BuildingTypeId},
-        compiled_districts::DistrictTypeNames,
         compiled_governments::GovernmentNames,
         compiled_improvements::ImprovementTypeNames,
         compiled_projects::ProjectNames,
@@ -713,14 +712,6 @@ pub enum Production {
 impl Production {
     pub(crate) fn bind_building_kind(&mut self, names: Option<&Arc<BuildingNames>>) {
         if let Self::Building(kind) = self
-            && let Some(names) = names
-        {
-            kind.bind(names);
-        }
-    }
-
-    pub(crate) fn bind_district_kind(&mut self, names: Option<&Arc<DistrictTypeNames>>) {
-        if let Self::District { kind, .. } = self
             && let Some(names) = names
         {
             kind.bind(names);
@@ -2797,50 +2788,11 @@ impl Game {
         }
     }
 
-    pub(crate) fn bind_district_types(&mut self, rules: &Ruleset) -> Arc<DistrictTypeNames> {
-        let names = match &self.systems.district_types {
-            Some(names) if names.matches(rules) => Arc::clone(names),
-            _ => {
-                let names = DistrictTypeNames::new(rules);
-                self.systems.district_types = Some(Arc::clone(&names));
-                names
-            }
-        };
-        for (_, district) in self.districts.iter_mut() {
-            district.kind.bind(&names);
-        }
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                item.bind_district_kind(Some(&names));
-            }
-        }
-        names
-    }
-
     pub(crate) fn district_kind_for_key(&self, key: &str) -> DistrictKind {
-        self.systems
-            .district_types
-            .as_ref()
-            .and_then(|names| names.resolve(key).map(|id| names.kind(id)))
-            .unwrap_or_else(|| key.into())
-    }
-
-    pub(crate) fn unbind_district_types(&mut self) {
-        self.systems.district_types = None;
-        for (_, district) in self.districts.iter_mut() {
-            district.kind.unbind();
-        }
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                if let Production::District { kind, .. } = item {
-                    kind.unbind();
-                }
-            }
-        }
+        DistrictKind::from_key(key).unwrap_or_else(|| panic!("unknown district {key}"))
     }
 
     pub(crate) fn insert_district(&mut self, mut district: District) -> DistrictId {
-        self.bind_district_kind(&mut district.kind);
         if let Some(names) = &self.systems.building_names {
             district.buildings.bind(names);
         }
@@ -2854,12 +2806,6 @@ impl Game {
                 .insert(DistrictSlotSite::District(id));
         }
         id
-    }
-
-    pub(crate) fn bind_district_kind(&self, kind: &mut DistrictKind) {
-        if let Some(names) = &self.systems.district_types {
-            kind.bind(names);
-        }
     }
 
     pub(crate) fn bind_wonder_types(&mut self, rules: &Ruleset) {

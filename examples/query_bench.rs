@@ -1,5 +1,6 @@
 //! Synthetic scaling probe, not a full-game benchmark.
 //! cargo run --release --example query_bench -- 200
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
     action_space::ActionFamily,
@@ -624,18 +625,18 @@ fn power_amenities_probe(
             game.players.get_mut(actor).unwrap().cities.push(city);
             let sites = game.board.neighbors(plot);
             let buildings = [
-                ("campus", None),
-                ("industrial_zone", Some("factory")),
+                (DistrictKind::Campus, None),
+                (DistrictKind::IndustrialZone, Some("factory")),
                 (
-                    "neighborhood",
+                    DistrictKind::Neighborhood,
                     (amenities && i % 4 == 0).then_some("shopping_mall"),
                 ),
                 (
-                    "entertainment_complex",
+                    DistrictKind::EntertainmentComplex,
                     (amenities && i % 4 == 1).then_some("stadium"),
                 ),
                 (
-                    "water_park",
+                    DistrictKind::WaterPark,
                     (amenities && i % 4 == 2).then_some("aquatic_center"),
                 ),
             ];
@@ -647,11 +648,11 @@ fn power_amenities_probe(
                     buildings: building.into_iter().map(str::to_owned).collect(),
                     ..District::default()
                 };
-                if kind == "industrial_zone" && i % 3 == 0 {
+                if kind == DistrictKind::IndustrialZone && i % 3 == 0 {
                     d.buildings.install("coal_power_plant".into());
                 }
                 let id = game.districts.insert(d);
-                if kind == "campus" && i % 3 == 0 {
+                if kind == DistrictKind::Campus && i % 3 == 0 {
                     campuses.push(id);
                 }
                 let city = game.cities.get_mut(city).unwrap();
@@ -660,7 +661,7 @@ fn power_amenities_probe(
                 let tile = game.board.get_mut(plot).unwrap();
                 tile.district = Some(id);
                 tile.owner = Some(actor);
-                if kind == "water_park" {
+                if kind == DistrictKind::WaterPark {
                     tile.terrain = Terrain::Coast;
                 }
             }
@@ -744,9 +745,9 @@ fn research_triggers_probe(
                     tile.owner = Some(owner);
                     if n < 3 {
                         let (kind, building) = [
-                            ("campus", "university"),
-                            ("commercial_hub", "bank"),
-                            ("industrial_zone", "workshop"),
+                            (DistrictKind::Campus, "university"),
+                            (DistrictKind::CommercialHub, "bank"),
+                            (DistrictKind::IndustrialZone, "workshop"),
                         ][n];
                         let district = game.districts.insert(District {
                             city,
@@ -871,8 +872,8 @@ fn city_yield_settlement_probe(
                 tile.city = Some(city);
                 game.players.get_mut(actor).unwrap().cities.push(city);
                 for (site, (kind, buildings)) in game.board.neighbors(plot).into_iter().zip([
-                    ("campus", &["library", "university"][..]),
-                    ("entertainment_complex", &["arena", "zoo"][..]),
+                    (DistrictKind::Campus, &["library", "university"][..]),
+                    (DistrictKind::EntertainmentComplex, &["arena", "zoo"][..]),
                 ]) {
                     let d = game.districts.insert(District {
                         city,

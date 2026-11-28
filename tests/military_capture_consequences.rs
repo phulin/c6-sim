@@ -1,4 +1,5 @@
 //! Military-only aftermath and peaceful negative controls for this simulator profile.
+use c6_sim::model::DistrictKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::{
@@ -360,7 +361,7 @@ fn actual_capture_cleans_old_defensive_occupants_after_role_loss_once() {
     // An Oppidum loses its defensive role under Roman normalization.
     s.game.players.get_mut(PlayerId(1)).unwrap().civilization = "gaul".into();
     s.game.players.get_mut(PlayerId(1)).unwrap().leader = "ambiorix".into();
-    s.game.districts.get_mut(d).unwrap().kind = "oppidum".into();
+    s.game.districts.get_mut(d).unwrap().kind = DistrictKind::Oppidum;
     let dp = s.game.districts.get(d).unwrap().plot;
     let guard = unit(&mut s, 1, "warrior", dp);
     let cityplot = s.game.cities.get(c).unwrap().plot;
@@ -378,7 +379,10 @@ fn actual_capture_cleans_old_defensive_occupants_after_role_loss_once() {
         attack(a, AttackTarget::City(c), AttackMode::Melee),
     )
     .unwrap();
-    assert_eq!(s.game.districts.get(d).unwrap().kind, "industrial_zone");
+    assert_eq!(
+        s.game.districts.get(d).unwrap().kind,
+        DistrictKind::IndustrialZone
+    );
     assert!(s.game.districts.get(d).unwrap().fortification.is_none());
     assert!(!s.game.units.contains(guard));
     assert!(s.game.systems.pending_captures.contains_key(&c));
@@ -586,7 +590,7 @@ fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial
         &s.rules,
         &mut s.game,
         c,
-        "industrial_zone",
+        DistrictKind::IndustrialZone.as_str(),
         PlotId(72),
         true,
     );
@@ -615,7 +619,10 @@ fn capture_created_oppidum_uses_old_parent_capacity_and_preserves_the_industrial
     )
     .unwrap();
     let site = f::site(&s.rules, &s.game, S::District(new_role)).unwrap();
-    assert_eq!(s.game.districts.get(new_role).unwrap().kind, "oppidum");
+    assert_eq!(
+        s.game.districts.get(new_role).unwrap().kind,
+        DistrictKind::Oppidum
+    );
     assert_eq!(site.remaining, 300);
     assert_eq!(site.damage, 100);
     assert_eq!(s.game.units.get(guard).unwrap().plot, site.plot);

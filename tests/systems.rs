@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -261,7 +262,7 @@ fn passive_pressure_converts_a_one_population_city_and_spreads_in_source_order()
     });
     let district = game.districts.insert(District {
         city: holy,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         plot: PlotId(0),
         ..District::default()
     });
@@ -742,12 +743,12 @@ fn ensure_trade_center(game: &mut Game, city: CityId) {
         .find(|id| {
             game.districts
                 .get(*id)
-                .is_some_and(|d| d.kind == "city_center")
+                .is_some_and(|d| d.kind == DistrictKind::CityCenter)
         });
     let center = center.unwrap_or_else(|| {
         let id = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });

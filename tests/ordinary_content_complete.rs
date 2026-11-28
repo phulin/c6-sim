@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -25,7 +26,9 @@ fn fixture() -> (Ruleset, Game, CityId) {
         },
     )
     .unwrap();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     game.board = Board::new(12, 10, false, Plot::default());
     game.cities = Store::new();
     game.districts = Store::new();
@@ -50,14 +53,16 @@ fn fixture() -> (Ruleset, Game, CityId) {
     game.players.get_mut(PlayerId(0)).unwrap().cities.push(city);
     game.players.get_mut(PlayerId(0)).unwrap().capital = Some(city);
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut game.board.plots {
         plot.owner = Some(PlayerId(0));
     }
     game.board.get_mut(PlotId(65)).unwrap().city = Some(city);
     let center = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: PlotId(65),
         ..District::default()
     });
@@ -66,8 +71,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
 }
 fn policies(rules: &mut Ruleset, game: &mut Game, keys: &[&str]) {
     let p = game.players.get_mut(PlayerId(0)).unwrap();
-    p.policies =
-        keys.iter().map(|key| (*key).into()).collect();
+    p.policies = keys.iter().map(|key| (*key).into()).collect();
     for key in keys {
         if let Some(civic) = &rules.policies[*key].requirements.civic {
             p.civics.insert(civic.clone());
@@ -88,13 +92,13 @@ fn policies(rules: &mut Ruleset, game: &mut Game, keys: &[&str]) {
 fn district(
     game: &mut Game,
     city: CityId,
-    key: &str,
+    key: DistrictKind,
     plot: PlotId,
     buildings: &[&str],
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
-        kind: key.into(),
+        kind: key,
         plot,
         buildings: buildings.iter().map(|s| (*s).into()).collect(),
         ..District::default()
@@ -114,7 +118,9 @@ fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: &str, plot: P
             city,
             item: Production::Wonder {
                 kind: key.into(),
-                plot, layout: Default::default() },
+                plot,
+                layout: Default::default(),
+            },
             source: ProductionSource::Production,
             plaza_legacy_resolved: false,
         },
@@ -205,9 +211,9 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
         &mut g,
         &["insulae", "liberalism", "colonization", "veterancy"],
     );
-    district(&mut g, c, "campus", PlotId(64), &[]);
+    district(&mut g, c, DistrictKind::Campus, PlotId(64), &[]);
     assert_eq!(ordinary::housing(&r, &g, c), 0);
-    district(&mut g, c, "holy_site", PlotId(66), &[]);
+    district(&mut g, c, DistrictKind::HolySite, PlotId(66), &[]);
     assert_eq!(ordinary::housing(&r, &g, c), 1);
     assert_eq!(ordinary::amenities(&r, &g, c), 1);
     use c6_sim::production_rules::{ProductionRuleSource, adapter::unit_production_breakdown};
@@ -240,7 +246,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
     for (card, family, building, bonus) in [
         (
             "free_market",
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             "market",
             Yields {
                 gold: 50,
@@ -249,7 +255,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         ),
         (
             "grand_opera",
-            "theater_square",
+            DistrictKind::TheaterSquare,
             "amphitheater",
             Yields {
                 culture: 50,
@@ -258,7 +264,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         ),
         (
             "rationalism",
-            "campus",
+            DistrictKind::Campus,
             "library",
             Yields {
                 science: 50,
@@ -267,7 +273,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         ),
         (
             "simultaneum",
-            "holy_site",
+            DistrictKind::HolySite,
             "shrine",
             Yields {
                 faith: 50,
@@ -286,7 +292,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
         ] {
             g.cities.get_mut(c).unwrap().population = population;
             r.districts
-                .get_mut("city_center")
+                .get_mut(DistrictKind::CityCenter)
                 .unwrap()
                 .adjacency_contribution_percent = adjacency;
             assert_eq!(
@@ -296,7 +302,7 @@ fn buildings_receive_independent_population_and_adjacency_thresholds() {
             );
         }
         assert_eq!(
-            ordinary::building_yield_percent(&r, &g, c, "city_center"),
+            ordinary::building_yield_percent(&r, &g, c, DistrictKind::CityCenter),
             Yields::ZERO
         );
         g.districts.get_mut(placed).unwrap().pillaged = true;
@@ -323,7 +329,13 @@ fn stock_building_yields_use_live_replacement_adjacency() {
     owner.leader = "seondeok".into();
     let plot = PlotId(36);
     g.board.get_mut(plot).unwrap().hills = true;
-    let placed = district(&mut g, c, "seowon", plot, &["library", "university"]);
+    let placed = district(
+        &mut g,
+        c,
+        DistrictKind::Seowon,
+        plot,
+        &["library", "university"],
+    );
     g.cities.get_mut(c).unwrap().amenities_bonus = 100;
     g.systems
         .city_economy
@@ -334,28 +346,26 @@ fn stock_building_yields_use_live_replacement_adjacency() {
         .insert(placed, 1);
     assert!(c6_sim::city_economy::specialist_yields(&r, &g, c).science > 0);
     assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, "seowon").science,
+        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Seowon.as_str()).science,
         400
     );
     assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, "campus").science,
+        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus.as_str()).science,
         0
     );
     let before = query::city_yields(&r, &g, c);
-    r.policies
-        .get_mut("rationalism")
-        .unwrap()
-        .effects
-        .push(ordinary::PolicyEffect::BuildingYieldPercent(
-            "campus".into(),
+    r.policies.get_mut("rationalism").unwrap().effects.push(
+        ordinary::PolicyEffect::BuildingYieldPercent(
+            DistrictKind::Campus,
             Yields {
                 science: 101,
                 ..Yields::ZERO
             },
-        ));
+        ),
+    );
     policies(&mut r, &mut g, &["rationalism"]);
     assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, "campus").science,
+        ordinary::building_yield_percent(&r, &g, c, DistrictKind::Campus).science,
         50
     );
     let after = query::city_yields(&r, &g, c);
@@ -381,7 +391,7 @@ fn stock_building_yields_use_live_replacement_adjacency() {
 fn stock_building_yields_ignore_doubling_and_preserve_serialized_legacy_scaling() {
     let (mut r, mut g, c) = fixture();
     let legacy: ordinary::PolicyEffect = serde_json::from_value(serde_json::json!({
-        "BuildingYieldPercent": ["campus", {
+        "BuildingYieldPercent": [DistrictKind::Campus, {
             "food": 0, "production": 0, "gold": 0, "science": 103, "culture": 0, "faith": -103
         }]
     }))
@@ -393,20 +403,20 @@ fn stock_building_yields_ignore_doubling_and_preserve_serialized_legacy_scaling(
         .push(legacy);
     policies(&mut r, &mut g, &["rationalism", "natural_philosophy"]);
     let plot = PlotId(64);
-    district(&mut g, c, "campus", plot, &["library"]);
+    district(&mut g, c, DistrictKind::Campus, plot, &["library"]);
     for n in g.board.neighbors(plot).iter().take(2) {
         g.board.get_mut(*n).unwrap().terrain = Terrain::Mountain;
     }
     assert_eq!(
-        query::starting_district_adjacency(&r, &g, plot, "campus").science,
+        query::starting_district_adjacency(&r, &g, plot, DistrictKind::Campus.as_str()).science,
         200
     );
     assert_eq!(
-        query::district_adjacency(&r, &g, plot, "campus").science,
+        query::district_adjacency(&r, &g, plot, DistrictKind::Campus).science,
         400
     );
     assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, "campus"),
+        ordinary::building_yield_percent(&r, &g, c, DistrictKind::Campus),
         Yields {
             science: 51,
             faith: -51,
@@ -415,7 +425,7 @@ fn stock_building_yields_ignore_doubling_and_preserve_serialized_legacy_scaling(
     );
     g.cities.get_mut(c).unwrap().population = 15;
     assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, "campus"),
+        ordinary::building_yield_percent(&r, &g, c, DistrictKind::Campus),
         Yields {
             science: 153,
             faith: -103,
@@ -457,7 +467,7 @@ fn wonders_validate_adjacency_and_terrain_not_just_unlocks() {
     g.board.get_mut(plot).unwrap().hills = false;
     g.board.get_mut(plot).unwrap().river = true;
     assert!(ordinary::wonder_allowed(&r, &g, c, "big_ben", plot).is_err());
-    district(&mut g, c, "commercial_hub", n, &["bank"]);
+    district(&mut g, c, DistrictKind::CommercialHub, n, &["bank"]);
     assert!(ordinary::wonder_allowed(&r, &g, c, "big_ben", plot).is_ok());
 }
 #[test]
@@ -472,7 +482,9 @@ fn unique_wonder_race_preserves_the_losing_city_investment() {
         .insert("masonry".into());
     let item = Production::Wonder {
         kind: "pyramids".into(),
-        plot, layout: Default::default() };
+        plot,
+        layout: Default::default(),
+    };
     let cost = query::production_cost_in_city(&r, &g, c, &item).unwrap();
     c6_sim::production::select(&r, &mut g, c, item).unwrap();
     c6_sim::production::add(&r, &mut g, c, cost + 50).unwrap();
@@ -516,7 +528,9 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
     );
     // Block every land deployment tile: the free army is retained as typed pending rewards.
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut g.board.plots {
         plot.terrain = Terrain::Mountain;
     }
@@ -531,7 +545,9 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
         3
     );
     restored.board.cliff_edges.clear();
-    for (_, player) in restored.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in restored.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut restored.board.plots {
         plot.terrain = Terrain::Grassland;
     }
@@ -568,11 +584,17 @@ fn hippodrome_district_and_building_grants_record_training_strength() {
     player.leader = "basil_ii".into();
     player.technologies.insert("wheel".into());
     let plot = PlotId(66);
-    district(&mut opening, city, "hippodrome", plot, &["arena"]);
+    district(
+        &mut opening,
+        city,
+        DistrictKind::Hippodrome,
+        plot,
+        &["arena"],
+    );
 
     for item in [
         Production::District {
-            kind: "hippodrome".into(),
+            kind: DistrictKind::Hippodrome,
             plot,
             layout: Default::default(),
         },
@@ -608,11 +630,17 @@ fn emancipation_district_and_building_grants_record_base_strength() {
     player.leader = "abraham_lincoln".into();
     player.technologies.insert("apprenticeship".into());
     let plot = PlotId(66);
-    district(&mut opening, city, "industrial_zone", plot, &["workshop"]);
+    district(
+        &mut opening,
+        city,
+        DistrictKind::IndustrialZone,
+        plot,
+        &["workshop"],
+    );
 
     for item in [
         Production::District {
-            kind: "industrial_zone".into(),
+            kind: DistrictKind::IndustrialZone,
             plot,
             layout: Default::default(),
         },
@@ -689,11 +717,18 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     g.ruleset_id = r.id.clone();
     let legacy = r.policies["gov_classical_republic"].clone();
     r.policies.insert("custom_legacy".into(), legacy);
-    district(&mut g, c, "government_plaza", PlotId(64), &[]);
+    district(&mut g, c, DistrictKind::GovernmentPlaza, PlotId(64), &[]);
     assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_err());
     g.players.get_mut(PlayerId(0)).unwrap().government = "classical_republic".into();
-    g.players.get_mut(PlayerId(0)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
-    g.players.get_mut(PlayerId(0)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(PlayerId(0)).unwrap().government);
+    g.players.get_mut(PlayerId(0)).unwrap().government_history =
+        c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+        &r,
+        &g.players.get_mut(PlayerId(0)).unwrap().government,
+    );
     assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_ok());
     assert!(ordinary::building_allowed(&r, &g, c, "royal_society").is_err());
     let e = GameEvent::ProductionCompleted {
@@ -708,8 +743,15 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     assert_eq!(g.players.get(PlayerId(0)).unwrap().governor_titles, 1);
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_err());
     g.players.get_mut(PlayerId(0)).unwrap().government = "oligarchy".into();
-    g.players.get_mut(PlayerId(0)).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
-    g.players.get_mut(PlayerId(0)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(PlayerId(0)).unwrap().government);
+    g.players.get_mut(PlayerId(0)).unwrap().government_history =
+        c6_sim::government::initial_history(&g.players.get_mut(PlayerId(0)).unwrap().government);
+    g.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
+        &r,
+        &g.players.get_mut(PlayerId(0)).unwrap().government,
+    );
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_ok());
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "custom_legacy").is_ok());
 }
@@ -795,7 +837,7 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
     let harbor = district(
         &mut g,
         c,
-        "harbor",
+        DistrictKind::Harbor,
         coast,
         &["lighthouse", "shipyard", "seaport"],
     );
@@ -821,7 +863,7 @@ fn kotoku_is_constructible_and_its_conditional_monks_use_the_religion_factory() 
         .into_iter()
         .find(|p| *p != g.cities.get(c).unwrap().plot)
         .unwrap();
-    district(&mut g, c, "holy_site", holy, &["temple"]);
+    district(&mut g, c, DistrictKind::HolySite, holy, &["temple"]);
     assert!(r.wonders.contains_key("kotoku_in"));
     assert!(ordinary::wonder_allowed(&r, &g, c, "kotoku_in", wonder).is_ok());
     let religion = g.world.religions.insert(Religion {
@@ -998,7 +1040,9 @@ fn custom_wonder_history_survives_raze_and_still_triggers_apadana() {
             city: c,
             item: Production::Wonder {
                 kind: "fixture_wonder".into(),
-                plot: PlotId(4), layout: Default::default() },
+                plot: PlotId(4),
+                layout: Default::default(),
+            },
             source: ProductionSource::Production,
             plaza_legacy_resolved: false,
         },
@@ -1017,7 +1061,9 @@ fn installed_wonder_replacement_drives_placement_effects_grants_and_production()
     let plot = PlotId(64);
     let item = Production::Wonder {
         kind: key.into(),
-        plot, layout: Default::default() };
+        plot,
+        layout: Default::default(),
+    };
     assert!(query::can_produce(&rules, &game, city, &item).is_err());
 
     rules.wonders.insert(

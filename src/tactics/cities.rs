@@ -132,31 +132,33 @@ fn wounded_garrison_strength(
 }
 
 fn district_city_strength(rules: &Ruleset, district: &District) -> i32 {
-    let kind = district.kind.as_str();
+    let kind = district.kind;
     let Some(definition) = rules.districts.get(kind) else {
         return 0;
     };
     definition.city_strength_modifier.unwrap_or_else(|| {
         let family = rules
             .unique_content
-            .get(kind)
+            .get(kind.as_str())
             .and_then(|u| u.replaces.as_deref())
-            .unwrap_or(kind);
-        match family {
-            "aerodrome"
-            | "campus"
-            | "commercial_hub"
-            | "diplomatic_quarter"
-            | "encampment"
-            | "entertainment_complex"
-            | "government_plaza"
-            | "harbor"
-            | "holy_site"
-            | "industrial_zone"
-            | "neighborhood"
-            | "spaceport"
-            | "theater_square"
-            | "water_park" => 2,
+            .unwrap_or(kind.as_str());
+        match DistrictKind::from_key(family) {
+            Some(
+                DistrictKind::Aerodrome
+                | DistrictKind::Campus
+                | DistrictKind::CommercialHub
+                | DistrictKind::DiplomaticQuarter
+                | DistrictKind::Encampment
+                | DistrictKind::EntertainmentComplex
+                | DistrictKind::GovernmentPlaza
+                | DistrictKind::Harbor
+                | DistrictKind::HolySite
+                | DistrictKind::IndustrialZone
+                | DistrictKind::Neighborhood
+                | DistrictKind::Spaceport
+                | DistrictKind::TheaterSquare
+                | DistrictKind::WaterPark,
+            ) => 2,
             _ => 0,
         }
     })
@@ -285,14 +287,14 @@ pub(crate) fn sample_district_defense(
     let district = game.districts.get(id)?;
     let city = game.cities.get(district.city)?;
     let owner = game.players.get(city.owner)?;
-    let definition = rules.districts.get(district.kind.as_str())?;
+    let definition = rules.districts.get(district.kind)?;
     let tile = game.board.get(district.plot)?;
     if tile.district != Some(id) {
         return None;
     }
     // The City Center has its own site in Game. Other districts use the
     // ruleset's defensible flag for a district with a Garrison.
-    let site = if district.kind == "city_center" && city.plot == district.plot {
+    let site = if district.kind == DistrictKind::CityCenter && city.plot == district.plot {
         FortifiedSiteId::City(district.city)
     } else if definition.defensible {
         FortifiedSiteId::District(id)

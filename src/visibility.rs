@@ -2450,7 +2450,7 @@ mod tests {
 
         // A defensible district changes the origin height without changing terrain.
         let district = game.districts.insert(District {
-            kind: "encampment".into(),
+            kind: DistrictKind::Encampment,
             plot: destination,
             ..District::default()
         });
@@ -2671,7 +2671,7 @@ mod tests {
         let district_plot = PlotId(3);
         let district = game.insert_district(District {
             city,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: district_plot,
             construction: crate::production::ConstructionStatus::Placed,
             ..District::default()
@@ -3313,13 +3313,13 @@ mod tests {
         );
         let center_district = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot: center,
             ..District::default()
         });
         let campus = game.districts.insert(District {
             city,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: frontier,
             ..District::default()
         });

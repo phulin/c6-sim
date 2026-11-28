@@ -95,7 +95,7 @@ impl Rule {
                 RecipientKind::District,
                 [RecipientCondition::DistrictFamily(family)],
                 [Operation::Add(Value::DistrictAdjacencyYieldCopy(copy))],
-            ) => Some((family, *copy)),
+            ) => Some((family.as_str(), *copy)),
             _ => None,
         }
     }
@@ -118,10 +118,10 @@ pub(crate) fn city_district_yields<'a>(
         .filter(|district| !district.pillaged)
     {
         let family = LazyCell::new(|| {
-            infrastructure::root(rules, ContentKind::District, &district.kind).ok()
+            infrastructure::root(rules, ContentKind::District, district.kind.as_str()).ok()
         });
         let adjacency =
-            LazyCell::new(|| district_adjacency(rules, game, district.plot, &district.kind));
+            LazyCell::new(|| district_adjacency(rules, game, district.plot, district.kind));
         for modifier in modifiers.clone() {
             let eligible = match modifier.recipient {
                 DistrictYieldRecipient::OperationalFamilies(families) => {
@@ -133,7 +133,7 @@ pub(crate) fn city_district_yields<'a>(
                 }
                 DistrictYieldRecipient::UnpillagedSpecialty => rules
                     .districts
-                    .get(district.kind.as_str())
+                    .get(district.kind)
                     .is_some_and(|def| def.specialty),
             };
             if eligible {

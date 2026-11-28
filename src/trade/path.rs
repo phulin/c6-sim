@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
@@ -23,13 +24,13 @@ fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
                 .and_then(|id| game.districts.get(id))
                 .filter(|d| {
                     crate::production::district_operational(d)
-                        && (crate::canals::is_canal(rules, &d.kind)
-                            || ["harbor"].iter().any(|key| {
+                        && (crate::canals::is_canal(rules, d.kind)
+                            || [DistrictKind::Harbor].iter().any(|key| {
                                 crate::civilization::is_kind(
                                     rules,
                                     crate::civilization::ContentKind::District,
-                                    &d.kind,
-                                    key,
+                                    d.kind.as_str(),
+                                    key.as_str(),
                                 )
                             }))
                 })
@@ -45,8 +46,11 @@ fn stock_trade_embark_city(game: &Game, plot: PlotId, observer: Option<&Player>)
     let district_id = game.board.get(plot)?.district?;
     let district = game.districts.get(district_id)?;
     if !matches!(
-        district.kind.as_str(),
-        "city_center" | "harbor" | "royal_navy_dockyard" | "cothon"
+        district.kind,
+        DistrictKind::CityCenter
+            | DistrictKind::Harbor
+            | DistrictKind::RoyalNavyDockyard
+            | DistrictKind::Cothon
     ) {
         return None;
     }

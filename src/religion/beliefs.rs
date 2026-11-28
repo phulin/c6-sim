@@ -4,6 +4,7 @@ use crate::civilization::{
     traits::{Trait, has as has_trait},
 };
 use crate::culture::Class;
+use crate::model::DistrictKind;
 use crate::modifier::{
     AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
     DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, DistrictYieldModifier,
@@ -125,7 +126,7 @@ fn stock_pantheon_adjacency_modifier(
                     key,
                     DistrictAdjacencyYieldModifier {
                         recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(
-                            "holy_site".into(),
+                            DistrictKind::HolySite,
                         ),
                         adjacent,
                         operation: Operation::Add(Value::Faith(100)),
@@ -188,7 +189,7 @@ fn stock_city_belief_rules(id: BeliefId) -> &'static [Rule] {
 
     static RIVER_GODDESS: LazyLock<[Rule; 1]> = LazyLock::new(|| {
         [rule(
-            CityOperatingDistrictOnRiver("holy_site".into()),
+            CityOperatingDistrictOnRiver(DistrictKind::HolySite),
             vec![Add(Housing(2)), Add(Amenities(2))],
         )]
     });
@@ -206,7 +207,10 @@ fn stock_city_belief_rules(id: BeliefId) -> &'static [Rule] {
             )
         };
         [
-            points(CityCondition::District("holy_site".into()), Class::Prophet),
+            points(
+                CityCondition::District(DistrictKind::HolySite),
+                Class::Prophet,
+            ),
             points(CityCondition::Building("library".into()), Class::Scientist),
             points(
                 CityCondition::Building("amphitheater".into()),
@@ -244,7 +248,7 @@ fn stock_city_belief_rules(id: BeliefId) -> &'static [Rule] {
 fn stock_follower_district_rule(id: BeliefId) -> Option<&'static Rule> {
     static WORK_ETHIC: LazyLock<Rule> = LazyLock::new(|| Rule {
         recipient: RecipientKind::District,
-        conditions: vec![RecipientCondition::DistrictFamily("holy_site".into())],
+        conditions: vec![RecipientCondition::DistrictFamily(DistrictKind::HolySite)],
         operations: vec![Operation::Add(Value::DistrictAdjacencyYieldCopy(
             DistrictAdjacencyYieldCopy {
                 source: YieldChannel::Faith,
@@ -265,7 +269,7 @@ fn stock_trade_route_belief_rules(id: BeliefId) -> &'static [Rule] {
             conditions: vec![
                 RecipientCondition::TradeRoute(TradeRouteCondition::OriginIsSourceCity),
                 RecipientCondition::TradeRoute(TradeRouteCondition::International),
-                RecipientCondition::TradeRouteDistrictFamily("holy_site".into()),
+                RecipientCondition::TradeRouteDistrictFamily(DistrictKind::HolySite),
             ],
             operations: vec![Operation::Add(Value::Gold(200))],
         };
@@ -354,7 +358,7 @@ pub fn install_rules(rules: &mut Ruleset) {
                         RecipientCondition::CityOperatingDistrictOnRiver(kind)
                         | RecipientCondition::TradeRouteDistrictFamily(kind)
                         | RecipientCondition::DistrictFamily(kind) => {
-                            rules.districts.contains_key(kind)
+                            rules.districts.contains_key(*kind)
                         }
                         RecipientCondition::City(condition) => {
                             crate::ordinary_content::city_condition_references_valid(
@@ -463,7 +467,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             b.key.into(),
             BuildingDef {
                 name: b.name.into(),
-                district: "holy_site".into(),
+                district: DistrictKind::HolySite,
                 cost: 19000,
                 gold_cost: 0,
                 yields,

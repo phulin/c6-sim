@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -52,10 +53,10 @@ fn fixture_in(config: GameConfig) -> (c6_sim::rules::Ruleset, Game, CityId) {
     g.board.get_mut(plot).unwrap().city = Some(city);
     for (kind, buildings) in [
         (
-            "theater_square",
+            DistrictKind::TheaterSquare,
             vec!["amphitheater", "art_museum", "broadcast_center"],
         ),
-        ("campus", vec!["library"]),
+        (DistrictKind::Campus, vec!["library"]),
     ] {
         let d = g.districts.insert(District {
             city,
@@ -188,7 +189,8 @@ fn works_validate_slots_swaps_and_theming() {
                 city,
                 building: "art_museum".into(),
                 index: i as u8,
-            }.into(),
+            }
+            .into(),
         });
     }
     assert!(culture::themed(&g, city, "art_museum"));
@@ -552,7 +554,8 @@ fn named_work_yield_exceptions_preserve_ordinary_gathering_storm_values() {
                 city,
                 building: "palace".into(),
                 index: 0,
-            }.into(),
+            }
+            .into(),
         });
         assert_eq!(
             culture::city_yields(&rules, &game, city).culture,
@@ -580,7 +583,8 @@ fn tourism_rounds_each_rival_and_queries_preserve_state() {
             city,
             building: "amphitheater".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
     });
     g.players
         .get_mut(actor)

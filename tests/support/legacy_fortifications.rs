@@ -1,5 +1,6 @@
 //! Migrate historical HP-only synthetic fixtures to physical perimeter inventory.
 //! Pillaged Walls supply Outer Defenses capacity. They also add strength while some Outer Defenses HP remains.
+use c6_sim::model::DistrictKind;
 pub fn perimeter(game: &mut c6_sim::model::Game, city: c6_sim::ids::CityId) {
     use c6_sim::model::District;
     let c = game.cities.get(city).unwrap();
@@ -7,13 +8,13 @@ pub fn perimeter(game: &mut c6_sim::model::Game, city: c6_sim::ids::CityId) {
     let center = c.districts.iter().copied().find(|id| {
         game.districts
             .get(*id)
-            .is_some_and(|d| d.kind == "city_center")
+            .is_some_and(|d| d.kind == DistrictKind::CityCenter)
     });
     let center = center.unwrap_or_else(|| {
         let id = game.districts.insert(District {
             city,
             plot,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             ..Default::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(id);

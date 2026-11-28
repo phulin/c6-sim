@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 use c6_sim::{
@@ -40,13 +41,13 @@ fn has(r: &Ruleset, g: &Game, a: PlayerId, key: &str, civic: bool) -> bool {
 fn district(
     g: &mut Game,
     city: CityId,
-    kind: &str,
+    kind: DistrictKind,
     buildings: &[&str],
     plot: PlotId,
 ) -> DistrictId {
     let id = g.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind: kind,
         plot,
         buildings: buildings.iter().map(|s| (*s).into()).collect(),
         ..District::default()
@@ -208,8 +209,14 @@ fn captured_unique_replacements_count_in_completed_operating_districts() {
         .find(|(_, u)| u.replaces.as_deref() == Some("university"))
         .map(|(k, _)| k.clone())
         .expect("unique university");
-    district(&mut g, city, "campus", &[&unique], PlotId(0));
-    let d = district(&mut g, city, "campus", &["university"], PlotId(1));
+    district(&mut g, city, DistrictKind::Campus, &[&unique], PlotId(0));
+    let d = district(
+        &mut g,
+        city,
+        DistrictKind::Campus,
+        &["university"],
+        PlotId(1),
+    );
     assert!(has(&r, &g, a, "printing", false));
 
     g.districts
@@ -259,7 +266,7 @@ fn current_assets_follow_ownership_and_district_back_references() {
         ..City::default()
     });
     game.players.get_mut(rival).unwrap().cities.push(foreign);
-    let aqueduct = district(&mut game, foreign, "aqueduct", &[], PlotId(1));
+    let aqueduct = district(&mut game, foreign, DistrictKind::Aqueduct, &[], PlotId(1));
     let rock_band = game.units.insert(Unit {
         owner: rival,
         kind: "rock_band".into(),
@@ -282,7 +289,7 @@ fn current_assets_follow_ownership_and_district_back_references() {
     assert!(has(&rules, &game, actor, "early_empire", true));
     assert!(has(&rules, &game, actor, "civil_service", true));
 
-    let aqueduct = district(&mut game, city, "aqueduct", &[], PlotId(2));
+    let aqueduct = district(&mut game, city, DistrictKind::Aqueduct, &[], PlotId(2));
     game.districts.get_mut(aqueduct).unwrap().construction = ConstructionStatus::Placed;
     assert!(!has(&rules, &game, actor, "military_engineering", false));
     game.districts.get_mut(aqueduct).unwrap().construction = ConstructionStatus::Complete;
@@ -304,7 +311,13 @@ fn stock_granted_armory_triggers_gunpowder_in_a_pillaged_encampment() {
     use c6_sim::{Command, Simulator, engine::grant_building};
 
     let (rules, mut game, actor, city) = fixture();
-    let encampment = district(&mut game, city, "encampment", &["barracks"], PlotId(1));
+    let encampment = district(
+        &mut game,
+        city,
+        DistrictKind::Encampment,
+        &["barracks"],
+        PlotId(1),
+    );
     game.districts.get_mut(encampment).unwrap().pillaged = true;
     assert!(grant_building(&rules, &mut game, city, "armory").unwrap());
     assert!(!has(&rules, &game, actor, "gunpowder", false));
@@ -341,10 +354,10 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     let (rules, mut game, actor, city) = fixture();
     let mut authored = rules.clone();
     authored.id = "authored".into();
-    district(&mut game, city, "campus", &[], PlotId(0));
-    district(&mut game, city, "seowon", &[], PlotId(1));
-    district(&mut game, city, "campus", &[], PlotId(2));
-    let harbor = district(&mut game, city, "harbor", &[], PlotId(3));
+    district(&mut game, city, DistrictKind::Campus, &[], PlotId(0));
+    district(&mut game, city, DistrictKind::Seowon, &[], PlotId(1));
+    district(&mut game, city, DistrictKind::Campus, &[], PlotId(2));
+    let harbor = district(&mut game, city, DistrictKind::Harbor, &[], PlotId(3));
     let data = game.districts.get_mut(harbor).unwrap();
     data.construction = ConstructionStatus::Placed;
     data.pillaged = true;
@@ -356,10 +369,10 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     assert!(!has(&rules, &game, actor, "civil_engineering", true));
 
     for (offset, kind) in [
-        "holy_site",
-        "encampment",
-        "commercial_hub",
-        "theater_square",
+        DistrictKind::HolySite,
+        DistrictKind::Encampment,
+        DistrictKind::CommercialHub,
+        DistrictKind::TheaterSquare,
     ]
     .into_iter()
     .enumerate()
@@ -369,7 +382,7 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     assert!(has(&rules, &game, actor, "civil_engineering", true));
     assert!(!has(&authored, &game, actor, "civil_engineering", true));
 
-    district(&mut game, city, "aqueduct", &[], PlotId(8));
+    district(&mut game, city, DistrictKind::Aqueduct, &[], PlotId(8));
     let unit = game.players.get(actor).unwrap().units[0];
     let rules = std::sync::Arc::new(rules);
     let tracked = [
@@ -381,9 +394,12 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     ];
     for (completion, expected) in [
         (None, Vec::new()),
-        (Some(("campus", PlotId(2))), tracked[..4].to_vec()),
         (
-            Some(("aqueduct", PlotId(8))),
+            Some((DistrictKind::Campus, PlotId(2))),
+            tracked[..4].to_vec(),
+        ),
+        (
+            Some((DistrictKind::Aqueduct, PlotId(8))),
             vec![tracked[0], tracked[2], tracked[3], tracked[4]],
         ),
     ] {
@@ -428,23 +444,28 @@ fn stock_named_district_boosts_require_matching_completion_events() {
     };
 
     for (key, civic, kind, count) in [
-        ("military_training", true, "encampment", 1),
-        ("recorded_history", true, "seowon", 2),
-        ("professional_sports", true, "entertainment_complex", 2),
-        ("space_race", true, "spaceport", 1),
-        ("military_engineering", false, "aqueduct", 1),
-        ("cartography", false, "harbor", 2),
-        ("sanitation", false, "neighborhood", 2),
-        ("synthetic_materials", false, "aerodrome", 2),
+        ("military_training", true, DistrictKind::Encampment, 1),
+        ("recorded_history", true, DistrictKind::Seowon, 2),
+        (
+            "professional_sports",
+            true,
+            DistrictKind::EntertainmentComplex,
+            2,
+        ),
+        ("space_race", true, DistrictKind::Spaceport, 1),
+        ("military_engineering", false, DistrictKind::Aqueduct, 1),
+        ("cartography", false, DistrictKind::Harbor, 2),
+        ("sanitation", false, DistrictKind::Neighborhood, 2),
+        ("synthetic_materials", false, DistrictKind::Aerodrome, 2),
     ] {
         let (rules, mut game, actor, city) = fixture();
-        let unrelated = if kind == "seowon" {
+        let unrelated = if kind == DistrictKind::Seowon {
             let player = game.players.get_mut(actor).unwrap();
             player.civilization = "korea".into();
             player.leader = "seondeok".into();
-            "campus"
+            DistrictKind::Campus
         } else {
-            "holy_site"
+            DistrictKind::HolySite
         };
         let unrelated_plot = PlotId(3);
         district(&mut game, city, unrelated, &[], unrelated_plot);
@@ -508,8 +529,8 @@ fn indexed_trigger_bounds_preserve_district_and_history_thresholds() {
     let (mut rules, mut game, actor, city) = fixture();
     rules.id = "authored".into();
     game.ruleset_id = rules.id.clone();
-    let campuses =
-        [PlotId(0), PlotId(1)].map(|plot| district(&mut game, city, "campus", &[], plot));
+    let campuses = [PlotId(0), PlotId(1)]
+        .map(|plot| district(&mut game, city, DistrictKind::Campus, &[], plot));
     game.systems
         .research_boosts
         .players
@@ -576,7 +597,13 @@ fn contacts_religion_government_and_terrain_are_cross_domain_inputs() {
     assert!(has(&r, &g, a, "computers", false));
     g.players.get_mut(a).unwrap().pantheon = Some("divine_spark".into());
     assert!(has(&r, &g, a, "mysticism", true));
-    district(&mut g, city, "campus", &["university"], PlotId(0));
+    district(
+        &mut g,
+        city,
+        DistrictKind::Campus,
+        &["university"],
+        PlotId(0),
+    );
     let adjacent = g.board.neighbors(PlotId(0))[0];
     g.board.get_mut(adjacent).unwrap().terrain = Terrain::Mountain;
     assert!(has(&r, &g, a, "astronomy", false));
@@ -1574,8 +1601,18 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
         ),
         (ResearchKind::Technology, "machinery", "archer", 6_000),
         (ResearchKind::Technology, "flight", "eiffel_tower", 6_000),
-        (ResearchKind::Civic, "state_workforce", "campus", 2_000),
-        (ResearchKind::Civic, "recorded_history", "campus", 2_000),
+        (
+            ResearchKind::Civic,
+            "state_workforce",
+            DistrictKind::Campus.as_str(),
+            2_000,
+        ),
+        (
+            ResearchKind::Civic,
+            "recorded_history",
+            DistrictKind::Campus.as_str(),
+            2_000,
+        ),
     ] {
         let (mut sim, actor, [first, second]) = public_engine_with_two_cities();
         let rival = PlayerId(1);
@@ -1619,7 +1656,14 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                 .iter()
                 .copied()
                 .find(|plot| {
-                    query::can_place_district(&sim.rules, &sim.game, first, *plot, asset).is_ok()
+                    query::can_place_district(
+                        &sim.rules,
+                        &sim.game,
+                        first,
+                        *plot,
+                        DistrictKind::from_key(asset).unwrap(),
+                    )
+                    .is_ok()
                 })
                 .unwrap();
             if key == "recorded_history" {
@@ -1630,12 +1674,18 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                     .copied()
                     .find(|&plot| plot != other.plot)
                     .unwrap();
-                let campus = district(&mut sim.game, second, asset, &[], other_plot);
+                let campus = district(
+                    &mut sim.game,
+                    second,
+                    DistrictKind::from_key(asset).unwrap(),
+                    &[],
+                    other_plot,
+                );
                 sim.game.districts.get_mut(campus).unwrap().pillaged = true;
                 sim.game.board.get_mut(other_plot).unwrap().district = Some(campus);
             }
             Production::District {
-                kind: asset.into(),
+                kind: DistrictKind::from_key(asset).unwrap(),
                 plot,
                 layout: Default::default(),
             }
@@ -1843,11 +1893,17 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
             .iter()
             .copied()
             .find(|plot| {
-                query::can_place_district(&sim.rules, &sim.game, city, *plot, "industrial_zone")
-                    .is_ok()
+                query::can_place_district(
+                    &sim.rules,
+                    &sim.game,
+                    city,
+                    *plot,
+                    DistrictKind::IndustrialZone,
+                )
+                .is_ok()
             })
             .unwrap();
-        let zone = district(&mut sim.game, city, "industrial_zone", &[], plot);
+        let zone = district(&mut sim.game, city, DistrictKind::IndustrialZone, &[], plot);
         sim.game.board.get_mut(plot).unwrap().district = Some(zone);
         sim.execute(
             actor,

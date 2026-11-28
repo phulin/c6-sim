@@ -109,17 +109,17 @@ fn unit_production_total(
     let unit = rules.units.get(key)?;
     let mut activated = Vec::new();
     // Each source key records whether any matching rule can use it empire-wide.
-    let mut district_sources = BTreeMap::new();
-    let mut building_sources = BTreeMap::new();
+    let mut district_sources = BTreeMap::<DistrictKind, bool>::new();
+    let mut building_sources = BTreeMap::<&str, bool>::new();
     for rule in &rules.unit_production_rules {
-        let (sources, source_key) = match &rule.source {
-            Source::District(kind) => (&mut district_sources, kind),
-            Source::Building(kind) => (&mut building_sources, kind),
-            _ => continue,
-        };
-        if rule.percent != 0 && rule.selector.matches(key, unit) {
-            *sources.entry(source_key.as_str()).or_default() |=
-                rule.scope == ProductionScope::Empire;
+        if rule.percent == 0 || !rule.selector.matches(key, unit) {
+            continue;
+        }
+        let empire = rule.scope == ProductionScope::Empire;
+        match &rule.source {
+            Source::District(kind) => *district_sources.entry(*kind).or_default() |= empire,
+            Source::Building(kind) => *building_sources.entry(kind.as_str()).or_default() |= empire,
+            _ => {}
         }
     }
     let has_empire_sources = district_sources
@@ -138,7 +138,7 @@ fn unit_production_total(
             .filter_map(|id| game.districts.get(*id))
             .filter(|d| {
                 district_sources
-                    .get(d.kind.as_str())
+                    .get(&d.kind)
                     .is_some_and(|&empire| local || empire)
                     && crate::production::district_operational(d)
             })
@@ -147,10 +147,10 @@ fn unit_production_total(
             // including duplicates in synthetic worlds.
             if !activated.iter().any(|a: &ActivatedSource| {
                 a.city_plot == source_city.plot
-                    && matches!(&a.source, Source::District(kind) if kind == district.kind.as_str())
+                    && matches!(&a.source, Source::District(kind) if *kind == district.kind)
             }) {
                 activated.push(ActivatedSource {
-                    source: Source::District(district.kind.to_string()),
+                    source: Source::District(district.kind),
                     city_plot: source_city.plot,
                     quantity: 1,
                 });

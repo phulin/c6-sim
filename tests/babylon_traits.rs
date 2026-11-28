@@ -1,4 +1,5 @@
 //! Independent public-rules profile; these checks do not establish native parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -93,7 +94,7 @@ fn modifier(target: Target, science: i32) -> Modifier {
         }),
     }
 }
-fn install_district(s: &mut Simulator, city: CityId, kind: &str) -> DistrictId {
+fn install_district(s: &mut Simulator, city: CityId, kind: DistrictKind) -> DistrictId {
     let plot = s
         .game
         .cities
@@ -107,7 +108,7 @@ fn install_district(s: &mut Simulator, city: CityId, kind: &str) -> DistrictId {
     let d = s.game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(d);
@@ -177,7 +178,12 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
         .unwrap()
         .government_history
         .insert("communism".into(), 1);
-    s.game.players.get_mut(a).unwrap().last_adopted_government_by_tier.insert(3, "communism".into());
+    s.game
+        .players
+        .get_mut(a)
+        .unwrap()
+        .last_adopted_government_by_tier
+        .insert(3, "communism".into());
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -40);
     let local = query::city_yields(&s.rules, &s.game, city).science;
     assert_eq!(
@@ -318,13 +324,15 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
         .territory
         .iter()
         .copied()
-        .find(|&p| query::can_place_district(&s.rules, &s.game, city, p, "campus").is_ok())
+        .find(|&p| {
+            query::can_place_district(&s.rules, &s.game, city, p, DistrictKind::Campus).is_ok()
+        })
         .unwrap();
     complete_on_turn(
         &mut s,
         city,
         Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot,
             layout: Default::default(),
         },
@@ -387,24 +395,24 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
 #[test]
 fn all_stock_ninu_district_families_and_city_center_profile() {
     for (kind, building) in [
-        ("campus", "library"),
-        ("holy_site", "shrine"),
-        ("encampment", "barracks"),
-        ("harbor", "lighthouse"),
-        ("commercial_hub", "market"),
-        ("entertainment_complex", "arena"),
-        ("theater_square", "amphitheater"),
-        ("industrial_zone", "workshop"),
-        ("aerodrome", "hangar"),
-        ("water_park", "ferris_wheel"),
-        ("diplomatic_quarter", "consulate"),
-        ("preserve", "grove"),
-        ("government_plaza", ""),
-        ("aqueduct", ""),
-        ("canal", ""),
-        ("dam", ""),
-        ("neighborhood", ""),
-        ("spaceport", ""),
+        (DistrictKind::Campus, "library"),
+        (DistrictKind::HolySite, "shrine"),
+        (DistrictKind::Encampment, "barracks"),
+        (DistrictKind::Harbor, "lighthouse"),
+        (DistrictKind::CommercialHub, "market"),
+        (DistrictKind::EntertainmentComplex, "arena"),
+        (DistrictKind::TheaterSquare, "amphitheater"),
+        (DistrictKind::IndustrialZone, "workshop"),
+        (DistrictKind::Aerodrome, "hangar"),
+        (DistrictKind::WaterPark, "ferris_wheel"),
+        (DistrictKind::DiplomaticQuarter, "consulate"),
+        (DistrictKind::Preserve, "grove"),
+        (DistrictKind::GovernmentPlaza, ""),
+        (DistrictKind::Aqueduct, ""),
+        (DistrictKind::Canal, ""),
+        (DistrictKind::Dam, ""),
+        (DistrictKind::Neighborhood, ""),
+        (DistrictKind::Spaceport, ""),
     ] {
         let (mut s, city) = fixture();
         let a = PlayerId(0);
@@ -460,7 +468,7 @@ fn all_stock_ninu_district_families_and_city_center_profile() {
             .civilization
             .players
             .get(&PlayerId(0))
-            .is_some_and(|p| p.first_districts.contains("city_center"))
+            .is_some_and(|p| p.first_districts.contains(&DistrictKind::CityCenter))
     );
 }
 #[test]
@@ -481,14 +489,14 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
         r.buildings.insert(
             key.into(),
             BuildingDef {
-                district: "campus".into(),
+                district: DistrictKind::Campus,
                 cost,
                 prerequisite_building: prerequisite.map(Into::into),
                 ..Default::default()
             },
         );
     }
-    let d = install_district(&mut s, city, "campus");
+    let d = install_district(&mut s, city, DistrictKind::Campus);
     // An installed prerequisite makes the cheaper higher tier constructible now.
     s.game
         .districts
@@ -526,13 +534,13 @@ fn ninu_selects_cheapest_currently_constructible_including_higher_tiers() {
     assert!(
         s.game.systems.civilization.players[&a]
             .first_districts
-            .contains("campus")
+            .contains(&DistrictKind::Campus)
     );
 }
 #[test]
 fn no_candidate_consumes_history_and_pillaged_installed_family_is_preserved() {
     let (mut s, city) = fixture();
-    let d = install_district(&mut s, city, "campus");
+    let d = install_district(&mut s, city, DistrictKind::Campus);
     s.game
         .districts
         .get_mut(d)
@@ -575,7 +583,7 @@ fn no_candidate_consumes_history_and_pillaged_installed_family_is_preserved() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    let next = install_district(&mut s, city, "campus");
+    let next = install_district(&mut s, city, DistrictKind::Campus);
     completion(&mut s, city, next, ProductionSource::Production);
     assert!(s.game.districts.get(next).unwrap().buildings.is_empty());
 }
@@ -842,9 +850,9 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
             .unwrap()
             .technologies
             .insert("writing".into());
-        let d = install_district(&mut s, city, "campus");
+        let d = install_district(&mut s, city, DistrictKind::Campus);
         let mut candidate = BuildingDef {
-            district: "campus".into(),
+            district: DistrictKind::Campus,
             cost: 1,
             ..Default::default()
         };
@@ -857,7 +865,7 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
             Arc::make_mut(&mut s.rules).buildings.insert(
                 "marker".into(),
                 BuildingDef {
-                    district: "campus".into(),
+                    district: DistrictKind::Campus,
                     cost: 1,
                     ..Default::default()
                 },
@@ -931,9 +939,16 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
         .unwrap()
         .buildings
         .install("palgum".into());
-    let d = install_district(&mut s, city, "campus");
+    let d = install_district(&mut s, city, DistrictKind::Campus);
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, other).unwrap();
-    assert!(s.game.districts.get(center).unwrap().buildings.is_installed("water_mill"));
+    assert!(
+        s.game
+            .districts
+            .get(center)
+            .unwrap()
+            .buildings
+            .is_installed("water_mill")
+    );
     c6_sim::engine::transfer_city(&s.rules, &mut s.game, city, a).unwrap();
     let before = s.game.players.get(a).unwrap().unassigned_envoys;
     civ::on_event(
@@ -960,7 +975,7 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
             .civilization
             .players
             .get(&a)
-            .is_some_and(|p| p.first_districts.contains("campus"))
+            .is_some_and(|p| p.first_districts.contains(&DistrictKind::Campus))
     );
     // A later actual first construction remains eligible under this declared profile.
     s.game
@@ -977,7 +992,7 @@ fn capture_normalizes_palgum_without_consuming_or_rewarding_ninu_history() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    let d = install_district(&mut s, city, "campus");
+    let d = install_district(&mut s, city, DistrictKind::Campus);
     completion(&mut s, city, d, ProductionSource::Production);
     assert!(
         s.game
@@ -1030,12 +1045,14 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
         .territory
         .iter()
         .copied()
-        .find(|&p| query::can_place_district(&s.rules, &s.game, city, p, "campus").is_ok())
+        .find(|&p| {
+            query::can_place_district(&s.rules, &s.game, city, p, DistrictKind::Campus).is_ok()
+        })
         .unwrap();
     let command = Command::Purchase {
         city,
         item: Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot,
             layout: Default::default(),
         },
@@ -1059,7 +1076,7 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
     assert!(
         s.game.systems.civilization.players[&a]
             .first_districts
-            .contains("campus")
+            .contains(&DistrictKind::Campus)
     );
     assert_eq!(s.game.rng, rng);
 }
@@ -1530,7 +1547,7 @@ fn freshwater_capability_follows_custom_definitions_capture_and_pillage() {
     Arc::make_mut(&mut s.rules).buildings.insert(
         "custom_freshwater".into(),
         BuildingDef {
-            district: "city_center".into(),
+            district: DistrictKind::CityCenter,
             effects: vec![BuildingEffect::FreshwaterPlotFood(237)],
             ..Default::default()
         },

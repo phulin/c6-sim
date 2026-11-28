@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
@@ -42,7 +43,7 @@ fn found_city(game: &mut Game, owner: PlayerId, plot: PlotId) {
     });
     let center = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..District::default()
     });

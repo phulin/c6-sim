@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator,
     engine::{AttackMode, AttackTarget, Command, Obligation},
@@ -79,7 +80,7 @@ fn add_city(sim: &mut Simulator, owner: PlayerId, plot: PlotId) -> CityId {
     });
     let center = sim.game.districts.insert(District {
         city: id,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });

@@ -1,4 +1,5 @@
 //! Government return, Anarchy settlement, and snapshot compatibility.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator, engine,
     government::{self, GovernmentPhase},
@@ -620,7 +621,7 @@ fn processes_filter_generated_income_and_government_completion_keeps_legacy_asso
     let d = s.game.districts.insert(District {
         city,
         plot,
-        kind: "government_plaza".into(),
+        kind: DistrictKind::GovernmentPlaza,
         ..Default::default()
     });
     s.game.cities.get_mut(city).unwrap().districts.push(d);

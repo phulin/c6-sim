@@ -100,7 +100,6 @@ impl DecisionSession<'_> {
         };
         Compiled::unbind_membership(&mut oracle.game);
         oracle.game.unbind_building_types();
-        oracle.game.unbind_district_types();
         oracle.game.unbind_wonder_types();
         oracle.game.unbind_improvement_types();
         crate::research_boosts::untrack(&mut oracle.game);
@@ -650,7 +649,6 @@ impl Simulator {
         crate::city_economy::initialize_workforces(&rules, &mut game);
         crate::research::initialize_graphs(&rules, &mut game);
         crate::research::restore_legacy_queues(&rules, &mut game);
-        game.bind_district_types(&rules);
         game.bind_wonder_types(&rules);
         game.bind_unit_types(&rules);
         game.bind_resource_types(&rules);
@@ -749,7 +747,6 @@ impl Simulator {
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
         self.game.bind_civilization_and_leader_types(&self.rules);
-        self.game.bind_district_types(&self.rules);
         self.game.ensure_wonder_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.ensure_resource_types(&self.rules);
@@ -1205,7 +1202,12 @@ fn completed_building_site<'a>(
         .filter(|(_, district)| {
             crate::production::district_completed(district)
                 && (!hydroelectric || !district.pillaged)
-                && is_kind(rules, ContentKind::District, &district.kind, required)
+                && is_kind(
+                    rules,
+                    ContentKind::District,
+                    district.kind.as_str(),
+                    required.as_str(),
+                )
         });
     if hydroelectric {
         districts.min_by_key(|&(id, _)| id)

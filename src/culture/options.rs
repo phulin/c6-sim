@@ -140,7 +140,12 @@ impl<'a> ActivationFacts<'a> {
         let allowed = |district: &District| {
             crate::production::district_operational(district)
                 && (kind.is_empty()
-                    || civilization::is_kind(rules, ContentKind::District, &district.kind, kind))
+                    || civilization::is_kind(
+                        rules,
+                        ContentKind::District,
+                        district.kind.as_str(),
+                        kind,
+                    ))
         };
         let Self { game, .. } = self;
 
@@ -254,7 +259,7 @@ pub(super) fn activation(
             let Some(definition) = rules.buildings.get(key) else {
                 return false;
             };
-            let Some(district) = facts.district(rules, t, &definition.district) else {
+            let Some(district) = facts.district(rules, t, definition.district.as_str()) else {
                 return false;
             };
             let pending = pending_grants

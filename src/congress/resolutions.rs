@@ -1,5 +1,6 @@
 //! Typed ordinary proposal/target construction; only world-rule agenda selection uses RNG.
 use super::*;
+use crate::model::DistrictKind;
 
 use crate::{
     espionage::Mission,
@@ -28,22 +29,22 @@ const LEGACY_MILITARY_CLASSES: [&str; 7] = [
 ];
 const MERCENARY_CURRENCIES: [&str; 3] = ["production", "gold", "faith"];
 const POWER_PLANTS: [&str; 3] = ["nuclear_power_plant", "coal_power_plant", "oil_power_plant"];
-const DISTRICTS: [&str; 14] = [
-    "city_center",
-    "holy_site",
-    "campus",
-    "encampment",
-    "harbor",
-    "aerodrome",
-    "commercial_hub",
-    "entertainment_complex",
-    "theater_square",
-    "industrial_zone",
-    "government_plaza",
-    "water_park",
+const DISTRICTS: [DistrictKind; 14] = [
+    DistrictKind::CityCenter,
+    DistrictKind::HolySite,
+    DistrictKind::Campus,
+    DistrictKind::Encampment,
+    DistrictKind::Harbor,
+    DistrictKind::Aerodrome,
+    DistrictKind::CommercialHub,
+    DistrictKind::EntertainmentComplex,
+    DistrictKind::TheaterSquare,
+    DistrictKind::IndustrialZone,
+    DistrictKind::GovernmentPlaza,
+    DistrictKind::WaterPark,
     // Optional districts follow their installation order.
-    "diplomatic_quarter",
-    "preserve",
+    DistrictKind::DiplomaticQuarter,
+    DistrictKind::Preserve,
 ];
 const GOVERNMENTS: [&str; 12] = [
     "autocracy",
@@ -89,7 +90,7 @@ const LUXURIES: [&str; 27] = [
     "tea", "tobacco", "truffles", "whales", "wine", "amber", "olives", "turtles",
 ];
 
-fn district_available(rules: &Ruleset, key: &str, era: Era) -> bool {
+fn district_available(rules: &Ruleset, key: DistrictKind, era: Era) -> bool {
     rules.districts.get(key).is_some_and(|district| {
         district.requirements.technology.as_ref().is_none_or(|key| {
             rules
@@ -164,8 +165,8 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
             .collect(),
         Resolution::UrbanDevelopment => DISTRICTS
             .into_iter()
-            .filter(|key| district_available(rules, key, game.world.era))
-            .map(|key| Target::District(key.into()))
+            .filter(|&key| district_available(rules, key, game.world.era))
+            .map(|key| Target::District(key))
             .collect(),
         Resolution::MercenaryCompanies => MERCENARY_CURRENCIES
             .into_iter()
@@ -353,7 +354,7 @@ pub(super) fn stored_target_valid(
             MILITARY_CLASSES.contains(&key.as_str())
                 || LEGACY_MILITARY_CLASSES.contains(&key.as_str())
         }
-        (Resolution::UrbanDevelopment, Target::District(key)) => rules.districts.contains_key(key),
+        (Resolution::UrbanDevelopment, Target::District(key)) => rules.districts.contains_key(*key),
         (Resolution::MercenaryCompanies, Target::Currency(key)) => {
             MERCENARY_CURRENCIES.contains(&key.as_str())
         }
@@ -696,7 +697,8 @@ mod tests {
             ),
             (
                 Resolution::UrbanDevelopment,
-                Target::District,
+                (|key: String| Target::District(DistrictKind::from_key(&key).unwrap()))
+                    as fn(String) -> Target,
                 "city_center holy_site campus encampment harbor aerodrome commercial_hub \
                  entertainment_complex theater_square industrial_zone government_plaza water_park \
                  diplomatic_quarter preserve",
@@ -839,11 +841,11 @@ mod tests {
     #[test]
     fn urban_development_checks_both_prerequisite_eras_and_installed_districts() {
         let (mut rules, mut game) = fixture();
-        let campus = rules.districts.get_mut("campus").unwrap();
+        let campus = rules.districts.get_mut(DistrictKind::Campus).unwrap();
         campus.requirements.civic = Some("natural_history".into());
-        let campus = Target::District("campus".into());
-        let aerodrome = Target::District("aerodrome".into());
-        let preserve = Target::District("preserve".into());
+        let campus = Target::District(DistrictKind::Campus);
+        let aerodrome = Target::District(DistrictKind::Aerodrome);
+        let preserve = Target::District(DistrictKind::Preserve);
         game.world.era = Era::Classical;
         let early = targets(&rules, &game, Resolution::UrbanDevelopment);
         assert!(!early.contains(&campus));
@@ -853,7 +855,7 @@ mod tests {
         let late = targets(&rules, &game, Resolution::UrbanDevelopment);
         assert!(late.contains(&campus));
         assert!(late.contains(&aerodrome));
-        rules.districts.remove("preserve");
+        rules.districts.remove(DistrictKind::Preserve);
         assert!(!targets(&rules, &game, Resolution::UrbanDevelopment).contains(&preserve));
     }
 
@@ -999,7 +1001,7 @@ mod tests {
             ),
             (
                 Resolution::UrbanDevelopment,
-                Target::District("aqueduct".into()),
+                Target::District(DistrictKind::Aqueduct),
             ),
             (
                 Resolution::WorldIdeology,

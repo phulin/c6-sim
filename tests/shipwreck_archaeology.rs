@@ -1,4 +1,5 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -60,7 +61,7 @@ fn fixture_with_major_players(major_players: u32) -> (Simulator, CityId, UnitId,
     let district = sim.game.districts.insert(District {
         city,
         plot: district_plot,
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         buildings: ["amphitheater".into(), "archaeological_museum".into()].into(),
         ..Default::default()
     });
@@ -352,7 +353,7 @@ fn shipwreck_firsts_dedication_artifact_boost_charges_and_rng_resume() {
     let district = sim.game.districts.insert(District {
         city: home,
         plot: PlotId(153),
-        kind: "theater_square".into(),
+        kind: DistrictKind::TheaterSquare,
         buildings: ["archaeological_museum".into()].into(),
         ..Default::default()
     });

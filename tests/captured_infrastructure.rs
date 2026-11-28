@@ -1,4 +1,5 @@
 //! Ownership normalization is an approximate public-prose profile, not native parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -18,7 +19,7 @@ use c6_sim::{
 use std::sync::Arc;
 const OLD: PlayerId = PlayerId(0);
 const NEW: PlayerId = PlayerId(1);
-fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, DistrictId) {
+fn fixture(old: &str, new: &str, kind: DistrictKind) -> (Ruleset, Game, CityId, DistrictId) {
     let r = Ruleset::stock();
     let mut g = setup::new_game(
         &r,
@@ -64,7 +65,7 @@ fn fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, District
     g.players.get_mut(NEW).unwrap().capital = Some(other);
     let d = g.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind,
         plot: PlotId(66),
         construction_cost: 237,
         ..Default::default()
@@ -84,7 +85,11 @@ fn free_cities(game: &Game) -> PlayerId {
         .unwrap()
         .0
 }
-fn authored_fixture(old: &str, new: &str, kind: &str) -> (Ruleset, Game, CityId, DistrictId) {
+fn authored_fixture(
+    old: &str,
+    new: &str,
+    kind: DistrictKind,
+) -> (Ruleset, Game, CityId, DistrictId) {
     let (mut rules, mut game, city, district) = fixture(old, new, kind);
     rules.id = "authored-captured-infrastructure".into();
     game.ruleset_id = rules.id.clone();
@@ -103,7 +108,7 @@ fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     });
     let d = g.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -147,7 +152,7 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
 }
 #[test]
 fn surviving_sites_preserve_identity_damage_quotes_every_commitment_and_rng() {
-    let (r, mut g, city, d) = authored_fixture("mongolia", "rome", "encampment");
+    let (r, mut g, city, d) = authored_fixture("mongolia", "rome", DistrictKind::Encampment);
     g.players
         .get_mut(NEW)
         .unwrap()
@@ -272,7 +277,7 @@ fn surviving_sites_preserve_identity_damage_quotes_every_commitment_and_rng() {
 }
 #[test]
 fn foreign_unique_to_different_unique_removes_site_and_its_work_not_unrelated_orders() {
-    let (r, mut g, city, d) = authored_fixture("vietnam", "zulu", "thanh");
+    let (r, mut g, city, d) = authored_fixture("vietnam", "zulu", DistrictKind::Thanh);
     g.districts
         .get_mut(d)
         .unwrap()
@@ -298,13 +303,13 @@ fn foreign_unique_to_different_unique_removes_site_and_its_work_not_unrelated_or
 }
 #[test]
 fn generic_to_locked_recipient_replacement_retains_placed_cost_and_work() {
-    let (r, mut g, city, d) = authored_fixture("rome", "england", "harbor");
+    let (r, mut g, city, d) = authored_fixture("rome", "england", DistrictKind::Harbor);
     g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Placed;
     bank(
         &mut g,
         city,
         Production::District {
-            kind: "harbor".into(),
+            kind: DistrictKind::Harbor,
             plot: PlotId(66),
             layout: Default::default(),
         },
@@ -313,16 +318,16 @@ fn generic_to_locked_recipient_replacement_retains_placed_cost_and_work() {
     g.players.get_mut(NEW).unwrap().technologies.clear();
     engine::transfer_city(&r, &mut g, city, NEW).unwrap();
     let site = g.districts.get(d).unwrap();
-    assert_eq!(site.kind, "royal_navy_dockyard");
+    assert_eq!(site.kind, DistrictKind::RoyalNavyDockyard);
     assert_eq!(site.construction_cost, 237);
     assert_eq!(site.construction, ConstructionStatus::Placed);
     assert!(
-        matches!(&g.cities.get(city).unwrap().production_bank.investments[0].item,Production::District {kind,..} if kind=="royal_navy_dockyard")
+        matches!(&g.cities.get(city).unwrap().production_bank.investments[0].item,Production::District {kind,..} if *kind==DistrictKind::RoyalNavyDockyard)
     );
 }
 #[test]
 fn compatible_work_rekeys_and_lost_capacity_is_private_zero_income_movable_reserve() {
-    let (r, mut g, city, d) = fixture("rome", "maori", "theater_square");
+    let (r, mut g, city, d) = fixture("rome", "maori", DistrictKind::TheaterSquare);
     g.districts
         .get_mut(d)
         .unwrap()
@@ -401,14 +406,14 @@ fn compatible_work_rekeys_and_lost_capacity_is_private_zero_income_movable_reser
 fn compatible_relic_and_music_slots_rekey_even_when_pillaged() {
     for (district, old, new, recipient, kind) in [
         (
-            "holy_site",
+            DistrictKind::HolySite,
             "stave_church",
             "temple",
             "rome",
             WorkKind::Relic,
         ),
         (
-            "theater_square",
+            DistrictKind::TheaterSquare,
             "broadcast_center",
             "film_studio",
             "america",
@@ -443,10 +448,10 @@ fn compatible_relic_and_music_slots_rekey_even_when_pillaged() {
 
 #[test]
 fn great_work_slot_errors_match_across_transfer_end_turn_and_import() {
-    let (mut rules, mut game, city, first) = fixture("norway", "rome", "holy_site");
+    let (mut rules, mut game, city, first) = fixture("norway", "rome", DistrictKind::HolySite);
     let second = game.districts.insert(District {
         city,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         plot: PlotId(67),
         ..Default::default()
     });
@@ -500,18 +505,20 @@ fn great_work_slot_errors_match_across_transfer_end_turn_and_import() {
 fn authored_linked_canal_reservation_requires_unchanged_side_kind() {
     use c6_sim::canals::{CanalDistrictPlan, CanalPlan};
 
-    let (mut rules, mut game, city, district) = authored_fixture("england", "rome", "canal");
-    rules
-        .districts
-        .insert("authored_canal".into(), rules.districts["canal"].clone());
+    let (mut rules, mut game, city, district) =
+        authored_fixture("england", "rome", DistrictKind::Canal);
+    rules.districts.insert(
+        DistrictKind::Ikanda,
+        rules.districts[DistrictKind::Canal].clone(),
+    );
     rules.unique_content.insert(
-        "authored_canal".into(),
+        "ikanda".into(),
         UniqueContent {
             constructible: true,
             kind: ContentKind::District,
             civilization: Some("england".into()),
             leader: None,
-            replaces: Some("canal".into()),
+            replaces: Some(DistrictKind::Canal.as_str().into()),
         },
     );
     game.systems.district_pricing = Default::default();
@@ -532,7 +539,7 @@ fn authored_linked_canal_reservation_requires_unchanged_side_kind() {
     let ports = [city_state.plot, plot];
 
     let rules = Arc::new(rules);
-    for key in ["canal", "authored_canal"] {
+    for key in [DistrictKind::Canal, DistrictKind::Ikanda] {
         let mut game = game.clone();
         let site = game.districts.get_mut(district).unwrap();
         site.kind = key.into();
@@ -571,7 +578,7 @@ fn authored_linked_canal_reservation_requires_unchanged_side_kind() {
         };
         let snapshot = simulator.snapshot_json().unwrap();
         let import = Simulator::from_snapshot_json(rules.clone(), &snapshot);
-        if key == "canal" {
+        if key == DistrictKind::Canal {
             let mut restored = import.unwrap();
             engine::transfer_city(&rules, &mut restored.game, city, NEW).unwrap();
             let restored_city = restored.game.cities.get(city).unwrap();
@@ -604,7 +611,8 @@ fn authored_linked_canal_reservation_requires_unchanged_side_kind() {
 #[test]
 fn invalid_graph_inventory_and_investment_collisions_reject_without_any_mutation() {
     for scenario in 0..4 {
-        let (mut r, mut g, city, d) = authored_fixture("mongolia", "rome", "encampment");
+        let (mut r, mut g, city, d) =
+            authored_fixture("mongolia", "rome", DistrictKind::Encampment);
         match scenario {
             0 => {
                 r.unique_content.get_mut("ordu").unwrap().replaces = Some("ordu".into());
@@ -670,20 +678,20 @@ fn invalid_graph_inventory_and_investment_collisions_reject_without_any_mutation
 #[test]
 fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rewards() {
     for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
-        let (mut r, mut g, city, d) = authored_fixture("greece", "rome", "acropolis");
+        let (mut r, mut g, city, d) = authored_fixture("greece", "rome", DistrictKind::Acropolis);
         crate::disable_domination(&mut g);
         g.active_player = NEW;
         let state = g.cities.get_mut(city).unwrap();
         state.hp = 1;
         state.liberator = Some(NEW);
         g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Placed;
-        let district_order = |kind: &str| Production::District {
-            kind: kind.into(),
+        let district_order = |kind: DistrictKind| Production::District {
+            kind,
             plot: PlotId(66),
             layout: Default::default(),
         };
-        bank(&mut g, city, district_order("acropolis"), 97);
-        g.cities.get_mut(city).unwrap().production = Some(district_order("acropolis"));
+        bank(&mut g, city, district_order(DistrictKind::Acropolis), 97);
+        g.cities.get_mut(city).unwrap().production = Some(district_order(DistrictKind::Acropolis));
         let from = g
             .board
             .neighbors(PlotId(65))
@@ -721,12 +729,18 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
         )
         .unwrap();
         assert_eq!(sim.game.rng, rng);
-        assert_eq!(sim.game.districts.get(d).unwrap().kind, "theater_square");
+        assert_eq!(
+            sim.game.districts.get(d).unwrap().kind,
+            DistrictKind::TheaterSquare
+        );
         let captured = sim.game.cities.get(city).unwrap();
         assert!(captured.production.is_none());
         assert_eq!(captured.liberator, None);
         let bank = &captured.production_bank;
-        assert_eq!(bank.invested(&district_order("theater_square")), 97);
+        assert_eq!(
+            bank.invested(&district_order(DistrictKind::TheaterSquare)),
+            97
+        );
         assert_eq!(sim.game.players.get(NEW).unwrap().unassigned_envoys, envoys);
         sim.execute(
             NEW,
@@ -734,9 +748,9 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
         )
         .unwrap();
         let expected = if disposition == CaptureDisposition::Keep {
-            "theater_square"
+            DistrictKind::TheaterSquare
         } else {
-            "acropolis"
+            DistrictKind::Acropolis
         };
         let site = sim.game.districts.get(d).unwrap();
         assert_eq!(site.kind, expected);
@@ -756,7 +770,7 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
 }
 #[test]
 fn treaty_and_loyalty_use_the_same_normalization() {
-    let (r, mut g, city, d) = fixture("greece", "rome", "acropolis");
+    let (r, mut g, city, d) = fixture("greece", "rome", DistrictKind::Acropolis);
     diplomacy::apply_checked(
         &r,
         &mut g,
@@ -782,7 +796,10 @@ fn treaty_and_loyalty_use_the_same_normalization() {
         },
     )
     .unwrap();
-    assert_eq!(g.districts.get(d).unwrap().kind, "theater_square");
+    assert_eq!(
+        g.districts.get(d).unwrap().kind,
+        DistrictKind::TheaterSquare
+    );
     let pressure_city = add_city(&mut g, OLD, PlotId(64));
     g.cities.get_mut(pressure_city).unwrap().population = 100;
     g.cities.get_mut(city).unwrap().population = 1;
@@ -791,28 +808,32 @@ fn treaty_and_loyalty_use_the_same_normalization() {
     diplomacy::settle_city_loyalty(&r, &mut g, city);
     let free = g.cities.get(city).unwrap().owner;
     assert_eq!(g.players.get(free).unwrap().kind, PlayerKind::FreeCities);
-    assert_eq!(g.districts.get(d).unwrap().kind, "theater_square");
+    assert_eq!(
+        g.districts.get(d).unwrap().kind,
+        DistrictKind::TheaterSquare
+    );
 }
 
 #[test]
 fn court_accession_checks_recipient_infrastructure_before_transfer() {
-    let (mut rules, mut game, city, district) = fixture("rome", "france", "theater_square");
+    let (mut rules, mut game, city, district) =
+        fixture("rome", "france", DistrictKind::TheaterSquare);
     crate::disable_domination(&mut game);
     game.active_player = NEW;
     game.players.get_mut(NEW).unwrap().leader = "eleanor".into();
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
-    for key in ["fixture_theater", "other_fixture_theater"] {
+    for key in [DistrictKind::Aerodrome, DistrictKind::Canal] {
         rules
             .districts
-            .insert(key.into(), rules.districts["theater_square"].clone());
+            .insert(key, rules.districts[DistrictKind::TheaterSquare].clone());
         rules.unique_content.insert(
-            key.into(),
+            key.as_str().into(),
             UniqueContent {
                 constructible: true,
                 kind: ContentKind::District,
                 civilization: Some("france".into()),
                 leader: Some("eleanor".into()),
-                replaces: Some("theater_square".into()),
+                replaces: Some(DistrictKind::TheaterSquare.as_str().into()),
             },
         );
     }
@@ -832,8 +853,8 @@ fn court_accession_checks_recipient_infrastructure_before_transfer() {
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.unique_content.remove("other_fixture_theater");
-    rules.districts.remove("other_fixture_theater");
+    rules.unique_content.remove(DistrictKind::Canal.as_str());
+    rules.districts.remove(DistrictKind::Canal);
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     assert_eq!(sim.game.cities.get(city).unwrap().owner, NEW);
     assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 100);
@@ -851,25 +872,25 @@ fn court_accession_checks_recipient_infrastructure_before_transfer() {
     assert!(!sim.game.systems.diplomacy.defections.contains_key(&city));
     let view = sim.player_view().unwrap();
     let observed = view.owned_district(district).unwrap();
-    assert_eq!(observed.kind, "fixture_theater");
+    assert_eq!(observed.kind, DistrictKind::Aerodrome);
     assert_eq!(observed.construction_cost, 237);
 }
 
 #[test]
 fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
-    let (mut r, mut g, city, district) = fixture("greece", "rome", "acropolis");
+    let (mut r, mut g, city, district) = fixture("greece", "rome", DistrictKind::Acropolis);
     r.districts.insert(
-        "roman_theater".into(),
-        r.districts["theater_square"].clone(),
+        DistrictKind::Aerodrome,
+        r.districts[DistrictKind::TheaterSquare].clone(),
     );
     r.unique_content.insert(
-        "roman_theater".into(),
+        DistrictKind::Aerodrome.as_str().into(),
         UniqueContent {
             constructible: true,
             kind: ContentKind::District,
             civilization: Some("rome".into()),
             leader: None,
-            replaces: Some("theater_square".into()),
+            replaces: Some(DistrictKind::TheaterSquare.as_str().into()),
         },
     );
     g.districts
@@ -922,7 +943,8 @@ fn major_combat_preflights_custom_transfer_before_damage_or_rng() {
         ("warrior", AttackMode::Melee, 1, true, false),
         ("warrior", AttackMode::Melee, 1, true, true),
     ] {
-        let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
+        let (mut rules, mut game, city, district) =
+            fixture("mongolia", "rome", DistrictKind::Encampment);
         game.active_player = NEW;
         game.cities.get_mut(city).unwrap().hp = city_hp;
         if original_capital {
@@ -987,7 +1009,8 @@ fn major_combat_preflights_custom_transfer_before_damage_or_rng() {
 }
 #[test]
 fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_recipient_rules() {
-    let (mut rules, mut game, city, district) = authored_fixture("rome", "england", "harbor");
+    let (mut rules, mut game, city, district) =
+        authored_fixture("rome", "england", DistrictKind::Harbor);
     game.active_player = NEW;
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     game.board.get_mut(PlotId(66)).unwrap().terrain = Terrain::Coast;
@@ -996,7 +1019,7 @@ fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_reci
         &mut game,
         city,
         Production::District {
-            kind: "harbor".into(),
+            kind: DistrictKind::Harbor,
             plot: PlotId(66),
             layout: Default::default(),
         },
@@ -1007,7 +1030,7 @@ fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_reci
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     assert_eq!(game.players.get(NEW).unwrap().units.len(), old_units);
     let target = Production::District {
-        kind: "royal_navy_dockyard".into(),
+        kind: DistrictKind::RoyalNavyDockyard,
         plot: PlotId(66),
         layout: Default::default(),
     };
@@ -1035,7 +1058,7 @@ fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_reci
         &rules, &mut game, city, &mut trace
     ));
     let site = game.districts.get(district).unwrap();
-    assert_eq!(site.kind, "royal_navy_dockyard");
+    assert_eq!(site.kind, DistrictKind::RoyalNavyDockyard);
     assert_eq!(site.construction, ConstructionStatus::Complete);
     assert_eq!(site.construction_cost, 237);
     assert_eq!(
@@ -1044,7 +1067,7 @@ fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_reci
             .iter()
             .filter(|event| matches!(event,
         engine::GameEvent::ProductionCompleted { item: Production::District { kind, .. }, .. }
-        if kind == "royal_navy_dockyard"))
+        if *kind == DistrictKind::RoyalNavyDockyard))
             .count(),
         1
     );
@@ -1069,22 +1092,20 @@ fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_reci
 #[test]
 fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
     let (mut rules, mut game, city, district) =
-        authored_fixture("england", "england", "royal_navy_dockyard");
+        authored_fixture("england", "england", DistrictKind::RoyalNavyDockyard);
     for (key, parent) in [
-        ("port_alias_one", "royal_navy_dockyard"),
-        ("port_alias_two", "port_alias_one"),
+        (DistrictKind::Aerodrome, DistrictKind::RoyalNavyDockyard),
+        (DistrictKind::Aqueduct, DistrictKind::Aerodrome),
     ] {
-        rules
-            .districts
-            .insert(key.into(), rules.districts[parent].clone());
+        rules.districts.insert(key, rules.districts[parent].clone());
         rules.unique_content.insert(
-            key.into(),
+            key.as_str().into(),
             UniqueContent {
                 constructible: true,
                 kind: ContentKind::District,
                 civilization: Some("england".into()),
                 leader: None,
-                replaces: Some(parent.into()),
+                replaces: Some(parent.as_str().into()),
             },
         );
     }
@@ -1093,7 +1114,7 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
         &mut game,
         city,
         Production::District {
-            kind: "royal_navy_dockyard".into(),
+            kind: DistrictKind::RoyalNavyDockyard,
             plot: PlotId(66),
             layout: Default::default(),
         },
@@ -1101,14 +1122,15 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
     );
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     let site = game.districts.get(district).unwrap();
-    assert_eq!(site.kind, "port_alias_two");
+    assert_eq!(site.kind, DistrictKind::Aqueduct);
     assert_eq!(site.construction_cost, 237);
     assert_eq!(site.construction, ConstructionStatus::Placed);
     assert!(
         matches!(&game.cities.get(city).unwrap().production_bank.investments[0].item,
-        Production::District {kind,..} if kind=="port_alias_two")
+        Production::District {kind,..} if *kind == DistrictKind::Aqueduct)
     );
-    let (mut rules, mut game, city, district) = authored_fixture("rome", "rome", "encampment");
+    let (mut rules, mut game, city, district) =
+        authored_fixture("rome", "rome", DistrictKind::Encampment);
     for (key, parent) in [
         ("stable_alias_one", "stable"),
         ("stable_alias_two", "stable_alias_one"),
@@ -1190,18 +1212,18 @@ fn nelson_activation(
 fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activation() {
     use c6_sim::{action_space::Availability, district_pricing, query};
 
-    let (mut rules, mut game, city, district) = fixture("rome", "england", "harbor");
+    let (mut rules, mut game, city, district) = fixture("rome", "england", DistrictKind::Harbor);
     let plot = game.districts.get(district).unwrap().plot;
     game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     rules.districts.insert(
-        "dockyard_extension".into(),
-        rules.districts["royal_navy_dockyard"].clone(),
+        DistrictKind::Aerodrome,
+        rules.districts[DistrictKind::RoyalNavyDockyard].clone(),
     );
     rules.unique_content.insert(
-        "dockyard_extension".into(),
+        DistrictKind::Aerodrome.as_str().into(),
         UniqueContent {
-            replaces: Some("royal_navy_dockyard".into()),
-            ..rules.unique_content["royal_navy_dockyard"].clone()
+            replaces: Some(DistrictKind::RoyalNavyDockyard.as_str().into()),
+            ..rules.unique_content[DistrictKind::RoyalNavyDockyard.as_str()].clone()
         },
     );
     let player = game.players.get_mut(NEW).unwrap();
@@ -1210,8 +1232,11 @@ fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activati
 
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     let site = game.districts.get(district).unwrap();
-    assert_eq!(site.kind, "dockyard_extension");
-    assert_eq!(district_pricing::family(&rules, &site.kind), Some("harbor"));
+    assert_eq!(site.kind, DistrictKind::Aerodrome);
+    assert_eq!(
+        district_pricing::family(&rules, site.kind.as_str()),
+        Some(DistrictKind::Harbor.as_str())
+    );
     let lighthouse = Production::Building("lighthouse".into());
     query::can_produce(&rules, &game, city, &lighthouse).unwrap();
     query::can_purchase(&rules, &game, city, &lighthouse, false).unwrap();
@@ -1241,7 +1266,8 @@ fn nested_captured_dockyard_supports_harbor_buildings_and_great_admiral_activati
 fn replacement_families_prevent_duplicates_and_keep_named_requirements_directional() {
     use c6_sim::query;
 
-    let (mut rules, mut game, city, district) = fixture("england", "rome", "royal_navy_dockyard");
+    let (mut rules, mut game, city, district) =
+        fixture("england", "rome", DistrictKind::RoyalNavyDockyard);
     for (key, parent) in [
         ("port_lighthouse", "lighthouse"),
         ("port_lighthouse_extension", "port_lighthouse"),
@@ -1269,7 +1295,11 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
     let player = game.players.get_mut(OLD).unwrap();
     player.gold.set_cents(1_000_000);
     player.technologies.insert("celestial_navigation".into());
-    rules.unique_content.get_mut("cothon").unwrap().civilization = Some("england".into());
+    rules
+        .unique_content
+        .get_mut(DistrictKind::Cothon.as_str())
+        .unwrap()
+        .civilization = Some("england".into());
     let other_coast = PlotId(64);
     game.cities
         .get_mut(city)
@@ -1280,7 +1310,8 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
     tile.owner = Some(OLD);
     tile.terrain = Terrain::Coast;
     assert_eq!(
-        query::can_place_district(&rules, &game, city, other_coast, "cothon").unwrap_err(),
+        query::can_place_district(&rules, &game, city, other_coast, DistrictKind::Cothon)
+            .unwrap_err(),
         "district already present"
     );
 
@@ -1298,7 +1329,7 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
     let shipyard = Production::Building("shipyard".into());
     let definition = rules.buildings.get_mut("shipyard").unwrap();
     definition.requirements = Default::default();
-    definition.district = "cothon".into();
+    definition.district = DistrictKind::Cothon;
     assert_eq!(
         query::can_produce(&rules, &game, city, &shipyard).unwrap_err(),
         "building district missing"
@@ -1309,7 +1340,7 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
     );
 
     let definition = rules.buildings.get_mut("shipyard").unwrap();
-    definition.district = "harbor".into();
+    definition.district = DistrictKind::Harbor;
     definition.prerequisite_building = Some("sibling_lighthouse".into());
     assert_eq!(
         query::can_produce(&rules, &game, city, &shipyard).unwrap_err(),
@@ -1356,25 +1387,26 @@ fn replacement_families_prevent_duplicates_and_keep_named_requirements_direction
 fn invalid_replacement_ancestry_rejects_queries_and_city_transfer() {
     use c6_sim::{civilization::is_kind, district_pricing};
 
-    let district_key = "royal_navy_dockyard";
+    let district_key = DistrictKind::RoyalNavyDockyard;
     let (rules, game, city, _) = fixture("england", "rome", district_key);
     for (parent, error) in [
         ("missing_harbor", "missing district replacement definition"),
         (
-            "wrong_kind",
+            DistrictKind::Cothon.as_str(),
             "incompatible district replacement declaration",
         ),
-        (district_key, "cyclic district replacement"),
+        (district_key.as_str(), "cyclic district replacement"),
     ] {
         let (mut rules, mut game) = (rules.clone(), game.clone());
-        rules
-            .districts
-            .insert("wrong_kind".into(), rules.districts["harbor"].clone());
+        rules.districts.insert(
+            DistrictKind::Cothon,
+            rules.districts[DistrictKind::Harbor].clone(),
+        );
         rules
             .buildings
-            .insert("wrong_kind".into(), rules.buildings["lighthouse"].clone());
+            .insert("cothon".into(), rules.buildings["lighthouse"].clone());
         rules.unique_content.insert(
-            "wrong_kind".into(),
+            "cothon".into(),
             UniqueContent {
                 constructible: true,
                 kind: ContentKind::Building,
@@ -1383,13 +1415,20 @@ fn invalid_replacement_ancestry_rejects_queries_and_city_transfer() {
                 replaces: None,
             },
         );
-        rules.unique_content.get_mut(district_key).unwrap().replaces = Some(parent.into());
-        assert_eq!(district_pricing::family(&rules, district_key), None);
+        rules
+            .unique_content
+            .get_mut(district_key.as_str())
+            .unwrap()
+            .replaces = Some(parent.into());
+        assert_eq!(
+            district_pricing::family(&rules, district_key.as_str()),
+            None
+        );
         assert!(!is_kind(
             &rules,
             ContentKind::District,
-            district_key,
-            district_key
+            district_key.as_str(),
+            district_key.as_str()
         ));
         let before = serde_json::to_value(&game).unwrap();
         let rejected = engine::transfer_city(&rules, &mut game, city, NEW).unwrap_err();
@@ -1399,7 +1438,7 @@ fn invalid_replacement_ancestry_rejects_queries_and_city_transfer() {
 }
 #[test]
 fn medici_city_slots_follow_bank_grand_bazaar_family_and_preserve_mixed_works() {
-    let (rules, mut game, city, district) = fixture("rome", "ottoman", "commercial_hub");
+    let (rules, mut game, city, district) = fixture("rome", "ottoman", DistrictKind::CommercialHub);
     game.districts
         .get_mut(district)
         .unwrap()
@@ -1457,7 +1496,8 @@ fn reserve_art_keeps_age_lock_and_artifact_fullness_has_explicit_reserve_profile
         WorkKind::Art(culture::ArtKind::Landscape),
         WorkKind::Artifact,
     ] {
-        let (mut rules, mut game, city, district) = fixture("rome", "rome", "theater_square");
+        let (mut rules, mut game, city, district) =
+            fixture("rome", "rome", DistrictKind::TheaterSquare);
         let original = if kind == WorkKind::Artifact {
             "archaeological_museum"
         } else {
@@ -1529,7 +1569,7 @@ fn reserve_art_keeps_age_lock_and_artifact_fullness_has_explicit_reserve_profile
 }
 #[test]
 fn recipient_view_shows_final_identity_and_preserves_hidden_previous_memories() {
-    let (rules, mut game, city, district) = fixture("greece", "rome", "acropolis");
+    let (rules, mut game, city, district) = fixture("greece", "rome", DistrictKind::Acropolis);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     assert!(game.players.get(OLD).unwrap().visible.contains(&PlotId(66)));
     let memory = serde_json::to_value(&game.players.get(OLD).unwrap().known_plots).unwrap();
@@ -1556,12 +1596,13 @@ fn recipient_view_shows_final_identity_and_preserves_hidden_previous_memories() 
     sim.game.active_player = NEW;
     let new_view = sim.player_view().unwrap();
     let seen = new_view.owned_district(district).unwrap();
-    assert_eq!(seen.kind, "theater_square");
+    assert_eq!(seen.kind, DistrictKind::TheaterSquare);
     assert_eq!(seen.construction_cost, 237);
 }
 #[test]
 fn unsupported_automatic_rebellion_rejects_snapshot_and_end_turn_before_progress() {
-    let (mut rules, mut game, city, district) = authored_fixture("mongolia", "rome", "encampment");
+    let (mut rules, mut game, city, district) =
+        authored_fixture("mongolia", "rome", DistrictKind::Encampment);
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     // Round-closing EndTurn checks every prospective rebellion transfer.
@@ -1624,7 +1665,8 @@ fn ready_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
 }
 #[test]
 fn ordinary_nonwrap_without_due_unrest_skips_global_rebellion_preflight() {
-    let (mut rules, mut game, city, district) = authored_fixture("mongolia", "rome", "encampment");
+    let (mut rules, mut game, city, district) =
+        authored_fixture("mongolia", "rome", DistrictKind::Encampment);
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     ready_turn(&rules, &mut game, OLD);
@@ -1685,7 +1727,8 @@ fn due_foment_unrest(game: &mut Game, actor: PlayerId, city: CityId) {
 
 #[test]
 fn due_unrest_transfers_on_same_round_incoming_owner_activation() {
-    let (mut rules, mut game, city, district) = authored_fixture("rome", "mongolia", "encampment");
+    let (mut rules, mut game, city, district) =
+        authored_fixture("rome", "mongolia", DistrictKind::Encampment);
     crate::disable_domination(&mut game);
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     let pressure = add_city(&mut game, OLD, PlotId(64));
@@ -1759,7 +1802,7 @@ fn due_unrest_transfers_on_same_round_incoming_owner_activation() {
 }
 #[test]
 fn round_wrap_incoming_activation_completes_loyalty_transfer_and_normalization() {
-    let (mut rules, mut game, city, district) = fixture("greece", "rome", "acropolis");
+    let (mut rules, mut game, city, district) = fixture("greece", "rome", DistrictKind::Acropolis);
     let pressure = add_city(&mut game, NEW, PlotId(64));
     game.cities.get_mut(pressure).unwrap().population = 100;
     game.cities.get_mut(city).unwrap().population = 1;
@@ -1797,7 +1840,7 @@ fn round_wrap_incoming_activation_completes_loyalty_transfer_and_normalization()
     );
     assert_eq!(
         simulator.game.districts.get(district).unwrap().kind,
-        "theater_square"
+        DistrictKind::TheaterSquare
     );
     assert_eq!(
         simulator
@@ -1825,9 +1868,9 @@ fn inherited_improvement(game: &mut Game, city: CityId, plot: PlotId, kind: &str
 fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city() {
     for stock in [true, false] {
         let (mut rules, mut game, city, _) = if stock {
-            fixture("rome", "rome", "encampment")
+            fixture("rome", "rome", DistrictKind::Encampment)
         } else {
-            authored_fixture("rome", "rome", "encampment")
+            authored_fixture("rome", "rome", DistrictKind::Encampment)
         };
         let [mine, mill, nearby_center, nearby_farm] = [53, 67, 62, 64].map(PlotId);
         let nearby = add_city(&mut game, NEW, nearby_center);
@@ -1949,7 +1992,7 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
 
 #[test]
 fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
-    let (mut rules, mut game, city, _) = fixture("inca", "rome", "encampment");
+    let (mut rules, mut game, city, _) = fixture("inca", "rome", DistrictKind::Encampment);
     let [
         farm,
         mine,
@@ -2089,7 +2132,7 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
 
 #[test]
 fn stock_transfer_recreates_trait_improvement_without_construction_rewards() {
-    let (rules, mut game, city, _) = fixture("inca", "inca", "encampment");
+    let (rules, mut game, city, _) = fixture("inca", "inca", DistrictKind::Encampment);
     let plot = PlotId(67);
     inherited_improvement(&mut game, city, plot, "qhapaq_nan", false);
     let score = game.players.get(NEW).unwrap().era_score;
@@ -2125,7 +2168,7 @@ fn stock_transfer_recreates_trait_improvement_without_construction_rewards() {
 
 #[test]
 fn stock_transfer_uses_improvement_allowance_from_another_recipient_city() {
-    let (rules, mut game, city, _) = fixture("rome", "rome", "encampment");
+    let (rules, mut game, city, _) = fixture("rome", "rome", DistrictKind::Encampment);
     let other = game.players.get(NEW).unwrap().capital.unwrap();
     let [fishery, park] = [67, 68].map(PlotId);
     inherited_improvement(&mut game, city, fishery, "fishery", false);

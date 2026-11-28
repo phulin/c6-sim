@@ -1,4 +1,5 @@
 //! Synthetic public-reference rules; no original-game parity claim.
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::{Ability, traits::Trait},
@@ -64,13 +65,19 @@ fn fixture() -> (Ruleset, Game, [CityId; 3]) {
     }
     (r, g, cities.try_into().unwrap())
 }
-fn district(g: &mut Game, city: CityId, plot: PlotId, kind: &str, buildings: &[&str]) {
+fn district(g: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind, buildings: &[&str]) {
     let d = g.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
-        fortification: matches!(kind, "encampment" | "ikanda" | "thanh" | "oppidum")
-            .then(Default::default),
+        kind,
+        fortification: matches!(
+            kind,
+            DistrictKind::Encampment
+                | DistrictKind::Ikanda
+                | DistrictKind::Thanh
+                | DistrictKind::Oppidum
+        )
+        .then(Default::default),
         buildings: buildings.iter().map(|s| (*s).into()).collect(),
         ..Default::default()
     });
@@ -110,7 +117,13 @@ fn route(
     trade::unit_route(g, trader).unwrap()
 }
 fn writing(g: &mut Game, city: CityId) {
-    district(g, city, PlotId(64), "theater_square", &["amphitheater"]);
+    district(
+        g,
+        city,
+        PlotId(64),
+        DistrictKind::TheaterSquare,
+        &["amphitheater"],
+    );
     g.systems.culture.works.push(Work {
         name: "Synthetic writing".into(),
         creator: "test".into(),
@@ -301,9 +314,15 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
     p.technologies.insert("flight".into());
     p.capital = None; // Isolate route effects from the separately tested district source.
     p.civics.insert("conservation".into());
-    district(&mut g, a, PlotId(66), "thanh", &[]);
+    district(&mut g, a, PlotId(66), DistrictKind::Thanh, &[]);
     let center = g.cities.get(a).unwrap().plot;
-    district(&mut g, a, center, "city_center", &["ancient_walls"]);
+    district(
+        &mut g,
+        a,
+        center,
+        DistrictKind::CityCenter,
+        &["ancient_walls"],
+    );
     g.world.wonders.insert("oracle".into(), a);
     g.world.religions.insert(Religion {
         founder: PlayerId(0),
@@ -570,7 +589,7 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     // Magnificence eligibility. Custom installed combinations retain that contract.
     let center = g.cities.get(a).unwrap().plot;
     g.board.get_mut(center).unwrap().resource = Some("silk".into());
-    district(&mut g, a, PlotId(64), "theater_square", &[]);
+    district(&mut g, a, PlotId(64), DistrictKind::TheaterSquare, &[]);
     g.board.get_mut(PlotId(64)).unwrap().resource = Some("silk".into());
     let before = g.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)];
     c6_sim::civilization::complete::project_completed(&r, &mut g, PlayerId(0), a, "court_festival");
@@ -590,7 +609,7 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
 fn existing_domestic_yields_international_penalty_and_capital_loyalty_remain() {
     use c6_sim::civilization::complete;
     let (r, mut g, [a, b, _]) = fixture();
-    district(&mut g, a, PlotId(64), "campus", &[]);
+    district(&mut g, a, PlotId(64), DistrictKind::Campus, &[]);
     let bonus = complete::trade_yields(&r, &g, a, a);
     assert_eq!((bonus.gold, bonus.culture, bonus.science), (200, 100, 100));
     assert_eq!(complete::trade_percent(&r, &g, a, a), 100);
@@ -630,11 +649,11 @@ fn district_fixture() -> (Ruleset, Game, [CityId; 4]) {
     }
     assert_eq!(g.board.distance(PlotId(194), PlotId(200)), Some(6));
     assert_eq!(g.board.distance(PlotId(194), PlotId(201)), Some(7));
-    district(&mut g, capital, PlotId(194), "city_center", &[]);
-    district(&mut g, added[0], PlotId(200), "city_center", &[]);
-    district(&mut g, added[0], PlotId(202), "campus", &[]); // Plot outside six; city inside.
-    district(&mut g, added[0], PlotId(199), "aqueduct", &[]);
-    district(&mut g, added[1], PlotId(198), "aqueduct", &[]); // Plot inside six; city outside.
+    district(&mut g, capital, PlotId(194), DistrictKind::CityCenter, &[]);
+    district(&mut g, added[0], PlotId(200), DistrictKind::CityCenter, &[]);
+    district(&mut g, added[0], PlotId(202), DistrictKind::Campus, &[]); // Plot outside six; city inside.
+    district(&mut g, added[0], PlotId(199), DistrictKind::Aqueduct, &[]);
+    district(&mut g, added[1], PlotId(198), DistrictKind::Aqueduct, &[]); // Plot inside six; city outside.
     (r, g, [capital, added[0], added[1], rival])
 }
 fn secular(r: &Ruleset, g: &Game) -> i64 {
@@ -681,7 +700,7 @@ fn district_source_tracks_completion_pillage_rules_trait_and_current_ownership()
     let campus = g
         .districts
         .iter()
-        .find(|(_, d)| d.city == near && d.kind == "campus")
+        .find(|(_, d)| d.city == near && d.kind == DistrictKind::Campus)
         .unwrap()
         .0;
     g.districts.get_mut(campus).unwrap().construction = ConstructionStatus::Placed;
@@ -691,9 +710,9 @@ fn district_source_tracks_completion_pillage_rules_trait_and_current_ownership()
     assert_eq!(secular(&r, &g), 300);
     g.districts.get_mut(campus).unwrap().pillaged = false;
     assert_eq!(secular(&r, &g), 400);
-    let definition = r.districts.remove("campus").unwrap();
+    let definition = r.districts.remove(DistrictKind::Campus).unwrap();
     assert_eq!(secular(&r, &g), 300);
-    r.districts.insert("campus".into(), definition);
+    r.districts.insert(DistrictKind::Campus, definition);
     // Captured-city founder identity is irrelevant, but current ownership matters.
     g.cities.get_mut(near).unwrap().owner = PlayerId(1);
     assert_eq!(secular(&r, &g), 100);

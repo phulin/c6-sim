@@ -99,10 +99,10 @@ impl StockCounts {
                 def.discount_count
                     && def.population_required > 0
                     && crate::query::research_requirements_met(player, &def.requirements)
-                    && access.available(ContentKind::District, kind)
+                    && access.available(ContentKind::District, kind.as_str())
                     && civilization::complete::validate_new_district_owner(
                         rules,
-                        kind,
+                        *kind,
                         religious_convert,
                     )
                     .is_ok()
@@ -123,7 +123,7 @@ impl StockCounts {
                 *copies.entry(district.kind.clone()).or_insert(0) += 1;
                 completed += u64::from(
                     district.construction == ConstructionStatus::Complete
-                        && types.contains(district.kind.as_str()),
+                        && types.contains(&district.kind),
                 );
             }
         }
@@ -138,15 +138,18 @@ impl StockCounts {
     fn price(
         &self,
         def: &crate::rules::DistrictDef,
-        kind: &str,
+        kind: DistrictKind,
         access: &civilization::ContentAccess<'_>,
         speed: u32,
         era: StartEra,
     ) -> i32 {
-        let replacement = access.replacement_for(ContentKind::District, kind);
-        let mut copies = self.copies.get(kind).copied().unwrap_or(0);
-        if replacement != kind {
-            copies += self.copies.get(replacement).copied().unwrap_or(0);
+        let replacement = access.replacement_for(ContentKind::District, kind.as_str());
+        let mut copies = self.copies.get(&kind).copied().unwrap_or(0);
+        if replacement != kind.as_str() {
+            copies += DistrictKind::from_key(replacement)
+                .and_then(|replacement| self.copies.get(&replacement))
+                .copied()
+                .unwrap_or(0);
         }
         let eligible = self.available > 0
             && self.completed >= self.available
@@ -155,7 +158,7 @@ impl StockCounts {
         if eligible {
             // Thanh has a stock discount without requiring population. The
             // serialized definition retains the authored price and rules digest.
-            let discount = if kind == "thanh" {
+            let discount = if kind == DistrictKind::Thanh {
                 Discount::Ordinary
             } else {
                 def.discount
@@ -199,9 +202,14 @@ fn unlocked(rules: &Ruleset, player: &Player) -> Option<BTreeSet<String>> {
                     .civic
                     .as_ref()
                     .is_none_or(|k| player.civics.contains(k))
-                && civilization::content_available(rules, player, ContentKind::District, kind)
+                && civilization::content_available(
+                    rules,
+                    player,
+                    ContentKind::District,
+                    kind.as_str(),
+                )
         })
-        .map(|(kind, _)| family(rules, kind).map(str::to_owned))
+        .map(|(kind, _)| family(rules, kind.as_str()).map(str::to_owned))
         .collect()
 }
 fn counts(
@@ -228,12 +236,12 @@ fn counts(
                 }
                 if !rules
                     .districts
-                    .get(d.kind.as_str())
+                    .get(d.kind)
                     .is_some_and(|def| def.discount_count)
                 {
                     continue;
                 }
-                let kind = family(rules, &d.kind)?;
+                let kind = family(rules, d.kind.as_str())?;
                 if families.contains(kind) {
                     *result.entry(kind.to_owned()).or_insert(0u32) += 1;
                 }
@@ -307,14 +315,14 @@ pub(crate) fn refresh_type(rules: &Ruleset, game: &mut Game, actor: PlayerId, ki
     let Some(player) = game.players.get(actor) else {
         return;
     };
-    let Some(def) = rules.districts.get(kind.as_str()) else {
+    let Some(def) = rules.districts.get(*kind) else {
         return;
     };
     let replacements = civilization::ReplacementIndex::new(rules, player);
     let access = civilization::ContentAccess::with_replacements(rules, player, &replacements);
     let price = StockCounts::new(&access, game, actor).price(
         def,
-        kind.as_str(),
+        *kind,
         &access,
         crate::environment::speed_percent(game),
         game.world.start_era,
@@ -333,7 +341,7 @@ fn valid_owners<T>(game: &Game, owners: &BTreeMap<PlayerId, T>) -> bool {
 fn valid_costs(rules: &Ruleset, costs: &Costs) -> bool {
     costs.len() == rules.districts.len()
         && costs.iter().all(|(kind, price)| {
-            rules.districts.contains_key(kind.as_str()) && *price > 0 && *price % 100 == 0
+            rules.districts.contains_key(*kind) && *price > 0 && *price % 100 == 0
         })
 }
 
@@ -400,17 +408,17 @@ pub fn quote(
     rules: &Ruleset,
     context: &Context,
     start_era: StartEra,
-    kind: &str,
+    kind: DistrictKind,
     purchase: bool,
 ) -> Option<i32> {
     let def = rules.districts.get(kind)?;
     if uses_stock_prices(rules) {
-        return context.stock_costs.as_ref()?.get(kind).copied();
+        return context.stock_costs.as_ref()?.get(&kind).copied();
     }
     if !(0..=100).contains(&context.progress_percent) {
         return None;
     }
-    let family = family(rules, kind)?;
+    let family = family(rules, kind.as_str())?;
     if uses_late_start_prices(start_era) {
         return Some(LATE_START_CONSTRUCTION_COST);
     }
@@ -438,10 +446,16 @@ pub fn quote(
     };
     Some((price * precision).clamp(0, i64::from(i32::MAX)) as i32)
 }
-pub fn cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str, purchase: bool) -> Option<i32> {
+pub fn cost(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: DistrictKind,
+    purchase: bool,
+) -> Option<i32> {
     let owner = game.cities.get(city)?.owner;
     if let State::Stock { costs } = &game.systems.district_pricing {
-        return costs.get(&owner)?.get(kind).copied();
+        return costs.get(&owner)?.get(&kind).copied();
     }
     quote(
         rules,

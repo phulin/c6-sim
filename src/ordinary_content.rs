@@ -1,4 +1,5 @@
 //! Independently authored public-documentation rules; approximate simulation, not native parity.
+use crate::model::DistrictKind;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -40,8 +41,8 @@ pub enum CityCondition<K = Key> {
     EstablishedGovernor,
     GovernorPromotions(u32),
     NoEstablishedGovernor,
-    District(K),
-    NoDistrict(K),
+    District(DistrictKind),
+    NoDistrict(DistrictKind),
     Building(K),
     BuildingEither(K, K),
     ForeignContinent,
@@ -55,8 +56,8 @@ pub enum ProductionSelector {
     Naval(Era),
     AircraftAndCarriers,
     DefensiveBuildings,
-    DistrictsAndBuildings(Vec<Key>),
-    Districts(Vec<Key>),
+    DistrictsAndBuildings(Vec<DistrictKind>),
+    Districts(Vec<DistrictKind>),
     NonSpecialtyDistricts,
     Wonders(Era, Era),
     Projects,
@@ -129,10 +130,10 @@ pub enum PolicyEffect {
     WonderProduction(crate::modifier::WonderProductionModifier),
     ItemProduction(crate::modifier::ItemProductionModifier),
     /// Legacy serialized percentage points for the supplied district family.
-    Adjacency(Key, i32),
+    Adjacency(DistrictKind, i32),
     DistrictAdjacencyModifier(crate::modifier::DistrictAdjacencyModifier),
     /// Legacy serialized building yield multiplier gated by population and adjacency.
-    BuildingYieldPercent(Key, Yields),
+    BuildingYieldPercent(DistrictKind, Yields),
     /// A conditional percentage adjustment scoped to buildings in a district family.
     BuildingYieldModifier(crate::modifier::BuildingYieldModifier),
     BuildingYields(Vec<Key>, Yields),
@@ -282,7 +283,7 @@ pub enum WonderPlacement {
     AdjacentLand,
     AdjacentCapital,
     AdjacentBuildingEither(Key, Key),
-    AdjacentDistrictWithBuilding(Key, Key),
+    AdjacentDistrictWithBuilding(DistrictKind, Key),
     Bridge,
     Land,
     Flat,
@@ -293,7 +294,7 @@ pub enum WonderPlacement {
     River,
     AdjacentRiver,
     AdjacentMountain,
-    AdjacentDistrict(Key),
+    AdjacentDistrict(DistrictKind),
     AdjacentBuilding(Key),
     AdjacentResource(Key),
     AdjacentImprovement(Key),
@@ -559,7 +560,7 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
     }
     let mut owners = BTreeSet::new();
     for (_, district) in game.districts.iter() {
-        if government_plaza_district(rules, &district.kind) {
+        if government_plaza_district(rules, district.kind) {
             let owner = game
                 .cities
                 .get(district.city)

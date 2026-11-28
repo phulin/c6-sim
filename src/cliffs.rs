@@ -1,4 +1,5 @@
 //! Ordinary physical shoreline edges, distinct from the Cliffs of Dover wonder.
+use crate::model::DistrictKind;
 use crate::{
     hex::Board,
     ids::*,
@@ -53,7 +54,10 @@ pub(crate) fn harbor(game: &Game, owner: PlayerId, at: PlotId) -> bool {
         .is_some_and(|d| {
             !d.pillaged
                 && crate::production::district_completed(d)
-                && matches!(d.kind.as_str(), "harbor" | "royal_navy_dockyard" | "cothon")
+                && matches!(
+                    d.kind,
+                    DistrictKind::Harbor | DistrictKind::RoyalNavyDockyard | DistrictKind::Cothon
+                )
         })
 }
 

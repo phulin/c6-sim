@@ -39,6 +39,7 @@ impl PlayerView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         MovementPoints, Simulator,
         action_space::{ActionFamily, Availability},
@@ -263,7 +264,7 @@ mod tests {
             (
                 ("aztec", "montezuma"),
                 Production::District {
-                    kind: "campus".into(),
+                    kind: DistrictKind::Campus,
                     plot: PlotId(0),
                     layout: Default::default(),
                 },

@@ -1390,7 +1390,7 @@ pub struct VisibleDistrict {
     pub construction: crate::production::ConstructionStatus,
     pub city: CityId,
     pub plot: PlotId,
-    pub kind: String,
+    pub kind: crate::model::DistrictKind,
     pub pillaged: bool,
 }
 

@@ -158,7 +158,7 @@ mod tests {
             self.game.board.get_mut(center).unwrap().city = Some(city);
             let district = self.game.insert_district(District {
                 city,
-                kind: "campus".into(),
+                kind: DistrictKind::Campus,
                 plot,
                 ..District::default()
             });

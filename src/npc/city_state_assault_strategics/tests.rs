@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     Command, Simulator,
     ids::{PlotId, UnitId},
@@ -156,7 +157,7 @@ fn production_boost_enters_forecast_at_deactivation() {
     });
     let district = game.insert_district(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });
@@ -366,9 +367,9 @@ fn rate_samples_purchased_deposits_independently_of_other_income() {
         tile.resource = Some("oil".into());
     }
     for (plot, kind, pillaged) in [
-        (center, "city_center", false),
-        (covered, "campus", false),
-        (pillaged_district, "campus", true),
+        (center, DistrictKind::CityCenter, false),
+        (covered, DistrictKind::Campus, false),
+        (pillaged_district, DistrictKind::Campus, true),
     ] {
         let district = game.insert_district(District {
             city,

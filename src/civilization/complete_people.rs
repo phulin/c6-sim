@@ -1,5 +1,6 @@
 //! Contextual civilization people rules.
 use super::*;
+use crate::model::DistrictKind;
 
 /// Percentage of the normal gold patronage price. Faith patronage is unaffected.
 pub fn gp_patronage_percent(g: &Game, actor: PlayerId, _class: Class) -> i32 {
@@ -76,7 +77,9 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
             .iter()
             .filter_map(|id| g.districts.get(*id))
             .any(|d| {
-                crate::production::district_operational(d) && family(r, &d.kind) == "holy_site"
+                crate::production::district_operational(d)
+                    && DistrictKind::from_key(family(r, d.kind.as_str()))
+                        == Some(DistrictKind::HolySite)
             })
     {
         n += 100;
@@ -101,7 +104,9 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
                 .iter()
                 .filter_map(|id| g.districts.get(*id))
                 .any(|d| {
-                    crate::production::district_operational(d) && family(r, &d.kind) == "campus"
+                    crate::production::district_operational(d)
+                        && DistrictKind::from_key(family(r, d.kind.as_str()))
+                            == Some(DistrictKind::Campus)
                 }))
             || (class == Class::Engineer
                 && c.districts
@@ -109,7 +114,8 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
                     .filter_map(|id| g.districts.get(*id))
                     .any(|d| {
                         crate::production::district_operational(d)
-                            && family(r, &d.kind) == "industrial_zone"
+                            && DistrictKind::from_key(family(r, d.kind.as_str()))
+                                == Some(DistrictKind::IndustrialZone)
                     }))
         {
             n += happy * 100;
@@ -118,7 +124,7 @@ pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
     if c.districts
         .iter()
         .filter_map(|id| g.districts.get(*id))
-        .any(|d| crate::production::district_operational(d) && d.kind == "lavra")
+        .any(|d| crate::production::district_operational(d) && d.kind == DistrictKind::Lavra)
     {
         if class == Class::Writer && city_building(g, c, "shrine") {
             n += 100;

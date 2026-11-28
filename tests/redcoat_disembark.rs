@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -417,7 +418,7 @@ fn facility_landing_waives_the_shore_surcharge_for_ordinary_units() {
         let city = sim.game.players.get(ACTOR).unwrap().cities[0];
         let district = sim.game.districts.insert(c6_sim::model::District {
             city,
-            kind: "harbor".into(),
+            kind: DistrictKind::Harbor,
             plot: TO,
             construction: c6_sim::production::ConstructionStatus::Complete,
             ..Default::default()

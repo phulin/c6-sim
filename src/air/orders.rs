@@ -1,6 +1,7 @@
 //! Scoped choices and membership for the active player's Air orders.
 use super::{decision::Facts, *};
 use crate::action_space::{ActionFamily, Availability, Family};
+use crate::model::DistrictKind;
 
 /// A single owned unit or missile silo whose Air options can be queried.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,7 +264,7 @@ impl<'a> Orders<'a> {
                 .map(|city| city.plot),
             Base::Aerodrome(id) => {
                 let district = self.game.districts.get(id).filter(|district| {
-                    district.kind == "aerodrome"
+                    district.kind == DistrictKind::Aerodrome
                         && crate::production::district_operational(district)
                 })?;
                 self.game

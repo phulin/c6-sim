@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 #[path = "support/policy_configuration.rs"]
@@ -233,7 +234,7 @@ fn healing_profile_separates_friendly_city_centers_unowned_and_rival_sites() {
     alliance(&mut sim, a, b);
     assert_eq!(territory::healing_base(&sim.game, a, plot), 15);
     let district = sim.game.districts.insert(c6_sim::model::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         construction: c6_sim::production::ConstructionStatus::Placed,
         ..Default::default()
     });

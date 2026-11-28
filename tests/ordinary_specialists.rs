@@ -1,6 +1,7 @@
 use crate::owner_activation::next_activation;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command as Economy},
     engine::{Command, Simulator},
@@ -63,7 +64,12 @@ fn fixture() -> (Simulator, PlayerId, CityId) {
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
     (sim, actor, city)
 }
-fn district(sim: &mut Simulator, city: CityId, kind: &str, buildings: &[&str]) -> DistrictId {
+fn district(
+    sim: &mut Simulator,
+    city: CityId,
+    kind: DistrictKind,
+    buildings: &[&str],
+) -> DistrictId {
     let plot = sim
         .game
         .cities
@@ -76,7 +82,7 @@ fn district(sim: &mut Simulator, city: CityId, kind: &str, buildings: &[&str]) -
         .unwrap();
     let id = sim.game.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind,
         plot,
         buildings: buildings.iter().map(|k| (*k).into()).collect(),
         ..Default::default()
@@ -130,7 +136,12 @@ fn choose_required(sim: &mut Simulator, actor: PlayerId) {
 #[test]
 fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
     let (mut sim, actor, city) = fixture();
-    let campus = district(&mut sim, city, "campus", &["library", "university"]);
+    let campus = district(
+        &mut sim,
+        city,
+        DistrictKind::Campus,
+        &["library", "university"],
+    );
     let district_plot = sim.game.districts.get(campus).unwrap().plot;
     let center = sim.game.cities.get(city).unwrap().plot;
     let worked: Vec<_> = c6_sim::query::workable_plots_with_rules(&sim.rules, &sim.game, city)
@@ -286,43 +297,43 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
 fn seven_chains_execute_all_assigned_counts_and_tier_three_additions() {
     for (kind, chain, base, bonus) in [
         (
-            "campus",
+            DistrictKind::Campus,
             ["library", "university", "research_lab"],
             y(0, 0, 0, 200, 0, 0),
             y(0, 0, 0, 100, 0, 0),
         ),
         (
-            "holy_site",
+            DistrictKind::HolySite,
             ["shrine", "temple", "cathedral"],
             y(0, 0, 0, 0, 0, 200),
             y(0, 0, 0, 0, 0, 100),
         ),
         (
-            "theater_square",
+            DistrictKind::TheaterSquare,
             ["amphitheater", "art_museum", "broadcast_center"],
             y(0, 0, 0, 0, 200, 0),
             y(0, 0, 0, 0, 100, 0),
         ),
         (
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             ["market", "bank", "stock_exchange"],
             y(0, 0, 400, 0, 0, 0),
             y(0, 0, 200, 0, 0, 0),
         ),
         (
-            "harbor",
+            DistrictKind::Harbor,
             ["lighthouse", "shipyard", "seaport"],
             y(100, 0, 200, 0, 0, 0),
             y(100, 0, 0, 0, 0, 0),
         ),
         (
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             ["workshop", "factory", "coal_power_plant"],
             y(0, 200, 0, 0, 0, 0),
             y(0, 100, 0, 0, 0, 0),
         ),
         (
-            "encampment",
+            DistrictKind::Encampment,
             ["barracks", "armory", "military_academy"],
             y(0, 100, 200, 0, 0, 0),
             y(0, 100, 0, 0, 0, 0),
@@ -405,7 +416,12 @@ fn worship_alternatives_plants_and_unique_replacements_execute() {
         "dar_e_mehr",
     ] {
         let (mut sim, actor, city) = fixture();
-        let d = district(&mut sim, city, "holy_site", &["shrine", "temple", worship]);
+        let d = district(
+            &mut sim,
+            city,
+            DistrictKind::HolySite,
+            &["shrine", "temple", worship],
+        );
         assign(&mut sim, actor, city, d, 3);
         assert_eq!(
             economy::specialist_yields(&sim.rules, &sim.game, city).faith,
@@ -418,7 +434,7 @@ fn worship_alternatives_plants_and_unique_replacements_execute() {
         let d = district(
             &mut sim,
             city,
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             &["workshop", "factory", plant],
         );
         assign(&mut sim, actor, city, d, 3);
@@ -455,23 +471,27 @@ fn worship_alternatives_plants_and_unique_replacements_execute() {
     }
     for (kind, buildings, expected) in [
         (
-            "seowon",
+            DistrictKind::Seowon,
             vec!["library", "university"],
             y(0, 0, 0, 200, 0, 0),
         ),
         (
-            "cothon",
+            DistrictKind::Cothon,
             vec!["lighthouse", "shipyard", "seaport"],
             y(200, 0, 200, 0, 0, 0),
         ),
         (
-            "campus",
+            DistrictKind::Campus,
             vec!["library", "navigation_school"],
             y(0, 0, 0, 200, 0, 0),
         ),
-        ("theater_square", vec!["marae"], y(0, 0, 0, 0, 200, 0)),
         (
-            "theater_square",
+            DistrictKind::TheaterSquare,
+            vec!["marae"],
+            y(0, 0, 0, 0, 200, 0),
+        ),
+        (
+            DistrictKind::TheaterSquare,
             vec!["amphitheater", "art_museum", "film_studio"],
             y(0, 0, 0, 0, 300, 0),
         ),
@@ -499,21 +519,29 @@ fn worship_alternatives_plants_and_unique_replacements_execute() {
 fn definitions_control_custom_capacity_baseline_and_bonuses_without_name_fallback() {
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    let mut custom = rules.districts["campus"].clone();
+    let mut custom = rules.districts[DistrictKind::Campus].clone();
     custom.specialist_yields = Some(y(100, 200, 300, 400, 500, 600));
-    rules.districts.insert("renamed_workplace".into(), custom);
+    rules.districts.insert(DistrictKind::Aerodrome, custom);
     let mut building = rules.buildings["monument"].clone();
-    building.district = "renamed_workplace".into();
+    building.district = DistrictKind::Aerodrome;
     building.specialist_slots = 7;
     building.specialist_yield_bonus = y(10, 20, 30, 40, 50, 60);
     rules.buildings.insert("custom_jobs".into(), building);
-    rules.districts.get_mut("campus").unwrap().specialist_yields = None;
+    rules
+        .districts
+        .get_mut(DistrictKind::Campus)
+        .unwrap()
+        .specialist_yields = None;
     rules.buildings.get_mut("library").unwrap().specialist_slots = 0;
-    rules.unique_content.get_mut("seowon").unwrap().replaces = Some("harbor".into());
+    rules
+        .unique_content
+        .get_mut(DistrictKind::Seowon.as_str())
+        .unwrap()
+        .replaces = Some(DistrictKind::Harbor.as_str().into());
     let d = district(
         &mut sim,
         city,
-        "renamed_workplace",
+        DistrictKind::Aerodrome,
         &["custom_jobs", "monument", "unknown"],
     );
     assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 7);
@@ -525,11 +553,11 @@ fn definitions_control_custom_capacity_baseline_and_bonuses_without_name_fallbac
     let stock = district(
         &mut sim,
         city,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
     assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, stock), 0);
-    let replacement = district(&mut sim, city, "seowon", &["university"]);
+    let replacement = district(&mut sim, city, DistrictKind::Seowon, &["university"]);
     assign(&mut sim, actor, city, replacement, 1);
     assert_eq!(
         economy::specialist_yields(&sim.rules, &sim.game, city).science,
@@ -540,7 +568,12 @@ fn definitions_control_custom_capacity_baseline_and_bonuses_without_name_fallbac
 #[test]
 fn empty_unrelated_and_incomplete_inventory_gives_no_slots() {
     let (mut sim, _, city) = fixture();
-    let d = district(&mut sim, city, "campus", &["monument", "unknown"]);
+    let d = district(
+        &mut sim,
+        city,
+        DistrictKind::Campus,
+        &["monument", "unknown"],
+    );
     assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 0);
     sim.game
         .districts
@@ -561,17 +594,29 @@ fn empty_unrelated_and_incomplete_inventory_gives_no_slots() {
 fn marginal_city_yields_include_displaced_tiles_and_percentage_once() {
     use c6_sim::modifier::{Condition, Effect, Modifier, Target};
     for (kind, buildings) in [
-        ("campus", vec!["library", "university", "research_lab"]),
-        ("harbor", vec!["lighthouse", "shipyard", "seaport"]),
-        ("encampment", vec!["stable", "armory", "military_academy"]),
-        ("commercial_hub", vec!["market", "bank", "stock_exchange"]),
-        ("holy_site", vec!["shrine", "temple", "wat"]),
         (
-            "industrial_zone",
+            DistrictKind::Campus,
+            vec!["library", "university", "research_lab"],
+        ),
+        (
+            DistrictKind::Harbor,
+            vec!["lighthouse", "shipyard", "seaport"],
+        ),
+        (
+            DistrictKind::Encampment,
+            vec!["stable", "armory", "military_academy"],
+        ),
+        (
+            DistrictKind::CommercialHub,
+            vec!["market", "bank", "stock_exchange"],
+        ),
+        (DistrictKind::HolySite, vec!["shrine", "temple", "wat"]),
+        (
+            DistrictKind::IndustrialZone,
             vec!["workshop", "factory", "oil_power_plant"],
         ),
         (
-            "theater_square",
+            DistrictKind::TheaterSquare,
             vec!["amphitheater", "archaeological_museum", "film_studio"],
         ),
     ] {
@@ -626,7 +671,7 @@ fn observed_choices_match_authoritative_validation_and_reject_atomically_without
     let d = district(
         &mut sim,
         city,
-        "commercial_hub",
+        DistrictKind::CommercialHub,
         &["market", "bank", "stock_exchange"],
     );
     assign(&mut sim, actor, city, d, 2);
@@ -682,10 +727,15 @@ fn full_reassignment_caps_locks_by_fresh_capacity_and_removes_missing_districts(
     let first = district(
         &mut sim,
         city,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
-    let second = district(&mut sim, city, "holy_site", &["shrine", "temple", "wat"]);
+    let second = district(
+        &mut sim,
+        city,
+        DistrictKind::HolySite,
+        &["shrine", "temple", "wat"],
+    );
     let tile = economy::citizen_tiles(&sim.rules, &sim.game, city)[0];
     sim.execute(
         actor,
@@ -758,14 +808,20 @@ fn full_reassignment_caps_locks_by_fresh_capacity_and_removes_missing_districts(
 #[test]
 fn specialist_bonus_is_independent_of_powered_flat_building_yields() {
     for (kind, chain) in [
-        ("campus", ["library", "university", "research_lab"]),
-        ("commercial_hub", ["market", "bank", "stock_exchange"]),
         (
-            "theater_square",
+            DistrictKind::Campus,
+            ["library", "university", "research_lab"],
+        ),
+        (
+            DistrictKind::CommercialHub,
+            ["market", "bank", "stock_exchange"],
+        ),
+        (
+            DistrictKind::TheaterSquare,
             ["amphitheater", "art_museum", "broadcast_center"],
         ),
         (
-            "theater_square",
+            DistrictKind::TheaterSquare,
             ["amphitheater", "art_museum", "film_studio"],
         ),
     ] {
@@ -820,17 +876,17 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
     {
         def.cost = 1_000_000;
     }
-    let mut custom = rules.districts["campus"].clone();
+    let mut custom = rules.districts[DistrictKind::Campus].clone();
     custom.specialist_yields = Some(y(100, 200, 300, 400, 500, 600));
-    rules.districts.insert("all_yield_jobs".into(), custom);
+    rules.districts.insert(DistrictKind::Aerodrome, custom);
     let mut job = rules.buildings["library"].clone();
-    job.district = "all_yield_jobs".into();
+    job.district = DistrictKind::Aerodrome;
     job.yields = Yields::ZERO;
     rules.buildings.insert("all_yield_job".into(), job);
     let mut target = rules.buildings["monument"].clone();
     target.cost = 1_000_000;
     rules.buildings.insert("long_build".into(), target);
-    let d = district(&mut sim, city, "all_yield_jobs", &["all_yield_job"]);
+    let d = district(&mut sim, city, DistrictKind::Aerodrome, &["all_yield_job"]);
     choose_required(&mut sim, actor);
     let production = Production::Building("long_build".into());
     sim.execute(
@@ -919,7 +975,12 @@ fn tier_three_completion_preserves_opening_science_snapshot() {
         .get_mut("research_lab")
         .unwrap()
         .requirements = Default::default();
-    let d = district(&mut sim, city, "campus", &["library", "university"]);
+    let d = district(
+        &mut sim,
+        city,
+        DistrictKind::Campus,
+        &["library", "university"],
+    );
     assign(&mut sim, actor, city, d, 2);
     choose_required(&mut sim, actor);
     let target = Production::Building("research_lab".into());
@@ -988,7 +1049,7 @@ fn actual_building_pillage_preserves_raw_work_until_the_owners_city_pass() {
     let d = district(
         &mut sim,
         city,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
     assign(&mut sim, owner, city, d, 1);
@@ -1095,7 +1156,7 @@ fn actual_building_repair_keeps_the_lock_from_the_earlier_assignment_pass() {
     let d = district(
         &mut sim,
         city,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
     sim.game
@@ -1201,7 +1262,7 @@ fn regional_plant_output_does_not_transmit_specialist_slots_or_bonuses() {
         let source_district = district(
             &mut sim,
             source,
-            "industrial_zone",
+            DistrictKind::IndustrialZone,
             &["workshop", "factory", plant],
         );
         assign(&mut sim, actor, source, source_district, 1);
@@ -1242,8 +1303,13 @@ fn regional_plant_output_does_not_transmit_specialist_slots_or_bonuses() {
                 .remove(plot);
         }
         sim.game.board.get_mut(lots[0]).unwrap().city = Some(receiving);
-        district(&mut sim, receiving, "city_center", &[]);
-        let d = district(&mut sim, receiving, "industrial_zone", &["workshop"]);
+        district(&mut sim, receiving, DistrictKind::CityCenter, &[]);
+        let d = district(
+            &mut sim,
+            receiving,
+            DistrictKind::IndustrialZone,
+            &["workshop"],
+        );
         assign(&mut sim, actor, receiving, d, 1);
         assert!(
             c6_sim::environment::regional_yields(&sim.rules, &sim.game, receiving).production
@@ -1273,14 +1339,18 @@ fn regional_plant_output_does_not_transmit_specialist_slots_or_bonuses() {
 fn zero_baseline_is_an_explicit_role_and_capacity_and_yields_use_bounded_arithmetic() {
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.districts.get_mut("campus").unwrap().specialist_yields = Some(Yields::ZERO);
+    rules
+        .districts
+        .get_mut(DistrictKind::Campus)
+        .unwrap()
+        .specialist_yields = Some(Yields::ZERO);
     rules
         .buildings
         .get_mut("library")
         .unwrap()
         .specialist_yield_bonus
         .science = 100;
-    let d = district(&mut sim, city, "campus", &["library"]);
+    let d = district(&mut sim, city, DistrictKind::Campus, &["library"]);
     assign(&mut sim, actor, city, d, 1);
     assert_eq!(
         economy::specialist_yields(&sim.rules, &sim.game, city).science,
@@ -1323,7 +1393,8 @@ fn zero_baseline_is_an_explicit_role_and_capacity_and_yields_use_bounded_arithme
     let output = economy::specialist_yields(&sim.rules, &sim.game, city);
     assert_eq!(output.science, i32::MAX);
     assert_eq!(output.food, i32::MIN);
-    let mut old_district = serde_json::to_value(&sim.rules.districts["campus"]).unwrap();
+    let mut old_district =
+        serde_json::to_value(&sim.rules.districts[DistrictKind::Campus]).unwrap();
     old_district
         .as_object_mut()
         .unwrap()
@@ -1348,7 +1419,7 @@ fn zero_baseline_is_an_explicit_role_and_capacity_and_yields_use_bounded_arithme
 fn actual_district_pillage_and_repairs_keep_worker_locks_separate() {
     use c6_sim::tactics::{Command as T, PillageTarget, RepairTarget};
     let (mut sim, owner, city) = fixture();
-    let d = district(&mut sim, city, "campus", &["library"]);
+    let d = district(&mut sim, city, DistrictKind::Campus, &["library"]);
     sim.game
         .players
         .get_mut(owner)
@@ -1898,10 +1969,15 @@ fn balanced_keeps_explicit_specialist_counts_and_accounts_for_their_food() {
     );
     Arc::make_mut(&mut sim.rules)
         .districts
-        .get_mut("campus")
+        .get_mut(DistrictKind::Campus)
         .unwrap()
         .specialist_yields = Some(y(100, 0, 7_000, 200, 0, 0));
-    let campus = district(&mut sim, city, "campus", &["library", "university"]);
+    let campus = district(
+        &mut sim,
+        city,
+        DistrictKind::Campus,
+        &["library", "university"],
+    );
     assert_eq!(sim.game.districts.get(campus).unwrap().plot, reserved);
 
     let tiles = |sim: &Simulator| economy::citizen_tiles(&sim.rules, &sim.game, city);
@@ -2076,7 +2152,7 @@ fn old_stock_save_reconstructs_ordinary_and_forced_specialists_once() {
     let campus = district(
         &mut sim,
         city,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
     assign(&mut sim, owner, city, campus, 1);
@@ -2129,7 +2205,7 @@ fn authored_specialist_jobs_still_follow_current_capacity() {
     let campus = district(
         &mut sim,
         city,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
     assign(&mut sim, owner, city, campus, 3);
@@ -2153,7 +2229,7 @@ fn authored_specialist_jobs_still_follow_current_capacity() {
 #[test]
 fn population_growth_fills_an_opening_without_releasing_a_stored_pillaged_worker() {
     let (mut sim, owner, city) = fixture();
-    let campus = district(&mut sim, city, "campus", &["library"]);
+    let campus = district(&mut sim, city, DistrictKind::Campus, &["library"]);
     let c = sim.game.cities.get_mut(city).unwrap();
     c.population = 1;
     c.food = FoodBank::default();
@@ -2181,7 +2257,7 @@ fn decommissioned_plant_leaves_a_valid_stale_workforce_until_reassignment() {
     let industry = district(
         &mut sim,
         city,
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         &["workshop", "factory", "coal_power_plant"],
     );
     assign(&mut sim, owner, city, industry, 3);
@@ -2212,7 +2288,7 @@ fn both_builder_improvement_repair_commands_refresh_the_city_workforce() {
     use c6_sim::tactics::{Command as Tactical, PillageTarget};
     for legacy in [false, true] {
         let (mut sim, owner, city) = fixture();
-        let campus = district(&mut sim, city, "campus", &["library"]);
+        let campus = district(&mut sim, city, DistrictKind::Campus, &["library"]);
         assign(&mut sim, owner, city, campus, 1);
         sim.game.districts.get_mut(campus).unwrap().pillaged = true;
         let plot = economy::citizen_tiles(&sim.rules, &sim.game, city)

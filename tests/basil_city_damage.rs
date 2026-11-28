@@ -1,4 +1,5 @@
 //! Independent public-rule regressions, not native Civ VI parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -73,7 +74,7 @@ fn fixture(kind: &str) -> (Simulator, UnitId, CityId, ReligionId) {
     let center = game.districts.insert(District {
         city,
         plot: to,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(center);

@@ -1,5 +1,6 @@
 use super::*;
 use crate::hex::Hex;
+use crate::model::DistrictKind;
 
 pub(super) fn stock(rules: &Ruleset) -> bool {
     rules.id == crate::content::STOCK_RULESET_ID
@@ -96,7 +97,7 @@ impl<'a> StockRebase<'a> {
                 self.game
                     .districts
                     .get(district)
-                    .is_some_and(|d| d.kind == "city_center")
+                    .is_some_and(|d| d.kind == DistrictKind::CityCenter)
             }))
             .then_some(Base::City(id))
         });
@@ -112,9 +113,9 @@ impl<'a> StockRebase<'a> {
                     if !crate::production::district_operational(district) {
                         return None;
                     }
-                    match district.kind.as_str() {
-                        "city_center" => Some(Base::City(district.city)),
-                        "aerodrome" => Some(Base::Aerodrome(id)),
+                    match district.kind {
+                        DistrictKind::CityCenter => Some(Base::City(district.city)),
+                        DistrictKind::Aerodrome => Some(Base::Aerodrome(id)),
                         _ => None,
                     }
                 }),
@@ -281,7 +282,7 @@ impl<'a> StockRebase<'a> {
             .filter(|_| {
                 tile.district
                     .and_then(|id| self.game.districts.get(id))
-                    .filter(|district| district.kind == "city_center")
+                    .filter(|district| district.kind == DistrictKind::CityCenter)
                     .is_none_or(crate::production::district_operational)
             })
             .map(Base::City)

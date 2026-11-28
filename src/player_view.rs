@@ -1098,6 +1098,7 @@ fn city_name_constraint() -> NameConstraint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         MovementPoints,
         engine::Simulator,
@@ -1137,7 +1138,7 @@ mod tests {
         fn add_district(game: &mut Game, city: CityId, plot: PlotId) -> DistrictId {
             let district = game.insert_district(District {
                 city,
-                kind: "campus".into(),
+                kind: DistrictKind::Campus,
                 plot,
                 construction: ConstructionStatus::Placed,
                 construction_cost: 93,
@@ -1222,7 +1223,7 @@ mod tests {
             assert_eq!(view.known_plot(district_plot).unwrap().district, Some(id));
             assert_eq!(public.owner, rival);
             assert_eq!(public.plot, district_plot);
-            assert_eq!(public.kind.as_str(), "campus");
+            assert_eq!(public.kind, DistrictKind::Campus);
             assert_eq!(public.construction, ConstructionStatus::Placed);
             assert!(known.districts.last_seen(own_district).is_none());
             assert!(view.owned_district(district).is_none());
@@ -2314,10 +2315,7 @@ mod tests {
             unit: raider,
             route,
         };
-        let expected = [
-            raid(PillageTarget::Civilian(civilian)),
-            plunder.clone(),
-        ];
+        let expected = [raid(PillageTarget::Civilian(civilian)), plunder.clone()];
         let orders = assert_residual_tactics(&sim, raider);
         assert_eq!(orders, expected);
         let command = tactical(plunder.clone());
@@ -2762,7 +2760,7 @@ mod tests {
         });
         let district = game.districts.insert(crate::model::District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             buildings: ["ancient_walls".to_owned()].into_iter().collect(),
             ..Default::default()
@@ -2783,7 +2781,7 @@ mod tests {
     ) -> crate::ids::DistrictId {
         let district = game.districts.insert(crate::model::District {
             city,
-            kind: "encampment".into(),
+            kind: DistrictKind::Encampment,
             plot,
             fortification: Some(Default::default()),
             ..Default::default()

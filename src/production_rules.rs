@@ -5,7 +5,7 @@
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
-    model::{City, Era, Key, Player},
+    model::{City, DistrictKind, Era, Key, Player},
     modifier::{
         Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target, Value,
     },
@@ -27,7 +27,7 @@ pub enum ProductionRuleSource {
     Leader(Key),
     CityStateLeader,
     Wonder(Key),
-    District(Key),
+    District(DistrictKind),
     Building(Key),
     Pantheon(Key),
     Industry(Key),

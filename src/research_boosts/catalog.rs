@@ -1,5 +1,6 @@
 //! Conditions are data, never parsed from localized description strings.
 use super::Historical as H;
+use crate::model::DistrictKind;
 use crate::{
     culture::Class,
     model::Era,
@@ -14,8 +15,8 @@ pub enum Metric {
     Victims(&'static str),
     Units(&'static str),
     Buildings(&'static str),
-    Districts(&'static str),
-    CompletedDistricts(&'static str),
+    Districts(DistrictKind),
+    CompletedDistricts(DistrictKind),
     Improvements(&'static str),
     ImprovementResources(&'static str),
     ResourceImproved(&'static str),
@@ -283,7 +284,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least("castles", GovernmentSlots, 6),
         at_least("education", GreatPeopleClass(Class::Scientist), 1),
         at_least("machinery", Units("archer"), 3),
-        at_least("military_engineering", Districts("aqueduct"), 1),
+        at_least("military_engineering", Districts(DistrictKind::Aqueduct), 1),
         at_least("military_tactics", Kills("spearman"), 1),
         ("stirrups", Civic("feudalism")),
         ("astronomy", UniversityByMountain),
@@ -300,7 +301,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least("industrialization", Buildings("workshop"), 2),
         at_least("military_science", Kills("knight"), 1),
         at_least("rifling", Historical(H::NiterMineBuilt), 1),
-        at_least("sanitation", Districts("neighborhood"), 2),
+        at_least("sanitation", Districts(DistrictKind::Neighborhood), 2),
         ("scientific_theory", Civic("enlightenment")),
         at_least("steam_power", Buildings("shipyard"), 2),
         at_least("chemistry", Historical(H::AllianceLevelTwo), 1),
@@ -324,7 +325,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ("nuclear_fission", ExternalOnly("great scientist or spy")),
         at_least("plastics", Historical(H::OilWellBuilt), 1),
         ("rocketry", ExternalOnly("great scientist or spy")),
-        at_least("synthetic_materials", Districts("aerodrome"), 2),
+        at_least("synthetic_materials", Districts(DistrictKind::Aerodrome), 2),
         at_least("composites", Units("tank"), 3),
         at_least("guidance_systems", Victims("fighter"), 1),
         at_least("lasers", Units("drone"), 2),
@@ -365,9 +366,9 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         at_least("drama_and_poetry", Historical(H::WonderBuilt), 1),
         ("games_and_recreation", Technology("construction")),
-        at_least("military_training", Districts("encampment"), 1),
+        at_least("military_training", Districts(DistrictKind::Encampment), 1),
         at_least("political_philosophy", MetCityStates, 3),
-        at_least("recorded_history", Districts("campus"), 2),
+        at_least("recorded_history", Districts(DistrictKind::Campus), 2),
         ("theology", Religion),
         at_least("civil_service", MaximumPopulation, 10),
         at_least("divine_right", Buildings("temple"), 2),
@@ -399,9 +400,13 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least("fascism", Buildings("military_academy"), 3),
         ("cold_war", Technology("nuclear_fission")),
         ("cultural_heritage", ThemedBuilding),
-        at_least("professional_sports", Districts("entertainment_complex"), 2),
+        at_least(
+            "professional_sports",
+            Districts(DistrictKind::EntertainmentComplex),
+            2,
+        ),
         ("rapid_deployment", ForeignContinentAirfield),
-        at_least("space_race", Districts("spaceport"), 1),
+        at_least("space_race", Districts(DistrictKind::Spaceport), 1),
         at_least("environmentalism", Improvements("solar_farm"), 2),
         at_least("globalization", Buildings("airport"), 2),
         ("social_media", Technology("telecommunications")),
@@ -463,22 +468,29 @@ fn installed_condition(
         (Civic, "drama_and_poetry") => &Condition::WorldWonder,
         (Civic, "scorched_earth") => &Condition::AtLeast(Metric::Units("field_cannon"), 2),
         (Civic, "military_training") => {
-            &Condition::AtLeast(Metric::CompletedDistricts("encampment"), 1)
+            &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Encampment), 1)
         }
-        (Civic, "recorded_history") => &Condition::AtLeast(Metric::CompletedDistricts("campus"), 2),
-        (Civic, "professional_sports") => {
-            &Condition::AtLeast(Metric::CompletedDistricts("entertainment_complex"), 2)
+        (Civic, "recorded_history") => {
+            &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Campus), 2)
         }
-        (Civic, "space_race") => &Condition::AtLeast(Metric::CompletedDistricts("spaceport"), 1),
+        (Civic, "professional_sports") => &Condition::AtLeast(
+            Metric::CompletedDistricts(DistrictKind::EntertainmentComplex),
+            2,
+        ),
+        (Civic, "space_race") => {
+            &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Spaceport), 1)
+        }
         (Technology, "military_engineering") => {
-            &Condition::AtLeast(Metric::CompletedDistricts("aqueduct"), 1)
+            &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Aqueduct), 1)
         }
-        (Technology, "cartography") => &Condition::AtLeast(Metric::CompletedDistricts("harbor"), 2),
+        (Technology, "cartography") => {
+            &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Harbor), 2)
+        }
         (Technology, "sanitation") => {
-            &Condition::AtLeast(Metric::CompletedDistricts("neighborhood"), 2)
+            &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Neighborhood), 2)
         }
         (Technology, "synthetic_materials") => {
-            &Condition::AtLeast(Metric::CompletedDistricts("aerodrome"), 2)
+            &Condition::AtLeast(Metric::CompletedDistricts(DistrictKind::Aerodrome), 2)
         }
         (Technology, "steel") => &STEEL,
         _ => authored,

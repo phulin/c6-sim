@@ -1,5 +1,6 @@
 //! Ordinary building abilities, separate from their base and powered yields.
 use super::*;
+use crate::model::DistrictKind;
 use crate::modifier::{
     Condition, LandTraining, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind,
     Rule, Value, city_building_modifiers_without_power, plot_building_effects,
@@ -525,11 +526,11 @@ pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Y
                             && crate::civilization::is_kind(
                                 rules,
                                 crate::civilization::ContentKind::District,
-                                &d.kind,
-                                "harbor",
+                                d.kind.as_str(),
+                                DistrictKind::Harbor.as_str(),
                             )
                     })
-                    .map(|d| crate::query::district_adjacency(rules, game, d.plot, &d.kind).gold)
+                    .map(|d| crate::query::district_adjacency(rules, game, d.plot, d.kind).gold)
                     .sum::<i32>()
             }
             _ => {}

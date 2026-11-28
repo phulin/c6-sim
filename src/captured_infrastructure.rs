@@ -80,7 +80,7 @@ fn recipient_kind<'a>(
 struct ValidatedSite<'a> {
     id: DistrictId,
     district: &'a District,
-    kind: &'a str,
+    kind: DistrictKind,
     buildings_by_target: BTreeMap<&'a str, &'a str>,
 }
 
@@ -101,7 +101,7 @@ impl ValidatedTransfer<'_> {
                 .into_iter()
                 .map(|site| Site {
                     id: site.id,
-                    kind: site.kind.into(),
+                    kind: site.kind,
                     buildings: site
                         .buildings_by_target
                         .into_iter()
@@ -126,7 +126,7 @@ impl ValidatedTransfer<'_> {
 
 struct Site {
     id: DistrictId,
-    kind: String,
+    kind: DistrictKind,
     buildings: BTreeMap<String, String>,
 }
 pub(crate) struct Plan {
@@ -253,10 +253,14 @@ fn validate_city<'a>(
             removed.push((id, district));
             continue;
         }
-        let (kind, family) =
-            recipient_kind(rules, recipient, ContentKind::District, &district.kind)?;
-        if crate::ordinary_content::government_plaza_district(rules, &district.kind)
-            || district.kind != family
+        let (kind, family) = recipient_kind(
+            rules,
+            recipient,
+            ContentKind::District,
+            district.kind.as_str(),
+        )?;
+        if crate::ordinary_content::government_plaza_district(rules, district.kind)
+            || district.kind.as_str() != family
                 && kind != family
                 && kind != district.kind.as_str()
                 && rules
@@ -277,7 +281,7 @@ fn validate_city<'a>(
                 rules,
                 ContentKind::District,
                 kind,
-                &rules.buildings[new].district,
+                rules.buildings[new].district.as_str(),
             ) {
                 return Err("captured building requires a different district".into());
             }
@@ -285,7 +289,7 @@ fn validate_city<'a>(
         sites.push(ValidatedSite {
             id,
             district,
-            kind,
+            kind: game.district_kind_for_key(kind),
             buildings_by_target,
         });
     }
@@ -323,7 +327,7 @@ fn validate_city<'a>(
         match &entry.item {
             Production::District { kind, plot, layout } => {
                 let (replacement, _) =
-                    recipient_kind(rules, recipient, ContentKind::District, kind)?;
+                    recipient_kind(rules, recipient, ContentKind::District, kind.as_str())?;
                 if kind.as_str() != replacement {
                     item = Cow::Owned(Production::District {
                         kind: game.district_kind_for_key(replacement),
@@ -388,10 +392,8 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> BTreeMap<St
     }
     let mut building_keys = BTreeMap::new();
     for site in plan.sites {
-        let mut kind = site.kind.into();
-        game.bind_district_kind(&mut kind);
         let d = game.districts.get_mut(site.id).unwrap();
-        d.kind = kind;
+        d.kind = site.kind;
         d.buildings.rekey(&site.buildings);
         building_keys.extend(site.buildings);
     }

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -663,13 +664,13 @@ fn add_district(
     sim: &mut Simulator,
     city: CityId,
     plot: c6_sim::ids::PlotId,
-    kind: &str,
+    kind: DistrictKind,
     building: &str,
 ) {
     let id = sim.game.districts.insert(c6_sim::model::District {
         city,
         plot,
-        kind: kind.into(),
+        kind,
         buildings: [building.into()].into(),
         construction: production::ConstructionStatus::Complete,
         ..Default::default()
@@ -898,7 +899,13 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
         .clone()
         .unwrap();
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
-    add_district(&mut sim, city, sites[2], "encampment", "barracks");
+    add_district(
+        &mut sim,
+        city,
+        sites[2],
+        DistrictKind::Encampment,
+        "barracks",
+    );
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
     assert_eq!(income["iron"], 2);
     assert_eq!(income["oil"], 3);
@@ -1055,10 +1062,16 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         &mut sim,
         city,
         sites[0],
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         "oil_power_plant",
     );
-    add_district(&mut sim, city, sites[1], "campus", "research_lab");
+    add_district(
+        &mut sim,
+        city,
+        sites[1],
+        DistrictKind::Campus,
+        "research_lab",
+    );
     let first = add_unit(&mut sim, actor, "tank", sites[2]);
     let second = add_unit(&mut sim, actor, "tank", sites[3]);
     let third = add_unit(&mut sim, actor, "tank", sites[4]);
@@ -1458,7 +1471,7 @@ fn mixed_orders_consume_their_prepared_operation_only() {
                     .is_some_and(c6_sim::query::is_passable_land)
         })
         .unwrap();
-    add_district(&mut sim, city, site, "encampment", "barracks");
+    add_district(&mut sim, city, site, DistrictKind::Encampment, "barracks");
     let district = sim.game.board.get(site).unwrap().district.unwrap();
     sim.game.districts.get_mut(district).unwrap().fortification = Some(Default::default());
     refresh_visibility(&sim.rules, &mut sim.game);

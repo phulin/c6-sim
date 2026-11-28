@@ -2,6 +2,7 @@ use super::{
     Condition, Effect, ItemProductionModifier, ItemProductionSelector, Modifier, Operation, Target,
     Value,
 };
+use crate::model::DistrictKind;
 use crate::{
     content::STOCK_RULESET_ID,
     diplomacy::CityStateCategory,
@@ -35,8 +36,8 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
         requires,
         scale: None,
     };
-    let district = |key: &str| ItemProductionModifier {
-        selector: ItemProductionSelector::ExactDistricts(vec![key.into()]),
+    let district = |key: DistrictKind| ItemProductionModifier {
+        selector: ItemProductionSelector::ExactDistricts(vec![key]),
         operation: Operation::AddPercent(Value::Production(500)),
     };
     use CityStateCategory::*;
@@ -59,7 +60,7 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
             ),
         ],
         items: [
-            district("harbor"),
+            district(DistrictKind::Harbor),
             ItemProductionModifier {
                 selector: ItemProductionSelector::ExactBuildings(
                     ["ancient_walls", "medieval_walls", "renaissance_walls"]
@@ -70,12 +71,12 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
             },
         ],
         favored_districts: [
-            (Scientific, district("campus")),
-            (Cultural, district("theater_square")),
-            (Religious, district("holy_site")),
-            (Militaristic, district("encampment")),
-            (Industrial, district("industrial_zone")),
-            (Trade, district("commercial_hub")),
+            (Scientific, district(DistrictKind::Campus)),
+            (Cultural, district(DistrictKind::TheaterSquare)),
+            (Religious, district(DistrictKind::HolySite)),
+            (Militaristic, district(DistrictKind::Encampment)),
+            (Industrial, district(DistrictKind::IndustrialZone)),
+            (Trade, district(DistrictKind::CommercialHub)),
         ],
     }
 });

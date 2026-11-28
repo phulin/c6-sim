@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -1628,7 +1629,7 @@ fn nuclear_population_loss_uses_workers_and_specialists_outside_the_city_center(
     let mut campus = District {
         city,
         plot: campus_plot,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         ..Default::default()
     };
     for building in ["library", "university"] {
@@ -1691,7 +1692,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
     let mut campus = District {
         city,
         plot,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         ..Default::default()
     };
     campus.buildings.install("library".into());
@@ -1917,7 +1918,7 @@ fn nuclear_spy_evacuation_returns_on_owner_opening_after_reload() {
     let hit = PlotId(3);
     let district = game.districts.insert(District {
         city: target,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: hit,
         ..Default::default()
     });
@@ -3330,7 +3331,7 @@ fn aerodrome(g: &mut Game, city: CityId, plot: PlotId) -> DistrictId {
     let owner = g.cities.get(city).unwrap().owner;
     let id = g.districts.insert(District {
         city,
-        kind: "aerodrome".into(),
+        kind: DistrictKind::Aerodrome,
         plot,
         ..Default::default()
     });
@@ -5618,7 +5619,7 @@ fn airlift_lands_on_foreign_land_with_directional_open_borders() {
 
     let rival_city = sim.game.districts.get(foreign).unwrap().city;
     let encampment = aerodrome(&mut sim.game, rival_city, landing);
-    sim.game.districts.get_mut(encampment).unwrap().kind = "encampment".into();
+    sim.game.districts.get_mut(encampment).unwrap().kind = DistrictKind::Encampment;
     c6_sim::fortifications::initialize_district(&sim.rules, &mut sim.game, encampment);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert_admission(&sim, &order, false);

@@ -221,6 +221,7 @@ fn draw<T>(rng: &mut Rng, candidates: &mut Vec<T>) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         engine::Simulator,
         ids::{PlayerId, PlotId},
@@ -385,7 +386,7 @@ mod tests {
         });
         let district = sim.game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..District::default()
         });
@@ -407,7 +408,7 @@ mod tests {
         city
     }
 
-    fn district_game(kind: &str) -> (Simulator, CityId, PlotId) {
+    fn district_game(kind: DistrictKind) -> (Simulator, CityId, PlotId) {
         let (mut sim, city) = first_city();
         let actor = sim.game.active_player;
         let center = sim.game.cities.get(city).unwrap().plot;
@@ -419,7 +420,7 @@ mod tests {
         rules.wonders.clear();
         rules
             .districts
-            .retain(|key, _| key == "city_center" || key == kind);
+            .retain(|key, _| key == DistrictKind::CityCenter || key == kind);
         let city_data = sim.game.cities.get_mut(city).unwrap();
         city_data.territory = [center, site].into_iter().collect();
         let player = sim.game.players.get_mut(actor).unwrap();
@@ -868,7 +869,7 @@ mod tests {
 
     #[test]
     fn borrowed_required_starts_a_continuous_process_by_direct_selection() {
-        let (mut sim, city, _) = district_game("none");
+        let (mut sim, city, _) = district_game(DistrictKind::CityCenter);
         let project = "process";
         Arc::make_mut(&mut sim.rules).projects.insert(
             project.into(),
@@ -901,7 +902,7 @@ mod tests {
 
     #[test]
     fn borrowed_required_skips_unconfirmed_placement() {
-        let (mut sim, city, site) = district_game("campus");
+        let (mut sim, city, site) = district_game(DistrictKind::Campus);
         let actor = sim.game.active_player;
         sim.game
             .players
@@ -912,7 +913,7 @@ mod tests {
         let view = sim.player_view().unwrap();
         let actions = view.action_space().unwrap();
         let item = Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: site,
             layout: DistrictLayout::SinglePlot,
         };
@@ -947,7 +948,7 @@ mod tests {
 
     #[test]
     fn borrowed_required_excludes_both_forms_after_conditional_production_denial() {
-        let (mut sim, city, site) = district_game("dam");
+        let (mut sim, city, site) = district_game(DistrictKind::Dam);
         let actor = sim.game.active_player;
         let geometry = sim.game.board.geometry();
         let hex = geometry.hex(site).unwrap();
@@ -994,7 +995,7 @@ mod tests {
         // The completed Dam belongs to another city on a bank outside vision.
         let hidden_dam = sim.game.districts.insert(District {
             city: foreign,
-            kind: "dam".into(),
+            kind: DistrictKind::Dam,
             plot: left,
             construction: ConstructionStatus::Complete,
             ..District::default()
@@ -1007,7 +1008,7 @@ mod tests {
         tile.owner = Some(other);
         player.visible.remove(&left);
         let item = Production::District {
-            kind: "dam".into(),
+            kind: DistrictKind::Dam,
             plot: site,
             layout: DistrictLayout::SinglePlot,
         };
@@ -1066,7 +1067,7 @@ mod tests {
             model::PlayerKind,
         };
 
-        let (mut sim, city, site) = district_game("dam");
+        let (mut sim, city, site) = district_game(DistrictKind::Dam);
         let actor = sim.game.active_player;
         let scout = Production::Unit("scout".into());
         Arc::make_mut(&mut sim.rules)
@@ -1093,7 +1094,7 @@ mod tests {
         assert!(player.known_plots.len() < board.plots.len());
 
         let item = Production::District {
-            kind: "dam".into(),
+            kind: DistrictKind::Dam,
             plot: site,
             layout: DistrictLayout::SinglePlot,
         };

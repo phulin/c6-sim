@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -102,10 +103,10 @@ fn work(
         .into(),
     }
 }
-fn district(g: &mut Game, city: CityId, kind: &str, plot: PlotId, buildings: &[&str]) {
+fn district(g: &mut Game, city: CityId, kind: DistrictKind, plot: PlotId, buildings: &[&str]) {
     let id = g.districts.insert(District {
         city,
-        kind: kind.into(),
+        kind,
         plot,
         buildings: buildings.iter().map(|x| (*x).into()).collect(),
         ..District::default()
@@ -337,7 +338,7 @@ fn tourism_cards_apply_to_great_work_sources_and_qualifying_trade_partners() {
     district(
         &mut game,
         home,
-        "theater_square",
+        DistrictKind::TheaterSquare,
         PlotId(101),
         &["amphitheater", "archaeological_museum", "broadcast_center"],
     );
@@ -1092,7 +1093,7 @@ fn st_basils_cathedral_adds_base_relic_tourism_to_reliquaries() {
     let actor = PlayerId(0);
     transfer_city(&rules, &mut game, neighbor, actor).unwrap();
     for (city, plot) in [(host, PlotId(102)), (neighbor, PlotId(112))] {
-        district(&mut game, city, "holy_site", plot, &["temple"]);
+        district(&mut game, city, DistrictKind::HolySite, plot, &["temple"]);
         game.systems
             .culture
             .works
@@ -1329,7 +1330,7 @@ fn wonder_tourism_rules_require_supported_sources_operations_and_recipients() {
 fn art_theming_categories_creators_and_cooldown() {
     let (r, mut g, c, _) = fixture();
     let p = PlotId(102);
-    district(&mut g, c, "theater_square", p, &["art_museum"]);
+    district(&mut g, c, DistrictKind::TheaterSquare, p, &["art_museum"]);
     for (i, creator) in ["a", "b", "c"].iter().enumerate() {
         g.systems.culture.works.push(work(
             c,
@@ -1358,7 +1359,13 @@ fn art_museum_yields_use_physical_slot_order_and_live_theming() {
     let plot = PlotId(102);
     let artist = "kamal_ud_din_behzad";
     let kind = WorkKind::Art(ArtKind::Landscape);
-    district(&mut game, city, "theater_square", plot, &[museum]);
+    district(
+        &mut game,
+        city,
+        DistrictKind::TheaterSquare,
+        plot,
+        &[museum],
+    );
     for (slot, creator) in [(2, artist), (0, artist), (1, "other_artist")] {
         game.systems
             .culture
@@ -1415,7 +1422,7 @@ fn artifacts_must_fill_museum_and_distinct_origins_theme() {
     district(
         &mut g,
         c,
-        "theater_square",
+        DistrictKind::TheaterSquare,
         PlotId(102),
         &["archaeological_museum"],
     );
@@ -1488,7 +1495,13 @@ fn researched_enlightenment_halves_religious_tourism_until_cristo_redentor() {
     assert!(culture::create_relic(&mut g, actor, Some(c)));
     assert!(!culture::create_relic(&mut g, actor, Some(c)));
     assert_eq!(culture::city_yields(&r, &g, c).faith, 1200);
-    district(&mut g, c, "theater_square", PlotId(102), &["art_museum"]);
+    district(
+        &mut g,
+        c,
+        DistrictKind::TheaterSquare,
+        PlotId(102),
+        &["art_museum"],
+    );
     g.systems.culture.works.push(work(
         c,
         "art_museum",
@@ -1940,7 +1953,7 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
     tile.terrain = Terrain::Grassland;
     tile.feature = None;
     tile.improvement = None;
-    district(&mut game, foreign, "spaceport", plot, &[]);
+    district(&mut game, foreign, DistrictKind::Spaceport, plot, &[]);
     let district = game.board.get(plot).unwrap().district.unwrap();
     let unit = game.units.insert(Unit {
         owner: actor,
@@ -1996,7 +2009,7 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
         .districts
         .current(district)
         .unwrap();
-    assert_eq!(public.kind, "spaceport");
+    assert_eq!(public.kind, DistrictKind::Spaceport);
     assert_eq!(public.construction, ConstructionStatus::Complete);
     assert!(view.is_visible(plot));
     let band = view.owned_rock_band(unit).unwrap();
@@ -2043,7 +2056,7 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
         .insert(plot);
 
     let mut edited = (*sim.rules).clone();
-    edited.buildings.get_mut("amphitheater").unwrap().district = "spaceport".into();
+    edited.buildings.get_mut("amphitheater").unwrap().district = DistrictKind::Spaceport;
     let stock = std::mem::replace(&mut sim.rules, edited.into());
     check(&sim.player_view().unwrap(), true);
     let mut authored = (*stock).clone();
@@ -2082,7 +2095,7 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     check(&sim.player_view().unwrap(), false);
     let venue = sim.game.districts.get_mut(district).unwrap();
-    venue.kind = "theater_square".into();
+    venue.kind = DistrictKind::TheaterSquare;
     venue.construction = ConstructionStatus::Complete;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     check(&sim.player_view().unwrap(), true);
@@ -2249,7 +2262,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     district(
         &mut g,
         foreign,
-        "theater_square",
+        DistrictKind::TheaterSquare,
         plot,
         &["amphitheater", "broadcast_center"],
     );
@@ -2559,7 +2572,7 @@ fn rock_band_can_perform_with_pending_promotions_and_preserves_them() {
     district(
         &mut game,
         foreign,
-        "theater_square",
+        DistrictKind::TheaterSquare,
         plot,
         &["amphitheater"],
     );
@@ -2620,7 +2633,7 @@ fn rock_band_concert_history_awards_each_players_first_even_on_retirement() {
         district(
             &mut game,
             foreign,
-            "theater_square",
+            DistrictKind::TheaterSquare,
             plot,
             &["amphitheater"],
         );
@@ -2663,13 +2676,13 @@ fn stock_fatal_rock_band_concert_holds_slot_and_checks_owner_defeat() {
                     first_founded_plot: center,
                     domination_city: city,
                 });
-            district(&mut game, city, "city_center", center, &[]);
+            district(&mut game, city, DistrictKind::CityCenter, center, &[]);
         }
         let plot = PlotId(111);
         district(
             &mut game,
             foreign,
-            "theater_square",
+            DistrictKind::TheaterSquare,
             plot,
             &["amphitheater"],
         );
@@ -2780,7 +2793,7 @@ fn rock_band_spillover_and_gold_round_separately_before_retirement() {
     district(
         &mut game,
         foreign,
-        "theater_square",
+        DistrictKind::TheaterSquare,
         plot,
         &["amphitheater"],
     );
@@ -2855,8 +2868,8 @@ fn religious_rock_adds_exact_pressure_only_for_the_performers_founded_religion()
         .insert(Promotion::ReligiousRock);
 
     for (plot, district_kind, building) in [
-        (PlotId(111), "theater_square", "amphitheater"),
-        (PlotId(112), "entertainment_complex", "arena"),
+        (PlotId(111), DistrictKind::TheaterSquare, "amphitheater"),
+        (PlotId(112), DistrictKind::EntertainmentComplex, "arena"),
     ] {
         district(&mut game, foreign, district_kind, plot, &[building]);
         let unit = game.units.get_mut(band).unwrap();
@@ -2932,8 +2945,8 @@ fn rock_band_success_samples_all_promotions_and_carries_prior_album_sales() {
     rock_bands::apply(&rules, &mut game, actor, promote);
 
     let venues = [
-        (PlotId(111), "theater_square", "amphitheater"),
-        (PlotId(112), "entertainment_complex", "arena"),
+        (PlotId(111), DistrictKind::TheaterSquare, "amphitheater"),
+        (PlotId(112), DistrictKind::EntertainmentComplex, "arena"),
     ];
     for ((plot, kind, building), (seed, stars, tourism, sales)) in venues
         .into_iter()
@@ -2978,7 +2991,7 @@ fn rock_band_venue_adds_installed_buildings_but_requires_an_intact_venue_source(
     district(
         &mut game,
         foreign,
-        "acropolis",
+        DistrictKind::Acropolis,
         plot,
         &["amphitheater", "film_studio"],
     );

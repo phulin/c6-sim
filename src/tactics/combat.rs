@@ -1,5 +1,6 @@
 //! Conditional promotion effects and support auras. All queries are pure.
 use super::*;
+use crate::model::DistrictKind;
 use PromotionId::*;
 /// The method used by the initiating side, shared by both sides of an encounter.
 /// Unit promotion class is separate: naval ranged fire is Ranged, not Bombard.
@@ -1165,8 +1166,8 @@ pub(crate) fn authored_knockback_plan(
                 crate::civilization::is_kind(
                     rules,
                     crate::civilization::ContentKind::District,
-                    &district.kind,
-                    "encampment",
+                    district.kind.as_str(),
+                    DistrictKind::Encampment.as_str(),
                 )
             })
     {

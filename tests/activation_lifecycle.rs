@@ -1,5 +1,6 @@
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     RouteTier, city_economy,
     civilization::CivilizationSelection,
@@ -1572,7 +1573,14 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         .iter()
         .copied()
         .find(|&plot| {
-            c6_sim::query::can_place_district(&sim.rules, &sim.game, city, plot, "campus").is_ok()
+            c6_sim::query::can_place_district(
+                &sim.rules,
+                &sim.game,
+                city,
+                plot,
+                DistrictKind::Campus,
+            )
+            .is_ok()
         })
         .unwrap();
     sim.execute(
@@ -1580,7 +1588,7 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
         Command::SetProduction {
             city,
             production: Production::District {
-                kind: "campus".into(),
+                kind: DistrictKind::Campus,
                 plot,
                 layout: Default::default(),
             },

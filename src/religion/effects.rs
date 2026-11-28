@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::ordinary_content::{WonderEffect, WonderGrant};
 
 pub fn has_belief(game: &Game, religion: ReligionId, key: &str) -> bool {
@@ -179,7 +180,8 @@ fn nearby_operating_holy_sites<'a>(
     plot: PlotId,
 ) -> impl Iterator<Item = &'a District> {
     nearby_districts(game, plot).filter(move |d| {
-        crate::production::district_operational(d) && district_is(rules, &d.kind, "holy_site")
+        crate::production::district_operational(d)
+            && district_is(rules, d.kind, DistrictKind::HolySite)
     })
 }
 
@@ -248,7 +250,7 @@ pub(crate) fn ordinary_round_healing_bonus(
 pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: &Unit) {
     if beliefs::pantheon(game, winner.owner, BeliefId::GodOfWar)
         && game.districts.iter().any(|(_, d)| {
-            district_is(rules, &d.kind, "holy_site") && near(game, d.plot, loser.plot, 8)
+            district_is(rules, d.kind, DistrictKind::HolySite) && near(game, d.plot, loser.plot, 8)
         })
     {
         let strength = rules
@@ -464,8 +466,8 @@ pub(crate) fn district_completed_with_reports(
             p,
             crate::civilization::traits::Trait::ReligiousConvert,
         )
-    }) && (district_is(rules, &d.kind, "mbanza")
-        || district_is(rules, &d.kind, "theater_square"))
+    }) && (district_is(rules, d.kind, DistrictKind::Mbanza)
+        || district_is(rules, d.kind, DistrictKind::TheaterSquare))
         && let Some(religion) = majority(c).filter(|id| game.world.religions.contains(*id))
     {
         game.systems
@@ -483,7 +485,7 @@ pub(crate) fn district_completed_with_reports(
     let Some(d) = game.districts.get(district) else {
         return Vec::new();
     };
-    if !district_is(rules, &d.kind, "holy_site")
+    if !district_is(rules, d.kind, DistrictKind::HolySite)
         || !(follower_belief_active(rules, game, city, "warrior_monks")
             || (rules.beliefs.contains_key("warrior_monks")
                 && effective_religion(game, owner)
@@ -677,7 +679,8 @@ fn holy_ground_strength(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
     // on or adjacent to the defender contributes once.
     let holy_site = nearby_districts(game, unit.plot)
         .filter(|site| {
-            site.kind == "lavra" && game.cities.get(site.city).and_then(majority) == Some(religion)
+            site.kind == DistrictKind::Lavra
+                && game.cities.get(site.city).and_then(majority) == Some(religion)
         })
         .map(|site| {
             let district_faith = if site.pillaged {
@@ -685,7 +688,7 @@ fn holy_ground_strength(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
             } else {
                 let base = rules
                     .districts
-                    .get(site.kind.as_str())
+                    .get(site.kind)
                     .map_or(0, |def| def.base_yields.faith);
                 base.saturating_add(
                     crate::query::placed_district_adjacency(rules, game, site).faith,
@@ -1014,7 +1017,7 @@ pub(super) fn grant_pending_units(rules: &Ruleset, game: &mut Game) {
 fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit, round_close: bool) -> i32 {
     nearby_districts(game, unit.plot)
         .filter(|district| {
-            district_is(rules, &district.kind, "holy_site")
+            district_is(rules, district.kind, DistrictKind::HolySite)
                 && crate::production::district_completed(district)
                 && (round_close || !district.pillaged)
                 && game
@@ -1033,12 +1036,12 @@ fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit, round_close: boo
                 0
             };
             let mut faith =
-                crate::query::district_adjacency(rules, game, district.plot, &district.kind).faith;
+                crate::query::district_adjacency(rules, game, district.plot, district.kind).faith;
             if round_close && !district.pillaged {
                 faith = faith.saturating_add(
                     rules
                         .districts
-                        .get(district.kind.as_str())
+                        .get(district.kind)
                         .map_or(0, |def| def.base_yields.faith),
                 );
             }

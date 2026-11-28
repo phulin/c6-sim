@@ -390,6 +390,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         content::stock_ruleset,
         model::{City, District, Improvement, Terrain},
@@ -557,7 +558,7 @@ mod tests {
         );
         let neighborhood = game.districts.insert(District {
             city,
-            kind: "neighborhood".into(),
+            kind: DistrictKind::Neighborhood,
             plot: site,
             ..District::default()
         });

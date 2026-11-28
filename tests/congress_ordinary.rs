@@ -1,5 +1,6 @@
 //! Independent public-reference rules. These tests make no native parity claim.
 use super::owner_activation::next_activation;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     action_space::{ActionFamily, Availability},
     congress::{self as congress, *},
@@ -99,13 +100,13 @@ fn district(
     game: &mut Game,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     buildings: &[&str],
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         buildings: buildings.iter().map(|k| (*k).into()).collect(),
         ..Default::default()
     });
@@ -396,7 +397,7 @@ fn heritage_selects_and_expires_great_work_tourism_with_printing() {
         &mut game,
         id,
         PlotId(0),
-        "theater_square",
+        DistrictKind::TheaterSquare,
         &["amphitheater", "broadcast_center"],
     );
     game.players
@@ -468,7 +469,8 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
         let player = game.players.get_mut(ACTOR).unwrap();
         player.government = "chiefdom".into();
         player.government_history = c6_sim::government::initial_history(&player.government);
-        player.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &player.government);
+        player.last_adopted_government_by_tier =
+            c6_sim::government::initial_tier_history(&rules, &player.government);
         player.civics.insert("code_of_laws".into());
         player.civic_research.selected = None;
     }
@@ -596,7 +598,7 @@ fn border_ban_preserves_culture_bank_and_district_completion_bombs_its_city() {
             EngineCommand::SetProduction {
                 city: id,
                 production: Production::District {
-                    kind: "campus".into(),
+                    kind: DistrictKind::Campus,
                     plot,
                     layout: Default::default(),
                 },
@@ -668,7 +670,7 @@ fn treaty_favor_and_sovereignty_affect_real_upkeep_routes_and_unique_bonuses() {
     ));
     let origin = city(&mut game, ACTOR, PlotId(0));
     let dest = city(&mut game, cs, PlotId(5));
-    district(&mut game, dest, PlotId(6), "campus", &[]);
+    district(&mut game, dest, PlotId(6), DistrictKind::Campus, &[]);
     let route = TradeRoute {
         path_domains: Vec::new(),
         owner: ACTOR,
@@ -801,7 +803,7 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
             .is_err()
     );
     let production = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     };
@@ -834,7 +836,7 @@ fn espionage_ban_cancels_running_operation_without_rng_and_keeps_observation_pri
     let away = city(&mut game, PlayerId(1), PlotId(5));
     let plot = game.cities.get(home).unwrap().plot;
     let spy = unit(&mut game, ACTOR, plot, "spy");
-    let commercial = district(&mut game, away, PlotId(6), "commercial_hub", &[]);
+    let commercial = district(&mut game, away, PlotId(6), DistrictKind::CommercialHub, &[]);
     let p = game.players.get_mut(ACTOR).unwrap();
     p.civics.insert("diplomatic_service".into());
     p.met.insert(PlayerId(1));
@@ -1002,7 +1004,8 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
         let p = game.players.get_mut(foreign).unwrap();
         p.government = "classical_republic".into();
         p.government_history = c6_sim::government::initial_history(&p.government);
-        p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
+        p.last_adopted_government_by_tier =
+            c6_sim::government::initial_tier_history(&rules, &p.government);
         p.civics
             .extend(["code_of_laws".into(), "political_philosophy".into()]);
         p.policies.insert("discipline".into());
@@ -1052,14 +1055,15 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
     let unchanged = serde_json::to_value(&simulator.game).unwrap();
     assert!(
         simulator
-            .execute(foreign, EngineCommand::SetPolicies { policies: vec![] }
-            )
+            .execute(foreign, EngineCommand::SetPolicies { policies: vec![] })
             .is_err()
     );
-    assert_eq!(unchanged, serde_json::to_value(&simulator.game).unwrap()
-    );
+    assert_eq!(unchanged, serde_json::to_value(&simulator.game).unwrap());
     simulator
-        .execute(foreign, EngineCommand::SetPolicies { policies: vec![
+        .execute(
+            foreign,
+            EngineCommand::SetPolicies {
+                policies: vec![
                     "god_king".into(),
                     "urban_planning".into(),
                     "charismatic_leader".into(),
@@ -1068,13 +1072,7 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
         )
         .unwrap();
     assert_eq!(
-        simulator
-            .game
-            .players
-            .get(foreign)
-            .unwrap()
-            .policies
-            .len(),
+        simulator.game.players.get(foreign).unwrap().policies.len(),
         3
     );
     assert!(
@@ -1095,7 +1093,8 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
         p.leader = "pericles".into();
         p.government = "chiefdom".into();
         p.government_history = c6_sim::government::initial_history(&p.government);
-        p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
+        p.last_adopted_government_by_tier =
+            c6_sim::government::initial_tier_history(&rules, &p.government);
     }
     assert_eq!(
         c6_sim::ordinary_content::policy_slots(&rules, &game, ACTOR).unwrap()[3],
@@ -1117,7 +1116,8 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
         p.leader = "teddy_roosevelt".into();
         p.government = "classical_republic".into();
         p.government_history = c6_sim::government::initial_history(&p.government);
-        p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
+        p.last_adopted_government_by_tier =
+            c6_sim::government::initial_tier_history(&rules, &p.government);
     }
     let baseline = c6_sim::ordinary_content::policy_slots(&rules, &game, ACTOR).unwrap()[3];
     assert_eq!(baseline, 2);

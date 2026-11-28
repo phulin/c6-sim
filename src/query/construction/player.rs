@@ -1,6 +1,7 @@
 //! Borrowed construction queries over one player's disclosed facts.
 use super::*;
 use crate::civilization::ReplacementIndex;
+use crate::model::DistrictKind;
 use crate::production::{
     QueueEdit, can_swap_active, check_append, check_direct_selection,
     explicit_wonder_plot_occupied, placed_wonder_order, stock_spatial_order,
@@ -513,8 +514,8 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 .flat_map(|(city, c)| {
                     c.districts.iter().filter_map(move |&id| {
                         let d = game.districts.get(id).filter(|d| d.city == city)?;
-                        (crate::ordinary_content::government_plaza_district(rules, &d.kind)
-                            || crate::ordinary_content::diplomatic_quarter_district(rules, &d.kind))
+                        (crate::ordinary_content::government_plaza_district(rules, d.kind)
+                            || crate::ordinary_content::diplomatic_quarter_district(rules, d.kind))
                         .then(|| (id, DistrictFacts::from_district(d, true)))
                     })
                 })
@@ -1204,7 +1205,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         let map = self.map();
         let id = self.city.districts.iter().copied().find(|id| {
             map.districts.get(id).is_some_and(|d| {
-                d.kind == "aerodrome" && d.construction == ConstructionStatus::Complete
+                d.kind == DistrictKind::Aerodrome && d.construction == ConstructionStatus::Complete
             })
         })?;
         let base = crate::air::Base::Aerodrome(id);
@@ -1376,8 +1377,8 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             }
         }
         if let Production::District { kind, .. } = item {
-            if crate::ordinary_content::government_plaza_district(rules, kind)
-                || crate::ordinary_content::diplomatic_quarter_district(rules, kind)
+            if crate::ordinary_content::government_plaza_district(rules, *kind)
+                || crate::ordinary_content::diplomatic_quarter_district(rules, *kind)
             {
                 districts.extend(self.view.empire_districts().iter().copied());
             }
@@ -1456,13 +1457,13 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     catalog
                         .districts()
                         .filter(|(kind, _, requirements)| {
-                            if kind == "city_center" {
+                            if *kind == DistrictKind::CityCenter {
                                 return false;
                             }
                             let availability = catalog
                                 .infrastructure()
                                 .district_availability(content.player, kind);
-                            district_unlock(content, kind, requirements, availability).is_ok()
+                            district_unlock(content, *kind, requirements, availability).is_ok()
                         })
                         .map(|(kind, def, _)| (kind, def))
                         .collect()
@@ -1471,10 +1472,10 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         .districts
                         .iter()
                         .filter(|(kind, def)| {
-                            kind.as_str() != "city_center"
+                            *kind != DistrictKind::CityCenter
                                 && district_unlock(
                                     content,
-                                    kind,
+                                    *kind,
                                     &AcquisitionPrerequisites::Named(&def.requirements),
                                     None,
                                 )
@@ -1494,7 +1495,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         } else if let Some(placed) = map
                             .districts
                             .values()
-                            .find(|d| d.plot == plot && d.kind == kind)
+                            .find(|d| d.plot == plot && d.kind == *kind)
                         {
                             visit(Production::District {
                                 kind: kind.clone(),
@@ -1636,7 +1637,7 @@ mod tests {
         let district = game.districts.insert(District {
             city,
             plot,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             construction: ConstructionStatus::Complete,
             ..District::default()
         });
@@ -1874,7 +1875,11 @@ mod tests {
 
     #[test]
     fn stock_water_construction_uses_uncharted_connections_without_revealing_plots() {
-        for key in ["huey_teocalli", "aqueduct", "kilwa_kisiwani"] {
+        for key in [
+            "huey_teocalli",
+            DistrictKind::Aqueduct.as_str(),
+            "kilwa_kisiwani",
+        ] {
             let (mut sim, [city, _], _) = fixture();
             let actor = sim.game.active_player;
             let center = sim.game.cities.get(city).unwrap().plot;
@@ -1903,9 +1908,9 @@ mod tests {
                 .map(|plot| (plot, sim.game.board.get(plot).unwrap().clone()))
                 .collect::<BTreeMap<_, _>>()
                 .into();
-            let item = if key == "aqueduct" {
+            let item = if key == DistrictKind::Aqueduct.as_str() {
                 Production::District {
-                    kind: key.into(),
+                    kind: DistrictKind::Aqueduct,
                     plot: site,
                     layout: DistrictLayout::SinglePlot,
                 }
@@ -1966,7 +1971,7 @@ mod tests {
         let district = sim.game.districts.insert(District {
             city,
             plot: encampment,
-            kind: "encampment".into(),
+            kind: DistrictKind::Encampment,
             construction: ConstructionStatus::Complete,
             ..District::default()
         });
@@ -2168,7 +2173,7 @@ mod tests {
             .resource = luxury();
         rules
             .districts
-            .get_mut("campus")
+            .get_mut(DistrictKind::Campus)
             .unwrap()
             .requirements
             .resource = luxury();
@@ -2177,13 +2182,13 @@ mod tests {
         let rules = Arc::make_mut(&mut sim.rules);
         rules
             .districts
-            .get_mut("campus")
+            .get_mut(DistrictKind::Campus)
             .unwrap()
             .requirements
             .resource = Some("iron".into());
         rules
             .districts
-            .get_mut("canal")
+            .get_mut(DistrictKind::Canal)
             .unwrap()
             .requirements
             .resource = luxury();
@@ -2192,7 +2197,7 @@ mod tests {
         let rules = Arc::make_mut(&mut sim.rules);
         rules
             .districts
-            .get_mut("canal")
+            .get_mut(DistrictKind::Canal)
             .unwrap()
             .requirements
             .resource = Some("unknown".into());
@@ -2226,7 +2231,7 @@ mod tests {
         rules.buildings.insert(
             key.into(),
             BuildingDef {
-                district: "city_center".into(),
+                district: DistrictKind::CityCenter,
                 cost: 60,
                 gold_cost: 60,
                 requirements: requirements.clone(),
@@ -2242,7 +2247,7 @@ mod tests {
             },
         );
         rules.districts.insert(
-            key.into(),
+            DistrictKind::Aerodrome,
             DistrictDef {
                 cost: 60,
                 requirements: requirements.clone(),
@@ -2261,7 +2266,7 @@ mod tests {
             Production::Building(key.into()),
             Production::Project(key.into()),
             Production::District {
-                kind: key.into(),
+                kind: DistrictKind::Aerodrome,
                 plot: PlotId(12),
                 layout: DistrictLayout::SinglePlot,
             },
@@ -2339,7 +2344,7 @@ mod tests {
                     )
                     .unwrap()
                     .iter()
-                    .any(|(item, _)| matches!(item, Production::District { kind, .. } if kind == "campus"))
+                    .any(|(item, _)| matches!(item, Production::District { kind, .. } if *kind == DistrictKind::Campus))
             );
             drop(session);
 
@@ -2721,7 +2726,7 @@ mod tests {
         player.discovered.remove(&tributary);
         player.visible.remove(&tributary);
         let item = Production::District {
-            kind: "dam".into(),
+            kind: DistrictKind::Dam,
             plot: site,
             layout: DistrictLayout::SinglePlot,
         };
@@ -2757,7 +2762,7 @@ mod tests {
         let actor = sim.game.active_player;
         let site = PlotId(12);
         let item = Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot: site,
             layout: DistrictLayout::SinglePlot,
         };

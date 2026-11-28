@@ -1106,6 +1106,7 @@ fn relocate_stock_unit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DistrictKind;
     use crate::{
         MovementPoints,
         content::stock_ruleset,
@@ -1223,7 +1224,7 @@ mod tests {
         let canal = game.insert_district(District {
             city,
             plot: canal_plot,
-            kind: "canal".into(),
+            kind: DistrictKind::Canal,
             layout: DistrictLayout::NavalPassage {
                 ports: [water, other_water],
             },
@@ -1339,7 +1340,7 @@ mod tests {
             let district = game.insert_district(District {
                 city,
                 plot,
-                kind: "city_center".into(),
+                kind: DistrictKind::CityCenter,
                 ..Default::default()
             });
             game.cities.get_mut(city).unwrap().districts.push(district);

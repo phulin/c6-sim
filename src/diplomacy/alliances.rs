@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     civilization::traits::Trait, culture::Class, research::ResearchKind,
     standard_rules::definition_order,
@@ -709,19 +710,22 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                             d.city == origin && crate::production::district_operational(d)
                         })
                         .filter_map(|(_, d)| {
-                            match rules
+                            let base = match rules
                                 .unique_content
                                 .get(d.kind.as_str())
                                 .and_then(|u| u.replaces.as_deref())
-                                .unwrap_or(&d.kind)
                             {
-                                "campus" => Some(Class::Scientist),
-                                "theater_square" => Some(Class::Writer),
-                                "holy_site" => Some(Class::Prophet),
-                                "commercial_hub" => Some(Class::Merchant),
-                                "harbor" => Some(Class::Admiral),
-                                "encampment" => Some(Class::General),
-                                "industrial_zone" => Some(Class::Engineer),
+                                Some(replaced) => DistrictKind::from_key(replaced),
+                                None => Some(d.kind),
+                            };
+                            match base {
+                                Some(DistrictKind::Campus) => Some(Class::Scientist),
+                                Some(DistrictKind::TheaterSquare) => Some(Class::Writer),
+                                Some(DistrictKind::HolySite) => Some(Class::Prophet),
+                                Some(DistrictKind::CommercialHub) => Some(Class::Merchant),
+                                Some(DistrictKind::Harbor) => Some(Class::Admiral),
+                                Some(DistrictKind::Encampment) => Some(Class::General),
+                                Some(DistrictKind::IndustrialZone) => Some(Class::Engineer),
                                 _ => None,
                             }
                         })

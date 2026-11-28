@@ -4,6 +4,7 @@ use crate::diplomacy::{
     record_stock_battle, record_weariness_at,
 };
 use crate::hex::{Board, Hex};
+use crate::model::DistrictKind;
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
 use crate::unit_economy::{self, ResourcePayment};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -732,12 +733,12 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
         if fortified {
             exhaust_defenses(rules, game, FortifiedSiteId::District(id));
         }
-        let matches_district = |required: &str| {
+        let matches_district = |required: DistrictKind| {
             crate::civilization::infrastructure::same_family(
                 rules,
                 crate::civilization::ContentKind::District,
-                &kind,
-                required,
+                kind.as_str(),
+                required.as_str(),
             )
         };
         crate::production::cancel_damaged_orders(rules, game, owner_city, |item| match item {
@@ -745,7 +746,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
             Production::Project(key) => rules
                 .projects
                 .get(key.as_str())
-                .and_then(|project| project.district.as_deref())
+                .and_then(|project| project.district)
                 .is_some_and(matches_district),
             Production::District { plot: site, .. } => *site == plot,
             Production::Repair(target) => target.district() == Some(id),
@@ -761,7 +762,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
             && rules
                 .buildings
                 .get(key.as_str())
-                .is_some_and(|d| matches_district(&d.district))
+                .is_some_and(|d| matches_district(d.district))
             && crate::query::can_continue_production(rules, game, owner_city, item).is_err()
         {
             crate::production::retire_active(rules, game, owner_city);
@@ -855,8 +856,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
     }
     rules
         .districts
-        .entry("aerodrome".into())
-        .or_insert(DistrictDef {
+        .get_or_insert_with(DistrictKind::Aerodrome, || DistrictDef {
             name: "Aerodrome".into(),
             cost: 54000,
             specialty: true,
@@ -870,7 +870,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
     for (key, cost, pre) in [("hangar", 12000, None), ("airport", 44000, Some("hangar"))] {
         rules.buildings.entry(key.into()).or_insert(BuildingDef {
             name: key.into(),
-            district: "aerodrome".into(),
+            district: DistrictKind::Aerodrome,
             cost,
             gold_cost: cost * 4,
             prerequisite_building: pre.map(str::to_owned),

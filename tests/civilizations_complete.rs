@@ -1,4 +1,5 @@
 //! Public-description synthetic mechanics; this is not native Civ VI parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -30,7 +31,9 @@ fn fixture(civilization: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId
         }],
     )
     .unwrap();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     game.board = Board::new(12, 12, false, Plot::default());
     let units: Vec<_> = game.units.ids().collect();
     for id in units {
@@ -50,7 +53,7 @@ fn fixture(civilization: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId
     let center = game.districts.insert(District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     let territory = game
@@ -72,12 +75,12 @@ fn fixture(civilization: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId
     t.district = Some(center);
     (rules, game, actor, city)
 }
-fn add_district(game: &mut Game, city: CityId, kind: &str) -> DistrictId {
+fn add_district(game: &mut Game, city: CityId, kind: DistrictKind) -> DistrictId {
     let plot = game.board.neighbors(game.cities.get(city).unwrap().plot)[0];
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         ..Default::default()
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
@@ -94,13 +97,15 @@ fn babylon_off_selection_eureka_discovers_and_first_district_reward_is_once_per_
     civ::grant_boost(&r, &mut g, a, "writing", false);
     assert_eq!(g.rng, state);
     assert_eq!(g.flow.pending_events.len(), 1);
-    let d = add_district(&mut g, c, "campus");
+    let d = add_district(&mut g, c, DistrictKind::Campus);
     let event = GameEvent::ProductionCompleted {
         actor: a,
         city: c,
         item: Production::District {
-            kind: "campus".into(),
-            plot: g.districts.get(d).unwrap().plot, layout: Default::default() },
+            kind: DistrictKind::Campus,
+            plot: g.districts.get(d).unwrap().plot,
+            layout: Default::default(),
+        },
         source: ProductionSource::Production,
         plaza_legacy_resolved: false,
     };
@@ -187,11 +192,13 @@ fn aztec_district_rush_spends_one_builder_charge_and_twenty_percent_of_original_
         .board
         .neighbors(plot)
         .into_iter()
-        .find(|p| c6_sim::query::can_place_district(&r, &g, c, *p, "campus").is_ok())
+        .find(|p| c6_sim::query::can_place_district(&r, &g, c, *p, DistrictKind::Campus).is_ok())
         .unwrap();
     let item = Production::District {
-        kind: "campus".into(),
-        plot: target, layout: Default::default() };
+        kind: DistrictKind::Campus,
+        plot: target,
+        layout: Default::default(),
+    };
     let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &item).unwrap();
     c6_sim::production::select(&r, &mut g, c, item).unwrap();
     let cmd = civ::Command::RushDistrict { unit, city: c };
@@ -442,15 +449,20 @@ fn civilization_choices_use_only_observed_owner_and_terrain_facts() {
         .board
         .neighbors(center)
         .into_iter()
-        .find(|p| *p != plot && c6_sim::query::can_place_district(&r, &g, c, *p, "campus").is_ok())
+        .find(|p| {
+            *p != plot
+                && c6_sim::query::can_place_district(&r, &g, c, *p, DistrictKind::Campus).is_ok()
+        })
         .unwrap();
     c6_sim::production::select(
         &r,
         &mut g,
         c,
         Production::District {
-            kind: "campus".into(),
-            plot: site, layout: Default::default() },
+            kind: DistrictKind::Campus,
+            plot: site,
+            layout: Default::default(),
+        },
     )
     .unwrap();
     configuration_fixture::repair_state(&mut r, &mut g, a);
@@ -655,11 +667,16 @@ fn palgum_city_placement_requires_a_river_in_addition_to_its_research() {
 #[test]
 fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion() {
     let (r, mut g, a, c) = fixture("sweden", "kristina");
-    let plaza = add_district(&mut g, c, "government_plaza");
+    let plaza = add_district(&mut g, c, DistrictKind::GovernmentPlaza);
     let item = Production::Building("queens_bibliotheque".into());
     g.players.get_mut(a).unwrap().government = "monarchy".into();
-    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
-    g.players.get_mut(a).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
+    g.players.get_mut(a).unwrap().government_history =
+        c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.districts
         .get_mut(plaza)
@@ -667,12 +684,22 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
         .buildings
         .install("ancestral_hall".into());
     g.players.get_mut(a).unwrap().government = "classical_republic".into();
-    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
-    g.players.get_mut(a).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
+    g.players.get_mut(a).unwrap().government_history =
+        c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.players.get_mut(a).unwrap().government = "monarchy".into();
-    g.players.get_mut(a).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
-    g.players.get_mut(a).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
+    g.players.get_mut(a).unwrap().government_history =
+        c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
+    g.players
+        .get_mut(a)
+        .unwrap()
+        .last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
     c6_sim::query::can_produce(&r, &g, c, &item).unwrap();
     g.districts
         .get_mut(plaza)

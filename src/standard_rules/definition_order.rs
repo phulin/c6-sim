@@ -1,8 +1,9 @@
 //! Definition order in ordinary Gathering Storm. Supplemental definitions follow in key order.
+use crate::model::DistrictKind;
 
 use crate::{
     model::Key,
-    rules::{UnitCatalog, UnitDef},
+    rules::{DistrictDef, UnitCatalog, UnitDef, stock_kinds::KindMap},
 };
 use std::collections::BTreeMap;
 
@@ -11,6 +12,16 @@ pub(crate) fn entries<'a, T>(
     order: &'static [&'static str],
 ) -> impl Iterator<Item = (&'a Key, &'a T)> + 'a {
     ordered_entries(order, |key| catalog.get_key_value(key), catalog.iter())
+}
+
+/// District entries in stock order, then any remaining districts in key order.
+pub(crate) fn district_entries(
+    catalog: &KindMap<DistrictKind, DistrictDef>,
+) -> impl Iterator<Item = (DistrictKind, &DistrictDef)> + '_ {
+    DISTRICTS
+        .iter()
+        .filter_map(move |&kind| catalog.get(kind).map(|definition| (kind, definition)))
+        .chain(catalog.iter().filter(|(kind, _)| !DISTRICTS.contains(kind)))
 }
 
 pub(crate) fn unit_entries(catalog: &UnitCatalog) -> impl Iterator<Item = (&Key, &UnitDef)> {
@@ -49,11 +60,11 @@ pub(crate) const UNITS: &[&str] = &[
 ];
 
 #[rustfmt::skip]
-pub(crate) const DISTRICTS: &[&str] = &[
-    "city_center", "holy_site", "campus", "encampment", "harbor", "aerodrome", "commercial_hub",
-    "entertainment_complex", "theater_square", "industrial_zone", "neighborhood", "aqueduct", "spaceport",
-    "wonder", "acropolis", "bath", "hansa", "lavra", "mbanza", "street_carnival", "royal_navy_dockyard",
-    "government_plaza", "water_park", "copacabana", "canal", "dam", "cothon", "suguba",
+pub(crate) const DISTRICTS: &[DistrictKind] = &[
+    DistrictKind::CityCenter, DistrictKind::HolySite, DistrictKind::Campus, DistrictKind::Encampment, DistrictKind::Harbor, DistrictKind::Aerodrome, DistrictKind::CommercialHub,
+    DistrictKind::EntertainmentComplex, DistrictKind::TheaterSquare, DistrictKind::IndustrialZone, DistrictKind::Neighborhood, DistrictKind::Aqueduct, DistrictKind::Spaceport,
+    DistrictKind::Acropolis, DistrictKind::Bath, DistrictKind::Hansa, DistrictKind::Lavra, DistrictKind::Mbanza, DistrictKind::StreetCarnival, DistrictKind::RoyalNavyDockyard,
+    DistrictKind::GovernmentPlaza, DistrictKind::WaterPark, DistrictKind::Copacabana, DistrictKind::Canal, DistrictKind::Dam, DistrictKind::Cothon, DistrictKind::Suguba,
 ];
 
 /// Relative order of ordinary Buildings in the Gathering Storm catalog.

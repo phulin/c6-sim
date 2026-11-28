@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -129,13 +130,18 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     player.leader = "trajan".into();
     for (kind, plot, buildings, construction) in [
         (
-            "city_center",
+            DistrictKind::CityCenter,
             0,
             &["monument"][..],
             ConstructionStatus::Complete,
         ),
-        ("lavra", 1, &["shrine"][..], ConstructionStatus::Complete),
-        ("campus", 2, &[][..], ConstructionStatus::Placed),
+        (
+            DistrictKind::Lavra,
+            1,
+            &["shrine"][..],
+            ConstructionStatus::Complete,
+        ),
+        (DistrictKind::Campus, 2, &[][..], ConstructionStatus::Placed),
     ] {
         let plot = PlotId(plot);
         let district = game.districts.insert(District {

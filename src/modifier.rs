@@ -1,3 +1,4 @@
+use crate::model::DistrictKind;
 use crate::{
     model::{Era, Key, Terrain},
     research::membership::{CivicId, Completions, TechnologyId},
@@ -92,9 +93,9 @@ pub enum ItemProductionSelector {
     ExactBuildings(Vec<Key>),
     DefensiveBuildings,
     AllDistricts,
-    Districts(Vec<Key>),
-    ExactDistricts(Vec<Key>),
-    DistrictsAndBuildings(Vec<Key>),
+    Districts(Vec<DistrictKind>),
+    ExactDistricts(Vec<DistrictKind>),
+    DistrictsAndBuildings(Vec<DistrictKind>),
     NonSpecialtyDistricts,
     Wonders { from: Era, through: Era },
     Projects,
@@ -139,7 +140,7 @@ impl ItemProductionSelector {
             Self::Districts(keys)
             | Self::ExactDistricts(keys)
             | Self::DistrictsAndBuildings(keys) => {
-                !keys.is_empty() && keys.iter().all(|k| rules.districts.contains_key(k))
+                !keys.is_empty() && keys.iter().all(|k| rules.districts.contains_key(*k))
             }
             Self::Wonders { from, through } => from <= through,
             Self::DefensiveBuildings
@@ -182,14 +183,14 @@ impl ItemProductionSelector {
             (Self::AllDistricts, Production::District { .. }) => true,
             (Self::Districts(keys), _) => Self::districts_match(rules, item, keys, false),
             (Self::ExactDistricts(keys), Production::District { kind, .. }) => {
-                keys.iter().any(|key| kind.as_str() == key)
+                keys.iter().any(|key| kind == key)
             }
             (Self::DistrictsAndBuildings(keys), _) => {
                 Self::districts_match(rules, item, keys, true)
             }
             (Self::NonSpecialtyDistricts, Production::District { kind, .. }) => rules
                 .districts
-                .get(kind.as_str())
+                .get(*kind)
                 .is_some_and(|district| !district.specialty),
             (Self::Wonders { from, through }, Production::Wonder { kind, .. }) => rules
                 .wonder_unlock_era(kind)
@@ -213,7 +214,7 @@ impl ItemProductionSelector {
     pub(crate) fn districts_match(
         rules: &crate::rules::Ruleset,
         item: &crate::model::Production,
-        keys: &[Key],
+        keys: &[DistrictKind],
         include_buildings: bool,
     ) -> bool {
         use crate::{
@@ -230,7 +231,7 @@ impl ItemProductionSelector {
         };
         district.is_some_and(|kind| {
             keys.iter()
-                .any(|base| is_kind(rules, ContentKind::District, kind, base))
+                .any(|base| is_kind(rules, ContentKind::District, kind, base.as_str()))
         })
     }
 }
@@ -272,7 +273,7 @@ pub enum Condition {
     HasCivic(Key),
     AtWar,
     Capital,
-    District(Key),
+    District(DistrictKind),
     UnitClass(Key),
     PopulationAtLeast(u32),
 }
@@ -287,7 +288,7 @@ pub enum Effect {
     ProductionPercent(i32),
     /// Applies only to the named district family, after its ordinary adjacency.
     DistrictAdjacencyPercent {
-        district: Key,
+        district: DistrictKind,
         percent: i32,
     },
     TradeCapacity(i32),
@@ -307,7 +308,7 @@ pub struct Context<'a> {
     pub civics: Option<&'a Completions<CivicId>>,
     pub at_war: bool,
     pub capital: bool,
-    pub district: Option<&'a str>,
+    pub district: Option<DistrictKind>,
     pub unit_class: Option<&'a str>,
     pub population: u32,
 }
@@ -320,7 +321,7 @@ impl Condition {
             Self::HasCivic(k) => c.civics.is_some_and(|s| s.contains(k)),
             Self::AtWar => c.at_war,
             Self::Capital => c.capital,
-            Self::District(k) => c.district == Some(k.as_str()),
+            Self::District(k) => c.district == Some(*k),
             Self::UnitClass(k) => c.unit_class == Some(k.as_str()),
             Self::PopulationAtLeast(n) => c.population >= *n,
         }

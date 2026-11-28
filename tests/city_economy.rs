@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command, FoodBank, HappinessLevel},
     diplomacy::loyalty_breakdown,
@@ -315,7 +316,7 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         ..District::default()
     });
     game.board.get_mut(plot).unwrap().district = Some(district);
@@ -326,7 +327,7 @@ fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation(
     set_production(&mut sim, actor, city, item);
     c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
 
-    let district_upkeep = sim.rules.districts["holy_site"].maintenance;
+    let district_upkeep = sim.rules.districts[DistrictKind::HolySite].maintenance;
     let shrine_upkeep = sim.rules.buildings["shrine"].maintenance;
     let shrine_faith = sim.rules.buildings["shrine"].yields.faith;
     assert!(shrine_upkeep > 0 && shrine_faith > 0);
@@ -369,7 +370,7 @@ fn completed_factory_supplies_production_to_later_cities_in_the_same_activation(
     let zone = game.districts.insert(District {
         city: source,
         plot: source_plot,
-        kind: "industrial_zone".into(),
+        kind: DistrictKind::IndustrialZone,
         buildings: ["workshop".into()].into(),
         ..District::default()
     });
@@ -401,7 +402,7 @@ fn completed_factory_supplies_production_to_later_cities_in_the_same_activation(
     let center = game.districts.insert(District {
         city: recipient,
         plot: recipient_plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..District::default()
     });
     let tile = game.board.get_mut(recipient_plot).unwrap();
@@ -459,7 +460,7 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         ..District::default()
     });
     game.board.get_mut(plot).unwrap().district = Some(district);
@@ -484,7 +485,11 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
         sim.player_view().unwrap().diplomatic_terms_budget()
     };
     let mut free_campus = rules.clone();
-    free_campus.districts.get_mut("campus").unwrap().maintenance = 0;
+    free_campus
+        .districts
+        .get_mut(DistrictKind::Campus)
+        .unwrap()
+        .maintenance = 0;
     let budget = projected(&rules, &game);
     assert_eq!(
         budget.net_income,
@@ -1380,7 +1385,7 @@ fn arena_amenities_raise_the_happiness_contribution_to_loyalty() {
     let entertainment = game.districts.insert(District {
         city,
         plot,
-        kind: "entertainment_complex".into(),
+        kind: DistrictKind::EntertainmentComplex,
         ..District::default()
     });
     game.board.get_mut(plot).unwrap().district = Some(entertainment);
@@ -1465,7 +1470,7 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
         fortification: None,
         layout: Default::default(),
         city,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: district_plot,
         buildings: ["library".into()].into(),
         pillaged: false,
@@ -1614,7 +1619,7 @@ fn borrowed_city_economy_uses_exact_specialists_and_charted_purchase_permissions
     let district_plot = working_plot(&game, city);
     let district = game.districts.insert(District {
         city,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot: district_plot,
         buildings: ["library".into()].into(),
         ..District::default()
@@ -2093,17 +2098,17 @@ fn specialty_capacity_and_cost_follow_population_and_research() {
     game.players.get_mut(actor).unwrap().technologies.clear();
     game.players.get_mut(actor).unwrap().civics.clear();
     c6_sim::district_pricing::refresh(&rules, &mut game, actor);
-    let base = economy::district_cost(&rules, &game, city, "campus").unwrap();
-    assert_eq!(base, rules.districts["campus"].cost);
+    let base = economy::district_cost(&rules, &game, city, DistrictKind::Campus).unwrap();
+    assert_eq!(base, rules.districts[DistrictKind::Campus].cost);
     game.players.get_mut(actor).unwrap().technologies =
         rules.technologies.keys().cloned().collect();
     c6_sim::district_pricing::refresh(&rules, &mut game, actor);
     assert_eq!(
-        economy::district_cost(&rules, &game, city, "campus"),
+        economy::district_cost(&rules, &game, city, DistrictKind::Campus),
         Some(base * 10)
     );
     assert_eq!(
-        economy::district_cost(&rules, &game, city, "city_center"),
+        economy::district_cost(&rules, &game, city, DistrictKind::CityCenter),
         Some(100)
     );
 }

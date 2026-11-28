@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -81,7 +82,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
     g.players.get_mut(a).unwrap().units.push(spy);
     let district = g.districts.insert(District {
         city: away,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: PlotId(6),
         ..Default::default()
     });

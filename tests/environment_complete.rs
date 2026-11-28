@@ -1,4 +1,5 @@
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/vegetation.rs"]
@@ -41,7 +42,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
     g.players.get_mut(p).unwrap().capital = Some(c);
     let d = g.districts.insert(District {
         city: c,
-        kind: "industrial_zone".into(),
+        kind: DistrictKind::IndustrialZone,
         plot,
         buildings: [
             "factory".into(),
@@ -61,13 +62,13 @@ fn add_power_test_district(
     game: &mut Game,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: DistrictKind,
     building: Option<&str>,
 ) -> DistrictId {
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind,
         buildings: building.into_iter().map(str::to_owned).collect(),
         ..District::default()
     });
@@ -97,7 +98,7 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
         .unwrap()
         .specialist_slots = 0;
     let center = game.districts.get_mut(original).unwrap();
-    center.kind = "city_center".into();
+    center.kind = DistrictKind::CityCenter;
     center.buildings = Default::default();
     let state = game.cities.get_mut(city).unwrap();
     state.loyalty = 100;
@@ -107,17 +108,30 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
     for tile in std::iter::once(plot).chain(nearby.iter().copied()) {
         *game.board.get_mut(tile).unwrap() = Plot::default();
     }
-    let industry = add_power_test_district(&mut game, city, plot, "industrial_zone", None);
+    let industry =
+        add_power_test_district(&mut game, city, plot, DistrictKind::IndustrialZone, None);
     game.board.get_mut(nearby[0]).unwrap().improvement = Some(Improvement {
         kind: "quarry".into(),
         pillaged: false,
     });
-    add_power_test_district(&mut game, city, nearby[1], "commercial_hub", None);
-    add_power_test_district(&mut game, city, PlotId(1), "campus", Some("research_lab"));
+    add_power_test_district(
+        &mut game,
+        city,
+        nearby[1],
+        DistrictKind::CommercialHub,
+        None,
+    );
+    add_power_test_district(
+        &mut game,
+        city,
+        PlotId(1),
+        DistrictKind::Campus,
+        Some("research_lab"),
+    );
     refresh_city_power(&rules, &mut game, city);
 
     assert_eq!(
-        district_adjacency(&rules, &game, plot, "industrial_zone").production,
+        district_adjacency(&rules, &game, plot, DistrictKind::IndustrialZone).production,
         100
     );
     let baseline = city_yields(&rules, &game, city);
@@ -139,9 +153,9 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
     player.leader = (&rules.civilizations["germany"].default_leader).into();
     player.civics.insert("guilds".into());
     player.policies.insert("craftsmen".into());
-    game.districts.get_mut(industry).unwrap().kind = "hansa".into();
+    game.districts.get_mut(industry).unwrap().kind = DistrictKind::Hansa;
     assert_eq!(
-        district_adjacency(&rules, &game, plot, "hansa").production,
+        district_adjacency(&rules, &game, plot, DistrictKind::Hansa).production,
         400
     );
     assert_eq!(city_yield_adjustment(&rules, &game, city).production, 400);
@@ -170,7 +184,7 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
     c6_sim::engine::transfer_city(&rules, &mut game, city, other).unwrap();
     assert_eq!(
         game.districts.get(industry).unwrap().kind,
-        "industrial_zone"
+        DistrictKind::IndustrialZone
     );
     refresh_city_power(&rules, &mut game, city);
     assert_eq!(city_yield_adjustment(&rules, &game, city).production, 100);
@@ -221,7 +235,7 @@ fn coal_plant_adjacency_offsets_competing_regional_plant_production() {
     for &plot in &neighbors {
         *game.board.get_mut(plot).unwrap() = Plot::default();
     }
-    add_power_test_district(&mut game, city, neighbors[0], "aqueduct", None);
+    add_power_test_district(&mut game, city, neighbors[0], DistrictKind::Aqueduct, None);
     let source = game.cities.insert(City {
         owner,
         plot: neighbors[1],
@@ -231,7 +245,7 @@ fn coal_plant_adjacency_offsets_competing_regional_plant_production() {
         &mut game,
         source,
         neighbors[1],
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("oil_power_plant"),
     );
     assert_eq!(regional_yields(&rules, &game, city).production, 300);
@@ -258,7 +272,8 @@ fn coal_plant_adjacency_offsets_competing_regional_plant_production() {
         .buildings
         .install("coal_power_plant".into());
     let adjacency =
-        c6_sim::query::district_adjacency(&rules, &game, city_plot, "industrial_zone").production;
+        c6_sim::query::district_adjacency(&rules, &game, city_plot, DistrictKind::IndustrialZone)
+            .production;
     assert_eq!(adjacency, 300);
     assert_eq!(regional_yields(&rules, &game, city).production, 0);
     assert_eq!(city_yield_adjustment(&rules, &game, city).production, 600);
@@ -396,9 +411,20 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
     let buildings = &mut game.districts.get_mut(industrial_zone).unwrap().buildings;
     buildings.remove("factory");
     buildings.remove("research_lab");
-    let airport = add_power_test_district(&mut game, city, PlotId(1), "aerodrome", Some("airport"));
-    let campus =
-        add_power_test_district(&mut game, city, PlotId(2), "campus", Some("research_lab"));
+    let airport = add_power_test_district(
+        &mut game,
+        city,
+        PlotId(1),
+        DistrictKind::Aerodrome,
+        Some("airport"),
+    );
+    let campus = add_power_test_district(
+        &mut game,
+        city,
+        PlotId(2),
+        DistrictKind::Campus,
+        Some("research_lab"),
+    );
     refresh_city_power(&rules, &mut game, city);
     assert_eq!(effective_power(&rules, &game, city).demand, 4);
     assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
@@ -505,7 +531,13 @@ fn stored_power_survives_snapshot_with_sparse_district_ids() {
         .unwrap();
     let removed = sim.game.districts.insert(District::default());
     sim.game.districts.remove(removed).unwrap();
-    let campus = add_power_test_district(&mut sim.game, city, site, "campus", Some("library"));
+    let campus = add_power_test_district(
+        &mut sim.game,
+        city,
+        site,
+        DistrictKind::Campus,
+        Some("library"),
+    );
     sim.game
         .districts
         .get_mut(campus)
@@ -554,7 +586,7 @@ fn powered_factory_definitions_drive_local_and_regional_production_once() {
         &mut game,
         source,
         PlotId(3),
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("electronics_factory"),
     );
     refresh_city_power(&rules, &mut game, source);
@@ -613,7 +645,7 @@ fn amenity_buildings_require_full_live_power_in_their_source_city() {
         &mut game,
         city,
         PlotId(1),
-        "neighborhood",
+        DistrictKind::Neighborhood,
         Some("shopping_mall"),
     );
     let source = game.cities.insert(City {
@@ -628,7 +660,7 @@ fn amenity_buildings_require_full_live_power_in_their_source_city() {
         &mut game,
         source,
         PlotId(5),
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
         Some("stadium"),
     );
     refresh_city_power(&rules, &mut game, source);
@@ -641,7 +673,7 @@ fn amenity_buildings_require_full_live_power_in_their_source_city() {
         &mut game,
         source,
         PlotId(6),
-        "water_park",
+        DistrictKind::WaterPark,
         Some("aquatic_center"),
     );
     refresh_city_power(&rules, &mut game, source);
@@ -662,7 +694,7 @@ fn amenity_buildings_require_full_live_power_in_their_source_city() {
     set_lab_pillaged(&mut game, false);
     assert_eq!(city_amenities(&rules, &game, city), 1);
 
-    add_power_test_district(&mut game, source, PlotId(7), "hansa", None);
+    add_power_test_district(&mut game, source, PlotId(7), DistrictKind::Hansa, None);
     game.cities.get_mut(source).unwrap().production =
         Some(Production::Project("industrial_zone_logistics".into()));
     assert_eq!(city_amenities(&rules, &game, city), 5);
@@ -698,21 +730,55 @@ fn powered_regional_amenities_use_district_range_and_do_not_stack_by_type() {
             production: Some(Production::Project("industrial_zone_logistics".into())),
             ..City::default()
         });
-        add_power_test_district(game, source, PlotId(plot + 32), "industrial_zone", None);
+        add_power_test_district(
+            game,
+            source,
+            PlotId(plot + 32),
+            DistrictKind::IndustrialZone,
+            None,
+        );
         add_power_test_district(game, source, PlotId(district_plot), kind, Some(building))
     };
-    let near = add_source(&mut game, actor, 5, 6, "entertainment_complex", "stadium");
-    let far = add_source(&mut game, actor, 8, 9, "entertainment_complex", "stadium");
-    let aquatics = add_source(&mut game, actor, 11, 12, "water_park", "aquatic_center");
+    let near = add_source(
+        &mut game,
+        actor,
+        5,
+        6,
+        DistrictKind::EntertainmentComplex,
+        "stadium",
+    );
+    let far = add_source(
+        &mut game,
+        actor,
+        8,
+        9,
+        DistrictKind::EntertainmentComplex,
+        "stadium",
+    );
+    let aquatics = add_source(
+        &mut game,
+        actor,
+        11,
+        12,
+        DistrictKind::WaterPark,
+        "aquatic_center",
+    );
     let aquatics_city = game.districts.get(aquatics).unwrap().city;
     add_power_test_district(
         &mut game,
         aquatics_city,
         PlotId(10),
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
         Some("stadium"),
     );
-    add_source(&mut game, other, 2, 3, "entertainment_complex", "stadium");
+    add_source(
+        &mut game,
+        other,
+        2,
+        3,
+        DistrictKind::EntertainmentComplex,
+        "stadium",
+    );
     assert_eq!(city_amenities(&rules, &game, city), 2);
     game.districts.get_mut(near).unwrap().pillaged = true;
     assert_eq!(city_amenities(&rules, &game, city), 2);
@@ -767,9 +833,9 @@ fn historical_powered_amenity_rules_fall_back_and_allow_explicit_overrides() {
     game.cities.get_mut(city).unwrap().production =
         Some(Production::Project("industrial_zone_logistics".into()));
     for (plot, district, building) in [
-        (1, "neighborhood", "shopping_mall"),
-        (2, "entertainment_complex", "stadium"),
-        (3, "water_park", "aquatic_center"),
+        (1, DistrictKind::Neighborhood, "shopping_mall"),
+        (2, DistrictKind::EntertainmentComplex, "stadium"),
+        (3, DistrictKind::WaterPark, "aquatic_center"),
     ] {
         add_power_test_district(&mut game, city, PlotId(plot), district, Some(building));
     }
@@ -845,14 +911,14 @@ fn custom_powered_amenity_buildings_require_declarations_and_share_family_covera
         &mut game,
         custom_source,
         PlotId(2),
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
         Some("custom_arena"),
     );
     add_power_test_district(
         &mut game,
         custom_source,
         PlotId(3),
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("research_lab"),
     );
     refresh_city_power(&rules, &mut game, custom_source);
@@ -878,10 +944,16 @@ fn custom_powered_amenity_buildings_require_declarations_and_share_family_covera
         &mut game,
         stock_source,
         PlotId(5),
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
         Some("stadium"),
     );
-    add_power_test_district(&mut game, stock_source, PlotId(6), "industrial_zone", None);
+    add_power_test_district(
+        &mut game,
+        stock_source,
+        PlotId(6),
+        DistrictKind::IndustrialZone,
+        None,
+    );
     refresh_city_power(&rules, &mut game, stock_source);
     assert_eq!(city_amenities(&rules, &game, target), 7);
     game.cities.get_mut(custom_source).unwrap().production = None;
@@ -990,7 +1062,7 @@ fn pillage_conversion_and_capture_preserve_power_credited_to_other_cities() {
     let second_plant = g.districts.insert(District {
         city: neighbor,
         plot,
-        kind: "industrial_zone".into(),
+        kind: DistrictKind::IndustrialZone,
         buildings: ["oil_power_plant".into(), "factory".into()].into(),
         ..Default::default()
     });
@@ -1063,7 +1135,7 @@ fn a_new_free_source_leaves_previous_fuel_credits_with_their_recipients() {
         &mut g,
         old_load,
         cities[1],
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("factory"),
     );
     g.players
@@ -1082,7 +1154,7 @@ fn a_new_free_source_leaves_previous_fuel_credits_with_their_recipients() {
         &mut g,
         new_load,
         cities[0],
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("electronics_factory"),
     );
     refresh_city_power(&r, &mut g, new_load);
@@ -1197,7 +1269,7 @@ fn parent_pillage_preserves_stock_power_loads_dispatch_and_industrial_yields() {
             &mut game,
             recipient,
             neighbor,
-            "entertainment_complex",
+            DistrictKind::EntertainmentComplex,
             Some("stadium"),
         );
         game.players
@@ -1320,14 +1392,14 @@ fn nuclear_plant_powers_its_host_before_an_earlier_city_can_use_its_fuel() {
         &mut game,
         nuclear_city,
         PlotId(6),
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("nuclear_power_plant"),
     );
     add_power_test_district(
         &mut game,
         nuclear_city,
         PlotId(8),
-        "campus",
+        DistrictKind::Campus,
         Some("research_lab"),
     );
     assert_eq!(game.board.distance(PlotId(0), PlotId(6)), Some(6));
@@ -1382,7 +1454,7 @@ fn plant_hosts_and_spare_power_follow_owner_city_slots() {
         &mut game,
         host,
         PlotId(3),
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("coal_power_plant"),
     );
     game.districts
@@ -1394,7 +1466,7 @@ fn plant_hosts_and_spare_power_follow_owner_city_slots() {
         &mut game,
         first_recipient,
         PlotId(5),
-        "campus",
+        DistrictKind::Campus,
         Some("research_lab"),
     );
     let player = game.players.get_mut(actor).unwrap();
@@ -1426,7 +1498,13 @@ fn industrialist_changes_fresh_fuel_for_its_recipient_and_respects_stock() {
     let magnus_city = add_power_test_city(&mut game, actor, PlotId(2));
     let last = add_power_test_city(&mut game, actor, PlotId(4));
     for (city, plot) in [(magnus_city, PlotId(3)), (last, PlotId(5))] {
-        add_power_test_district(&mut game, city, plot, "campus", Some("research_lab"));
+        add_power_test_district(
+            &mut game,
+            city,
+            plot,
+            DistrictKind::Campus,
+            Some("research_lab"),
+        );
     }
     game.cities.get_mut(magnus_city).unwrap().governor = Some("magnus".into());
     let player = game.players.get_mut(actor).unwrap();
@@ -1535,7 +1613,7 @@ fn owner_activation_burns_fuel_in_a_pillaged_stock_industrial_zone() {
         &mut sim.game,
         city,
         site,
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         Some("nuclear_power_plant"),
     );
     let host = sim.game.districts.get_mut(industry).unwrap();
@@ -1630,7 +1708,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
         &mut sim.game,
         city,
         sites[0],
-        "campus",
+        DistrictKind::Campus,
         Some("research_lab"),
     );
     refresh_city_power(&rules, &mut sim.game, city);
@@ -1728,14 +1806,14 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
     });
     sim.game.players.get_mut(actor).unwrap().cities.push(second);
     sim.game.board.get_mut(second_center).unwrap().city = Some(second);
-    let place = |game: &mut Game, city, plot, kind: &str, buildings: &[&str]| {
+    let place = |game: &mut Game, city, plot, kind: DistrictKind, buildings: &[&str]| {
         let tile = game.board.get_mut(plot).unwrap();
         tile.owner = Some(actor);
         tile.resource = None;
         let district = game.districts.insert(District {
             city,
             plot,
-            kind: kind.into(),
+            kind,
             buildings: buildings.iter().map(|b| (*b).into()).collect(),
             ..Default::default()
         });
@@ -1743,26 +1821,32 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
         tile.district = Some(district);
         district
     };
-    place(&mut sim.game, second, second_center, "city_center", &[]);
+    place(
+        &mut sim.game,
+        second,
+        second_center,
+        DistrictKind::CityCenter,
+        &[],
+    );
     place(
         &mut sim.game,
         second,
         second_campus,
-        "campus",
+        DistrictKind::Campus,
         &["research_lab"],
     );
     place(
         &mut sim.game,
         first,
         first_sites[0],
-        "campus",
+        DistrictKind::Campus,
         &["research_lab"],
     );
     let industry = place(
         &mut sim.game,
         first,
         first_sites[1],
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         &["factory"],
     );
     refresh_city_power(&rules, &mut sim.game, first);
@@ -1955,7 +2039,7 @@ fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
         ..Default::default()
     });
     g.players.get_mut(p).unwrap().cities.push(c2);
-    add_power_test_district(&mut g, c2, plot, "campus", Some("research_lab"));
+    add_power_test_district(&mut g, c2, plot, DistrictKind::Campus, Some("research_lab"));
     g.players
         .get_mut(p)
         .unwrap()
@@ -2001,7 +2085,7 @@ fn hydro_and_recommission_have_real_state_effects() {
     g.world.co2 = 100_000;
     project_completed(&mut g, p, c, "carbon_recapture");
     assert_eq!(g.world.co2, 50_000);
-    g.districts.get_mut(d).unwrap().kind = "hansa".into();
+    g.districts.get_mut(d).unwrap().kind = DistrictKind::Hansa;
     assert!(project_allowed(&g, c, "convert_to_oil_power"));
     project_completed(&mut g, p, c, "convert_to_oil_power");
     assert!(
@@ -2774,42 +2858,42 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
 
     for (kind, civilization, dedication, civic, policy) in [
         (
-            "commercial_hub",
+            DistrictKind::CommercialHub,
             "mali",
             Dedication::FreeInquiry,
             "guilds",
             "town_charters",
         ),
         (
-            "suguba",
+            DistrictKind::Suguba,
             "mali",
             Dedication::FreeInquiry,
             "guilds",
             "town_charters",
         ),
         (
-            "harbor",
+            DistrictKind::Harbor,
             "phoenicia",
             Dedication::FreeInquiry,
             "naval_tradition",
             "naval_infrastructure",
         ),
         (
-            "cothon",
+            DistrictKind::Cothon,
             "phoenicia",
             Dedication::FreeInquiry,
             "naval_tradition",
             "naval_infrastructure",
         ),
         (
-            "campus",
+            DistrictKind::Campus,
             "korea",
             Dedication::HeartbeatOfSteam,
             "recorded_history",
             "natural_philosophy",
         ),
         (
-            "seowon",
+            DistrictKind::Seowon,
             "korea",
             Dedication::HeartbeatOfSteam,
             "recorded_history",
@@ -2825,13 +2909,19 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
         *game.board.get_mut(plot).unwrap() = Plot::default();
         let district = add_power_test_district(&mut game, city, plot, kind, None);
         match kind {
-            "commercial_hub" | "suguba" => {
+            DistrictKind::CommercialHub | DistrictKind::Suguba => {
                 assert!(game.board.set_river(plot, nearby[0], true));
-                if kind == "suguba" {
-                    add_power_test_district(&mut game, city, nearby[0], "holy_site", None);
+                if kind == DistrictKind::Suguba {
+                    add_power_test_district(
+                        &mut game,
+                        city,
+                        nearby[0],
+                        DistrictKind::HolySite,
+                        None,
+                    );
                 }
             }
-            "harbor" | "cothon" => {
+            DistrictKind::Harbor | DistrictKind::Cothon => {
                 game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
                 let coast = game.board.get_mut(nearby[0]).unwrap();
                 coast.terrain = Terrain::Coast;
@@ -2901,7 +2991,7 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
             "{kind}"
         );
         assert_eq!(
-            starting_district_adjacency(&rules, &game, plot, kind),
+            starting_district_adjacency(&rules, &game, plot, kind.as_str()),
             base,
             "{kind}"
         );
@@ -2930,16 +3020,17 @@ fn district_dedications_follow_the_city_owners_age_and_district_eligibility() {
         ..City::default()
     });
     for (city, plot) in [(city, PlotId(76)), (foreign, PlotId(181))] {
-        add_power_test_district(&mut game, city, plot, "commercial_hub", None);
+        add_power_test_district(&mut game, city, plot, DistrictKind::CommercialHub, None);
         let bank = game.board.neighbors(plot)[0];
         assert!(game.board.set_river(plot, bank, true));
     }
-    let placed = add_power_test_district(&mut game, city, PlotId(77), "campus", None);
+    let placed = add_power_test_district(&mut game, city, PlotId(77), DistrictKind::Campus, None);
     game.districts.get_mut(placed).unwrap().construction =
         c6_sim::production::ConstructionStatus::Placed;
-    let pillaged = add_power_test_district(&mut game, city, PlotId(78), "holy_site", None);
+    let pillaged =
+        add_power_test_district(&mut game, city, PlotId(78), DistrictKind::HolySite, None);
     game.districts.get_mut(pillaged).unwrap().pillaged = true;
-    add_power_test_district(&mut game, city, PlotId(79), "city_center", None);
+    add_power_test_district(&mut game, city, PlotId(79), DistrictKind::CityCenter, None);
     let choices = [Dedication::FreeInquiry, Dedication::PenBrushVoice];
 
     for age in [Age::Normal, Age::Dark, Age::Golden, Age::Heroic] {
@@ -2960,7 +3051,7 @@ fn district_dedications_follow_the_city_owners_age_and_district_eligibility() {
                     &rules,
                     &game,
                     PlotId(76),
-                    "commercial_hub",
+                    DistrictKind::CommercialHub,
                 )
                 .gold,
                 culture: 300,
@@ -2997,7 +3088,7 @@ fn later_dedication_production_and_trade_benefits_use_actual_targets() {
     });
     let campus = g.districts.insert(District {
         city: foreign,
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         ..Default::default()
     });
@@ -3165,7 +3256,7 @@ fn drought_food_protection_preserves_terrain_yields_but_does_not_prevent_damage(
     let unit = game.units.iter().next().unwrap().0;
     game.units.get_mut(unit).unwrap().plot = center;
     let unit_hp = game.units.get(unit).unwrap().hp;
-    game.districts.get_mut(district).unwrap().kind = "aqueduct".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::Aqueduct;
     let base_farm = tile_yields(&rules, &game, farm);
     let base_center = tile_yields(&rules, &game, center);
     assert_eq!(base_center.food, 100);
@@ -3197,7 +3288,11 @@ fn drought_food_protection_preserves_terrain_yields_but_does_not_prevent_damage(
             c6_sim::yields::Yields::ZERO
         );
     }
-    for protecting_kind in ["aqueduct", "bath", "dam"] {
+    for protecting_kind in [
+        DistrictKind::Aqueduct,
+        DistrictKind::Bath,
+        DistrictKind::Dam,
+    ] {
         game.districts.get_mut(district).unwrap().kind = protecting_kind.into();
         assert_eq!(
             plot_yield_adjustment(&game, farm),
@@ -3293,17 +3388,24 @@ fn river_flood_pillages_one_building_by_base_production_cost() {
     let [campus, holy_site, center_plot, encampment] = river[..] else {
         unreachable!()
     };
-    let campus_district = add_power_test_district(&mut game, city, campus, "campus", None);
-    let holy_district = add_power_test_district(&mut game, city, holy_site, "holy_site", None);
+    let campus_district =
+        add_power_test_district(&mut game, city, campus, DistrictKind::Campus, None);
+    let holy_district =
+        add_power_test_district(&mut game, city, holy_site, DistrictKind::HolySite, None);
     let center_district = add_power_test_district(
         &mut game,
         city,
         center_plot,
-        "city_center",
+        DistrictKind::CityCenter,
         Some("monument"),
     );
-    let encampment_district =
-        add_power_test_district(&mut game, city, encampment, "encampment", Some("barracks"));
+    let encampment_district = add_power_test_district(
+        &mut game,
+        city,
+        encampment,
+        DistrictKind::Encampment,
+        Some("barracks"),
+    );
     game.cities.get_mut(city).unwrap().plot = center_plot;
     game.board.get_mut(center_plot).unwrap().city = Some(city);
     for (district, keys) in [
@@ -3415,8 +3517,13 @@ fn great_bath_faith_counts_all_floods_on_each_city_tiles_river() {
     );
     assert_eq!(game.systems.environment.hazards[&coarse].river_floods, 1);
     assert_eq!(plot_yield_adjustment(&game, coarse).faith, 0);
-    let campus =
-        add_power_test_district(&mut game, city, near_city_plot, "campus", Some("library"));
+    let campus = add_power_test_district(
+        &mut game,
+        city,
+        near_city_plot,
+        DistrictKind::Campus,
+        Some("library"),
+    );
     farm(&mut game, outside_city);
     farm(&mut game, other_river_city_plot);
     let mut unindexed = game.clone();
@@ -3473,7 +3580,7 @@ fn great_bath_faith_counts_all_floods_on_each_city_tiles_river() {
             .contains_key(&far_city_plot)
     );
 
-    let dam = add_power_test_district(&mut game, city, main[5], "dam", None);
+    let dam = add_power_test_district(&mut game, city, main[5], DistrictKind::Dam, None);
     assert_eq!(river_flood_protection(&game, bath), (true, false));
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, bath, 2);
     assert_eq!(plot_yield_adjustment(&game, near_city_plot).faith, 300);
@@ -3615,7 +3722,7 @@ fn explicit_rivers_use_their_own_floodplains_and_history_at_a_shared_bank() {
             .set_river_floodplains(second, [shared, second_bank, extra_bank])
     );
     assert_eq!(plot_yield_adjustment(&game, extra_bank).faith, 100);
-    let dam = add_power_test_district(&mut game, city, shared, "dam", None);
+    let dam = add_power_test_district(&mut game, city, shared, DistrictKind::Dam, None);
     assert_eq!(river_flood_protection_for(&game, first), (true, false));
     assert_eq!(river_flood_protection_for(&game, second), (true, false));
     assert!(
@@ -3798,7 +3905,7 @@ fn desertification_removes_capped_credits_and_preserves_regrowth_and_great_bath_
 
 fn dam_order(plot: PlotId) -> Production {
     Production::District {
-        kind: "dam".into(),
+        kind: DistrictKind::Dam,
         plot,
         layout: Default::default(),
     }
@@ -3858,7 +3965,7 @@ fn dam_placement_needs_two_sides_of_one_river_and_protection_follows_completion_
     game.board.get_mut(dry_bend).unwrap().feature = None;
     for plot in [dry, dry_bend, one_side, coarse] {
         assert!(
-            query::can_place_district(&rules, &game, city, plot, "dam").is_err(),
+            query::can_place_district(&rules, &game, city, plot, DistrictKind::Dam).is_err(),
             "{plot:?}"
         );
     }
@@ -3956,14 +4063,14 @@ fn hydroelectric_grant_requires_an_operational_dam_and_is_unique_in_its_city() {
 
     let (rules, mut game, _, city, _) = fixture();
     let key = "hydroelectric_dam";
-    let damaged = add_power_test_district(&mut game, city, PlotId(1), "dam", None);
+    let damaged = add_power_test_district(&mut game, city, PlotId(1), DistrictKind::Dam, None);
     game.districts.get_mut(damaged).unwrap().pillaged = true;
     let before = serde_json::to_vec(&game).unwrap();
     assert!(grant_building(&rules, &mut game, city, key).is_err());
     assert_eq!(serde_json::to_vec(&game).unwrap(), before);
 
-    let preferred = add_power_test_district(&mut game, city, PlotId(2), "dam", None);
-    let other = add_power_test_district(&mut game, city, PlotId(3), "dam", None);
+    let preferred = add_power_test_district(&mut game, city, PlotId(2), DistrictKind::Dam, None);
+    let other = add_power_test_district(&mut game, city, PlotId(3), DistrictKind::Dam, None);
     game.cities.get_mut(city).unwrap().districts.reverse();
     assert!(grant_building(&rules, &mut game, city, key).unwrap());
     for id in [damaged, preferred, other] {
@@ -4015,7 +4122,7 @@ fn dam_race() -> (c6_sim::Simulator, CityId, CityId, PlotId, PlotId) {
         });
         let district = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot: center,
             ..Default::default()
         });
@@ -4183,8 +4290,9 @@ fn dam_placement_selects_first_membership_before_checking_its_edges() {
     assert!(board.set_river_floodplains(second, [here]));
     assert_eq!(board.river_ids_at(here), &[second, first]);
 
-    let placement =
-        |game: &Game, city, plot| can_place_district(&sim.rules, game, city, plot, "dam");
+    let placement = |game: &Game, city, plot| {
+        can_place_district(&sim.rules, game, city, plot, DistrictKind::Dam)
+    };
     assert!(
         placement(&sim.game, city, here)
             .unwrap_err()
@@ -4229,7 +4337,7 @@ fn dam_placement_checks_every_selected_river_member_and_owner() {
     let dam = sim.game.board.get(shared).unwrap().district.unwrap();
 
     assert!(query::can_produce(&rules, &sim.game, city, &local).is_ok());
-    assert!(query::can_place_district(&rules, &sim.game, rival, shared, "dam").is_ok());
+    assert!(query::can_place_district(&rules, &sim.game, rival, shared, DistrictKind::Dam).is_ok());
     complete_selection(&rules, &mut sim.game, rival, &foreign);
     assert!(query::can_produce(&rules, &sim.game, city, &local).is_err());
 
@@ -4244,7 +4352,7 @@ fn dam_placement_checks_every_selected_river_member_and_owner() {
     assert!(query::can_produce(&rules, &sim.game, city, &local).is_err());
     sim.game.districts.get_mut(dam).unwrap().construction = production::ConstructionStatus::Placed;
     assert!(query::can_produce(&rules, &sim.game, city, &local).is_err());
-    assert!(query::can_place_district(&rules, &sim.game, rival, shared, "dam").is_ok());
+    assert!(query::can_place_district(&rules, &sim.game, rival, shared, DistrictKind::Dam).is_ok());
 }
 
 #[test]
@@ -4303,7 +4411,8 @@ fn dam_completion_removes_only_matching_selected_rivers_in_other_cities() {
 
     // A completed operational member vetoes rechecking placement, while
     // ready production finishes the previously committed Dam.
-    let installed = add_power_test_district(&mut sim.game, rival, operational, "dam", None);
+    let installed =
+        add_power_test_district(&mut sim.game, rival, operational, DistrictKind::Dam, None);
     assert!(c6_sim::query::can_produce(&rules, &sim.game, city, &dam_order(here)).is_err());
     complete_selection(&rules, &mut sim.game, city, &dam_order(here));
     assert!(production::district_operational(
@@ -4435,7 +4544,7 @@ fn explicit_dam_offers_are_identical_under_hidden_river_memberships_and_blockers
         Some(Availability::Conditional { .. })
     ));
     sim.validate(actor, &command).unwrap();
-    let blocker = add_power_test_district(&mut sim.game, rival, there, "dam", None);
+    let blocker = add_power_test_district(&mut sim.game, rival, there, DistrictKind::Dam, None);
     assert_eq!(offered(&sim), fogged_baseline);
     assert!(
         sim.validate(actor, &command)

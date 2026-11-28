@@ -1,5 +1,6 @@
 //! Deterministic approximate setup. City-State selection and Future Era research
 //! use gameplay RNG before map generation uses the separate map stream.
+use crate::model::DistrictKind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
@@ -955,7 +956,6 @@ pub fn new_game_with_roster(
         crate::npc::place_village(&mut game, plot)?;
     }
     crate::research::initialize_graphs(rules, &mut game);
-    game.bind_district_types(rules);
     game.bind_wonder_types(rules);
     game.bind_improvement_types(rules);
     // Preserve the existing Standard snapshot value (zero means 100%).
@@ -1167,7 +1167,7 @@ pub fn new_game_with_roster(
             );
             let mut center = District {
                 city,
-                kind: "city_center".into(),
+                kind: DistrictKind::CityCenter,
                 plot: *start,
                 ..District::default()
             };
@@ -1449,7 +1449,14 @@ mod river_tests {
         let city = player.capital.unwrap();
         assert!(loaded.game.board.neighbors(start).into_iter().any(|plot| {
             loaded.game.board.first_floodplain_river(plot).is_some()
-                && crate::query::can_place_district(&rules, &loaded.game, city, plot, "dam").is_ok()
+                && crate::query::can_place_district(
+                    &rules,
+                    &loaded.game,
+                    city,
+                    plot,
+                    DistrictKind::Dam,
+                )
+                .is_ok()
         }));
     }
 }

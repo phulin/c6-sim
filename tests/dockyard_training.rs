@@ -1,4 +1,5 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -47,7 +48,9 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
         ],
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(
         12,
         12,
@@ -76,7 +79,7 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
     let center = g.districts.insert(District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     let territory: std::collections::BTreeSet<_> = (0..g.board.plots.len())
@@ -117,13 +120,21 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
         .copied()
         .find(|p| {
             sim.game.players.get(actor).unwrap().visible.contains(p)
-                && query::can_place_district(&sim.rules, &sim.game, city, *p, "royal_navy_dockyard")
-                    .is_ok()
+                && query::can_place_district(
+                    &sim.rules,
+                    &sim.game,
+                    city,
+                    *p,
+                    DistrictKind::RoyalNavyDockyard,
+                )
+                .is_ok()
         })
         .unwrap();
     let dockyard = Production::District {
-        kind: "royal_navy_dockyard".into(),
-        plot: site, layout: Default::default() };
+        kind: DistrictKind::RoyalNavyDockyard,
+        plot: site,
+        layout: Default::default(),
+    };
     if leader == "victoria" {
         sim.execute(
             actor,
@@ -472,21 +483,24 @@ fn operation_conversion_and_custom_definition_control_future_training() {
     );
     engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     engine::transfer_unit(&sim.rules, &mut sim.game, trained, PlayerId(1)).unwrap();
-    assert_eq!(sim.game.districts.get(district).unwrap().kind, "harbor");
+    assert_eq!(
+        sim.game.districts.get(district).unwrap().kind,
+        DistrictKind::Harbor
+    );
     assert_eq!(
         tactics::training_movement_bonus(&sim.rules, &sim.game, city, "galley"),
         0
     );
     let mut rules = (*sim.rules).clone();
-    let mut custom = rules.districts["royal_navy_dockyard"].clone();
+    let mut custom = rules.districts[DistrictKind::RoyalNavyDockyard].clone();
     custom.naval_training_movement = 2;
-    rules.districts.insert("custom_port".into(), custom);
-    sim.game.districts.get_mut(district).unwrap().kind = "custom_port".into();
+    rules.districts.insert(DistrictKind::Harbor, custom);
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Harbor;
     assert_eq!(
         tactics::training_movement_bonus(&rules, &sim.game, city, "galley"),
         2
     );
-    sim.game.districts.get_mut(district).unwrap().kind = "cothon".into();
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Cothon;
     assert_eq!(
         tactics::training_movement_bonus(&rules, &sim.game, city, "galley"),
         0
@@ -517,7 +531,7 @@ fn loyalty_uses_city_continent_current_capital_operation_capture_and_snapshot() 
     let center = sim.game.districts.insert(District {
         city: capital,
         plot: capital_plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..Default::default()
     });
     sim.game
@@ -613,10 +627,10 @@ fn loyalty_uses_city_continent_current_capital_operation_capture_and_snapshot() 
         0
     );
     let mut rules = (*sim.rules).clone();
-    let mut port = rules.districts["royal_navy_dockyard"].clone();
+    let mut port = rules.districts[DistrictKind::RoyalNavyDockyard].clone();
     port.foreign_continent_loyalty = 7;
-    rules.districts.insert("custom_port".into(), port);
-    sim.game.districts.get_mut(district).unwrap().kind = "custom_port".into();
+    rules.districts.insert(DistrictKind::Harbor, port);
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Harbor;
     assert_eq!(
         diplomacy::loyalty_breakdown(&rules, &sim.game, city).districts,
         7

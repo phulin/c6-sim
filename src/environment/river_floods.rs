@@ -206,7 +206,7 @@ mod tests {
             assert_eq!(game.units.get(unit).unwrap().hp, 100);
         }
         let dam = game.districts.insert(District {
-            kind: "dam".into(),
+            kind: DistrictKind::Dam,
             plot: dam_plot,
             ..Default::default()
         });

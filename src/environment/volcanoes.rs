@@ -716,7 +716,7 @@ mod tests {
         });
         let district = game.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             buildings: ["ancient_walls".into()].into_iter().collect(),
             ..District::default()

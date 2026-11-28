@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -41,7 +42,9 @@ fn fixture_with_barbarians(
         p.capital = None;
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         *p = Plot::default();
     }
@@ -68,7 +71,7 @@ fn fixture_with_barbarians(
     for (owner, city, plot) in [(a, home, PlotId(0)), (b, away, PlotId(5))] {
         let center = g.districts.insert(District {
             city,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot,
             ..Default::default()
         });
@@ -97,7 +100,7 @@ fn fixture_with_barbarians(
     g.players.get_mut(a).unwrap().units.push(spy);
     let district = g.districts.insert(District {
         city: away,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot: PlotId(6),
         ..Default::default()
     });
@@ -364,7 +367,7 @@ fn siphon_fixture_with_unfounded_player(
         .unwrap();
     let district = sim.game.districts.insert(District {
         city,
-        kind: "commercial_hub".into(),
+        kind: DistrictKind::CommercialHub,
         plot,
         ..Default::default()
     });
@@ -405,7 +408,7 @@ fn start_siphon(sim: &mut Simulator, city: CityId, district: DistrictId) -> (Uni
             },
             intel: vec![espionage::DistrictIntel {
                 district,
-                kind: "commercial_hub".into(),
+                kind: DistrictKind::CommercialHub,
             }],
         },
     );
@@ -606,7 +609,7 @@ fn stock_spies_can_foment_unrest_against_declared_friends_and_existing_teammate_
 fn stock_alliance_formation_parks_active_and_ready_spies_and_preserves_progression() {
     let (rules, mut game, active, home, away, district) = fixture();
     let (actor, partner) = (PlayerId(0), PlayerId(1));
-    game.districts.get_mut(district).unwrap().kind = "spaceport".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::Spaceport;
     establish(&rules, &mut game, active, away);
     for promote in [true, false] {
         game.districts.get_mut(district).unwrap().pillaged = false;
@@ -637,7 +640,7 @@ fn stock_alliance_formation_parks_active_and_ready_spies_and_preserves_progressi
             );
         }
     }
-    game.districts.get_mut(district).unwrap().kind = "commercial_hub".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::CommercialHub;
     game.districts.get_mut(district).unwrap().pillaged = false;
     act(
         &rules,
@@ -1320,7 +1323,7 @@ fn stock_deployments_due_together_restore_in_departure_order_after_reload() {
 fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
     let actor = PlayerId(0);
     let (mut sim, home, district) = siphon_fixture(2, actor);
-    sim.game.districts.get_mut(district).unwrap().kind = "aerodrome".into();
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Aerodrome;
     let turn = sim.game.turn;
     let spy = deploy_spy(&mut sim, home);
     let traveling = MissionState::Traveling {
@@ -1372,7 +1375,7 @@ fn zero_turn_stock_deployment_to_own_city_waits_for_next_opening() {
 fn due_stock_counterspy_finishes_before_the_owners_decisions() {
     let owner = PlayerId(0);
     let (mut sim, home, district) = siphon_fixture(2, owner);
-    sim.game.districts.get_mut(district).unwrap().kind = "aerodrome".into();
+    sim.game.districts.get_mut(district).unwrap().kind = DistrictKind::Aerodrome;
     let opening = sim.game.turn + 1;
     let spy = deploy_spy(&mut sim, home);
     before_spy_opening(&mut sim, owner, opening);
@@ -2122,11 +2125,11 @@ fn travel_sources_cap_pure_queries_and_snapshot() {
 #[test]
 fn mission_effects_rng_and_promotion() {
     for (kind, mission) in [
-        ("campus", Mission::StealTechBoost),
-        ("industrial_zone", Mission::SabotageProduction),
-        ("spaceport", Mission::DisruptRocketry),
-        ("dam", Mission::BreachDam),
-        ("neighborhood", Mission::RecruitPartisans),
+        (DistrictKind::Campus, Mission::StealTechBoost),
+        (DistrictKind::IndustrialZone, Mission::SabotageProduction),
+        (DistrictKind::Spaceport, Mission::DisruptRocketry),
+        (DistrictKind::Dam, Mission::BreachDam),
+        (DistrictKind::Neighborhood, Mission::RecruitPartisans),
     ] {
         let (r, mut g, spy, _, away, d) = fixture();
         g.districts.get_mut(d).unwrap().kind = kind.into();
@@ -2261,7 +2264,7 @@ fn recruit_partisans_pillages_without_a_barbarian_faction_or_eligible_unit() {
                 .units
                 .retain(|_, unit| unit.class != c6_sim::rules::UnitClass::AntiCavalry);
         }
-        game.districts.get_mut(district).unwrap().kind = "neighborhood".into();
+        game.districts.get_mut(district).unwrap().kind = DistrictKind::Neighborhood;
         let actor = PlayerId(0);
         establish(&rules, &mut game, spy, away);
         let start = Command::Start {
@@ -2302,7 +2305,7 @@ fn fog_reconnaissance_counterspy_and_control_cleanup() {
     let attacker = PlayerId(0);
     let before = active_simulator(&r, &g, attacker);
     let before = before.player_view().unwrap();
-    g.districts.get_mut(d).unwrap().kind = "campus".into();
+    g.districts.get_mut(d).unwrap().kind = DistrictKind::Campus;
     let hidden = active_simulator(&r, &g, attacker);
     let hidden = hidden.player_view().unwrap();
     assert_eq!(
@@ -2469,7 +2472,7 @@ fn pending_escape_capture_release_and_promote_are_external() {
 fn stock_escape_matches_the_police_district_exactly_and_returns_on_owner_opening() {
     let (rules, mut game, spy, home, away, district) = fixture();
     let (actor, captor) = (PlayerId(0), PlayerId(1));
-    game.districts.get_mut(district).unwrap().kind = "harbor".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::Harbor;
     game.districts.get_mut(district).unwrap().pillaged = true;
     game.systems.environment.speed_percent = 300;
     establish(&rules, &mut game, spy, away);
@@ -2569,10 +2572,10 @@ fn stock_escape_matches_the_police_district_exactly_and_returns_on_owner_opening
 fn stock_city_state_capture_depends_on_the_operation_plot() {
     let (rules, mut game, spy, _, away, district) = fixture();
     let (actor, captor) = (PlayerId(0), PlayerId(1));
-    game.districts.get_mut(district).unwrap().kind = "industrial_zone".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::IndustrialZone;
     let harbor = game.districts.insert(District {
         city: away,
-        kind: "harbor".into(),
+        kind: DistrictKind::Harbor,
         plot: PlotId(7),
         ..Default::default()
     });
@@ -2629,7 +2632,7 @@ fn stock_spy_xp_locks_the_offer_and_selection_history_survives_return() {
 
     let (rules, mut game, spy, home, away, district) = fixture();
     let actor = PlayerId(0);
-    game.districts.get_mut(district).unwrap().kind = "spaceport".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::Spaceport;
     establish(&rules, &mut game, spy, away);
     let sabotage = |game: &mut Game| {
         game.districts.get_mut(district).unwrap().pillaged = false;
@@ -2708,8 +2711,12 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
     for mission in [Mission::StealTechBoost, Mission::DisruptRocketry] {
         let (rules, mut game, spy, _, city, district) = fixture();
         let steals_eureka = mission == Mission::StealTechBoost;
-        game.districts.get_mut(district).unwrap().kind =
-            if steals_eureka { "campus" } else { "spaceport" }.into();
+        game.districts.get_mut(district).unwrap().kind = if steals_eureka {
+            DistrictKind::Campus
+        } else {
+            DistrictKind::Spaceport
+        }
+        .into();
         game.players
             .get_mut(defender)
             .unwrap()
@@ -2797,7 +2804,7 @@ fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
 #[test]
 fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
     let (r, mut g, spy, home, away, d) = fixture();
-    g.districts.get_mut(d).unwrap().kind = "theater_square".into();
+    g.districts.get_mut(d).unwrap().kind = DistrictKind::TheaterSquare;
     g.districts
         .get_mut(d)
         .unwrap()
@@ -2819,7 +2826,8 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
             city: away,
             building: "amphitheater".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
     });
     establish(&r, &mut g, spy, away);
     act(
@@ -2874,7 +2882,10 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
         events.iter().any(|e| e.contains("success=true")),
         "{events:?}"
     );
-    assert_eq!(g.systems.culture.works[0].location.slot().unwrap().city, home);
+    assert_eq!(
+        g.systems.culture.works[0].location.slot().unwrap().city,
+        home
+    );
     g.systems.espionage.spies.get_mut(&spy).unwrap().status = MissionState::Ready {
         city: away,
         owner: PlayerId(1),
@@ -2907,7 +2918,7 @@ fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
 #[test]
 fn defenders_reduce_actual_success_and_detection_yields_pending_choice() {
     let (r, mut g, spy, _, away, d) = fixture();
-    g.districts.get_mut(d).unwrap().kind = "campus".into();
+    g.districts.get_mut(d).unwrap().kind = DistrictKind::Campus;
     g.players
         .get_mut(PlayerId(1))
         .unwrap()
@@ -3405,10 +3416,10 @@ fn authored_pursuit_credit_and_chancery_science_settle_after_escape_choice() {
     g.ruleset_id = r.id.clone();
     let attacker = PlayerId(0);
     let defender = PlayerId(1);
-    g.districts.get_mut(d).unwrap().kind = "campus".into();
+    g.districts.get_mut(d).unwrap().kind = DistrictKind::Campus;
     let chancery = g.districts.insert(District {
         city: away,
-        kind: "diplomatic_quarter".into(),
+        kind: DistrictKind::DiplomaticQuarter,
         plot: PlotId(7),
         buildings: ["chancery".into()].into(),
         ..Default::default()
@@ -3580,17 +3591,19 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     let p = game.players.get_mut(actor).unwrap();
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
-    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
+    p.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&rules, &p.government);
     p.civics
         .extend(["cold_war", "nuclear_program", "cultural_hegemony"].map(String::from));
     let p = game.players.get_mut(defender).unwrap();
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
-    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &p.government);
+    p.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&rules, &p.government);
     p.civics.insert("cold_war".into());
     p.technologies
         .extend(["pottery", "animal_husbandry"].map(String::from));
-    game.districts.get_mut(district).unwrap().kind = "campus".into();
+    game.districts.get_mut(district).unwrap().kind = DistrictKind::Campus;
     establish(&rules, &mut game, spy, away);
     let mut sim = Simulator {
         rules: std::sync::Arc::new(rules),
@@ -3601,14 +3614,15 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district)),
         37
     );
-    configuration_fixture::select(&mut sim,
+    configuration_fixture::select(
+        &mut sim,
         actor,
         &[
-                "cryptography",
-                "machiavellianism",
-                "nuclear_espionage",
-                "future_counter_science",
-            ],
+            "cryptography",
+            "machiavellianism",
+            "nuclear_espionage",
+            "future_counter_science",
+        ],
     );
     assert_eq!(
         espionage::success_probability(&sim.rules, &sim.game, spy, mission, Some(district)),
@@ -3636,8 +3650,7 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
     protected.game.active_player = defender;
     configuration_fixture::select(&mut protected, defender, &["cryptography"]);
     // Both comparison arms use the same installed neutral fixture definitions.
-    sim.rules = protected
-        .rules.clone();
+    sim.rules = protected.rules.clone();
     let query_rules = sim.rules.clone();
     let estimate = |game: &Game| {
         espionage::success_probability(&query_rules, game, spy, mission, Some(district))
@@ -3811,13 +3824,13 @@ fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
         (
             source,
             quarter_plot,
-            "diplomatic_quarter",
+            DistrictKind::DiplomaticQuarter,
             ["consulate".into()].into(),
         ),
         (
             target,
             encampment_plot,
-            "encampment",
+            DistrictKind::Encampment,
             BuildingInventory::default(),
         ),
     ] {
@@ -3833,7 +3846,7 @@ fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
     }
     let encampment = game.board.get(encampment_plot).unwrap().district.unwrap();
     assert!(game.board.distance(quarter_plot, PlotId(6)).unwrap() > 1);
-    game.districts.get_mut(campus).unwrap().kind = "campus".into();
+    game.districts.get_mut(campus).unwrap().kind = DistrictKind::Campus;
     game.players
         .get_mut(defender)
         .unwrap()
@@ -3843,10 +3856,10 @@ fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
     let mission = Mission::StealTechBoost;
     let rng = mission_rng(185..186);
     for (kind, construction, pillaged, legacy_security, protected) in [
-        ("encampment", Placed, false, 1, false),
-        ("encampment", Complete, true, 0, false),
-        ("encampment", Complete, false, 1, true),
-        ("ikanda", Complete, false, 0, true),
+        (DistrictKind::Encampment, Placed, false, 1, false),
+        (DistrictKind::Encampment, Complete, true, 0, false),
+        (DistrictKind::Encampment, Complete, false, 1, true),
+        (DistrictKind::Ikanda, Complete, false, 0, true),
     ] {
         let mut game = game.clone();
         let district = game.districts.get_mut(encampment).unwrap();

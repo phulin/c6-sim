@@ -1,5 +1,6 @@
 //! Military Engineer work and recruitment through the external-policy contract.
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     civilization::{ContentKind, UniqueContent},
@@ -424,8 +425,8 @@ fn recruitment_fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: "encampment".into(),
-        construction_cost: sim.rules.districts["encampment"].cost,
+        kind: DistrictKind::Encampment,
+        construction_cost: sim.rules.districts[DistrictKind::Encampment].cost,
         ..Default::default()
     });
     let tile = sim.game.board.get_mut(plot).unwrap();

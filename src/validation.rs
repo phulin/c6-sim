@@ -1,4 +1,5 @@
 //! Structural validation at snapshot boundaries, independent of decision legality.
+use crate::model::DistrictKind;
 use crate::{
     ids::*,
     model::*,
@@ -626,7 +627,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             c.districts.iter().any(|d| {
                 game.districts
                     .get(*d)
-                    .is_some_and(|d| d.kind == "city_center" && d.plot == c.plot)
+                    .is_some_and(|d| d.kind == DistrictKind::CityCenter && d.plot == c.plot)
             }),
             "city missing center district",
         )?;
@@ -657,7 +658,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             d.fortification.is_some()
                 == rules
                     .districts
-                    .get(d.kind.as_str())
+                    .get(d.kind)
                     .is_some_and(|def| def.defensible),
             "district fortification role missing or unexpected",
         )?;
@@ -672,9 +673,9 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
 
         let city = game.cities.get(d.city).ok_or("missing district city")?;
         require(
-            rules.districts.contains_key(d.kind.as_str())
+            rules.districts.contains_key(d.kind)
                 && d.construction_cost >= 0
-                && (d.kind != "city_center" || crate::production::district_completed(d))
+                && (d.kind != DistrictKind::CityCenter || crate::production::district_completed(d))
                 && city.territory.contains(&d.plot)
                 && game
                     .board
@@ -682,7 +683,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .is_some_and(|p| p.district == Some(id)),
             "invalid district kind or plot link",
         )?;
-        let valid_fixed_cost = d.kind != "city_center"
+        let valid_fixed_cost = d.kind != DistrictKind::CityCenter
             && if crate::district_pricing::uses_late_start_prices(game.world.start_era) {
                 d.construction_cost == crate::district_pricing::LATE_START_CONSTRUCTION_COST
             } else {
@@ -700,8 +701,8 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     crate::civilization::is_kind(
                         rules,
                         crate::civilization::ContentKind::District,
-                        &d.kind,
-                        &b.district,
+                        d.kind.as_str(),
+                        b.district.as_str(),
                     )
                 }),
                 "unknown or mismatched district building",
@@ -784,8 +785,8 @@ fn validate_production(
                             && crate::civilization::is_kind(
                                 rules,
                                 crate::civilization::ContentKind::District,
-                                &d.kind,
-                                &b.district,
+                                d.kind.as_str(),
+                                b.district.as_str(),
                             )
                     })
                 })
@@ -793,7 +794,7 @@ fn validate_production(
             "unknown production building or missing district",
         ),
         Production::District { kind, plot, .. } => require(
-            rules.districts.contains_key(kind.as_str()) && city.territory.contains(plot),
+            rules.districts.contains_key(*kind) && city.territory.contains(plot),
             "invalid district production kind or plot",
         ),
         Production::Wonder { kind, plot, .. } => require(
@@ -912,9 +913,10 @@ pub(crate) fn validate_modifier_condition(
             "unknown modifier technology",
         ),
         Condition::HasCivic(k) => require(rules.civics.contains_key(k), "unknown modifier civic"),
-        Condition::District(k) => {
-            require(rules.districts.contains_key(k), "unknown modifier district")
-        }
+        Condition::District(k) => require(
+            rules.districts.contains_key(*k),
+            "unknown modifier district",
+        ),
         _ => Ok(()),
     }
 }
@@ -1251,7 +1253,7 @@ fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
                 && rule.conditions.contains(&TradeRoute(International))
                 && rule
                     .trade_route_district_family()
-                    .is_some_and(|family| rules.districts.contains_key(family))
+                    .is_some_and(|family| has_district_key(rules, family))
                 && !rule.operations.is_empty()
                 && rule
                     .operations
@@ -1362,7 +1364,7 @@ fn validate_pantheon_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 
         return match rule.conditions.as_slice() {
             [CityOperatingDistrictOnRiver(kind)] => require(
-                rules.districts.contains_key(kind)
+                has_district_key(rules, kind.as_str())
                     && !rule.operations.is_empty()
                     && rule.operations.iter().all(|operation| {
                         matches!(
@@ -1686,7 +1688,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     require(
         rules.units.contains_key("settler")
             && rules.units.contains_key("warrior")
-            && rules.districts.contains_key("city_center")
+            && rules.districts.contains_key(DistrictKind::CityCenter)
             && rules.governments.contains_key("chiefdom"),
         "rules missing required starting definitions",
     )?;
@@ -1759,7 +1761,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         validate_requirements(rules, &d.requirements)?;
     }
-    for (key, d) in &rules.districts {
+    for (key, d) in rules.districts.iter() {
         require(d.cost >= 0, "negative district cost")?;
         require(
             d.maintenance >= 0,
@@ -1770,7 +1772,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             use crate::rules::DistrictAdjacencySource;
             let installed = match &rule.source {
                 DistrictAdjacencySource::DistrictFamily(family) => {
-                    rules.districts.contains_key(family)
+                    has_district_key(rules, family.as_str())
                 }
                 DistrictAdjacencySource::Improvement(improvement) => {
                     rules.improvements.contains_key(improvement)
@@ -1787,7 +1789,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(
             d.cost >= 0
                 && d.maintenance >= 0
-                && rules.districts.contains_key(&d.district)
+                && rules.districts.contains_key(d.district)
                 && d.prerequisite_building
                     .as_ref()
                     .is_none_or(|k| rules.buildings.contains_key(k)),
@@ -1824,7 +1826,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     "unknown adjacency improvement",
                 )?,
                 crate::rules::ImprovementAdjacencySource::District(key) => require(
-                    rules.districts.contains_key(key),
+                    rules.districts.contains_key(*key),
                     "unknown adjacency district",
                 )?,
                 crate::rules::ImprovementAdjacencySource::Feature(_) => {}
@@ -1884,7 +1886,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 && a.renaissance_walls_favor >= 0
                 && a.production_districts
                     .iter()
-                    .all(|k| rules.districts.contains_key(k))
+                    .all(|k| rules.districts.contains_key(*k))
                 && a.unit_combat.as_ref().is_none_or(|combat| {
                     combat
                         .excluded_units
@@ -1923,13 +1925,14 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         };
         for placement in &d.placement {
             let valid = match placement {
-                WonderPlacement::AdjacentDistrict(key) => rules.districts.contains_key(key),
+                WonderPlacement::AdjacentDistrict(key) => rules.districts.contains_key(*key),
                 WonderPlacement::AdjacentBuilding(key) => rules.buildings.contains_key(key),
                 WonderPlacement::AdjacentBuildingEither(a, b) => {
                     rules.buildings.contains_key(a) && rules.buildings.contains_key(b)
                 }
                 WonderPlacement::AdjacentDistrictWithBuilding(district, building) => {
-                    rules.districts.contains_key(district) && rules.buildings.contains_key(building)
+                    rules.districts.contains_key(*district)
+                        && rules.buildings.contains_key(building)
                 }
                 WonderPlacement::AdjacentResource(key) => rules.resources.contains_key(key),
                 WonderPlacement::AdjacentImprovement(key) => rules.improvements.contains_key(key),
@@ -1972,7 +1975,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             require(
                 d.process.is_none()
                     && d.cost == 0
-                    && d.district.as_deref() == Some("city_center")
+                    && d.district == Some(DistrictKind::CityCenter)
                     && d.start_resource.is_none()
                     && d.completion_yields == crate::yields::Yields::ZERO
                     && d.great_person_class.is_none()
@@ -1988,12 +1991,13 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             }) && d
                 .district
                 .as_ref()
-                .is_none_or(|k| rules.districts.contains_key(k)),
+                .is_none_or(|k| rules.districts.contains_key(*k)),
             "invalid project cost or district",
         )?;
         if crate::space_race::SpaceProject::from_key(key).is_some() {
             require(
-                d.process.is_none() && d.district.as_deref() == Some(crate::space_race::SPACEPORT),
+                d.process.is_none()
+                    && d.district.map(DistrictKind::as_str) == Some(crate::space_race::SPACEPORT),
                 "invalid Space Race project definition",
             )?;
         }
@@ -2108,4 +2112,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+fn has_district_key(rules: &Ruleset, key: &str) -> bool {
+    DistrictKind::from_key(key).is_some_and(|kind| rules.districts.contains_key(kind))
 }

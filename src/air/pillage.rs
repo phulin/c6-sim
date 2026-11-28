@@ -34,7 +34,7 @@ struct TargetPlot<'a> {
     tile: &'a Plot,
     district: Option<(
         DistrictId,
-        super::decision::VisibleDistrict<'a>,
+        super::decision::VisibleDistrict,
         &'a BuildingInventory,
     )>,
 }
@@ -155,7 +155,7 @@ fn stock_location_pillage_target(
     let defensible = tile.city.is_some()
         || rules
             .districts
-            .get(district.kind.as_str())
+            .get(district.kind)
             .is_some_and(|def| def.defensible);
     if !defensible
         && let Some((key, _)) = district

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, GameConfig, Simulator, engine,
     government::GovernmentPhase,
@@ -66,13 +67,13 @@ fn add_building(
     game: &mut Game,
     city: CityId,
     plot: PlotId,
-    district: &str,
+    district: DistrictKind,
     building: &str,
 ) -> DistrictId {
     let id = game.districts.insert(District {
         city,
         plot,
-        kind: district.into(),
+        kind: district,
         buildings: [building.into()].into(),
         construction: ConstructionStatus::Complete,
         ..District::default()
@@ -108,14 +109,14 @@ fn public_transportation_grants_each_operating_neighborhoods_live_appeal_yields(
     let second = add_city(&mut sim.game, OWNER, PlotId(1));
     let rival = add_city(&mut sim.game, RIVAL, PlotId(2));
     let cases = [
-        (city, OWNER, "neighborhood", 1, Complete, false),
-        (city, OWNER, "neighborhood", 2, Complete, false),
-        (city, OWNER, "neighborhood", 3, Complete, false),
-        (city, OWNER, "neighborhood", 4, Complete, false),
-        (city, OWNER, "neighborhood", 4, Placed, false),
-        (city, OWNER, "neighborhood", 4, Complete, true),
-        (city, OWNER, "mbanza", 4, Complete, false),
-        (rival, RIVAL, "neighborhood", 4, Complete, false),
+        (city, OWNER, DistrictKind::Neighborhood, 1, Complete, false),
+        (city, OWNER, DistrictKind::Neighborhood, 2, Complete, false),
+        (city, OWNER, DistrictKind::Neighborhood, 3, Complete, false),
+        (city, OWNER, DistrictKind::Neighborhood, 4, Complete, false),
+        (city, OWNER, DistrictKind::Neighborhood, 4, Placed, false),
+        (city, OWNER, DistrictKind::Neighborhood, 4, Complete, true),
+        (city, OWNER, DistrictKind::Mbanza, 4, Complete, false),
+        (rival, RIVAL, DistrictKind::Neighborhood, 4, Complete, false),
     ];
     let plots = (3..3 + cases.len() as u32).map(PlotId);
     for ((city, owner, kind, _, construction, pillaged), plot) in
@@ -252,7 +253,7 @@ fn district_policy_modifiers_validate_scope_operations_and_district_keys() {
     let rule = Rule {
         recipient: RecipientKind::District,
         conditions: vec![
-            RecipientCondition::Fact(Condition::District("neighborhood".into())),
+            RecipientCondition::Fact(Condition::District(DistrictKind::Neighborhood)),
             RecipientCondition::AppealAtLeast(2),
         ],
         operations: vec![Operation::Add(Value::Gold(100))],
@@ -272,12 +273,6 @@ fn district_policy_modifiers_validate_scope_operations_and_district_keys() {
             ..rule.clone()
         },
         Rule {
-            conditions: vec![RecipientCondition::Fact(Condition::District(
-                "missing".into(),
-            ))],
-            ..rule.clone()
-        },
-        Rule {
             operations: vec![Operation::AddPercent(Value::Gold(100))],
             ..rule.clone()
         },
@@ -292,6 +287,24 @@ fn district_policy_modifiers_validate_scope_operations_and_district_keys() {
             Err("invalid policy effect: public_transport".into())
         );
     }
+    // The ruleset must lack the referenced district for this invalid condition.
+    let mut without_observatory = rules.clone();
+    without_observatory
+        .districts
+        .remove(DistrictKind::Observatory);
+    set_effect(
+        &mut without_observatory,
+        PolicyEffect::CityYieldModifier(Rule {
+            conditions: vec![RecipientCondition::Fact(Condition::District(
+                DistrictKind::Observatory,
+            ))],
+            ..rule.clone()
+        }),
+    );
+    assert_eq!(
+        validate_game(&without_observatory, &game),
+        Err("invalid policy effect: public_transport".into())
+    );
     set_effect(&mut rules, PolicyEffect::CityModifier(rule.clone()));
     assert_eq!(
         validate_game(&rules, &game),
@@ -442,15 +455,33 @@ fn stock_building_policy_grants_stack_for_operating_families() {
     owner.policies = ["military_research".into(), "third_alternative".into()].into();
 
     let city = add_city(&mut game, OWNER, PlotId(0));
-    let walls = add_building(&mut game, city, PlotId(0), "city_center", "tsikhe");
-    add_building(&mut game, city, PlotId(1), "encampment", "military_academy");
-    let harbor = add_building(&mut game, city, PlotId(2), "harbor", "seaport");
-    add_building(&mut game, city, PlotId(3), "campus", "research_lab");
+    let walls = add_building(
+        &mut game,
+        city,
+        PlotId(0),
+        DistrictKind::CityCenter,
+        "tsikhe",
+    );
+    add_building(
+        &mut game,
+        city,
+        PlotId(1),
+        DistrictKind::Encampment,
+        "military_academy",
+    );
+    let harbor = add_building(&mut game, city, PlotId(2), DistrictKind::Harbor, "seaport");
+    add_building(
+        &mut game,
+        city,
+        PlotId(3),
+        DistrictKind::Campus,
+        "research_lab",
+    );
     let industry = add_building(
         &mut game,
         city,
         PlotId(4),
-        "industrial_zone",
+        DistrictKind::IndustrialZone,
         "coal_power_plant",
     );
 
@@ -533,8 +564,20 @@ fn serialized_building_yields_saturate_at_each_grant_in_policy_order() {
         vec![typed(100), legacy_effect, typed(-10)];
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     let city = add_city(&mut s.game, OWNER, PlotId(0));
-    add_building(&mut s.game, city, PlotId(1), "campus", "library");
-    let holy_site = add_building(&mut s.game, city, PlotId(2), "holy_site", "shrine");
+    add_building(
+        &mut s.game,
+        city,
+        PlotId(1),
+        DistrictKind::Campus,
+        "library",
+    );
+    let holy_site = add_building(
+        &mut s.game,
+        city,
+        PlotId(2),
+        DistrictKind::HolySite,
+        "shrine",
+    );
     slot_policies(&mut s);
 
     let production =
@@ -553,7 +596,6 @@ fn validation_rejects_inapplicable_policy_modifier_conditions() {
         RecipientCondition::OtherCity,
         RecipientCondition::WithinRadius(1),
         RecipientCondition::Fact(Condition::HasTechnology("missing".into())),
-        RecipientCondition::City(CityCondition::District("missing".into())),
         RecipientCondition::City(CityCondition::BuildingEither(
             "factory".into(),
             "missing".into(),
@@ -570,6 +612,26 @@ fn validation_rejects_inapplicable_policy_modifier_conditions() {
             Err("invalid policy effect: urban_planning".into())
         );
     }
+    // The ruleset must lack the referenced district for this invalid condition.
+    let mut without_observatory = rules.clone();
+    without_observatory
+        .districts
+        .remove(DistrictKind::Observatory);
+    without_observatory
+        .policies
+        .get_mut("urban_planning")
+        .unwrap()
+        .effects = vec![PolicyEffect::CityYieldModifier(Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::City(CityCondition::District(
+            DistrictKind::Observatory,
+        ))],
+        operations: vec![Operation::Add(Value::Production(100))],
+    })];
+    assert_eq!(
+        validate_game(&without_observatory, &game),
+        Err("invalid policy effect: urban_planning".into())
+    );
 }
 
 #[test]
@@ -589,7 +651,7 @@ fn stock_monasticism_conditions_science_on_operating_holy_sites() {
     let holy_site = game.districts.insert(District {
         city: temple_city,
         plot: PlotId(1),
-        kind: "holy_site".into(),
+        kind: DistrictKind::HolySite,
         construction: ConstructionStatus::Complete,
         ..District::default()
     });

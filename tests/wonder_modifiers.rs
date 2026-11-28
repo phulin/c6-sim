@@ -1,4 +1,5 @@
 use super::configuration_fixture;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     capital::CapitalIdentity,
     city_economy,
@@ -89,7 +90,7 @@ fn city(game: &mut Game, owner: PlayerId, q: i32, r: i32) -> CityId {
     let player = game.players.get_mut(owner).unwrap();
     player.cities.push(id);
     player.capital.get_or_insert(id);
-    district(game, id, center, "city_center", &[]);
+    district(game, id, center, DistrictKind::CityCenter, &[]);
     game.board.get_mut(center).unwrap().city = Some(id);
     id
 }
@@ -102,11 +103,11 @@ fn claim(game: &mut Game, city: CityId, plot: PlotId) -> &mut Plot {
     plot
 }
 
-fn district(game: &mut Game, city: CityId, plot: PlotId, kind: &str, buildings: &[&str]) {
+fn district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind, buildings: &[&str]) {
     let district = game.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         buildings: buildings.iter().map(|&key| key.into()).collect(),
         ..Default::default()
     });
@@ -129,7 +130,13 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
     let (mut rules, mut game) = fixture();
     let host = city(&mut game, OWNER, 4, 4);
     let encampment = plot(&game, 6, 4);
-    district(&mut game, host, encampment, "encampment", &["barracks"]);
+    district(
+        &mut game,
+        host,
+        encampment,
+        DistrictKind::Encampment,
+        &["barracks"],
+    );
     let site = plot(&game, 5, 4);
     claim(&mut game, host, site);
     let owner = game.players.get_mut(OWNER).unwrap();
@@ -422,7 +429,7 @@ fn angkor_wat_grants_population_once_and_housing_to_the_current_owners_cities() 
         });
     }
     let aqueduct = plot(&game, 10, 4);
-    district(&mut game, host, aqueduct, "aqueduct", &[]);
+    district(&mut game, host, aqueduct, DistrictKind::Aqueduct, &[]);
     let site = plot(&game, 11, 4);
     claim(&mut game, host, site);
     game.players
@@ -568,7 +575,7 @@ fn legacy_wonder_housing_grants_still_apply_once_to_existing_cities() {
     let host = city(&mut game, OWNER, 4, 4);
     let recipient = city(&mut game, OWNER, 9, 4);
     let aqueduct = plot(&game, 5, 4);
-    district(&mut game, host, aqueduct, "aqueduct", &[]);
+    district(&mut game, host, aqueduct, DistrictKind::Aqueduct, &[]);
     let site = plot(&game, 6, 4);
     claim(&mut game, host, site);
     game.players
@@ -666,7 +673,7 @@ fn casa_de_contratacion_follows_the_current_owner_and_original_capital() {
     };
 
     let plaza = plot(&game, 10, 4);
-    district(&mut game, host, plaza, "government_plaza", &[]);
+    district(&mut game, host, plaza, DistrictKind::GovernmentPlaza, &[]);
     let site = plot(&game, 11, 4);
     claim(&mut game, host, site);
     select_wonder(&rules, &mut game, host, key, site);
@@ -719,7 +726,13 @@ fn amundsen_scott_counts_snow_in_each_recipient_citys_nearby_territory() {
     let target = city(&mut game, OWNER, 13, 4);
     let rival = city(&mut game, RIVAL, 17, 1);
     let lab = plot(&game, 6, 4);
-    district(&mut game, host, lab, "campus", &["research_lab"]);
+    district(
+        &mut game,
+        host,
+        lab,
+        DistrictKind::Campus,
+        &["research_lab"],
+    );
     let site = plot(&game, 7, 4);
     claim(&mut game, host, site).terrain = Terrain::Snow;
     game.players
@@ -813,7 +826,7 @@ fn territory_terrain_conditions_require_a_city_and_positive_minimum() {
 
 fn select_statue_of_liberty(rules: &Ruleset, game: &mut Game, host: CityId) -> PlotId {
     let harbor = plot(game, 10, 4);
-    district(game, host, harbor, "harbor", &[]);
+    district(game, host, harbor, DistrictKind::Harbor, &[]);
     game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
     let site = plot(game, 11, 4);
     claim(game, host, site).terrain = Terrain::Coast;
@@ -975,7 +988,7 @@ fn statue_of_liberty_blocks_foment_unrest_but_indie_changes_loyalty_directly() {
         &mut protected,
         target,
         venue,
-        "theater_square",
+        DistrictKind::TheaterSquare,
         &["amphitheater"],
     );
     protected.players.get_mut(RIVAL).unwrap().met.insert(OWNER);
@@ -1085,7 +1098,7 @@ fn colossus_adds_host_gold_and_grants_one_trader_on_completion() {
     let rival = city(&mut game, RIVAL, 11, 0);
     game.cities.get_mut(host).unwrap().amenities_bonus = 1;
     let harbor = plot(&game, 10, 3);
-    district(&mut game, host, harbor, "harbor", &[]);
+    district(&mut game, host, harbor, DistrictKind::Harbor, &[]);
     game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
     let site = plot(&game, 10, 4);
     claim(&mut game, host, site).terrain = Terrain::Coast;
@@ -1147,7 +1160,13 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
     let six = city(&mut game, OWNER, 17, 4);
     let rival = city(&mut game, RIVAL, 11, 0);
     let arena = plot(&game, 10, 4);
-    district(&mut game, host, arena, "entertainment_complex", &["arena"]);
+    district(
+        &mut game,
+        host,
+        arena,
+        DistrictKind::EntertainmentComplex,
+        &["arena"],
+    );
     let site = plot(&game, 11, 4);
     claim(&mut game, host, site);
     game.players
@@ -1346,7 +1365,7 @@ fn estadio_amenities_follow_current_owner_and_stack_per_source() {
         &mut game,
         host,
         stadium,
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
         &["stadium"],
     );
     let site = plot(&game, 11, 4);
@@ -2244,7 +2263,7 @@ fn legacy_wonder_plot_yields_keep_serialized_conditions_and_pipeline_order() {
     });
     let eligible_plot = p.clone();
     let campus = plot(&game, 9, 3);
-    district(&mut game, host, campus, "campus", &["library"]);
+    district(&mut game, host, campus, DistrictKind::Campus, &["library"]);
 
     let plot_rule = |operations| Rule {
         recipient: RecipientKind::PlotInCityContext,
@@ -2433,7 +2452,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
         &mut game,
         host,
         theater,
-        "theater_square",
+        DistrictKind::TheaterSquare,
         &["amphitheater"],
     );
     let site = plot(&game, 8, 5);

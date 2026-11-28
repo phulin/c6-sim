@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::owner_activation::next_activation;
@@ -162,12 +163,15 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
         .iter()
         .copied()
         .find(|plot| {
-            c6_sim::query::can_place_district(&rules, &game, city, *plot, "campus").is_ok()
+            c6_sim::query::can_place_district(&rules, &game, city, *plot, DistrictKind::Campus)
+                .is_ok()
         })
         .unwrap();
     let target = Production::District {
-        kind: "campus".into(),
-        plot, layout: Default::default() };
+        kind: DistrictKind::Campus,
+        plot,
+        layout: Default::default(),
+    };
     let cost = c6_sim::query::production_cost_in_city(&rules, &game, city, &target).unwrap();
     production::select(&rules, &mut game, city, target.clone()).unwrap();
     let id = game.board.get(plot).unwrap().district.unwrap();
@@ -206,8 +210,10 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
             &mut game,
             city,
             Production::District {
-                kind: "campus".into(),
-                plot: other, layout: Default::default() }
+                kind: DistrictKind::Campus,
+                plot: other,
+                layout: Default::default()
+            }
         )
         .is_err()
     );
@@ -256,7 +262,8 @@ fn fallout_repair_fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId)
         .iter()
         .copied()
         .find(|&plot| {
-            c6_sim::query::can_place_district(&rules, &game, city, plot, "campus").is_ok()
+            c6_sim::query::can_place_district(&rules, &game, city, plot, DistrictKind::Campus)
+                .is_ok()
         })
         .unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -265,7 +272,7 @@ fn fallout_repair_fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId)
         actor,
         city,
         Production::District {
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             plot,
             layout: Default::default(),
         },
@@ -453,11 +460,15 @@ fn district_purchase_uses_the_advertised_placed_site_and_current_quote() {
         .territory
         .iter()
         .copied()
-        .find(|plot| query::can_place_district(&rules, &game, city, *plot, "campus").is_ok())
+        .find(|plot| {
+            query::can_place_district(&rules, &game, city, *plot, DistrictKind::Campus).is_ok()
+        })
         .unwrap();
     let item = Production::District {
-        kind: "campus".into(),
-        plot, layout: Default::default() };
+        kind: DistrictKind::Campus,
+        plot,
+        layout: Default::default(),
+    };
     production::select(&rules, &mut game, city, item.clone()).unwrap();
     let site = game.board.get(plot).unwrap().district.unwrap();
     let locked_cost = game.districts.get(site).unwrap().construction_cost;
@@ -471,10 +482,15 @@ fn district_purchase_uses_the_advertised_placed_site_and_current_quote() {
     // Directly completing this track also consumes any setup boost investments.
     player.research = Default::default();
     c6_sim::district_pricing::refresh(&rules, &mut game, actor);
-    let current = c6_sim::city_economy::district_cost(&rules, &game, city, "campus").unwrap();
+    let current =
+        c6_sim::city_economy::district_cost(&rules, &game, city, DistrictKind::Campus).unwrap();
     assert!(current > locked_cost);
     let charge = current * 4 / 500 * 500;
-    game.players.get_mut(actor).unwrap().gold.set_cents(charge + 7);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .gold
+        .set_cents(charge + 7);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let command = Command::Purchase {
         city,
@@ -543,10 +559,12 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
             .find(|plot| query::can_place_district(&rules, game, city, *plot, kind).is_ok())
             .unwrap()
     };
-    let suguba_plot = open_plot(&game, "suguba");
+    let suguba_plot = open_plot(&game, DistrictKind::Suguba);
     let suguba = Production::District {
-        kind: "suguba".into(),
-        plot: suguba_plot, layout: Default::default() };
+        kind: DistrictKind::Suguba,
+        plot: suguba_plot,
+        layout: Default::default(),
+    };
     production::select(&rules, &mut game, city, suguba.clone()).unwrap();
     let cost = query::production_cost_in_city(&rules, &game, city, &suguba).unwrap();
     production::add(&rules, &mut game, city, cost).unwrap();
@@ -558,9 +576,9 @@ fn new_district_faith_purchase_uses_the_operational_suguba_discount() {
     ));
     let suguba = game.board.get(suguba_plot).unwrap().district.unwrap();
 
-    let plot = open_plot(&game, "campus");
+    let plot = open_plot(&game, DistrictKind::Campus);
     let item = Production::District {
-        kind: "campus".into(),
+        kind: DistrictKind::Campus,
         plot,
         layout: Default::default(),
     };
@@ -616,7 +634,9 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
     let (_, mut game, _, city) = fixture();
     let wonder = Production::Wonder {
         kind: "pyramids".into(),
-        plot: PlotId(0), layout: Default::default() };
+        plot: PlotId(0),
+        layout: Default::default(),
+    };
     let c = game.cities.get_mut(city).unwrap();
     c.production = Some(Production::Unit("scout".into()));
     c.production_bank.investments = vec![
@@ -629,7 +649,9 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
         CityId(u32::MAX),
         &Production::Wonder {
             kind: "pyramids".into(),
-            plot: PlotId(1), layout: Default::default() },
+            plot: PlotId(1),
+            layout: Default::default(),
+        },
     );
     assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
     assert!(
@@ -645,7 +667,9 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
         CityId(u32::MAX),
         &Production::Wonder {
             kind: "pyramids".into(),
-            plot: PlotId(1), layout: Default::default() },
+            plot: PlotId(1),
+            layout: Default::default(),
+        },
     );
     assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
 }
@@ -765,11 +789,15 @@ fn sea_rise_releases_destroyed_site_and_matching_order() {
         .territory
         .iter()
         .copied()
-        .find(|p| c6_sim::query::can_place_district(&rules, &game, city, *p, "campus").is_ok())
+        .find(|p| {
+            c6_sim::query::can_place_district(&rules, &game, city, *p, DistrictKind::Campus).is_ok()
+        })
         .unwrap();
     let district = Production::District {
-        kind: "campus".into(),
-        plot, layout: Default::default() };
+        kind: DistrictKind::Campus,
+        plot,
+        layout: Default::default(),
+    };
     production::select(&rules, &mut game, city, district.clone()).unwrap();
     let id = game.board.get(plot).unwrap().district.unwrap();
     production::add(&rules, &mut game, city, 100).unwrap();

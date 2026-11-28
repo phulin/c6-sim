@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Simulator,
     civilization::{ContentKind, UniqueContent},
@@ -48,7 +49,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
     });
     let district = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: PlotId(0),
         ..Default::default()
     });
@@ -816,10 +817,10 @@ fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
         plot: PlotId(11),
         ..Default::default()
     });
-    let add_district = |game: &mut Game, city, owner, plot, kind: &str| {
+    let add_district = |game: &mut Game, city, owner, plot, kind: DistrictKind| {
         let id = game.districts.insert(District {
             city,
-            kind: kind.into(),
+            kind,
             plot,
             ..Default::default()
         });
@@ -836,9 +837,15 @@ fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
         source,
         old_owner,
         PlotId(4),
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
     );
-    let water_park = add_district(&mut game, source, old_owner, PlotId(1), "water_park");
+    let water_park = add_district(
+        &mut game,
+        source,
+        old_owner,
+        PlotId(1),
+        DistrictKind::WaterPark,
+    );
     game.districts
         .get_mut(entertainment)
         .unwrap()
@@ -869,7 +876,7 @@ fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
         target,
         old_owner,
         PlotId(9),
-        "entertainment_complex",
+        DistrictKind::EntertainmentComplex,
     );
     let baseline = query::amenities(&rules, &game, target);
     game.districts
@@ -968,20 +975,25 @@ fn sports_media_grants_regional_stadium_amenities_once_per_city() {
     let target = city(actor, 8);
     let distant = city(actor, 20);
     let foreign = city(rival, 7);
-    let mut district = |city, plot, kind: &str, building: Option<&str>| {
+    let mut district = |city, plot, kind: DistrictKind, building: Option<&str>| {
         let id = game.districts.insert(District {
             city,
             plot: PlotId(plot),
-            kind: kind.into(),
+            kind,
             buildings: building.into_iter().map(str::to_owned).collect(),
             ..District::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(id);
         id
     };
-    let first = district(host, 2, "entertainment_complex", Some("stadium"));
-    let second = district(second_host, 11, "entertainment_complex", Some("stadium"));
-    district(host, 1, "industrial_zone", None);
+    let first = district(host, 2, DistrictKind::EntertainmentComplex, Some("stadium"));
+    let second = district(
+        second_host,
+        11,
+        DistrictKind::EntertainmentComplex,
+        Some("stadium"),
+    );
+    district(host, 1, DistrictKind::IndustrialZone, None);
     c6_sim::environment::refresh_city_power(&rules, &mut game, host);
     c6_sim::environment::refresh_city_power(&rules, &mut game, second_host);
 
@@ -1003,7 +1015,12 @@ fn sports_media_grants_regional_stadium_amenities_once_per_city() {
         player.policies.insert("sports_media".into());
     }
     assert_eq!(
-        ordinary::district_adjacency_percent(&rules, &game, actor, "theater_square"),
+        ordinary::district_adjacency_percent(
+            &rules,
+            &game,
+            actor,
+            DistrictKind::TheaterSquare.as_str()
+        ),
         100
     );
     for (city, amount) in [

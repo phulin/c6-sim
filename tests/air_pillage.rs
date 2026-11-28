@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
     action_space::{ActionFamily, Availability},
@@ -96,12 +97,12 @@ fn improvement(g: &mut Game, plot: u32, kind: &str) {
         pillaged: false,
     });
 }
-fn district(g: &mut Game, plot: u32, kind: &str, buildings: &[&str]) -> DistrictId {
+fn district(g: &mut Game, plot: u32, kind: DistrictKind, buildings: &[&str]) -> DistrictId {
     let city = g.players.get(PlayerId(1)).unwrap().cities[0];
     let mut d = District {
         city,
         plot: PlotId(plot),
-        kind: kind.into(),
+        kind,
         ..Default::default()
     };
     for building in buildings {
@@ -202,7 +203,7 @@ fn stock_air_attack_pillages_the_highest_cost_building_before_its_district() {
     let campus = district(
         &mut game,
         plot.0,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
     let strike = Command::Strike {
@@ -290,7 +291,7 @@ fn district_building_choices_are_complete_and_follow_dependency_order() {
     let district = district(
         &mut g,
         5,
-        "campus",
+        DistrictKind::Campus,
         &["library", "university", "research_lab"],
     );
     sync(&mut g);
@@ -594,7 +595,7 @@ fn negotiated_city_transfer_evacuates_only_aircraft_based_in_transferred_infrast
     r.units.get_mut("fighter").unwrap().movement = 3;
     r.units.get_mut("bomber").unwrap().movement = 5;
     let transferred = g.players.get(former_owner).unwrap().cities[0];
-    let aerodrome = district(&mut g, 6, "aerodrome", &[]);
+    let aerodrome = district(&mut g, 6, DistrictKind::Aerodrome, &[]);
     let airstrip = Base::Airstrip(PlotId(10));
     let fallback = Base::Airstrip(PlotId(12));
     improvement(&mut g, 10, "airstrip");
@@ -767,7 +768,7 @@ fn city_transfer_evacuates_parked_and_deployed_airstrip_children_after_improveme
         city.territory.insert(city.plot);
         let center = g.districts.insert(District {
             city: id,
-            kind: "city_center".into(),
+            kind: DistrictKind::CityCenter,
             plot: city.plot,
             ..Default::default()
         });
@@ -859,7 +860,7 @@ fn military_city_capture_evacuates_an_aerodrome_patrol_outside_defensive_sites()
     let (r, mut g, _) = fixture();
     let captured = g.players.get(PlayerId(1)).unwrap().cities[0];
     let refuge = city(&mut g, 1, 12);
-    let aerodrome = district(&mut g, 6, "aerodrome", &[]);
+    let aerodrome = district(&mut g, 6, DistrictKind::Aerodrome, &[]);
     g.cities
         .get_mut(captured)
         .unwrap()
@@ -1024,7 +1025,7 @@ fn gathering_storm_aerodrome_capacity_controls_rebase_permissions() {
     let (r, mut g, _) = fixture();
     let actor = PlayerId(1);
     let plot = PlotId(4);
-    let aerodrome = district(&mut g, plot.0, "aerodrome", &[]);
+    let aerodrome = district(&mut g, plot.0, DistrictKind::Aerodrome, &[]);
     let base = Base::Aerodrome(aerodrome);
     assert_eq!(air::base_info(&r, &g, base), Some((Some(actor), plot, 2)));
 
@@ -1104,7 +1105,7 @@ fn gathering_storm_aerodrome_capacity_controls_rebase_permissions() {
 #[test]
 fn aerodrome_building_capacity_loss_keeps_existing_aircraft_paired() {
     let (r, mut g, bomber) = fixture();
-    let aerodrome = district(&mut g, 4, "aerodrome", &["hangar", "airport"]);
+    let aerodrome = district(&mut g, 4, DistrictKind::Aerodrome, &["hangar", "airport"]);
     let base = Base::Aerodrome(aerodrome);
     let aircraft: [_; 4] = std::array::from_fn(|_| unit(&mut g, 1, "fighter", 4));
     air::reconcile(&r, &mut g);
@@ -1156,7 +1157,7 @@ fn aerodrome_building_capacity_loss_keeps_existing_aircraft_paired() {
 #[test]
 fn buildings_honor_construction_state_and_share_religious_damage_callback_without_credit() {
     let (r, mut g, bomber) = fixture();
-    let site = district(&mut g, 5, "holy_site", &["shrine", "temple"]);
+    let site = district(&mut g, 5, DistrictKind::HolySite, &["shrine", "temple"]);
     let city = g.districts.get(site).unwrap().city;
     g.systems.religion.surviving_dar_e_mehr.insert(city);
     sync(&mut g);

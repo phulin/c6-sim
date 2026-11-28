@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -34,7 +35,9 @@ fn fixture() -> (Ruleset, Game) {
             .extend((0..g.board.plots.len()).map(|i| PlotId(i as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for t in &mut g.board.plots {
         t.terrain = Terrain::Grassland;
         t.feature = None;
@@ -526,7 +529,7 @@ fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
         let id = game.districts.insert(District {
             plot,
             city,
-            kind: "campus".into(),
+            kind: DistrictKind::Campus,
             buildings: buildings.iter().map(|key| (*key).to_owned()).collect(),
             ..Default::default()
         });
@@ -870,7 +873,7 @@ fn routed_civilian_capture_uses_the_last_transit_waypoint_as_the_shore() {
     });
     let center = game.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot: shore,
         ..Default::default()
     });
@@ -1656,7 +1659,9 @@ fn gdr_automatic_tech_effects_require_the_owner_technology() {
 fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
     let (r, mut g) = fixture();
     g.world.victory_conditions = VictoryConditions::from_enabled(
-        VictoryKind::ALL.into_iter().filter(|&kind| kind != VictoryKind::Domination),
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
     );
     let plot = g.board.neighbors(PlotId(0))[0];
     let city = g.cities.insert(City {
@@ -1670,7 +1675,7 @@ fn captured_city_raze_removes_entities_and_roundtrips_snapshot() {
     });
     let district = g.districts.insert(District {
         city,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         plot,
         ..Default::default()
     });

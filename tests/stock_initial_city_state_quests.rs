@@ -1,4 +1,5 @@
 use super::city_state_opening::found_city_state_capital;
+use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
     diplomacy::{self, Quest},
@@ -22,7 +23,11 @@ const ISSUER: PlayerId = PlayerId(2);
 fn fixture(seed: u64) -> Simulator {
     let mut rules = Ruleset::stock();
     // This supplemental district falls outside the verified definition order.
-    rules.districts.get_mut("preserve").unwrap().specialty = false;
+    rules
+        .districts
+        .get_mut(DistrictKind::Preserve)
+        .unwrap()
+        .specialty = false;
     let rules = Arc::new(rules);
     let mut game = new_game(
         &rules,
@@ -157,7 +162,7 @@ fn parameter_draws_use_stock_definition_order() {
         (1, Quest::TrainUnit("spearman".into()), 2_524_885_223),
         (
             13,
-            Quest::ConstructDistrict("encampment".into()),
+            Quest::ConstructDistrict(DistrictKind::Encampment),
             3_055_414_739,
         ),
         (2, Quest::BoostTechnology("archery".into()), 1_495_354_192),

@@ -1,4 +1,5 @@
 //! Synthetic public-rules scenarios: these establish simulator behavior, not native parity.
+use c6_sim::model::DistrictKind;
 #[path = "support/opening_name_draws.rs"]
 mod opening_name_draws;
 
@@ -33,7 +34,9 @@ fn fixture(civ: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId) {
         &roster,
     )
     .unwrap();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     game.board = Board::new(12, 12, false, Plot::default());
     let player = PlayerId(0);
     let ids: Vec<_> = game.units.ids().collect();
@@ -54,7 +57,7 @@ fn fixture(civ: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId) {
     let center = game.districts.insert(District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..District::default()
     });
     let mut territory: std::collections::BTreeSet<_> =
@@ -73,12 +76,12 @@ fn fixture(civ: &str, leader: &str) -> (Ruleset, Game, PlayerId, CityId) {
     p.capital = Some(city);
     (rules, game, player, city)
 }
-fn district(g: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+fn district(g: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind) -> DistrictId {
     let owner = g.cities.get(city).unwrap().owner;
     let d = g.districts.insert(District {
         city,
         plot,
-        kind: kind.into(),
+        kind: kind,
         ..District::default()
     });
     g.cities.get_mut(city).unwrap().districts.push(d);
@@ -91,40 +94,40 @@ fn district(g: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId 
 fn japanese_major_adjacency_and_unique_family_use_real_query_without_leaking() {
     let (rules, mut g, p, c) = fixture("japan", "hojo_tokimune");
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
-    district(&mut g, c, plot, "campus");
+    district(&mut g, c, plot, DistrictKind::Campus);
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "campus").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Campus).science,
         100
     );
     g.players.get_mut(p).unwrap().civilization = "rome".into();
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "campus").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Campus).science,
         0
     );
     g.players.get_mut(p).unwrap().civilization = "netherlands".into();
     g.board.get_mut(plot).unwrap().river = true;
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "campus").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Campus).science,
         200
     );
     // Generic district-family rules also apply when a unique replacement inherits the family.
     g.players.get_mut(p).unwrap().civilization = "australia".into();
     g.board.get_mut(plot).unwrap().appeal = 4;
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "campus").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Campus).science,
         300
     );
     g.board.get_mut(plot).unwrap().appeal = 1;
     assert_eq!(c6_sim::geography::appeal(&rules, &g, plot), 2);
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "campus").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Campus).science,
         100
     );
     // Plot.appeal is a local modifier; the river supplies the remaining +1.
     g.board.get_mut(plot).unwrap().appeal = 0;
     assert_eq!(c6_sim::geography::appeal(&rules, &g, plot), 1);
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "campus").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Campus).science,
         0
     );
 }
@@ -132,9 +135,9 @@ fn japanese_major_adjacency_and_unique_family_use_real_query_without_leaking() {
 fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
     let (rules, mut g, p, c) = fixture("korea", "seondeok");
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
-    district(&mut g, c, plot, "seowon");
+    district(&mut g, c, plot, DistrictKind::Seowon);
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "seowon").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Seowon).science,
         300
     );
     let free = g
@@ -145,7 +148,7 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
         .unwrap();
     g.board.get_mut(free).unwrap().terrain = Terrain::Mountain;
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "seowon").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Seowon).science,
         300
     );
     g.players.get_mut(p).unwrap().civilization = "maya".into();
@@ -155,7 +158,7 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
         pillaged: false,
     });
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "observatory").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Observatory).science,
         250
     );
     g.board
@@ -166,18 +169,18 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
         .unwrap()
         .pillaged = true;
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "observatory").science,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Observatory).science,
         50
     );
     g.players.get_mut(p).unwrap().civilization = "greece".into();
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "acropolis").culture,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Acropolis).culture,
         200
     );
     g.players.get_mut(p).unwrap().civilization = "germany".into();
-    district(&mut g, c, free, "commercial_hub");
+    district(&mut g, c, free, DistrictKind::CommercialHub);
     assert_eq!(
-        query::district_adjacency(&rules, &g, plot, "hansa").production,
+        query::district_adjacency(&rules, &g, plot, DistrictKind::Hansa).production,
         300
     );
 }
@@ -216,9 +219,9 @@ fn city_and_district_yields_combine_civilization_and_leader_traits() {
     );
 
     let holy_site = neighbors[2];
-    district(&mut g, city, holy_site, "holy_site");
+    district(&mut g, city, holy_site, DistrictKind::HolySite);
     g.board.get_mut(holy_site).unwrap().river = true;
-    let faith = query::district_adjacency(&rules, &g, holy_site, "holy_site").faith;
+    let faith = query::district_adjacency(&rules, &g, holy_site, DistrictKind::HolySite).faith;
     assert_eq!(faith, 100);
     rules
         .leaders
@@ -227,7 +230,7 @@ fn city_and_district_yields_combine_civilization_and_leader_traits() {
         .abilities
         .push(Ability::Rule(Trait::MonasteriesKing));
     assert_eq!(
-        query::district_adjacency(&rules, &g, holy_site, "holy_site").faith,
+        query::district_adjacency(&rules, &g, holy_site, DistrictKind::HolySite).faith,
         faith + 200
     );
 }
@@ -250,7 +253,7 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
     // Add seven to the stock City Center and Palace's combined three Production.
     rules
         .districts
-        .get_mut("city_center")
+        .get_mut(DistrictKind::CityCenter)
         .unwrap()
         .base_yields
         .production = 700;
@@ -274,7 +277,7 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
             &g,
             c,
             &Production::District {
-                kind: "campus".into(),
+                kind: DistrictKind::Campus,
                 plot,
                 layout: Default::default()
             }
@@ -339,7 +342,7 @@ fn maya_freshwater_cancellation_and_capital_distance_boundaries() {
 fn age_of_steam_counts_completed_industrial_buildings_and_only_their_city() {
     let (rules, mut g, p, c) = fixture("england", "victoria_steam");
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
-    let d = district(&mut g, c, plot, "industrial_zone");
+    let d = district(&mut g, c, plot, DistrictKind::IndustrialZone);
     g.districts
         .get_mut(d)
         .unwrap()
@@ -495,7 +498,7 @@ fn marae_feature_yields_and_flight_tourism_need_active_building() {
     let (rules, mut g, p, c) = fixture("maori", "kupe");
     let center = g.cities.get(c).unwrap().plot;
     let neighbors = g.board.neighbors(center);
-    let d = district(&mut g, c, neighbors[0], "theater_square");
+    let d = district(&mut g, c, neighbors[0], DistrictKind::TheaterSquare);
     g.districts
         .get_mut(d)
         .unwrap()

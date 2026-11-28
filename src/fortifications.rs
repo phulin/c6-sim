@@ -1,4 +1,5 @@
 //! Combat profiles and recovery for City Centers and defensible districts.
+use crate::model::DistrictKind;
 use crate::{
     content::STOCK_RULESET_ID,
     ids::*,
@@ -367,10 +368,7 @@ pub fn initialize_district(rules: &Ruleset, game: &mut Game, id: DistrictId) {
     let Some(d) = game.districts.get(id) else {
         return;
     };
-    let defensible = rules
-        .districts
-        .get(d.kind.as_str())
-        .is_some_and(|d| d.defensible);
+    let defensible = rules.districts.get(d.kind).is_some_and(|d| d.defensible);
     let complete = crate::production::district_completed(d);
     let injury = game
         .cities
@@ -802,8 +800,8 @@ pub fn military_aftermath(rules: &Ruleset, game: &mut Game, plan: &CapturePlan) 
             crate::civilization::is_kind(
                 rules,
                 crate::civilization::ContentKind::District,
-                &d.kind,
-                "city_center",
+                d.kind.as_str(),
+                DistrictKind::CityCenter.as_str(),
             )
         });
         if !center {
@@ -855,8 +853,8 @@ pub fn district_defense(rules: &Ruleset, game: &Game, district: DistrictId) -> i
         && crate::civilization::is_kind(
             rules,
             crate::civilization::ContentKind::District,
-            &d.kind,
-            "encampment",
+            d.kind.as_str(),
+            DistrictKind::Encampment.as_str(),
         ) {
         crate::capital::palace_defense_strength(game, s.city)
     } else {
@@ -941,7 +939,7 @@ pub(crate) fn clear_city_capture_garrisons(
             && !district.pillaged
             && rules
                 .districts
-                .get(district.kind.as_str())
+                .get(district.kind)
                 .is_some_and(|def| def.defensible))
         .then_some(district.plot)
     }));

@@ -1,3 +1,4 @@
+use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -89,7 +90,7 @@ fn install_encampment(sim: &mut Simulator, city: CityId, buildings: &[&str]) -> 
         .unwrap();
     let id = sim.game.districts.insert(District {
         city,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         plot,
         buildings: buildings.iter().map(|&key| key.into()).collect(),
         fortification: Some(Default::default()),
@@ -419,7 +420,7 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
     let center = sim.game.cities.get(city).unwrap().plot;
     let campus = install_encampment(&mut sim, city, &[]);
     let district = sim.game.districts.get_mut(campus).unwrap();
-    district.kind = "campus".into();
+    district.kind = DistrictKind::Campus;
     district.fortification = None;
     let plot = district.plot;
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Plains;
@@ -770,7 +771,7 @@ fn seaport_discounts_the_whole_fleet_and_armada_for_training_and_purchase() {
     let (mut sim, actor, city) = fixture(GameSpeed::Quick);
     let district = install_encampment(&mut sim, city, &["lighthouse", "shipyard", "seaport"]);
     let harbor = sim.game.districts.get_mut(district).unwrap();
-    harbor.kind = "harbor".into();
+    harbor.kind = DistrictKind::Harbor;
     harbor.fortification = None;
     sim.game.board.get_mut(harbor.plot).unwrap().terrain = Terrain::Coast;
     let player = sim.game.players.get_mut(actor).unwrap();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DistrictKind;
 use crate::{
     MovementPoints, Simulator,
     capital::CapitalIdentity,
@@ -145,7 +146,7 @@ fn add_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
     let center = game.insert_district(District {
         city,
         plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         construction: ConstructionStatus::Complete,
         ..District::default()
     });
@@ -336,7 +337,7 @@ fn mode_ranking_includes_live_persistent_strength() {
     let training = game.insert_district(District {
         city: fixture.home,
         plot,
-        kind: "encampment".into(),
+        kind: DistrictKind::Encampment,
         construction: ConstructionStatus::Complete,
         ..District::default()
     });

@@ -11,8 +11,8 @@ use crate::{
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{
-        City, District, Era, Feature, Game, Key, PermanentUnitAbility, PlayerKind, Plot,
-        Production, Terrain,
+        City, District, DistrictKind, Era, Feature, Game, Key, PermanentUnitAbility, PlayerKind,
+        Plot, Production, Terrain,
     },
     ordinary_content::{
         BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS, PolicyEffect, TourismSource,
@@ -175,9 +175,9 @@ pub enum RecipientCondition {
     /// Each alternative is a conjunction. The rule applies once if any alternative matches.
     AnyOf(Vec<Vec<RecipientCondition>>),
     /// Matches an operating district recipient from this district family.
-    DistrictFamily(Key),
+    DistrictFamily(DistrictKind),
     /// An operating district of this family in the recipient city abuts a river.
-    CityOperatingDistrictOnRiver(Key),
+    CityOperatingDistrictOnRiver(DistrictKind),
     /// Counts placed specialty districts, including unfinished or pillaged districts.
     CityPlacedSpecialtyDistricts(u32),
     /// Current Appeal of the district or Pantheon plot.
@@ -206,7 +206,7 @@ pub enum RecipientCondition {
     },
     TradeRoute(TradeRouteCondition),
     /// Matches a counted district or a counted building's district in the origin city.
-    TradeRouteDistrictFamily(Key),
+    TradeRouteDistrictFamily(DistrictKind),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1282,7 +1282,7 @@ impl TradeRouteContext {
                     && crate::civilization::is_kind(
                         rules,
                         ContentKind::District,
-                        &district.kind,
+                        district.kind.as_str(),
                         family,
                     )
             })
@@ -1469,7 +1469,8 @@ impl RecipientLocation {
             RecipientCondition::Fact(Condition::District(kind)) => plot
                 .and_then(|plot| game.districts.get(plot.district?))
                 .is_some_and(|district| {
-                    crate::production::district_operational(district) && district.kind == *kind
+                    crate::production::district_operational(district)
+                        && district.kind.as_str() == kind.as_str()
                 }),
             _ => return None,
         })
@@ -1688,7 +1689,8 @@ impl<'a> RecipientFacts<'a> {
             RecipientCondition::Fact(Condition::District(kind))
                 if let Some((district, _)) = &self.district =>
             {
-                return district.kind == *kind && crate::production::district_operational(district);
+                return district.kind.as_str() == kind.as_str()
+                    && crate::production::district_operational(district);
             }
             RecipientCondition::AppealAtLeast(minimum) => {
                 return self.district.as_ref().is_some_and(|(district, appeal)| {
@@ -1741,8 +1743,8 @@ impl<'a> RecipientFacts<'a> {
                                     && crate::civilization::is_kind(
                                         rules,
                                         ContentKind::District,
-                                        &district.kind,
-                                        kind,
+                                        district.kind.as_str(),
+                                        kind.as_str(),
                                     )
                                     && game.board.get(district.plot).is_some_and(|plot| plot.river)
                             })
@@ -1759,7 +1761,7 @@ impl<'a> RecipientFacts<'a> {
                             .filter(|district| {
                                 rules
                                     .districts
-                                    .get(district.kind.as_str())
+                                    .get(district.kind)
                                     .is_some_and(|def| def.specialty)
                             })
                             .take(minimum)
@@ -1779,7 +1781,7 @@ impl<'a> RecipientFacts<'a> {
                                 crate::production::district_completed(district)
                                     && rules
                                         .districts
-                                        .get(district.kind.as_str())
+                                        .get(district.kind)
                                         .is_some_and(|definition| definition.specialty)
                             })
                     })
