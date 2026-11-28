@@ -2024,3 +2024,158 @@ fn minimum_gold_precedes_levy_discount_and_final_rounding() {
         assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     }
 }
+
+#[test]
+fn stock_unplaced_upgrade_can_select_a_saved_pending_promotion() {
+    use c6_sim::research_boosts::Historical;
+
+    let (mut sim, actor, warrior, _) = unfounded_maori_upgrade_fixture();
+    let source = sim.game.units.get_mut(warrior).unwrap();
+    source.promotion_ready = true;
+    source.promotions.insert("battlecry".into());
+    sim.game.systems.tactics.promotion_levels.insert(warrior, 1);
+    let origin = prevent_upgrade_landing(&mut sim, actor, warrior);
+    sim.execute(actor, Command::UpgradeUnit { unit: warrior })
+        .unwrap();
+    let (unit, _) = sim
+        .player_view()
+        .unwrap()
+        .owned_unplaced_units()
+        .next()
+        .unwrap();
+    let promote = |promotion: &str| {
+        Command::System(SystemCommand::Tactics(Tactical::Promote {
+            unit,
+            promotion: promotion.into(),
+        }))
+    };
+    let commando = promote("commando");
+    assert!(!sim.player_view().unwrap().allows(&commando).unwrap());
+    assert!(sim.validate(actor, &commando).is_err());
+
+    owner_activation::next_activation(&mut sim, actor);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.promotion_options(unit).collect::<Vec<_>>(),
+        ["tortoise", "commando"]
+    );
+    assert_eq!(
+        view.action_space().unwrap().availability(&commando),
+        Some(&c6_sim::action_space::Availability::Known)
+    );
+
+    let opponent = PlayerId(1);
+    let mut foreign = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    foreign.game.active_player = opponent;
+    let view = foreign.player_view().unwrap();
+    assert!(view.promotion_options(unit).next().is_none());
+    assert!(!view.allows(&commando).unwrap());
+    assert!(
+        view.action_space()
+            .unwrap()
+            .availability(&commando)
+            .is_none()
+    );
+    assert!(foreign.validate(opponent, &commando).is_err());
+
+    for ineligible in ["battlecry", "elite_guard", "volley"] {
+        let command = promote(ineligible);
+        assert!(!sim.player_view().unwrap().allows(&command).unwrap());
+        assert!(sim.execute(actor, command).is_err());
+    }
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+
+    sim.execute(actor, commando.clone()).unwrap();
+    let view = sim.player_view().unwrap();
+    let promoted = view.owned_unplaced_unit(unit).unwrap();
+    assert_eq!(promoted.hp, 100);
+    assert_eq!(promoted.movement, Some(MovementPoints::ZERO));
+    assert!(view.owned_unit(unit).is_none());
+    assert!(view.move_to_endpoints(unit).next().is_none());
+    let movement = Command::MoveUnit { unit, to: origin };
+    assert!(!view.allows(&movement).unwrap());
+    assert!(sim.validate(actor, &movement).is_err());
+    assert!(sim.validate(actor, &commando).is_err());
+    assert_eq!(
+        sim.game.systems.research_boosts.players[&actor].counters[&Historical::UnitPromoted],
+        1
+    );
+
+    let saved = serde_json::to_value(&sim.game).unwrap();
+    let registration = &saved["units"]["unplaced"][unit.0.to_string()];
+    assert!(registration.get("plot").is_none());
+    assert!(registration["upgrade"].get("promotion_ready").is_none());
+    assert_eq!(registration["upgrade"]["promotion_level"], 2);
+    assert_eq!(
+        registration["upgrade"]["promotions"],
+        serde_json::json!(["battlecry", "commando"])
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    owner_activation::next_activation(&mut sim, actor);
+    let view = sim.player_view().unwrap();
+    assert!(
+        !view
+            .owned_unplaced_unit(unit)
+            .unwrap()
+            .movement
+            .unwrap()
+            .is_empty()
+    );
+    assert!(view.promotion_options(unit).next().is_none());
+}
+
+#[test]
+fn stock_unplaced_upgrade_uses_earned_xp_and_the_owners_promotion_movement_rule() {
+    use c6_sim::civilization::{Ability, traits::Trait};
+
+    for (xp, earns_promotion) in [(44, false), (45, true)] {
+        let (mut sim, actor, warrior, _) = unfounded_maori_upgrade_fixture();
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules
+            .civilizations
+            .get_mut("maori")
+            .unwrap()
+            .abilities
+            .push(Ability::Rule(Trait::EjercitoPatriota));
+        let source = sim.game.units.get_mut(warrior).unwrap();
+        source.hp = 42;
+        source.experience = xp;
+        source.promotions.insert("battlecry".into());
+        sim.game.systems.tactics.promotion_levels.insert(warrior, 1);
+        tactics::grant_free_promotion(&sim.rules, &mut sim.game, warrior, 1).unwrap();
+        prevent_upgrade_landing(&mut sim, actor, warrior);
+        sim.execute(actor, Command::UpgradeUnit { unit: warrior })
+            .unwrap();
+        owner_activation::next_activation(&mut sim, actor);
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let view = sim.player_view().unwrap();
+        let (unit, before) = view.owned_unplaced_units().next().unwrap();
+        let before_movement = before.movement;
+        let before_attacks = before.attacks_remaining;
+        assert!(!before_movement.unwrap().is_empty());
+        let promote = Command::System(SystemCommand::Tactics(Tactical::Promote {
+            unit,
+            promotion: "tortoise".into(),
+        }));
+        assert_eq!(view.allows(&promote).unwrap(), earns_promotion);
+        assert_eq!(sim.validate(actor, &promote).is_ok(), earns_promotion);
+        if !earns_promotion {
+            continue;
+        }
+        sim.execute(actor, promote).unwrap();
+        let view = sim.player_view().unwrap();
+        let after = view.owned_unplaced_unit(unit).unwrap();
+        assert_eq!(after.hp, 92);
+        assert_eq!(after.movement, before_movement);
+        assert_eq!(after.attacks_remaining, before_attacks);
+        assert!(view.promotion_options(unit).next().is_none());
+        let saved = serde_json::to_value(&sim.game).unwrap();
+        let progress = &saved["units"]["unplaced"][unit.0.to_string()]["upgrade"];
+        assert_eq!(progress["experience"], 45);
+        assert_eq!(progress["promotion_level"], 2);
+    }
+}

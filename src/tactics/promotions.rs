@@ -597,12 +597,12 @@ fn definitions(
     )
 }
 
-fn can_gain(unit: &Unit, id: PromotionId, prerequisites: &[PromotionId]) -> bool {
-    !unit.promotions.contains_id(id)
+fn can_gain(selected: &PromotionSet, id: PromotionId, prerequisites: &[PromotionId]) -> bool {
+    !selected.contains_id(id)
         && (prerequisites.is_empty()
             || prerequisites
                 .iter()
-                .any(|&parent| unit.promotions.contains_id(parent)))
+                .any(|&parent| selected.contains_id(parent)))
 }
 
 pub(super) fn formation_level_limit(
@@ -618,12 +618,18 @@ pub(super) fn formation_level_limit(
 }
 
 pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
-    tree_choices(rules, u).map(PromotionId::key).collect()
+    tree_choices(rules, &u.kind, &u.promotions)
+        .map(PromotionId::key)
+        .collect()
 }
 
-fn tree_choices<'a>(rules: &Ruleset, u: &'a Unit) -> impl Iterator<Item = PromotionId> + 'a {
-    definitions(rules, &u.kind)
-        .filter(move |&(id, prerequisites)| can_gain(u, id, prerequisites))
+fn tree_choices<'a>(
+    rules: &Ruleset,
+    kind: &UnitKind,
+    selected: &'a PromotionSet,
+) -> impl Iterator<Item = PromotionId> + use<'a> {
+    definitions(rules, kind)
+        .filter(move |&(id, prerequisites)| can_gain(selected, id, prerequisites))
         .map(|(id, _)| id)
 }
 
@@ -639,15 +645,67 @@ pub(crate) fn ready(game: &Game, actor: PlayerId, id: UnitId, u: &Unit) -> bool 
             || u.experience >= experience_threshold(game, promotion_level(game, id)))
 }
 
+struct ReadyUnit<'a> {
+    kind: &'a UnitKind,
+    selected: &'a PromotionSet,
+    hp: i32,
+    movement: crate::MovementPoints,
+    level: u32,
+    remaining_placed_credits: Option<u32>,
+}
+
+fn ready_unit(game: &Game, actor: PlayerId, id: UnitId) -> Option<ReadyUnit<'_>> {
+    if let Some(unit) = game.units.get(id) {
+        if !ready(game, actor, id, unit) {
+            return None;
+        }
+        let credits = free_promotion_count(game, id);
+        return Some(ReadyUnit {
+            kind: &unit.kind,
+            selected: &unit.promotions,
+            hp: unit.hp,
+            movement: unit.movement,
+            level: promotion_level(game, id),
+            remaining_placed_credits: Some(if unit.promotion_ready {
+                credits
+            } else {
+                credits.saturating_sub(1)
+            }),
+        });
+    }
+    if game.ruleset_id != crate::content::STOCK_RULESET_ID {
+        return None;
+    }
+    let unit = game.units.unplaced(id)?;
+    let progress = unit.upgrade.as_ref()?;
+    let movement = unit.readiness?.movement;
+    if unit.owner != actor
+        || progress.hp <= 0
+        || movement.is_empty()
+        || !(progress.promotion_ready
+            || progress.experience >= experience_threshold(game, progress.promotion_level))
+    {
+        return None;
+    }
+    Some(ReadyUnit {
+        kind: &unit.kind,
+        selected: &progress.promotions,
+        hp: progress.hp,
+        movement,
+        level: progress.promotion_level,
+        remaining_placed_credits: None,
+    })
+}
+
 pub(crate) fn available_choices<'a>(
     rules: &Ruleset,
-    game: &Game,
+    game: &'a Game,
     actor: PlayerId,
     id: UnitId,
-    u: &'a Unit,
-) -> impl Iterator<Item = &'static str> + 'a {
-    ready(game, actor, id, u)
-        .then(|| tree_choices(rules, u))
+) -> impl Iterator<Item = &'static str> + use<'a> {
+    ready_unit(game, actor, id)
+        .filter(|unit| rules.units.contains_key(unit.kind.as_str()))
+        .map(|unit| tree_choices(rules, unit.kind, unit.selected))
         .into_iter()
         .flatten()
         .map(PromotionId::key)
@@ -660,7 +718,7 @@ pub(super) fn inherit_formation_promotions(
 ) {
     // Visit each definition once. Earlier grants can satisfy a later prerequisite.
     for (id, prerequisites) in definitions(rules, &unit.kind) {
-        if source.contains_id(id) && can_gain(unit, id, prerequisites) {
+        if source.contains_id(id) && can_gain(&unit.promotions, id, prerequisites) {
             unit.promotions.insert_id(id);
         }
     }
@@ -671,9 +729,13 @@ pub(crate) struct Plan {
     unit: UnitId,
     promotion: PromotionId,
     next_level: u32,
-    remaining_credits: u32,
     hp: i32,
     movement: crate::MovementPoints,
+    placed: Option<PlacedPromotion>,
+}
+
+struct PlacedPromotion {
+    remaining_credits: u32,
     previous_allowances: Vec<(UnitId, crate::MovementPoints)>,
 }
 
@@ -697,14 +759,9 @@ pub(super) fn prepare_for_player(
     unit: UnitId,
     promotion: &str,
 ) -> Option<Plan> {
-    let u = game.units.get(unit)?;
-    if !ready(game, actor, unit, u) {
-        return None;
-    }
-    let level = promotion_level(game, unit);
-    let credits = free_promotion_count(game, unit);
+    let u = ready_unit(game, actor, unit)?;
     let promotion = PromotionId::from_key(promotion)?;
-    tree_choices(rules, u).find(|&id| id == promotion)?;
+    tree_choices(rules, u.kind, u.selected).find(|&id| id == promotion)?;
     let movement = if crate::civilization::complete::promotion_ends_movement(rules, player) {
         crate::MovementPoints::ZERO
     } else {
@@ -714,38 +771,48 @@ pub(super) fn prepare_for_player(
         actor,
         unit,
         promotion,
-        next_level: level.saturating_add(1),
-        remaining_credits: if u.promotion_ready {
-            credits
-        } else {
-            credits.saturating_sub(1)
-        },
+        next_level: u.level.saturating_add(1),
         hp: u.hp.saturating_add(50).min(100),
         movement,
-        previous_allowances: crate::query::escort_allowances(rules, game, unit),
+        placed: u
+            .remaining_placed_credits
+            .map(|remaining_credits| PlacedPromotion {
+                remaining_credits,
+                previous_allowances: crate::query::escort_allowances(rules, game, unit),
+            }),
     })
 }
 
 impl Plan {
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
-        let tactics = &mut game.systems.tactics;
-        if self.remaining_credits == 0 {
-            tactics.free_promotions.remove(&self.unit);
+        if let Some(placed) = &self.placed {
+            let tactics = &mut game.systems.tactics;
+            if placed.remaining_credits == 0 {
+                tactics.free_promotions.remove(&self.unit);
+            } else {
+                tactics
+                    .free_promotions
+                    .insert(self.unit, placed.remaining_credits);
+            }
+            tactics.promotion_levels.insert(self.unit, self.next_level);
+            let u = game.units.get_mut(self.unit).unwrap();
+            if rules.id != crate::content::STOCK_RULESET_ID {
+                u.preserve_legacy_recovery_eligibility();
+                u.mark_activity();
+            }
+            u.promotion_ready = false;
+            u.promotions.insert_id(self.promotion);
+            u.hp = self.hp;
+            u.movement = self.movement;
         } else {
-            tactics
-                .free_promotions
-                .insert(self.unit, self.remaining_credits);
+            let unit = game.units.unplaced_mut(self.unit).unwrap();
+            let progress = unit.upgrade.as_mut().unwrap();
+            progress.promotion_level = self.next_level;
+            progress.promotion_ready = false;
+            progress.promotions.insert_id(self.promotion);
+            progress.hp = self.hp;
+            unit.readiness.as_mut().unwrap().movement = self.movement;
         }
-        tactics.promotion_levels.insert(self.unit, self.next_level);
-        let u = game.units.get_mut(self.unit).unwrap();
-        if rules.id != crate::content::STOCK_RULESET_ID {
-            u.preserve_legacy_recovery_eligibility();
-            u.mark_activity();
-        }
-        u.promotion_ready = false;
-        u.promotions.insert_id(self.promotion);
-        u.hp = self.hp;
-        u.movement = self.movement;
         crate::research_boosts::record(
             game,
             self.actor,
@@ -753,10 +820,12 @@ impl Plan {
                 crate::research_boosts::Historical::UnitPromoted,
             ),
         );
-        cleanup(game);
-        crate::query::reconcile_escort_allowances(rules, game, self.previous_allowances);
-        if self.promotion == EscortMobility {
-            escorts::loan_after_promotion(rules, game, self.unit);
+        if let Some(placed) = self.placed {
+            cleanup(game);
+            crate::query::reconcile_escort_allowances(rules, game, placed.previous_allowances);
+            if self.promotion == EscortMobility {
+                escorts::loan_after_promotion(rules, game, self.unit);
+            }
         }
         vec!["tactical action completed".into()]
     }

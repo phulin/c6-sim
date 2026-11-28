@@ -1396,9 +1396,11 @@ impl UnplacedUnit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct UnitUpgradeProgress {
     pub(crate) hp: i32,
-    experience: u32,
+    pub(crate) experience: u32,
     pub(crate) promotions: crate::tactics::PromotionSet,
     pub(crate) promotion_level: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) promotion_ready: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     permanent_abilities: BTreeMap<PermanentUnitAbility, i32>,
     upgrade_finished_moves: bool,
@@ -1416,6 +1418,7 @@ impl UnitUpgradeProgress {
             experience: unit.experience,
             promotions: unit.promotions.clone(),
             promotion_level,
+            promotion_ready: unit.promotion_ready,
             permanent_abilities: unit
                 .permanent_abilities
                 .iter()
@@ -1433,6 +1436,7 @@ impl UnitUpgradeProgress {
         unit.hp = self.hp;
         unit.experience = self.experience;
         unit.promotions = self.promotions;
+        unit.promotion_ready |= self.promotion_ready;
         for (ability, amount) in self.permanent_abilities {
             unit.permanent_abilities.entry(ability).or_insert(amount);
         }

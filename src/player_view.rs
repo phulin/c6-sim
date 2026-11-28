@@ -820,16 +820,10 @@ impl<'g> PlayerView<'g> {
 
     /// Selectable named promotions for one owned unit, in promotion tree order.
     pub fn promotion_options(&self, unit: UnitId) -> impl Iterator<Item = &'static str> + '_ {
-        self.owned_unit(unit)
-            .filter(|u| {
-                self.rules.units.contains_key(u.kind.as_str())
-                    && self.is_alive()
-                    && self.can_offer_unit_orders()
-            })
+        (self.is_alive() && self.can_offer_unit_orders())
+            .then(|| crate::tactics::available_promotions(self.rules, self.game, self.actor, unit))
             .into_iter()
-            .flat_map(move |u| {
-                crate::tactics::available_promotions(self.rules, self.game, self.actor, unit, u)
-            })
+            .flatten()
     }
 
     /// Whether the unit can select this promotion by its canonical key.

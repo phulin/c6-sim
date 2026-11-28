@@ -46,6 +46,15 @@ pub(super) fn add(view: &PlayerView<'_>, out: &mut ActionSpace) {
         }
         conditional.extend(options.after_capture);
     }
+    for (id, _) in view.owned_unplaced_units() {
+        known.extend(
+            view.promotion_options(id)
+                .map(|promotion| Command::Promote {
+                    unit: id,
+                    promotion: promotion.into(),
+                }),
+        );
+    }
 
     add_defensive_strikes(view, out, &mut conditional);
     // Paradrops precede the per-unit and defensive conditional orders.

@@ -2061,7 +2061,6 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         }
         // Creation without a training city can grant credits, but has no selected promotions.
         progress.apply_to(unit);
-        unit.promotion_ready |= old.promotion_ready;
         unit.embarked = embarked;
         unit.movement = crate::MovementPoints::ZERO;
         id
