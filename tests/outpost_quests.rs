@@ -1,8 +1,6 @@
 //! Independent public-rule profile; these are simulator regressions, not native parity.
 use c6_sim::model::PlayerCivilization;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
-#[path = "support/policy_configuration.rs"]
-mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::religion::BeliefId;
@@ -11,7 +9,7 @@ use c6_sim::{
     action_space::Availability,
     diplomacy::{self as d, Quest},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Era, Player, PlayerKind, Terrain, Unit},
+    model::{Era, Player, PlayerKind, PolicyKind, Terrain, Unit},
     npc,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
@@ -473,7 +471,13 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
     p.technologies.insert(TechnologyId::Pottery);
     p.civics.insert(CivicId::CodeOfLaws);
     p.civics.insert(CivicId::Craftsmanship);
-    configuration_fixture::repair(&mut s, A);
+    s.execute(
+        A,
+        Command::SetPolicies {
+            policies: vec![PolicyKind::Discipline, PolicyKind::UrbanPlanning],
+        },
+    )
+    .unwrap();
     let price = research::full_cost(
         &s.rules,
         &s.game,

@@ -61,6 +61,10 @@ fn ordinary(game: &Game, plot: PlotId) -> Production {
 
 fn arena() -> (Ruleset, Game, PlayerId, CityId, PlotId, Production) {
     let (mut rules, mut game, actor, city) = fixture();
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.remove(&TechnologyId::Apprenticeship);
+    player.technologies.remove(&TechnologyId::Machinery);
+    player.civics.remove(&CivicId::FutureCivic);
     rules.technologies.insert(
         TechnologyId::Apprenticeship.into(),
         rules.technologies[&ResearchKey::Technology(TechnologyId::Writing)].clone(),
@@ -70,7 +74,7 @@ fn arena() -> (Ruleset, Game, PlayerId, CityId, PlotId, Production) {
         rules.technologies[&ResearchKey::Technology(TechnologyId::Writing)].clone(),
     );
     rules.civics.insert(
-        CivicId::MilitaryTradition.into(),
+        CivicId::FutureCivic.into(),
         rules.civics[&ResearchKey::Civic(CivicId::CodeOfLaws)].clone(),
     );
     rules.resources.insert(
@@ -277,7 +281,7 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
                     .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
-                    .civic = Some(CivicId::MilitaryTradition)
+                    .civic = Some(CivicId::FutureCivic)
             }
             "resource" => {
                 rules
@@ -434,7 +438,7 @@ fn compiled_canal_discovery_and_admission_match_named_research() {
         .get_mut(DistrictKind::Canal)
         .unwrap()
         .requirements;
-    requirements.civic = Some(CivicId::MilitaryTradition);
+    requirements.civic = Some(CivicId::FutureCivic);
     requirements.resource = Some(ResourceKind::Coal);
     for (technology, civic, stock, expected) in [
         (TechnologyId::SteamPower, true, 1, true),
@@ -450,9 +454,9 @@ fn compiled_canal_discovery_and_admission_match_named_research() {
             .technology = Some(technology);
         let player = game.players.get_mut(actor).unwrap();
         if civic {
-            player.civics.insert(CivicId::MilitaryTradition);
+            player.civics.insert(CivicId::FutureCivic);
         } else {
-            player.civics.remove(&CivicId::MilitaryTradition);
+            player.civics.remove(&CivicId::FutureCivic);
         }
         player.resources.insert(ResourceKind::Coal, stock);
         let mut managed = simulator_with_custom_catalog(rules.clone(), game.clone());
@@ -503,10 +507,10 @@ fn masonry_route_still_requires_and_accepts_custom_civic_and_resource() {
         .get_mut(DistrictKind::Canal)
         .unwrap()
         .requirements;
-    requirements.civic = Some(CivicId::MilitaryTradition);
+    requirements.civic = Some(CivicId::FutureCivic);
     requirements.resource = Some(ResourceKind::Coal);
     let player = game.players.get_mut(actor).unwrap();
-    player.civics.insert(CivicId::MilitaryTradition);
+    player.civics.insert(CivicId::FutureCivic);
     player.resources.insert(ResourceKind::Coal, 1);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert!(menu(&sim, city, &item));
