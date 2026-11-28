@@ -1,6 +1,9 @@
 use crate::culture::PersonDefId;
+use crate::geography::{ContinentId, NaturalWonder};
 use crate::ids::DistrictId;
-use crate::model::{BuildingKind, DistrictKind, ImprovementKind, ProjectKind, UnitKind, WonderKind};
+use crate::model::{
+    BuildingKind, DistrictKind, Era, ImprovementKind, ProjectKind, UnitKind, WonderKind,
+};
 use crate::research::ResearchKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeSet, fmt};
@@ -78,8 +81,14 @@ impl BuildingMilestone {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum StockMilestone {
     ResearchBoost(ResearchKey),
+    TechnologyEra(Era),
+    CivicEra(Era),
     Building(BuildingMilestone, DistrictId, BuildingKind),
     Wonder(WonderKind),
+    NaturalWonder(NaturalWonder),
+    Continent(ContinentId),
+    DistrictAdjacency(DistrictKind),
+    DistrictFullyDeveloped(DistrictKind),
     Project(ProjectKind),
     GreatPerson(PersonDefId),
     Unique(InfrastructureKind),
@@ -98,7 +107,23 @@ impl StockMilestone {
                 .parse()
                 .ok()
                 .map(|id| Self::ResearchBoost(ResearchKey::Civic(id))),
+            "technology-era" | "civic-era" => {
+                use serde::de::value::{Error, StrDeserializer};
+                let era = Era::deserialize(StrDeserializer::<Error>::new(value)).ok()?;
+                Some(if prefix == "technology-era" {
+                    Self::TechnologyEra(era)
+                } else {
+                    Self::CivicEra(era)
+                })
+            }
             "wonder" => value.parse().ok().map(Self::Wonder),
+            "natural-wonder" => NaturalWonder::from_key(value).map(Self::NaturalWonder),
+            "continent" => {
+                let id: u32 = value.parse().ok()?;
+                (id.to_string() == value).then_some(Self::Continent(ContinentId(id)))
+            }
+            "splendid-district" => value.parse().ok().map(Self::DistrictAdjacency),
+            "fully-developed-district" => value.parse().ok().map(Self::DistrictFullyDeveloped),
             "great-person" => PersonDefId::from_key(value).map(Self::GreatPerson),
             "project" => value.parse().ok().map(Self::Project),
             "unique-unit" => value.parse().ok().map(Self::UniqueUnit),
@@ -128,7 +153,15 @@ impl fmt::Display for StockMilestone {
                 ResearchKey::Technology(id) => write!(formatter, "eureka:{id}"),
                 ResearchKey::Civic(id) => write!(formatter, "inspiration:{id}"),
             },
+            Self::TechnologyEra(era) => write!(formatter, "technology-era:{era:?}"),
+            Self::CivicEra(era) => write!(formatter, "civic-era:{era:?}"),
             Self::Wonder(kind) => write!(formatter, "wonder:{kind}"),
+            Self::NaturalWonder(wonder) => write!(formatter, "natural-wonder:{}", wonder.as_str()),
+            Self::Continent(id) => write!(formatter, "continent:{}", id.0),
+            Self::DistrictAdjacency(kind) => write!(formatter, "splendid-district:{kind}"),
+            Self::DistrictFullyDeveloped(kind) => {
+                write!(formatter, "fully-developed-district:{kind}")
+            }
             Self::Project(kind) => write!(formatter, "project:{kind}"),
             Self::GreatPerson(id) => write!(formatter, "great-person:{id}"),
             Self::Unique(kind) => write!(formatter, "unique-infrastructure:{kind}"),
@@ -282,6 +315,8 @@ impl<'de> Deserialize<'de> for Milestones {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::HistoricMoment;
+    use crate::ids::CityId;
     use crate::research::membership::TechnologyId;
 
     #[test]
@@ -308,5 +343,60 @@ mod tests {
         assert!(!ledger.insert(MilestoneKey::great_person(PersonDefId::Artemisia)));
         assert!(!ledger.insert(MilestoneKey::research_boost(TechnologyId::Pottery.into())));
         assert_eq!(serde_json::to_string(&ledger).unwrap(), wire);
+    }
+
+    #[test]
+    fn discovery_district_and_era_keys_keep_legacy_snapshot_order_and_deduplication() {
+        let wire = r#"["civic-era:Medieval","continent:02","continent:10","continent:2","fully-developed-district:encampment","natural-wonder:delicate_arch","pantheon","splendid-district:commercial_hub","technology-era:Medieval"]"#;
+        let mut ledger: Milestones = serde_json::from_str(wire).unwrap();
+        for kind in [
+            StockMilestone::CivicEra(Era::Medieval),
+            StockMilestone::Continent(ContinentId(10)),
+            StockMilestone::Continent(ContinentId(2)),
+            StockMilestone::DistrictFullyDeveloped(DistrictKind::Encampment),
+            StockMilestone::NaturalWonder(NaturalWonder::DelicateArch),
+            StockMilestone::DistrictAdjacency(DistrictKind::CommercialHub),
+            StockMilestone::TechnologyEra(Era::Medieval),
+        ] {
+            assert!(!ledger.insert(MilestoneKey::Stock(kind)));
+        }
+        assert_eq!(serde_json::to_string(&ledger).unwrap(), wire);
+    }
+
+    #[test]
+    fn historic_moment_payloads_keep_legacy_wire_values() {
+        for (wire, moment) in [
+            (
+                r#"{"NaturalWonder":{"key":"delicate_arch"}}"#,
+                HistoricMoment::NaturalWonder {
+                    key: NaturalWonder::DelicateArch,
+                },
+            ),
+            (
+                r#"{"Continent":{"id":10}}"#,
+                HistoricMoment::Continent {
+                    id: ContinentId(10),
+                },
+            ),
+            (
+                r#"{"DistrictAdjacency":{"city":2,"kind":"commercial_hub","adjacency":4}}"#,
+                HistoricMoment::DistrictAdjacency {
+                    city: CityId(2),
+                    kind: DistrictKind::CommercialHub,
+                    adjacency: 4,
+                },
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<HistoricMoment>(wire).unwrap(),
+                moment
+            );
+            assert_eq!(serde_json::to_string(&moment).unwrap(), wire);
+        }
+        // The geographic wonder record and the moment have separate wire conventions.
+        assert_eq!(
+            serde_json::to_string(&NaturalWonder::DelicateArch).unwrap(),
+            r#""DelicateArch""#,
+        );
     }
 }

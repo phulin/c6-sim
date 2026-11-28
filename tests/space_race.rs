@@ -359,7 +359,7 @@ fn satellite_discovers_hidden_natural_wonders_once_without_sight() {
             player,
             moment: environment::HistoricMoment::NaturalWonder { key },
             points,
-        } if *player == actor && key == geography::definition(kind).key && *points > 0)
+        } if *player == actor && *key == kind && *points > 0)
     }));
     assert_eq!(sim.game.rng, rng);
 

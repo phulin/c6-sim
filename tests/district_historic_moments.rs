@@ -192,7 +192,7 @@ fn holy_site_pantheon_counts_and_unique_districts_receive_their_own_moment() {
         [(
             HistoricMoment::DistrictAdjacency {
                 city: holy,
-                kind: DistrictKind::HolySite.to_string(),
+                kind: DistrictKind::HolySite,
                 adjacency: 3,
             },
             3,

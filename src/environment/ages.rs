@@ -1,5 +1,7 @@
+use super::milestones::StockMilestone;
 use super::*;
 use crate::civilization::is_district;
+use crate::geography::{ContinentId, NaturalWonder};
 use crate::model::BuildingKind;
 use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
@@ -250,10 +252,11 @@ pub enum HistoricMoment {
         near_city: bool,
     },
     NaturalWonder {
-        key: String,
+        #[serde(with = "natural_wonder_key")]
+        key: NaturalWonder,
     },
     Continent {
-        id: u32,
+        id: ContinentId,
     },
     MetCivilization {
         player: PlayerId,
@@ -303,7 +306,7 @@ pub enum HistoricMoment {
     },
     DistrictAdjacency {
         city: CityId,
-        kind: String,
+        kind: DistrictKind,
         adjacency: i32,
     },
     FirstNeighborhood {
@@ -413,6 +416,30 @@ pub enum HistoricMoment {
         key: ProjectKind,
     },
 }
+
+// Geography snapshots use the enum variant name. Historic Moment history
+// stores the same wonder under its catalog key.
+mod natural_wonder_key {
+    use crate::geography::NaturalWonder;
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::borrow::Cow;
+
+    pub(super) fn serialize<S: Serializer>(
+        kind: &NaturalWonder,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(kind.as_str())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<NaturalWonder, D::Error> {
+        let key = Cow::<str>::deserialize(deserializer)?;
+        NaturalWonder::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown Natural Wonder {key}")))
+    }
+}
+
 impl HistoricMoment {
     fn definition(&self) -> (MilestoneKey, i32, Option<Dedication>, i32) {
         use HistoricMoment::*;
@@ -424,18 +451,22 @@ impl HistoricMoment {
                 None,
                 0,
             ),
-            NaturalWonder { key } => (
-                format!("natural-wonder:{key}"),
-                1,
-                Some(Dedication::HicSuntDracones),
-                3,
-            ),
-            Continent { id } => (
-                format!("continent:{id}"),
-                0,
-                Some(Dedication::HicSuntDracones),
-                3,
-            ),
+            NaturalWonder { key } => {
+                return (
+                    MilestoneKey::Stock(StockMilestone::NaturalWonder(*key)),
+                    1,
+                    Some(Dedication::HicSuntDracones),
+                    3,
+                );
+            }
+            Continent { id } => {
+                return (
+                    MilestoneKey::Stock(StockMilestone::Continent(*id)),
+                    0,
+                    Some(Dedication::HicSuntDracones),
+                    3,
+                );
+            }
             MetCivilization { player } => (format!("met:{}", player.0), 1, None, 0),
             CityStateFirstSuzerain { city_state } => (
                 format!("city-state-first-suzerain:{}", city_state.0),
@@ -470,8 +501,22 @@ impl HistoricMoment {
             ),
             MetAllCivilizations => ("met-all".into(), 3, None, 0),
             Circumnavigated => (CIRCUMNAVIGATION_KEY.into(), 3, None, 0),
-            TechnologyEra { era } => (format!("technology-era:{era:?}"), 1, None, 0),
-            CivicEra { era } => (format!("civic-era:{era:?}"), 1, None, 0),
+            TechnologyEra { era } => {
+                return (
+                    MilestoneKey::Stock(StockMilestone::TechnologyEra(*era)),
+                    1,
+                    None,
+                    0,
+                );
+            }
+            CivicEra { era } => {
+                return (
+                    MilestoneKey::Stock(StockMilestone::CivicEra(*era)),
+                    1,
+                    None,
+                    0,
+                );
+            }
             Wonder { key, .. } => return (MilestoneKey::wonder(*key), 3, None, 0),
             UniqueUnit { key } => return (MilestoneKey::unique_unit(*key), 4, None, 0),
             UniqueInfrastructure { key } => return (MilestoneKey::unique(key.clone()), 4, None, 0),
@@ -493,35 +538,33 @@ impl HistoricMoment {
                 0,
             ),
             DistrictAdjacency {
-                city: _,
-                kind,
-                adjacency,
-            } => (
-                format!("splendid-district:{kind}"),
-                if *adjacency
-                    >= if matches!(
-                        DistrictKind::from_key(kind),
-                        Some(
-                            DistrictKind::CommercialHub
-                                | DistrictKind::Harbor
-                                | DistrictKind::IndustrialZone
-                        )
-                    ) {
-                        4
-                    } else {
-                        3
-                    }
-                {
-                    3
+                kind, adjacency, ..
+            } => {
+                let threshold = if matches!(
+                    kind,
+                    DistrictKind::CommercialHub
+                        | DistrictKind::Harbor
+                        | DistrictKind::IndustrialZone
+                ) {
+                    4
                 } else {
-                    0
-                },
-                None,
-                0,
-            ),
+                    3
+                };
+                return (
+                    MilestoneKey::Stock(StockMilestone::DistrictAdjacency(*kind)),
+                    if *adjacency >= threshold { 3 } else { 0 },
+                    None,
+                    0,
+                );
+            }
             FirstNeighborhood { .. } => ("first-neighborhood".into(), 2, None, 0),
             DistrictFullyDeveloped { kind, .. } => {
-                (format!("fully-developed-district:{kind}"), 3, None, 0)
+                return (
+                    MilestoneKey::Stock(StockMilestone::DistrictFullyDeveloped(*kind)),
+                    3,
+                    None,
+                    0,
+                );
             }
             GreatPerson { person } => {
                 return (
@@ -1147,7 +1190,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                         *actor,
                         HistoricMoment::DistrictAdjacency {
                             city: *city,
-                            kind: kind.to_string(),
+                            kind: *kind,
                             adjacency,
                         },
                     ));

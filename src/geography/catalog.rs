@@ -38,6 +38,20 @@ pub enum NaturalWonder {
     Yosemite,
     ZhangyeDanxia,
 }
+
+impl NaturalWonder {
+    pub(crate) fn as_str(self) -> &'static str {
+        definition(self).key
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        natural_wonder_defs()
+            .iter()
+            .find(|definition| definition.key == key)
+            .map(|definition| definition.kind)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Habitat {
     Land,

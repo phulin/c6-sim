@@ -1803,9 +1803,7 @@ fn register_natural_wonder_discovery(
         crate::environment::historic_moment(
             game,
             actor,
-            crate::environment::HistoricMoment::NaturalWonder {
-                key: definition(kind).key.into(),
-            },
+            crate::environment::HistoricMoment::NaturalWonder { key: kind },
         );
     }
     crate::diplomacy::on_natural_wonder_discovered(rules, game, actor);
@@ -1978,7 +1976,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                 crate::environment::historic_moment(
                     game,
                     actor,
-                    crate::environment::HistoricMoment::Continent { id: id.0 },
+                    crate::environment::HistoricMoment::Continent { id },
                 );
             }
             game.systems
