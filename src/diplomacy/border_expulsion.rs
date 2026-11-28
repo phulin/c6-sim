@@ -2,12 +2,12 @@ use crate::{
     air::{Aircraft, Base},
     hex::Hex,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Game, Unit},
+    model::{Feature, Game, Unit},
     query::{
         self,
         movement::{territorial_entry_allowed, unit_ignores_closed_borders},
     },
-    rules::{Domain, Ruleset, StockUnitLocationLayer, UnitClass, UnitDef},
+    rules::{Domain, Ruleset, UnitClass, UnitDef},
     tactics,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -582,83 +582,31 @@ fn nearest_revealed_landing<T>(
     best.map(|(_, plot, landing)| (plot, landing))
 }
 
-pub(crate) fn stock_upgrade_landing(
+/// A freshly created successor requests its predecessor's plot before it has a
+/// location layer. Existing occupants do not take part in this check.
+pub(crate) fn stock_direct_upgrade_landing(
     rules: &Ruleset,
     game: &Game,
     unit: &Unit,
     definition: &UnitDef,
 ) -> Option<(PlotId, bool)> {
+    let plot = unit.plot;
+    let tile = game.board.get(plot)?;
     let capabilities =
         query::movement_capabilities_for_unit(rules, game, None, unit, definition, false)?;
-    let legal = |plot| {
-        let tile = game.board.get(plot)?;
-        let passage = crate::canals::naval_passage(rules, game, plot);
-        let territory_allows = tile.owner.is_none_or(|owner| {
-            crate::systems::is_at_war(game, unit.owner, owner)
-                || super::has_open_borders_for_unit_placement(rules, game, owner, unit.owner)
-                || unit_ignores_closed_borders(rules, game, unit, definition.class)
-        });
-        if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
-            || !crate::geography::passable(game, plot)
-            || definition.domain == Domain::Sea
-                && !query::is_water(tile)
-                && !passage
-                && !stock_upgrade_navigable_city(rules, game, plot)
-            || !territory_allows
-            || stock_peace_site_blocks(rules, game, unit.owner, plot)
-        {
-            return None;
-        }
-        Some(crate::bridges::embarked_on(
-            definition.domain,
-            query::is_water(tile),
-            || crate::bridges::stock_deck(rules, game, plot) && !unit.embarked,
-        ))
-    };
-    // The requested placement happens before the successor has a current plot layer.
-    if let Some(embarked) = legal(unit.plot) {
-        return Some((unit.plot, embarked));
-    }
-    let layer = rules.stock_unit_location_layer(&unit.kind)?;
-    let alternate = |plot| {
-        let embarked = legal(plot)?;
-        let blocked = game.units.iter().any(|(id, occupant)| {
-            occupant.hp > 0
-                && occupied_plot(game, id, occupant) == plot
-                && rules.stock_unit_location_layer(&occupant.kind) == Some(layer)
-                && (occupant.owner != unit.owner
-                    || rules.units.get_kind(&occupant.kind).is_some_and(|other| {
-                        !other.can_trade
-                            && other.domain == definition.domain
-                            && other.formation_class() == definition.formation_class()
-                    }))
-        }) || layer == StockUnitLocationLayer::Main
-            && game.systems.culture.people.iter().any(|person| {
-                person.owner != unit.owner
-                    && person.charges > 0
-                    && person.on_map().is_some_and(|(site, _)| site == plot)
-            });
-        (!blocked).then_some(embarked)
-    };
-    let area_origin = stock_landing_area_origin(game, unit.plot, Some(definition.domain));
-    nearest_revealed_landing(game, unit.plot, unit.owner, area_origin, alternate)
-}
-
-fn stock_upgrade_navigable_city(rules: &Ruleset, game: &Game, city_plot: PlotId) -> bool {
-    game.board.neighbors(city_plot).into_iter().any(|plot| {
-        game.board.get(plot).is_some_and(|tile| {
-            // A completed Canal grants adjacent City Centers naval access even if pillaged.
-            query::is_navigable_water(tile) && crate::geography::passable(game, plot)
-                || tile
-                    .district
-                    .and_then(|id| game.districts.get(id))
-                    .is_some_and(|district| {
-                        district.plot == plot
-                            && crate::canals::is_canal(rules, &district.kind)
-                            && crate::production::district_completed(district)
-                    })
-        })
-    })
+    let naval_access =
+        definition.domain == Domain::Sea && crate::canals::naval_access(rules, game, plot);
+    let territory_allows = tile.owner.is_none_or(|owner| {
+        crate::systems::is_at_war(game, unit.owner, owner)
+            || super::has_open_borders_for_unit_placement(rules, game, owner, unit.owner)
+            || unit_ignores_closed_borders(rules, game, unit, definition.class)
+    });
+    (tile.feature != Some(Feature::Ice)
+        && query::terrain_entry_allowed_with_naval_access(rules, &capabilities, tile, naval_access)
+        && crate::geography::passable(game, plot)
+        && territory_allows
+        && !stock_peace_site_blocks(rules, game, unit.owner, plot))
+    .then_some((plot, definition.domain == Domain::Land && unit.embarked))
 }
 
 pub(super) fn recheck_levied_unit_placement(rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
@@ -1232,36 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_naval_upgrade_scores_landing_from_a_land_city_using_the_saltwater_area() {
-        let (rules, mut game) = fixture();
-        let origin = PlotId(2);
-        let lake = PlotId(0);
-        let saltwater = PlotId(5);
-        let city = game.cities.insert(City {
-            owner: FORMER_OPPONENT,
-            plot: origin,
-            ..Default::default()
-        });
-        game.board.get_mut(origin).unwrap().city = Some(city);
-        for plot in [0, 1].into_iter().chain(4..16) {
-            game.board.get_mut(PlotId(plot)).unwrap().terrain = Terrain::Coast;
-        }
-        game.players.get_mut(VISITOR).unwrap().discovered = [origin, lake, saltwater].into();
-        let successor = Unit {
-            owner: VISITOR,
-            kind: "caravel".into(),
-            plot: origin,
-            ..Default::default()
-        };
-
-        assert_eq!(
-            stock_upgrade_landing(&rules, &game, &successor, &rules.units["caravel"]),
-            Some((saltwater, false))
-        );
-    }
-
-    #[test]
-    fn stock_naval_upgrade_requires_water_or_a_completed_canal_beside_a_city_center() {
+    fn stock_naval_upgrade_uses_city_center_access_on_its_requested_plot() {
         let (rules, mut game) = fixture();
         game.board = Board::new(
             16,
@@ -1287,16 +1206,16 @@ mod tests {
         for plot in [water, other_water] {
             game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
         }
-        game.players.get_mut(VISITOR).unwrap().discovered = [origin, water].into();
         let successor = Unit {
             owner: VISITOR,
             kind: "caravel".into(),
             plot: origin,
             ..Default::default()
         };
-        let landing =
-            |game: &Game| stock_upgrade_landing(&rules, game, &successor, &rules.units["caravel"]);
-        assert_eq!(landing(&game), Some((water, false)));
+        let landing = |game: &Game| {
+            stock_direct_upgrade_landing(&rules, game, &successor, &rules.units["caravel"])
+        };
+        assert_eq!(landing(&game), None);
 
         let canal = game.insert_district(District {
             city,
@@ -1309,8 +1228,10 @@ mod tests {
             ..Default::default()
         });
         game.board.get_mut(canal_plot).unwrap().district = Some(canal);
-        assert_eq!(landing(&game), Some((water, false)));
+        assert_eq!(landing(&game), None);
+
         game.districts.get_mut(canal).unwrap().construction = ConstructionStatus::Complete;
+        crate::canals::district_completed(&rules, &mut game, canal);
         assert_eq!(landing(&game), Some((origin, false)));
         game.districts.get_mut(canal).unwrap().pillaged = true;
         assert_eq!(landing(&game), Some((origin, false)));
@@ -1318,6 +1239,7 @@ mod tests {
         let tile = game.board.get_mut(canal_plot).unwrap();
         tile.district = None;
         tile.terrain = Terrain::Ocean;
+        crate::canals::rebuild_city_access(&mut game, city);
         assert!(
             !query::movement_capabilities_for_unit(
                 &rules,
@@ -1331,6 +1253,31 @@ mod tests {
             .can_enter_ocean
         );
         assert_eq!(landing(&game), Some((origin, false)));
+    }
+
+    #[test]
+    fn stock_air_upgrade_lands_without_a_base_but_respects_impassable_plots_and_borders() {
+        let (rules, mut game) = fixture();
+        let origin = PlotId(2);
+        let successor = Unit {
+            owner: VISITOR,
+            kind: "jet_fighter".into(),
+            plot: origin,
+            ..Default::default()
+        };
+        let landing = |game: &Game| {
+            stock_direct_upgrade_landing(&rules, game, &successor, &rules.units["jet_fighter"])
+        };
+
+        assert_eq!(landing(&game), None);
+        game.board.get_mut(origin).unwrap().owner = None;
+        assert_eq!(landing(&game), Some((origin, false)));
+        game.board.get_mut(origin).unwrap().terrain = Terrain::Mountain;
+        assert_eq!(landing(&game), None);
+        game.board.get_mut(origin).unwrap().terrain = Terrain::Ocean;
+        assert_eq!(landing(&game), Some((origin, false)));
+        game.board.get_mut(origin).unwrap().feature = Some(Feature::Ice);
+        assert_eq!(landing(&game), None);
     }
 
     #[test]

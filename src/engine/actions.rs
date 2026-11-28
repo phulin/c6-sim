@@ -2037,7 +2037,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
             embarked: old.embarked,
             ..Default::default()
         };
-        crate::diplomacy::border_expulsion::stock_upgrade_landing(
+        crate::diplomacy::border_expulsion::stock_direct_upgrade_landing(
             rules, game, &successor, definition,
         )
     } else {

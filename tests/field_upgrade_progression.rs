@@ -167,6 +167,7 @@ fn unfounded_maori_naval_upgrade_fixture(
         .into_iter()
         .find(|&plot| {
             sim.game.board.get(plot).unwrap().owner.is_none()
+                && c6_sim::geography::passable(&sim.game, plot)
                 && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
         })
         .unwrap();
@@ -291,14 +292,21 @@ fn field_upgrade_requires_living_non_barbarian_owner_and_unit() {
     rejects_atomically(&mut sim, actor, unit, "Barbarian");
 }
 
+fn reported_replacement(events: &[String], predecessor: UnitId) -> UnitId {
+    let prefix = format!("Unit {} upgraded to unit ", predecessor.0);
+    UnitId(
+        events
+            .iter()
+            .find_map(|event| event.strip_prefix(&prefix))
+            .unwrap()
+            .parse()
+            .unwrap(),
+    )
+}
+
 #[test]
 fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
-    for (last_unit, closed_borders, can_relocate) in [
-        (false, true, false),
-        (true, false, false),
-        (true, true, true),
-        (true, true, false),
-    ] {
+    for (last_unit, closed_borders) in [(false, true), (true, false), (true, true)] {
         let (mut sim, actor, warrior, settler) = unfounded_maori_upgrade_fixture();
         let source = sim.game.units.get_mut(warrior).unwrap();
         source.promotions.insert("battlecry".into());
@@ -315,7 +323,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
         .unwrap();
         let origin = sim.game.units.get(warrior).unwrap().plot;
         let city_state = sim.game.board.get(origin).unwrap().owner.unwrap();
-        let mut destination = Some(origin);
+        let destination = (!(last_unit && closed_borders)).then_some(origin);
         if !closed_borders {
             sim.game
                 .players
@@ -339,31 +347,29 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
             // A fresh successor does not test the requested plot's unit layer.
             place_unit(&mut sim, city_state, "warrior", origin);
         }
-        if last_unit && closed_borders {
-            destination = can_relocate.then(|| {
-                sim.game
-                    .players
-                    .get(actor)
-                    .unwrap()
-                    .discovered
-                    .iter()
-                    .copied()
-                    .find(|&plot| {
-                        sim.game.board.distance(origin, plot).unwrap() <= 10
-                            && sim.game.board.get(plot).is_some_and(|tile| {
-                                tile.owner.is_none() && c6_sim::query::is_passable_land(tile)
-                            })
-                            && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
-                    })
-                    .unwrap()
-            });
-            sim.game.players.get_mut(actor).unwrap().discovered =
-                std::iter::once(origin).chain(destination).collect();
+        if destination.is_none() {
+            let adjacent = sim
+                .game
+                .board
+                .neighbors(origin)
+                .into_iter()
+                .find(|&plot| {
+                    sim.game.board.get(plot).unwrap().owner.is_none()
+                        && c6_sim::geography::passable(&sim.game, plot)
+                        && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+                })
+                .unwrap();
+            let tile = sim.game.board.get_mut(adjacent).unwrap();
+            tile.terrain = Terrain::Grassland;
+            tile.hills = false;
+            tile.feature = None;
+            tile.original_vegetation = OriginalVegetation::Absent;
+            sim.game.players.get_mut(actor).unwrap().discovered = [origin, adjacent].into();
         }
         let command = Command::UpgradeUnit { unit: warrior };
         sim.validate(actor, &command).unwrap_or_else(|error| {
             panic!(
-                "upgrade rejected with last unit {last_unit}, closed borders {closed_borders}, alternate plot {can_relocate}: {error}"
+                "upgrade rejected with last unit {last_unit}, closed borders {closed_borders}: {error}"
             )
         });
         let option = sim.player_view().unwrap().upgrade_option(warrior).unwrap();
@@ -389,16 +395,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
             },
         );
         assert!(!sim.game.units.contains(warrior));
-        let prefix = format!("Unit {} upgraded to unit ", warrior.0);
-        let replacement = UnitId(
-            report
-                .events
-                .iter()
-                .find_map(|event| event.strip_prefix(&prefix))
-                .unwrap()
-                .parse()
-                .unwrap(),
-        );
+        let replacement = reported_replacement(&report.events, warrior);
         assert_ne!(replacement, warrior);
         let next = if last_unit { PlayerId(1) } else { actor };
         assert_eq!(report.next_player, Some(next));
@@ -482,64 +479,42 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
 }
 
 #[test]
-fn stock_naval_upgrade_relocates_or_remains_unplaced_after_owner_defeat() {
-    for can_relocate in [true, false] {
-        let (mut sim, actor, galley, settler, landing) =
-            unfounded_maori_naval_upgrade_fixture("galley", "caravel");
-        let origin = sim.game.units.get(galley).unwrap().plot;
-        sim.execute(actor, Command::DisbandUnit { unit: settler })
-            .unwrap();
-        let player = sim.game.players.get_mut(actor).unwrap();
-        assert_eq!(player.units, vec![galley]);
-        player.discovered = std::iter::once(origin)
-            .chain(can_relocate.then_some(landing))
-            .collect();
-        let funds = player.gold.cents();
-        let resources = player.resources.clone();
+fn stock_naval_upgrade_remains_unplaced_with_adjacent_revealed_coast_after_owner_defeat() {
+    let (mut sim, actor, galley, settler, adjacent) =
+        unfounded_maori_naval_upgrade_fixture("galley", "caravel");
+    let origin = sim.game.units.get(galley).unwrap().plot;
+    sim.execute(actor, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    assert_eq!(player.units, vec![galley]);
+    player.discovered = [origin, adjacent].into();
+    let funds = player.gold.cents();
+    let resources = player.resources.clone();
 
-        let command = Command::UpgradeUnit { unit: galley };
-        sim.validate(actor, &command).unwrap();
-        let option = sim.player_view().unwrap().upgrade_option(galley).unwrap();
-        assert_eq!(option.target, "caravel");
-        assert_eq!(option.quote.gold, 36_000);
-        assert!(option.quote.resource.is_none());
-        let report = sim.execute(actor, command).unwrap();
+    let command = Command::UpgradeUnit { unit: galley };
+    sim.validate(actor, &command).unwrap();
+    let option = sim.player_view().unwrap().upgrade_option(galley).unwrap();
+    assert_eq!(option.target, "caravel");
+    assert_eq!(option.quote.gold, 36_000);
+    assert!(option.quote.resource.is_none());
+    let report = sim.execute(actor, command).unwrap();
 
-        let player = sim.game.players.get(actor).unwrap();
-        assert!(!player.alive);
-        assert!(!sim.game.units.contains(galley));
-        assert_eq!(player.gold.cents(), funds - 36_000);
-        assert_eq!(player.resources, resources);
-        assert_eq!(report.next_player, Some(PlayerId(1)));
-        let prefix = format!("Unit {} upgraded to unit ", galley.0);
-        let replacement = UnitId(
-            report
-                .events
-                .iter()
-                .find_map(|event| event.strip_prefix(&prefix))
-                .unwrap()
-                .parse()
-                .unwrap(),
-        );
-        let snapshot = sim.snapshot_json().unwrap();
-        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-        if can_relocate {
-            let successor = restored.game.units.get(replacement).unwrap();
-            assert_eq!(successor.owner, actor);
-            assert_eq!(successor.kind, "caravel");
-            assert_eq!(successor.plot, landing);
-            assert_eq!(successor.hp, 67);
-            assert_eq!(successor.experience, 7);
-            assert_eq!(successor.movement, MovementPoints::ZERO);
-            assert!(!successor.embarked);
-        } else {
-            assert!(!restored.game.units.contains(replacement));
-            let state = serde_json::to_value(&restored.game).unwrap();
-            let successor = &state["units"]["unplaced"][replacement.0.to_string()];
-            assert_eq!(successor["owner"], actor.0);
-            assert_eq!(successor["kind"], "caravel");
-        }
-    }
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(!player.alive);
+    assert!(!sim.game.units.contains(galley));
+    assert_eq!(player.gold.cents(), funds - 36_000);
+    assert_eq!(player.resources, resources);
+    assert_eq!(report.next_player, Some(PlayerId(1)));
+    let replacement = reported_replacement(&report.events, galley);
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(!restored.game.units.contains(replacement));
+    let state = serde_json::to_value(&restored.game).unwrap();
+    let successor = &state["units"]["unplaced"][replacement.0.to_string()];
+    assert_eq!(successor["owner"], actor.0);
+    assert_eq!(successor["kind"], "caravel");
+    assert_eq!(successor["upgrade"]["hp"], 67);
+    assert_eq!(successor["upgrade"]["experience"], 7);
 }
 
 #[test]
@@ -618,7 +593,8 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
         let material = option.quote.resource.unwrap();
         assert_eq!((material.resource.as_str(), material.amount), ("niter", 20));
 
-        let frigate = upgrade_replacement::upgrade(&mut sim, actor, quadrireme);
+        let report = sim.execute(actor, command).unwrap();
+        let frigate = reported_replacement(&report.events, quadrireme);
         let player = sim.game.players.get(actor).unwrap();
         assert_eq!(player.alive, !defeat_owner);
         assert_eq!(player.gold.cents(), funds - 33_000);
@@ -627,8 +603,8 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
             if defeat_owner { 20 } else { 0 }
         );
         assert_eq!(
-            sim.game.units.get(frigate).unwrap().plot,
-            if defeat_owner { landing } else { origin }
+            sim.game.units.get(frigate).map(|unit| unit.plot),
+            (!defeat_owner).then_some(origin)
         );
     }
 }
@@ -788,38 +764,14 @@ fn stock_unplaced_upgrade_can_be_disbanded_by_its_owner() {
 }
 
 #[test]
-fn stock_field_upgrade_rechecks_materials_when_relocated_into_city_territory() {
+fn stock_field_upgrade_does_not_collect_materials_when_its_requested_plot_is_impassable() {
     let (mut sim, actor, warrior, _) = unfounded_maori_upgrade_fixture();
     let origin = sim.game.units.get(warrior).unwrap().plot;
-    let city_state = sim.game.board.get(origin).unwrap().owner.unwrap();
-    let capital = sim.game.players.get(city_state).unwrap().capital.unwrap();
-    let city = sim.game.cities.get(capital).unwrap();
-    let landing = city
-        .territory
-        .iter()
-        .copied()
-        .find(|&plot| {
-            plot != origin
-                && plot != city.plot
-                && c6_sim::query::is_passable_land(sim.game.board.get(plot).unwrap())
-                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
-        })
-        .unwrap();
-    // Stage an illegal requested plot whose owner has no governing city there.
-    sim.game
-        .cities
-        .get_mut(capital)
-        .unwrap()
-        .territory
-        .remove(&origin);
     let tile = sim.game.board.get_mut(origin).unwrap();
     tile.terrain = Terrain::Mountain;
     tile.hills = false;
     tile.feature = None;
     tile.original_vegetation = OriginalVegetation::Absent;
-    let player = sim.game.players.get_mut(actor).unwrap();
-    player.discovered = [origin, landing].into();
-    player.resources.insert("iron".into(), 1);
 
     let quote = sim
         .player_view()
@@ -827,26 +779,27 @@ fn stock_field_upgrade_rechecks_materials_when_relocated_into_city_territory() {
         .upgrade_option(warrior)
         .unwrap()
         .quote;
-    assert!(quote.resource.is_none());
-    let funds = sim.game.players.get(actor).unwrap().gold.cents();
-    sim.execute(actor, Command::UpgradeUnit { unit: warrior })
+    let materials = quote.resource.unwrap();
+    assert_eq!(materials.resource, "iron");
+    assert!(materials.amount > 0);
+    let player = sim.game.players.get(actor).unwrap();
+    let funds = player.gold.cents();
+    let iron = player.resources["iron"];
+    let report = sim
+        .execute(actor, Command::UpgradeUnit { unit: warrior })
         .unwrap();
+    let successor = reported_replacement(&report.events, warrior);
 
     let player = sim.game.players.get(actor).unwrap();
     assert!(player.alive);
     assert_eq!(player.gold.cents(), funds - quote.gold);
-    assert_eq!(player.resources["iron"], 0);
-    let successor = player
-        .units
-        .iter()
-        .find_map(|&id| {
-            sim.game
-                .units
-                .get(id)
-                .filter(|unit| unit.kind == "man_at_arms")
-        })
-        .unwrap();
-    assert_eq!(successor.plot, landing);
+    assert_eq!(player.resources["iron"], iron);
+    assert!(!sim.game.units.contains(successor));
+    let state = serde_json::to_value(&sim.game).unwrap();
+    assert_eq!(
+        state["units"]["unplaced"][successor.0.to_string()]["kind"],
+        "man_at_arms"
+    );
 }
 
 #[test]
