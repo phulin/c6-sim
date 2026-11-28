@@ -1359,8 +1359,7 @@ pub(crate) fn legacy_suzerain_count(
         .city_states
         .iter()
         .filter(|(id, state)| {
-            crate::diplomacy::city_state_definition(state.identity.key())
-                .is_some_and(|d| d.category == category)
+            crate::diplomacy::city_state_definition(state.identity).category == category
                 && crate::diplomacy::suzerain(game, **id) == Some(actor)
         })
         .take(2)

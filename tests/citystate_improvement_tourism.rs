@@ -71,11 +71,11 @@ fn fixture(kind: ImprovementKind) -> (Simulator, PlayerId, CityId, UnitId, PlotI
     p.units.push(builder);
     p.envoys.insert(PlayerId(2), 3);
     p.met.extend([PlayerId(1), PlayerId(2)]);
-    let key = match kind {
-        ImprovementKind::Alcazar => "granada",
-        ImprovementKind::Batey => "caguana",
-        ImprovementKind::ColossalHead => "la_venta",
-        ImprovementKind::Moai => "rapa_nui",
+    let identity = match kind {
+        ImprovementKind::Alcazar => CityStateIdentity::Granada,
+        ImprovementKind::Batey => CityStateIdentity::Caguana,
+        ImprovementKind::ColossalHead => CityStateIdentity::LaVenta,
+        ImprovementKind::Moai => CityStateIdentity::RapaNui,
         _ => unreachable!(),
     };
     sim.game
@@ -84,7 +84,7 @@ fn fixture(kind: ImprovementKind) -> (Simulator, PlayerId, CityId, UnitId, PlotI
         .city_states
         .get_mut(&PlayerId(2))
         .unwrap()
-        .identity = CityStateIdentity::Other(key.into());
+        .identity = identity;
     // Close the rival border so base assertions isolate conversion.
     sim.game
         .players

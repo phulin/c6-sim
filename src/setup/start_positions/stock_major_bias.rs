@@ -1,5 +1,6 @@
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
+    diplomacy::CityStateIdentity,
     hex::{Board, Hex},
     ids::PlotId,
     model::{Plot, Terrain},
@@ -42,7 +43,7 @@ pub(super) fn assign_city_states(
     board: &Board,
     rng: &mut Rng,
     sites: &[PlotId],
-    keys: &[&str],
+    identities: &[CityStateIdentity],
     volcanoes: &[PlotId],
 ) -> Vec<Option<PlotId>> {
     let map = BiasMap {
@@ -50,7 +51,7 @@ pub(super) fn assign_city_states(
         volcanoes,
         feature_terrain_offsets: -2..=1,
     };
-    assign_to_seats(&map, rng, sites, keys.len(), |seat, tier| {
+    assign_to_seats(&map, rng, sites, identities.len(), |seat, tier| {
         if tier != StartBiasTier::One {
             return Vec::new();
         }
@@ -59,11 +60,12 @@ pub(super) fn assign_city_states(
             terrain: Terrain::Desert,
             hills: Some(false),
         };
-        match keys[seat] {
+        use CityStateIdentity::{Mogadishu, NanMadol, Nazca, RapaNui};
+        match identities[seat] {
             // Mogadishu inherits Lisbon's bias in Gathering Storm.
-            "mogadishu" | "nan_madol" => vec![Target::Bias(&COAST)],
-            "nazca" => vec![Target::Bias(&DESERT)],
-            "rapa_nui" => vec![Target::Volcano, Target::Bias(&COAST)],
+            Mogadishu | NanMadol => vec![Target::Bias(&COAST)],
+            Nazca => vec![Target::Bias(&DESERT)],
+            RapaNui => vec![Target::Volcano, Target::Bias(&COAST)],
             _ => Vec::new(),
         }
     })
@@ -563,7 +565,13 @@ mod tests {
         expected_rng.next_u64();
         expected_rng.next_u64();
         assert_eq!(
-            assign_city_states(&board, &mut rng, &sites, &["rapa_nui"], &volcanoes),
+            assign_city_states(
+                &board,
+                &mut rng,
+                &sites,
+                &[CityStateIdentity::RapaNui],
+                &volcanoes
+            ),
             [Some(inside)]
         );
         assert_eq!(rng, expected_rng);
@@ -575,17 +583,23 @@ mod tests {
         tile(&mut board, 8, 12).terrain = Terrain::Desert;
         expected_rng.next_u64();
         assert_eq!(
-            assign_city_states(&board, &mut rng, &sites, &["nazca"], &volcanoes),
+            assign_city_states(
+                &board,
+                &mut rng,
+                &sites,
+                &[CityStateIdentity::Nazca],
+                &volcanoes
+            ),
             [Some(inside)]
         );
         assert_eq!(rng, expected_rng);
 
         tile(&mut board, 2, 12).terrain = Terrain::Coast;
         tile(&mut board, 11, 12).terrain = Terrain::Coast;
-        for key in ["mogadishu", "nan_madol"] {
+        for identity in [CityStateIdentity::Mogadishu, CityStateIdentity::NanMadol] {
             expected_rng.next_u64();
             assert_eq!(
-                assign_city_states(&board, &mut rng, &sites, &[key], &[]),
+                assign_city_states(&board, &mut rng, &sites, &[identity], &[]),
                 [Some(inside)]
             );
             assert_eq!(rng, expected_rng);
@@ -597,14 +611,14 @@ mod tests {
         let board = Board::new(44, 26, true, Plot::default());
         let mut rng = Rng::stock_gameplay(2);
         let sites: [PlotId; 12] = std::array::from_fn(|i| PlotId(i as u32));
-        let keys = ["brussels"; 12];
+        let identities = [CityStateIdentity::Brussels; 12];
         for (count, expected) in [
             (3, vec![sites[0], sites[2], sites[1]]),
             (4, sites[..4].to_vec()),
             (12, sites.to_vec()),
         ] {
             assert_eq!(
-                assign_city_states(&board, &mut rng, &sites[..count], &keys[..count], &[]),
+                assign_city_states(&board, &mut rng, &sites[..count], &identities[..count], &[]),
                 expected.into_iter().map(Some).collect::<Vec<_>>()
             );
         }

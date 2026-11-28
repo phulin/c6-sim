@@ -226,43 +226,6 @@ pub enum CityStateCategory {
     Industrial,
     Trade,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CityStateIdentity {
-    Geneva,
-    Kumasi,
-    Jerusalem,
-    Kabul,
-    Brussels,
-    Zanzibar,
-    Antananarivo,
-    Other(String),
-}
-impl CityStateIdentity {
-    pub fn key(&self) -> &str {
-        match self {
-            Self::Geneva => "geneva",
-            Self::Kumasi => "kumasi",
-            Self::Jerusalem => "jerusalem",
-            Self::Kabul => "kabul",
-            Self::Brussels => "brussels",
-            Self::Zanzibar => "zanzibar",
-            Self::Antananarivo => "antananarivo",
-            Self::Other(key) => key,
-        }
-    }
-    pub(crate) fn from_key(key: String) -> Self {
-        match key.as_str() {
-            "geneva" => Self::Geneva,
-            "kumasi" => Self::Kumasi,
-            "jerusalem" => Self::Jerusalem,
-            "kabul" => Self::Kabul,
-            "brussels" => Self::Brussels,
-            "zanzibar" => Self::Zanzibar,
-            "antananarivo" => Self::Antananarivo,
-            _ => Self::Other(key),
-        }
-    }
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CityState {
     pub identity: CityStateIdentity,
@@ -367,7 +330,15 @@ fn quest_major_recipient(game: &Game, actor: PlayerId) -> Option<&Player> {
 }
 
 fn validate_quest_recipient(game: &Game, actor: PlayerId, target: &PlayerId) -> Result<(), String> {
-    quest_issuer(game, actor).ok_or("city-state quest prerequisites unmet")?;
+    let player = quest_issuer(game, actor).ok_or("city-state quest prerequisites unmet")?;
+    if !game.systems.diplomacy.city_states.contains_key(&actor)
+        && !matches!(
+            player.civilization,
+            Some(PlayerCivilization::CityState(_) | PlayerCivilization::RandomCityState)
+        )
+    {
+        return Err("missing stock City-State identity".into());
+    }
     if game
         .systems
         .diplomacy
@@ -517,15 +488,18 @@ impl QuestIssuePlan {
         quest: &Quest,
     ) -> Result<Self, String> {
         validate_quest_offer(rules, game, issuer, &target, quest)?;
-        let registration = (!game.systems.diplomacy.city_states.contains_key(&issuer)).then(|| {
-            let index = game
-                .players
-                .iter()
-                .take_while(|(id, _)| *id != issuer)
-                .filter(|(_, p)| p.kind == PlayerKind::CityState)
-                .count();
-            CityStateRegistration::new(game.players.get(issuer).unwrap(), index)
-        });
+        let registration = (!game.systems.diplomacy.city_states.contains_key(&issuer))
+            .then(|| {
+                let index = game
+                    .players
+                    .iter()
+                    .take_while(|(id, _)| *id != issuer)
+                    .filter(|(_, p)| p.kind == PlayerKind::CityState)
+                    .count();
+                CityStateRegistration::new(game.players.get(issuer).unwrap(), index)
+                    .ok_or("missing stock City-State identity")
+            })
+            .transpose()?;
         Ok(Self {
             issuer,
             target,
@@ -1261,47 +1235,45 @@ pub(crate) fn settle_round_quests(rules: &Ruleset, game: &mut Game) -> Vec<Strin
     events
 }
 struct CityStateRegistration {
-    state: CityState,
-    roster_entry: Option<&'static CityStateDefinition>,
+    definition: &'static CityStateDefinition,
+    random: bool,
 }
 
 impl CityStateRegistration {
-    fn new(player: &Player, index: usize) -> Self {
-        use crate::model::PlayerCivilization;
-
-        let roster_entry = matches!(
-            player.civilization,
-            Some(PlayerCivilization::RandomCityState)
-        )
-        .then(|| &CITY_STATE_ROSTER[index % CITY_STATE_ROSTER.len()]);
-        let identity = match (&player.civilization, roster_entry) {
-            (_, Some(entry)) => CityStateIdentity::from_key(entry.key.to_owned()),
-            (Some(PlayerCivilization::CityState(identity)), _) => identity.clone(),
-            (Some(identity), _) => CityStateIdentity::from_key(identity.key().to_owned()),
-            (None, _) => CityStateIdentity::from_key(player.name.to_lowercase().replace(' ', "_")),
-        };
-        let category = roster_entry
-            .or_else(|| city_state_definition(identity.key()))
-            .map_or(CityStateCategory::Trade, |d| d.category);
-        Self {
-            state: CityState {
-                identity,
-                category,
-                quests: BTreeMap::new(),
-            },
-            roster_entry,
+    fn new(player: &Player, index: usize) -> Option<Self> {
+        match player.civilization {
+            Some(PlayerCivilization::CityState(identity)) => Some(Self {
+                definition: city_state_definition(identity),
+                random: false,
+            }),
+            Some(PlayerCivilization::RandomCityState) => Some(Self {
+                definition: &CITY_STATE_ROSTER[index % CITY_STATE_ROSTER.len()],
+                random: true,
+            }),
+            _ => None,
         }
     }
 
     fn insert(self, game: &mut Game, id: PlayerId) {
-        if let Some(entry) = self.roster_entry {
-            let p = game.players.get_mut(id).unwrap();
-            p.civilization = Some(crate::model::PlayerCivilization::CityState(
-                self.state.identity.clone(),
-            ));
-            p.name = entry.name.into();
+        let &CityStateDefinition {
+            identity,
+            category,
+            name,
+            ..
+        } = self.definition;
+        if self.random {
+            let player = game.players.get_mut(id).unwrap();
+            player.civilization = Some(PlayerCivilization::CityState(identity));
+            player.name = name.into();
         }
-        game.systems.diplomacy.city_states.insert(id, self.state);
+        game.systems.diplomacy.city_states.insert(
+            id,
+            CityState {
+                identity,
+                category,
+                quests: BTreeMap::new(),
+            },
+        );
     }
 }
 
@@ -1312,7 +1284,7 @@ pub fn ensure_city_states(game: &mut Game) {
         .filter(|(_, p)| p.kind == PlayerKind::CityState)
         .enumerate()
         .filter(|(_, (id, _))| !game.systems.diplomacy.city_states.contains_key(id))
-        .map(|(index, (id, player))| (id, CityStateRegistration::new(player, index)))
+        .filter_map(|(index, (id, player))| Some((id, CityStateRegistration::new(player, index)?)))
         .collect();
     for (id, registration) in missing {
         registration.insert(game, id);

@@ -188,20 +188,20 @@ fn every_governor_tree_is_reachable_and_rejects_unowned_titles() {
 }
 #[test]
 fn full_roster_has_unique_keys_and_real_categories() {
-    let keys: std::collections::BTreeSet<_> = d::CITY_STATE_ROSTER.iter().map(|s| s.key).collect();
+    let keys: std::collections::BTreeSet<_> = d::CITY_STATE_ROSTER
+        .iter()
+        .map(|s| s.identity.key())
+        .collect();
     assert_eq!(keys.len(), 48);
     for def in d::CITY_STATE_ROSTER {
-        assert_eq!(
-            d::city_state_definition(def.key).unwrap().ability,
-            def.ability
-        );
+        assert_eq!(d::city_state_definition(def.identity).ability, def.ability);
     }
     assert_eq!(
-        d::city_state_definition("nalanda").unwrap().content,
+        d::city_state_definition(CityStateIdentity::Nalanda).content,
         "babylon"
     );
     assert_eq!(
-        d::city_state_definition("mogadishu").unwrap().content,
+        d::city_state_definition(CityStateIdentity::Mogadishu).content,
         "portugal"
     );
 }
@@ -819,7 +819,7 @@ fn special_improvement_conditions_apply_after_loss_of_suzerainty() {
     let actor = PlayerId(0);
     let cs = PlayerId(2);
     let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
-    state.identity = CityStateIdentity::Other("nalanda".into());
+    state.identity = CityStateIdentity::Nalanda;
     state.category = d::CityStateCategory::Scientific;
     g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
     let plot = PlotId(0);
@@ -872,20 +872,20 @@ fn every_citystate_ability_requires_unique_peaceful_suzerainty() {
     let cs = PlayerId(2);
     for def in d::CITY_STATE_ROSTER {
         let state = g.systems.diplomacy.city_states.get_mut(&cs).unwrap();
-        state.identity = CityStateIdentity::Other(def.key.into());
+        state.identity = def.identity;
         state.category = def.category;
         g.players.get_mut(actor).unwrap().envoys.insert(cs, 3);
         g.players.get_mut(PlayerId(1)).unwrap().envoys.remove(&cs);
         assert!(
             d::has_suzerain_ability(&g, actor, def.ability),
             "{}",
-            def.key
+            def.identity.key()
         );
         g.players.get_mut(PlayerId(1)).unwrap().envoys.insert(cs, 3);
         assert!(
             !d::has_suzerain_ability(&g, actor, def.ability),
             "tie {}",
-            def.key
+            def.identity.key()
         );
     }
 }
@@ -1310,8 +1310,8 @@ fn stock_nihang_purchase_records_current_strength_once() {
     let center = game.cities.get(city).unwrap().plot;
     let lahore = PlayerId(2);
     let state = game.systems.diplomacy.city_states.get_mut(&lahore).unwrap();
-    state.identity = CityStateIdentity::Other("lahore".into());
-    state.category = d::city_state_definition("lahore").unwrap().category;
+    state.identity = CityStateIdentity::Lahore;
+    state.category = d::city_state_definition(CityStateIdentity::Lahore).category;
     let player = game.players.get_mut(owner).unwrap();
     player.envoys.insert(lahore, 3);
     player.faith = 100_000.into();

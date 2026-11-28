@@ -146,6 +146,9 @@ fn cs(s: &mut Simulator, envoys: u32) -> PlayerId {
     let id = s.game.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
+        civilization: Some(PlayerCivilization::CityState(
+            diplomacy::CityStateIdentity::Samarkand,
+        )),
         government: Some(GovernmentKind::Chiefdom),
         government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         ..Default::default()

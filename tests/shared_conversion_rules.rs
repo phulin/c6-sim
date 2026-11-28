@@ -156,7 +156,7 @@ fn fez(rules: &Ruleset, g: &mut Game, owner: PlayerId) -> PlayerId {
     let cs = g.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
-        civilization: Some(PlayerCivilization::RandomCityState),
+        civilization: Some(PlayerCivilization::CityState(CityStateIdentity::Fez)),
         government: Some(GovernmentKind::Chiefdom),
         government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         last_adopted_government_by_tier: Default::default(),
@@ -165,7 +165,7 @@ fn fez(rules: &Ruleset, g: &mut Game, owner: PlayerId) -> PlayerId {
     g.systems.diplomacy.city_states.insert(
         cs,
         CityState {
-            identity: CityStateIdentity::Other("fez".into()),
+            identity: CityStateIdentity::Fez,
             category: CityStateCategory::Scientific,
             quests: Default::default(),
         },

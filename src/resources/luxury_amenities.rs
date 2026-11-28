@@ -456,7 +456,7 @@ mod tests {
         game.systems.diplomacy.city_states.insert(
             city_state,
             CityState {
-                identity: CityStateIdentity::Other("brussels".into()),
+                identity: CityStateIdentity::Brussels,
                 category: CityStateCategory::Industrial,
                 quests: BTreeMap::new(),
             },

@@ -6,6 +6,8 @@ use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::model::LeaderKind;
 use crate::research::{ResearchKey, ResearchKind};
+mod identity;
+pub use identity::*;
 mod stock_quests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SuzerainAbility {
@@ -58,178 +60,6 @@ pub enum SuzerainAbility {
     Yerevan,
     Zanzibar,
 }
-#[derive(Clone, Copy, Debug)]
-pub struct CityStateDefinition {
-    pub key: &'static str,
-    pub name: &'static str,
-    pub category: CityStateCategory,
-    pub ability: SuzerainAbility,
-    pub content: &'static str,
-}
-macro_rules! cs {
-    ($key:literal,$name:literal,$cat:ident,$ability:ident,$content:literal) => {
-        CityStateDefinition {
-            key: $key,
-            name: $name,
-            category: CityStateCategory::$cat,
-            ability: SuzerainAbility::$ability,
-            content: $content,
-        }
-    };
-}
-pub const CITY_STATE_ROSTER: &[CityStateDefinition] = &[
-    cs!("akkad", "Akkad", Militaristic, Akkad, "gathering_storm"),
-    cs!("anshan", "Anshan", Scientific, Anshan, "babylon"),
-    cs!(
-        "antananarivo",
-        "Antananarivo",
-        Cultural,
-        Antananarivo,
-        "vikings"
-    ),
-    cs!("armagh", "Armagh", Religious, Armagh, "vikings"),
-    cs!("auckland", "Auckland", Industrial, Auckland, "vikings"),
-    cs!("ayutthaya", "Ayutthaya", Cultural, Ayutthaya, "portugal"),
-    cs!(
-        "bandar_brunei",
-        "Bandar Brunei",
-        Trade,
-        BandarBrunei,
-        "khmer_indonesia"
-    ),
-    cs!("bologna", "Bologna", Scientific, Bologna, "gathering_storm"),
-    cs!("brussels", "Brussels", Industrial, Brussels, "base"),
-    cs!(
-        "buenos_aires",
-        "Buenos Aires",
-        Industrial,
-        BuenosAires,
-        "base"
-    ),
-    cs!(
-        "caguana",
-        "Caguana",
-        Cultural,
-        Caguana,
-        "maya_gran_colombia"
-    ),
-    cs!("cahokia", "Cahokia", Trade, Cahokia, "gathering_storm"),
-    cs!("cardiff", "Cardiff", Industrial, Cardiff, "gathering_storm"),
-    cs!("chinguetti", "Chinguetti", Religious, Chinguetti, "babylon"),
-    cs!("fez", "Fez", Scientific, Fez, "gathering_storm"),
-    cs!("geneva", "Geneva", Scientific, Geneva, "base"),
-    cs!("granada", "Granada", Militaristic, Granada, "vikings"),
-    cs!("hattusa", "Hattusa", Scientific, Hattusa, "base"),
-    cs!("hong_kong", "Hong Kong", Industrial, HongKong, "base"),
-    cs!("hunza", "Hunza", Trade, Hunza, "maya_gran_colombia"),
-    cs!("jerusalem", "Jerusalem", Religious, Jerusalem, "base"),
-    cs!(
-        "johannesburg",
-        "Johannesburg",
-        Industrial,
-        Johannesburg,
-        "maya_gran_colombia"
-    ),
-    cs!("kabul", "Kabul", Militaristic, Kabul, "base"),
-    cs!("kandy", "Kandy", Religious, Kandy, "base"),
-    cs!("kumasi", "Kumasi", Cultural, Kumasi, "base"),
-    cs!("la_venta", "La Venta", Religious, LaVenta, "base"),
-    cs!(
-        "lahore",
-        "Lahore",
-        Militaristic,
-        Lahore,
-        "maya_gran_colombia"
-    ),
-    cs!(
-        "mexico_city",
-        "Mexico City",
-        Industrial,
-        MexicoCity,
-        "gathering_storm"
-    ),
-    cs!("mitla", "Mitla", Scientific, Mitla, "babylon"),
-    cs!("mogadishu", "Mogadishu", Trade, Mogadishu, "portugal"),
-    cs!(
-        "mohenjo_daro",
-        "Mohenjo-Daro",
-        Cultural,
-        MohenjoDaro,
-        "base"
-    ),
-    cs!("muscat", "Muscat", Trade, Muscat, "vikings"),
-    cs!("nalanda", "Nalanda", Scientific, Nalanda, "babylon"),
-    cs!("nan_madol", "Nan Madol", Cultural, NanMadol, "base"),
-    cs!("nazca", "Nazca", Religious, Nazca, "gathering_storm"),
-    cs!(
-        "ngazargamu",
-        "Ngazargamu",
-        Militaristic,
-        Ngazargamu,
-        "gathering_storm"
-    ),
-    cs!("preslav", "Preslav", Militaristic, Preslav, "base"),
-    cs!("rapa_nui", "Rapa Nui", Cultural, RapaNui, "gathering_storm"),
-    cs!("samarkand", "Samarkand", Trade, Samarkand, "babylon"),
-    cs!(
-        "singapore",
-        "Singapore",
-        Industrial,
-        Singapore,
-        "maya_gran_colombia"
-    ),
-    cs!("taruga", "Taruga", Scientific, Taruga, "maya_gran_colombia"),
-    cs!("valletta", "Valletta", Militaristic, Valletta, "base"),
-    cs!(
-        "vatican_city",
-        "Vatican City",
-        Religious,
-        VaticanCity,
-        "maya_gran_colombia"
-    ),
-    cs!("venice", "Venice", Trade, Venice, "byzantium_gaul"),
-    cs!("vilnius", "Vilnius", Cultural, Vilnius, "base"),
-    cs!("wolin", "Wolin", Militaristic, Wolin, "babylon"),
-    cs!("yerevan", "Yerevan", Religious, Yerevan, "base"),
-    cs!("zanzibar", "Zanzibar", Trade, Zanzibar, "base"),
-];
-/// Eligible identities in native Gathering Storm definition order.
-pub(crate) const STOCK_CITY_STATE_KEYS: &[&str] = &[
-    "brussels",
-    "buenos_aires",
-    "geneva",
-    "hattusa",
-    "hong_kong",
-    "bandar_brunei",
-    "jerusalem",
-    "kabul",
-    "kandy",
-    "kumasi",
-    "la_venta",
-    "mogadishu",
-    "mohenjo_daro",
-    "nan_madol",
-    "preslav",
-    "valletta",
-    "vilnius",
-    "yerevan",
-    "zanzibar",
-    "venice",
-    "anshan",
-    "akkad",
-    "bologna",
-    "cahokia",
-    "cardiff",
-    "fez",
-    "mexico_city",
-    "nazca",
-    "ngazargamu",
-    "rapa_nui",
-];
-
-pub fn city_state_definition(key: &str) -> Option<&'static CityStateDefinition> {
-    CITY_STATE_ROSTER.iter().find(|d| d.key == key)
-}
 pub fn has_suzerain_ability(game: &Game, actor: PlayerId, ability: SuzerainAbility) -> bool {
     // Only a living Major can have its own Suzerain ability. An alliance can
     // still grant one through a partner, so keep that path when alliances exist.
@@ -243,7 +73,7 @@ pub fn has_suzerain_ability(game: &Game, actor: PlayerId, ability: SuzerainAbili
     }
     game.systems.diplomacy.city_states.iter().any(|(&id, s)| {
         crate::congress::citystate_unique_allowed(game, s.category)
-            && city_state_definition(s.identity.key()).is_some_and(|d| d.ability == ability)
+            && city_state_definition(s.identity).ability == ability
             && (suzerain(game, id) == Some(actor) || alliance_shared_suzerain(game, actor, id))
             && !crate::systems::is_at_war(game, actor, id)
     })
@@ -1207,8 +1037,7 @@ pub(crate) fn citystate_resource_income(
         }
         if sovereign
             && crate::congress::citystate_unique_allowed(game, state.category)
-            && city_state_definition(state.identity.key())
-                .is_some_and(|definition| definition.ability == SuzerainAbility::Hattusa)
+            && state.identity == CityStateIdentity::Hattusa
         {
             for key in rules.resources.keys() {
                 if !has_domestic_deposit(key)
@@ -2385,12 +2214,10 @@ pub(crate) fn special_luxury_access_owners(
     };
     if !is_living_city_state(game, city_state)
         || !crate::congress::citystate_unique_allowed(game, state.category)
-        || !city_state_definition(state.identity.key()).is_some_and(|definition| {
-            matches!(
-                definition.ability,
-                SuzerainAbility::Zanzibar | SuzerainAbility::BuenosAires
-            )
-        })
+        || !matches!(
+            state.identity,
+            CityStateIdentity::Zanzibar | CityStateIdentity::BuenosAires
+        )
     {
         return BTreeSet::new();
     }
@@ -3181,7 +3008,7 @@ pub(crate) fn observe_city_state(
         .collect();
     let highest = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
     CityStatePublicView {
-        identity: s.identity.clone(),
+        identity: s.identity,
         category: s.category,
         envoys: p.envoys.get(&cs).copied().unwrap_or(0),
         effective_envoys: effective_envoys(game, actor, cs),

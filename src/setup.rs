@@ -1,6 +1,5 @@
 //! Deterministic approximate setup. City-State selection and Future Era research
 //! use gameplay RNG before map generation uses the separate map stream.
-use crate::diplomacy::CityStateIdentity;
 use crate::model::ImprovementKind;
 #[cfg(test)]
 use crate::model::LeaderKind;
@@ -171,7 +170,8 @@ impl GameConfig {
 
 use crate::{
     diplomacy::{
-        CITY_STATE_ROSTER, CityStateDefinition, STOCK_CITY_STATE_KEYS, city_state_definition,
+        CITY_STATE_ROSTER, CityStateDefinition, CityStateIdentity, STOCK_CITY_STATES,
+        city_state_definition,
     },
     environment::RiverNetwork,
     hex::{Board, RiverEdge, river_edge},
@@ -190,23 +190,24 @@ fn pick_city_states(
     let mut eligible = BTreeSet::new();
     if let Some(keys) = keys {
         for key in keys {
-            let definition = city_state_definition(key)
+            let identity = CityStateIdentity::from_key(key)
                 .ok_or_else(|| format!("unknown city-state key {key:?}"))?;
-            if !eligible.insert(definition.key) {
+            if !eligible.insert(identity) {
                 return Err(format!("duplicate city-state key {key:?}"));
             }
         }
     }
 
-    let mut definitions: Vec<_> = STOCK_CITY_STATE_KEYS
+    let mut definitions: Vec<_> = STOCK_CITY_STATES
         .iter()
-        .filter(|&&key| keys.is_none() || eligible.remove(key))
-        .map(|key| city_state_definition(key).expect("stock City-State definition"))
+        .copied()
+        .filter(|identity| keys.is_none() || eligible.remove(identity))
+        .map(city_state_definition)
         .collect();
     definitions.extend(
         CITY_STATE_ROSTER
             .iter()
-            .filter(|definition| eligible.contains(definition.key)),
+            .filter(|definition| eligible.contains(&definition.identity)),
     );
 
     // The first resolution pass precedes slot allocation. Dependent count
@@ -787,16 +788,14 @@ pub fn new_game_with_roster(
         return Err("this Start Era requires a Trader for City-States".into());
     }
     for definition in &city_states {
-        let key = definition.key;
+        let identity = definition.identity;
         let player = Player {
             kind: PlayerKind::CityState,
-            civilization: Some(PlayerCivilization::CityState(CityStateIdentity::from_key(
-                key.into(),
-            ))),
+            civilization: Some(PlayerCivilization::CityState(identity)),
             ..Player::default()
         };
         preferences.push(start_positions::StartPreference {
-            biases: start_positions::city_state_biases(key),
+            biases: start_positions::city_state_biases(identity),
             opening_plots: start_era::opening_plot_count(rules, &player, &city_state_roster.units)?,
             ..Default::default()
         });
@@ -855,7 +854,7 @@ pub fn new_game_with_roster(
             .zip(city_state_preferences)
             .map(
                 |(definition, preference)| start_positions::CityStateStartPreference {
-                    key: definition.key,
+                    identity: definition.identity,
                     opening_plots: preference.opening_plots,
                 },
             )
@@ -983,7 +982,7 @@ pub fn new_game_with_roster(
             let definition = city_states[i - roster.len()];
             (
                 definition.name.into(),
-                PlayerCivilization::CityState(CityStateIdentity::from_key(definition.key.into())),
+                PlayerCivilization::CityState(definition.identity),
                 None,
                 PlayerKind::CityState,
             )
@@ -1460,16 +1459,24 @@ mod city_state_picker_tests {
 
     #[test]
     fn stock_resolution_first_pass_shuffles_even_without_seats() {
-        let mut pool: Vec<_> = STOCK_CITY_STATE_KEYS
+        let mut pool: Vec<_> = STOCK_CITY_STATES
             .iter()
-            .map(|key| city_state_definition(key).unwrap())
+            .copied()
+            .map(city_state_definition)
             .collect();
         let mut rng = Rng::stock_gameplay(591_941);
         shuffle_city_states(&mut pool, &mut rng);
         assert_eq!(rng.state, 899_892_879);
         assert_eq!(
-            pool[..3].iter().map(|entry| entry.key).collect::<Vec<_>>(),
-            ["anshan", "cardiff", "fez"]
+            pool[..3]
+                .iter()
+                .map(|entry| entry.identity)
+                .collect::<Vec<_>>(),
+            [
+                CityStateIdentity::Anshan,
+                CityStateIdentity::Cardiff,
+                CityStateIdentity::Fez
+            ]
         );
     }
 }

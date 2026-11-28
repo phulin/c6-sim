@@ -890,7 +890,7 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
         .city_states
         .get_mut(&state_id)
         .unwrap()
-        .identity = c6_sim::diplomacy::CityStateIdentity::Other("hattusa".into());
+        .identity = c6_sim::diplomacy::CityStateIdentity::Hattusa;
     let iron_tech = sim.rules.resources[ResourceKind::Iron]
         .reveal_technology
         .clone()

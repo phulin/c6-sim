@@ -1,9 +1,11 @@
 use super::city_state_opening::found_city_state_capital;
 use c6_sim::{
     Simulator,
-    diplomacy::{city_state_definition, has_suzerain_ability},
+    diplomacy::{
+        CITY_STATE_ROSTER, CityStateIdentity, city_state_definition, has_suzerain_ability,
+    },
     ids::PlayerId,
-    model::{Game, PlayerKind},
+    model::{Game, PlayerCivilization, PlayerKind},
     research::layout,
     rng::Rng,
     rules::Ruleset,
@@ -76,10 +78,13 @@ fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster
         .collect();
     for &id in &roster {
         let state = &sim.game.systems.diplomacy.city_states[&id];
-        let def = city_state_definition(state.identity.key()).unwrap();
+        let def = city_state_definition(state.identity);
         let player = sim.game.players.get(id).unwrap();
         assert_eq!(player.kind, PlayerKind::CityState);
-        assert_eq!(player.civilization.as_ref().unwrap().key(), def.key);
+        assert_eq!(
+            player.civilization,
+            Some(PlayerCivilization::CityState(def.identity))
+        );
         assert_eq!(player.name, def.name);
         assert_eq!(state.category, def.category);
         assert_eq!(player.capital, None);
@@ -113,7 +118,7 @@ fn picker_creates_named_cities_with_their_catalog_abilities_and_saves_the_roster
     }
     for id in roster {
         let state = &sim.game.systems.diplomacy.city_states[&id];
-        let def = city_state_definition(state.identity.key()).unwrap();
+        let def = city_state_definition(state.identity);
         sim.game
             .players
             .get_mut(PlayerId(0))
@@ -145,11 +150,11 @@ fn stock_picker_uses_the_dependent_count_permutation() {
         ["preslav", "geneva", "brussels", "rapa_nui", "buenos_aires"]
     );
     for (&id, state) in &game.systems.diplomacy.city_states {
-        let def = city_state_definition(state.identity.key()).unwrap();
+        let def = city_state_definition(state.identity);
         let player = game.players.get(id).unwrap();
         assert_eq!(
             (&*player.name, player.civilization.as_ref().unwrap().key()),
-            (def.name, def.key)
+            (def.name, def.identity.key())
         );
         assert_eq!(player.capital, None);
     }
@@ -303,4 +308,68 @@ fn cli_accepts_key_lists_and_rejects_invalid_keys_and_load_overrides() {
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains(error));
     }
+}
+
+#[test]
+fn stock_identities_keep_the_snapshot_wire_format() {
+    for &definition in CITY_STATE_ROSTER {
+        let identity = definition.identity;
+        let symbolic = match identity {
+            CityStateIdentity::Geneva => Some("Geneva"),
+            CityStateIdentity::Kumasi => Some("Kumasi"),
+            CityStateIdentity::Jerusalem => Some("Jerusalem"),
+            CityStateIdentity::Kabul => Some("Kabul"),
+            CityStateIdentity::Brussels => Some("Brussels"),
+            CityStateIdentity::Zanzibar => Some("Zanzibar"),
+            CityStateIdentity::Antananarivo => Some("Antananarivo"),
+            _ => None,
+        };
+        let keyed = format!(r#"{{"Other":"{}"}}"#, identity.key());
+        let canonical = symbolic.map_or_else(|| keyed.clone(), |name| format!(r#""{name}""#));
+        assert_eq!(serde_json::to_string(&identity).unwrap(), canonical);
+        assert_eq!(
+            serde_json::from_str::<CityStateIdentity>(&canonical).unwrap(),
+            identity
+        );
+        assert_eq!(
+            serde_json::from_str::<CityStateIdentity>(&keyed).unwrap(),
+            identity
+        );
+    }
+    assert!(serde_json::from_str::<CityStateIdentity>(r#"{"Other":"custom_city_state"}"#).is_err());
+}
+
+#[test]
+fn random_city_state_registration_keeps_its_seat_order() {
+    let rules = Ruleset::stock();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            city_states: 2,
+            city_state_pool: keys(&["kabul", "mogadishu"]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let seats: Vec<_> = game.systems.diplomacy.city_states.keys().copied().collect();
+    let random = seats[1];
+    let other_identity = game.systems.diplomacy.city_states[&seats[0]].identity;
+    game.systems.diplomacy.city_states.remove(&random);
+    game.players.get_mut(random).unwrap().civilization = Some(PlayerCivilization::RandomCityState);
+
+    c6_sim::diplomacy::ensure_city_states(&mut game);
+    let state = &game.systems.diplomacy.city_states[&random];
+    let player = game.players.get(random).unwrap();
+    let expected = city_state_definition(CityStateIdentity::Anshan);
+    assert_eq!(state.identity, expected.identity);
+    assert_eq!(state.category, expected.category);
+    assert_eq!(player.name, expected.name);
+    assert_eq!(
+        player.civilization,
+        Some(PlayerCivilization::CityState(expected.identity))
+    );
+    assert_eq!(
+        game.systems.diplomacy.city_states[&seats[0]].identity,
+        other_identity
+    );
 }

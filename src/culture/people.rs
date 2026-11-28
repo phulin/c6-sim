@@ -4618,7 +4618,7 @@ mod stock_timeline_tests {
 
         let mut expected_rng = Rng::stock_gameplay(game.seed);
         // The stock catalog is shuffled once even with no City-States to seat.
-        for size in (1..=crate::diplomacy::STOCK_CITY_STATE_KEYS.len() as u32).rev() {
+        for size in (1..=crate::diplomacy::STOCK_CITY_STATES.len() as u32).rev() {
             expected_rng.below(size).unwrap();
         }
         crate::research::layout::generate(&rules, &mut expected_rng).unwrap();

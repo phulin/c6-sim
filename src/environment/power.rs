@@ -436,7 +436,7 @@ pub(crate) fn refresh_cardiff_power(rules: &Ruleset, game: &mut Game, city_state
         .diplomacy
         .city_states
         .get(&city_state)
-        .is_none_or(|state| state.identity.key() != "cardiff")
+        .is_none_or(|state| state.identity != crate::diplomacy::CityStateIdentity::Cardiff)
     {
         return;
     }

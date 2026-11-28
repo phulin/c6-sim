@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::CityStateIdentity;
 use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -971,17 +972,19 @@ fn district_gold_alone_receives_transport_multiplier() {
     );
 }
 
-fn suzerain(g: &mut Game, key: &str) -> PlayerId {
+fn suzerain(g: &mut Game, identity: CityStateIdentity) -> PlayerId {
     let id = g.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
-        name: key.into(),
+        name: c6_sim::diplomacy::city_state_definition(identity)
+            .name
+            .into(),
         ..Default::default()
     });
     g.systems.diplomacy.city_states.insert(
         id,
         c6_sim::diplomacy::CityState {
-            identity: c6_sim::diplomacy::CityStateIdentity::Other(key.into()),
+            identity,
             category: c6_sim::diplomacy::CityStateCategory::Trade,
             quests: Default::default(),
         },
@@ -1052,8 +1055,8 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
     let baseline_gold = settle_gold(baseline.clone());
     assert_eq!(settle_gold(game.clone()) - baseline_gold, 200);
 
-    suzerain(&mut game, "bandar_brunei");
-    suzerain(&mut baseline, "bandar_brunei");
+    suzerain(&mut game, CityStateIdentity::BandarBrunei);
+    suzerain(&mut baseline, CityStateIdentity::BandarBrunei);
     assert_eq!(preview_gold(&game), base_gold + 400);
     game.systems.trade.trading_posts.remove(&destination);
     assert_eq!(preview_gold(&game), base_gold + 200);

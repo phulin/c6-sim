@@ -1,4 +1,5 @@
 //! Independent public-rules profile; these checks do not establish native parity.
+use c6_sim::diplomacy::CityStateIdentity;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -684,8 +685,8 @@ fn make_sea_around(game: &mut Game, coast: PlotId, keep_land: &[PlotId]) {
     }
 }
 
-fn scientific_city_state(s: &mut Simulator, name: &str) -> PlayerId {
-    use c6_sim::diplomacy::{CityState, CityStateCategory, CityStateIdentity};
+fn scientific_city_state(s: &mut Simulator, identity: CityStateIdentity) -> PlayerId {
+    use c6_sim::diplomacy::{CityState, CityStateCategory};
     let id = s.game.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
@@ -694,7 +695,7 @@ fn scientific_city_state(s: &mut Simulator, name: &str) -> PlayerId {
     s.game.systems.diplomacy.city_states.insert(
         id,
         CityState {
-            identity: CityStateIdentity::Other(name.into()),
+            identity,
             category: CityStateCategory::Scientific,
             quests: Default::default(),
         },
@@ -715,14 +716,14 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
     use c6_sim::ordinary_content::{self, PolicyEffect, WonderEffect};
     let (mut s, city) = fixture();
     let a = PlayerId(0);
-    scientific_city_state(&mut s, "bologna");
+    scientific_city_state(&mut s, CityStateIdentity::Bologna);
     s.game.world.wonders.insert(WonderKind::KilwaKisiwani, city);
     assert_eq!(
         ordinary_content::kilwa_city_yield_percent(&s.rules, &s.game, city).science,
         15
     );
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -50);
-    scientific_city_state(&mut s, "hattusa");
+    scientific_city_state(&mut s, CityStateIdentity::Hattusa);
     assert_eq!(
         ordinary_content::kilwa_city_yield_percent(&s.rules, &s.game, city).science,
         15
@@ -788,7 +789,7 @@ fn geneva_alliance_and_corporate_science_share_the_empire_bucket() {
     use c6_sim::diplomacy::{Alliance, AllianceKind};
     let (mut s, _) = fixture();
     let a = PlayerId(0);
-    scientific_city_state(&mut s, "geneva");
+    scientific_city_state(&mut s, CityStateIdentity::Geneva);
     let partner = s.game.players.insert(Player {
         alive: true,
         technologies: [TechnologyId::Pottery].into(),
@@ -1054,7 +1055,7 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
 fn recurring_extreme_rates_are_widened_and_clamped() {
     let (mut s, _) = fixture();
     let a = PlayerId(0);
-    scientific_city_state(&mut s, "geneva");
+    scientific_city_state(&mut s, CityStateIdentity::Geneva);
     s.game.players.get_mut(a).unwrap().modifiers.extend([
         modifier(Target::Player, i32::MAX),
         modifier(Target::Player, i32::MAX),

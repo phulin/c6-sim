@@ -92,7 +92,7 @@ fn akkad_and_tower_apply_their_independent_damage_against_medieval_walls() {
     sim.game.systems.diplomacy.city_states.insert(
         akkad,
         CityState {
-            identity: CityStateIdentity::Other("akkad".into()),
+            identity: CityStateIdentity::Akkad,
             category: CityStateCategory::Militaristic,
             quests: Default::default(),
         },

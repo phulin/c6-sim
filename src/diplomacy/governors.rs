@@ -1188,7 +1188,8 @@ pub(crate) fn modify_city_yields_for_build(
                 .amount(state.category, envoys);
             *field = field.saturating_add(bonus);
         }
-        if state.identity.key() == "antananarivo" && suzerain(game, cs) == Some(c.owner) {
+        if state.identity == CityStateIdentity::Antananarivo && suzerain(game, cs) == Some(c.owner)
+        {
             let n = game
                 .systems
                 .culture

@@ -1052,7 +1052,7 @@ fn foreign_founded_majority_capture_credits_actual_converter_fez_once() {
     g.systems.diplomacy.city_states.insert(
         cs,
         c6_sim::diplomacy::CityState {
-            identity: c6_sim::diplomacy::CityStateIdentity::Other("fez".into()),
+            identity: c6_sim::diplomacy::CityStateIdentity::Fez,
             category: c6_sim::diplomacy::CityStateCategory::Scientific,
             quests: Default::default(),
         },

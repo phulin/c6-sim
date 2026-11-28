@@ -450,7 +450,7 @@ fn buenos_aires_supplies_one_amenity_per_distinct_bonus_resource() {
     game.systems.diplomacy.city_states.insert(
         state,
         CityState {
-            identity: CityStateIdentity::Other("buenos_aires".into()),
+            identity: CityStateIdentity::BuenosAires,
             category: CityStateCategory::Industrial,
             quests: Default::default(),
         },

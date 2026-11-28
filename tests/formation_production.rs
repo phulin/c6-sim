@@ -1,4 +1,5 @@
 //! Public-rule coverage for the independent approximate simulator.
+use c6_sim::diplomacy::CityStateIdentity;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
@@ -143,7 +144,7 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
 
     let (mut s, city, _) = fixture();
     let actor = s.game.active_player;
-    let lahore = add_purchase_city_state(&mut s.game, "lahore");
+    let lahore = add_purchase_city_state(&mut s.game, CityStateIdentity::Lahore);
     let partner = s
         .game
         .players
@@ -284,8 +285,8 @@ fn nihang_faith_recruitment_applies_speed_facility_and_currency_modifiers() {
 
     let (mut s, city, _) = fixture();
     let actor = s.game.active_player;
-    let lahore = add_purchase_city_state(&mut s.game, "lahore");
-    let ngazargamu = add_purchase_city_state(&mut s.game, "ngazargamu");
+    let lahore = add_purchase_city_state(&mut s.game, CityStateIdentity::Lahore);
+    let ngazargamu = add_purchase_city_state(&mut s.game, CityStateIdentity::Ngazargamu);
     let player = s.game.players.get_mut(actor).unwrap();
     player.envoys.extend([(lahore, 3), (ngazargamu, 3)]);
     player
@@ -326,10 +327,10 @@ fn nihang_faith_recruitment_applies_speed_facility_and_currency_modifiers() {
     );
 }
 
-fn add_purchase_city_state(game: &mut Game, key: &str) -> PlayerId {
-    use c6_sim::diplomacy::{CityState, CityStateIdentity, city_state_definition};
+fn add_purchase_city_state(game: &mut Game, identity: CityStateIdentity) -> PlayerId {
+    use c6_sim::diplomacy::{CityState, city_state_definition};
 
-    let definition = city_state_definition(key).unwrap();
+    let definition = city_state_definition(identity);
     let player = game.players.insert(Player {
         alive: true,
         kind: PlayerKind::CityState,
@@ -338,7 +339,7 @@ fn add_purchase_city_state(game: &mut Game, key: &str) -> PlayerId {
     game.systems.diplomacy.city_states.insert(
         player,
         CityState {
-            identity: CityStateIdentity::Other(definition.key.into()),
+            identity,
             category: definition.category,
             quests: Default::default(),
         },

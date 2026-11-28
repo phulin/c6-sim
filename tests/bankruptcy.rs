@@ -504,6 +504,9 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     let city_state = sim.game.players.insert(c6_sim::model::Player {
         kind: c6_sim::model::PlayerKind::CityState,
         alive: true,
+        civilization: Some(c6_sim::model::PlayerCivilization::CityState(
+            c6_sim::diplomacy::CityStateIdentity::Samarkand,
+        )),
         ..Default::default()
     });
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, city_state);

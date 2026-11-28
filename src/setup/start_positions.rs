@@ -10,6 +10,7 @@ mod stock_regions;
 use super::resource_options::stock_feature_blocks_deposit;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
+    diplomacy::CityStateIdentity,
     geography::{
         ContinentStamp, WonderId, WonderInstance, wonder_allows_generated_resource, wonder_on_plot,
         wonder_passable,
@@ -96,8 +97,8 @@ pub(super) struct StockContinentsStarts {
     pub(super) city_state_starts: Vec<PlotId>,
 }
 
-pub(super) struct CityStateStartPreference<'a> {
-    pub(super) key: &'a str,
+pub(super) struct CityStateStartPreference {
+    pub(super) identity: CityStateIdentity,
     pub(super) opening_plots: usize,
 }
 
@@ -110,7 +111,7 @@ pub(super) fn choose_stock_continents_land_starts(
     continent_stamps: &[ContinentStamp],
     volcanoes: &[PlotId],
     major_preferences: &[StartPreference<'_>],
-    city_state_preferences: &[CityStateStartPreference<'_>],
+    city_state_preferences: &[CityStateStartPreference],
     map_rand: &mut Rng,
 ) -> Option<StockContinentsStarts> {
     let regions = stock_regions::major_regions(
@@ -151,12 +152,15 @@ pub(super) fn choose_stock_continents_land_starts(
     if city_state_sites.len() != city_state_preferences.len() {
         return None;
     }
-    let city_state_keys: Vec<_> = city_state_preferences.iter().map(|seat| seat.key).collect();
+    let city_state_identities: Vec<_> = city_state_preferences
+        .iter()
+        .map(|seat| seat.identity)
+        .collect();
     let city_state_starts: Vec<_> = stock_major_bias::assign_city_states(
         &adjusted,
         &mut rng,
         &city_state_sites,
-        &city_state_keys,
+        &city_state_identities,
         volcanoes,
     )
     .into_iter()
@@ -301,7 +305,7 @@ impl StartPreference<'_> {
     }
 }
 
-pub(super) fn city_state_biases(key: &str) -> &'static [TieredStartBias] {
+pub(super) fn city_state_biases(identity: CityStateIdentity) -> &'static [TieredStartBias] {
     const COAST: TieredStartBias = TieredStartBias {
         tier: StartBiasTier::One,
         target: StartBias::Coast,
@@ -313,9 +317,10 @@ pub(super) fn city_state_biases(key: &str) -> &'static [TieredStartBias] {
             hills: Some(false),
         },
     };
-    match key {
-        "mogadishu" | "nan_madol" | "rapa_nui" => &[COAST],
-        "nazca" => &[DESERT],
+    use CityStateIdentity::{Mogadishu, NanMadol, Nazca, RapaNui};
+    match identity {
+        Mogadishu | NanMadol | RapaNui => &[COAST],
+        Nazca => &[DESERT],
         _ => &[],
     }
 }
@@ -777,24 +782,25 @@ mod tests {
             ..Default::default()
         }; 8];
         majors[1].biases = &rules.civilizations[CivilizationKind::Japan].start_biases;
-        let city_state_keys = [
-            "brussels",
-            "geneva",
-            "hattusa",
-            "mogadishu",
-            "nan_madol",
-            "nazca",
-            "cardiff",
-            "rapa_nui",
-            "fez",
-            "bologna",
-            "mexico_city",
-            "zanzibar",
+        let city_state_identities = [
+            CityStateIdentity::Brussels,
+            CityStateIdentity::Geneva,
+            CityStateIdentity::Hattusa,
+            CityStateIdentity::Mogadishu,
+            CityStateIdentity::NanMadol,
+            CityStateIdentity::Nazca,
+            CityStateIdentity::Cardiff,
+            CityStateIdentity::RapaNui,
+            CityStateIdentity::Fez,
+            CityStateIdentity::Bologna,
+            CityStateIdentity::MexicoCity,
+            CityStateIdentity::Zanzibar,
         ];
-        let mut city_state_preferences = city_state_keys.map(|key| CityStateStartPreference {
-            key,
-            opening_plots: 1,
-        });
+        let mut city_state_preferences =
+            city_state_identities.map(|identity| CityStateStartPreference {
+                identity,
+                opening_plots: 1,
+            });
 
         let regions = stock_regions::major_regions(
             &stock_candidates::StockMajorStartCandidates {
@@ -837,7 +843,7 @@ mod tests {
             &expected_board,
             &mut expected_rng,
             &city_state_sites,
-            &city_state_keys,
+            &city_state_identities,
             volcanoes,
         )
         .into_iter()

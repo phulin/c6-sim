@@ -188,10 +188,16 @@ pub(crate) mod optional_player_civilization_key {
             "" => None,
             "barbarian" => Some(PlayerCivilization::Barbarian),
             "city_state" => Some(PlayerCivilization::RandomCityState),
-            key => Some(CivilizationKind::from_key(key).map_or_else(
-                || PlayerCivilization::CityState(CityStateIdentity::from_key(key.to_owned())),
-                PlayerCivilization::Major,
-            )),
+            key => Some(
+                CivilizationKind::from_key(key)
+                    .map(PlayerCivilization::Major)
+                    .or_else(|| CityStateIdentity::from_key(key).map(PlayerCivilization::CityState))
+                    .ok_or_else(|| {
+                        serde::de::Error::custom(format_args!(
+                            "unknown player civilization key {key:?}"
+                        ))
+                    })?,
+            ),
         })
     }
 }
@@ -282,8 +288,8 @@ mod tests {
         for (key, identity) in [
             ("city_state", PlayerCivilization::RandomCityState),
             (
-                "custom_city_state",
-                PlayerCivilization::CityState(CityStateIdentity::Other("custom_city_state".into())),
+                "akkad",
+                PlayerCivilization::CityState(CityStateIdentity::Akkad),
             ),
         ] {
             wire["civilization"] = serde_json::json!(key);
@@ -291,6 +297,8 @@ mod tests {
             assert_eq!(player.civilization, Some(identity));
             assert_eq!(serde_json::to_value(player).unwrap(), wire);
         }
+        wire["civilization"] = serde_json::json!("custom_city_state");
+        assert!(serde_json::from_value::<Player>(wire).is_err());
     }
 
     #[test]

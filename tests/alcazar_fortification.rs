@@ -75,7 +75,7 @@ fn grant_granada_suzerainty(game: &mut Game, actor: PlayerId) -> PlayerId {
     game.systems.diplomacy.city_states.insert(
         city_state,
         CityState {
-            identity: CityStateIdentity::Other("granada".into()),
+            identity: CityStateIdentity::Granada,
             category: CityStateCategory::Cultural,
             quests: Default::default(),
         },

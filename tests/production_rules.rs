@@ -602,7 +602,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
 
     add_suzerainty(
         &mut game,
-        CityStateIdentity::Other("auckland".into()),
+        CityStateIdentity::Auckland,
         CityStateCategory::Industrial,
     );
     let kabul = add_suzerainty(
@@ -627,7 +627,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
 
     let valletta = add_suzerainty(
         &mut game,
-        CityStateIdentity::Other("valletta".into()),
+        CityStateIdentity::Valletta,
         CityStateCategory::Militaristic,
     );
     let mut legacy_rules = rules.clone();
@@ -666,7 +666,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
 
     add_suzerainty(
         &mut game,
-        CityStateIdentity::Other("cardiff".into()),
+        CityStateIdentity::Cardiff,
         CityStateCategory::Industrial,
     );
     for definition in [&rules, &legacy_rules] {
