@@ -349,6 +349,12 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         &self.rules.construction.resources
     }
 
+    pub(crate) fn infrastructure(
+        &self,
+    ) -> &'a crate::civilization::infrastructure::CompiledInfrastructure {
+        &self.rules.infrastructure
+    }
+
     pub(crate) fn new(rules: &'a DecisionRules<'r>) -> Self {
         Self {
             rules,

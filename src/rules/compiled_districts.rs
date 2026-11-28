@@ -30,6 +30,10 @@ impl DistrictTypeNames {
 }
 
 impl DistrictKind {
+    pub(crate) fn id_for(&self, names: &Arc<DistrictTypeNames>) -> Option<DistrictTypeId> {
+        self.0.id_for(names)
+    }
+
     pub(crate) fn unbind(&mut self) {
         self.0.unbind();
     }
@@ -73,11 +77,15 @@ impl<'r> CompiledDistricts<'r> {
         }
     }
 
+    pub(super) fn names(&self) -> &Arc<DistrictTypeNames> {
+        &self.names
+    }
+
     pub(super) fn entry_for(
         &self,
         kind: &DistrictKind,
     ) -> Option<(&'r DistrictDef, &Prerequisites<'r>)> {
-        let id = kind.0.id_for(&self.names)?;
+        let id = kind.id_for(&self.names)?;
         self.entries
             .get(id.index())
             .map(|(def, requirements)| (*def, requirements))

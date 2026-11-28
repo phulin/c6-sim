@@ -39,6 +39,7 @@ pub(crate) struct DecisionRules<'r> {
     districts: compiled_districts::CompiledDistricts<'r>,
     wonders: compiled_wonders::CompiledWonders<'r>,
     building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
+    infrastructure: crate::civilization::infrastructure::CompiledInfrastructure,
     policies: compiled_policies::CompiledPolicies<'r>,
     construction: compiled_construction::CompiledConstruction<'r>,
 }
@@ -58,6 +59,24 @@ impl<'r> DecisionRules<'r> {
             research_domains,
             resource_names,
         );
+        let districts = compiled_districts::CompiledDistricts::new(
+            rules,
+            systems.district_types.as_ref().map_or_else(
+                || compiled_districts::DistrictTypeNames::new(rules),
+                std::sync::Arc::clone,
+            ),
+            &construction,
+        );
+        let building_names = if building_names.matches(rules) {
+            building_names
+        } else {
+            compiled_buildings::BuildingNames::new(rules)
+        };
+        let infrastructure = crate::civilization::infrastructure::CompiledInfrastructure::new(
+            rules,
+            std::sync::Arc::clone(&building_names),
+            std::sync::Arc::clone(districts.names()),
+        );
         Self {
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
             projects: compiled_projects::CompiledProjects::with_names(
@@ -65,14 +84,7 @@ impl<'r> DecisionRules<'r> {
                 project_names,
                 &construction,
             ),
-            districts: compiled_districts::CompiledDistricts::new(
-                rules,
-                systems.district_types.as_ref().map_or_else(
-                    || compiled_districts::DistrictTypeNames::new(rules),
-                    std::sync::Arc::clone,
-                ),
-                &construction,
-            ),
+            districts,
             improvements: compiled_improvements::CompiledImprovements::new(
                 rules,
                 systems.improvement_types.as_ref(),
@@ -84,11 +96,8 @@ impl<'r> DecisionRules<'r> {
             ),
             policies: compiled_policies::CompiledPolicies::new(&rules.policies, &construction),
             construction,
-            building_names: if building_names.matches(rules) {
-                building_names
-            } else {
-                compiled_buildings::BuildingNames::new(rules)
-            },
+            building_names,
+            infrastructure,
         }
     }
 }
