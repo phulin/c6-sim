@@ -25,6 +25,11 @@ pub enum Command {
         unit: UnitId,
         to: PlotId,
     },
+    /// Swap with the eligible friendly unit on the adjacent plot.
+    SwapUnits {
+        unit: UnitId,
+        to: PlotId,
+    },
     MoveTo {
         unit: UnitId,
         destination: PlotId,

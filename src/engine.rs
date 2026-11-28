@@ -18,6 +18,7 @@ pub use events::{
 pub const SNAPSHOT_VERSION: u32 = 60;
 mod commands;
 mod routes;
+pub(crate) use routes::stock_swap::allows_observed as allows_observed_swap;
 mod turn;
 use crate::{
     ids::*,
@@ -812,24 +813,35 @@ impl Simulator {
         let resume_routes = routes::resolves_gate(rules, game, actor, &action);
         let activation_rules =
             compiled.map(|(research, catalog)| (research, catalog.improvements()));
-        publication.start(game, &changes);
-        let actions::AppliedAction {
-            mut events,
-            movement,
-        } = actions::apply(rules, game, actor, action, activation_rules);
-        if let Some(unit) = routed_unit {
-            routes::advance(rules, game, unit, &mut events, publication);
-        }
-        if let Some(unit) = wanderer {
-            let members: Vec<_> = crate::tactics::movement_participants(game, unit).collect();
-            for member in members {
-                if let Some(state) = game.units.get_mut(member) {
-                    // Finish the tactical activation while keeping any pending Move To.
-                    state.movement = crate::MovementPoints::ZERO;
-                }
+        let (mut events, movement) = match action {
+            actions::PreparedAction::SwapUnits(plan) => {
+                let mut events = Vec::new();
+                routes::stock_swap::apply(rules, game, actor, plan, &mut events, publication);
+                (events, None)
             }
-        }
-        publication.publish(rules, game, &mut events, None, changes);
+            action => {
+                publication.start(game, &changes);
+                let actions::AppliedAction {
+                    mut events,
+                    movement,
+                } = actions::apply(rules, game, actor, action, activation_rules);
+                if let Some(unit) = routed_unit {
+                    routes::advance(rules, game, unit, &mut events, publication);
+                }
+                if let Some(unit) = wanderer {
+                    let members: Vec<_> =
+                        crate::tactics::movement_participants(game, unit).collect();
+                    for member in members {
+                        if let Some(state) = game.units.get_mut(member) {
+                            // Finish the tactical activation while keeping any pending Move To.
+                            state.movement = crate::MovementPoints::ZERO;
+                        }
+                    }
+                }
+                publication.publish(rules, game, &mut events, None, changes);
+                (events, movement)
+            }
+        };
         let mut resume_routes =
             resume_routes || (opening_turn, actor) != (game.turn, game.active_player);
         loop {

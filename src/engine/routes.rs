@@ -1,4 +1,6 @@
 //! Movement automation settles each step at the ordinary decision checkpoint.
+pub(in crate::engine) mod stock_swap;
+
 use super::{
     actions::{self, MovementAttempt, PreparedAction},
     events::PublicationState,
@@ -89,6 +91,16 @@ pub(super) fn execute_city_defense_order(
 ) -> bool {
     if blocked(rules, game) {
         return false;
+    }
+    if let Command::SwapUnits { unit, to } = command {
+        return stock_swap::execute_npc_request(
+            rules,
+            game,
+            actor,
+            (unit, to),
+            events,
+            publication,
+        );
     }
     let changes = publication.command(rules, game, actor, &command);
     let route = match command {

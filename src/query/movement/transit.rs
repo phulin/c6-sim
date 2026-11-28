@@ -383,7 +383,7 @@ pub(crate) fn prepare_stock_route_step(
             (id, unit, profile),
             to,
             super::EntryOptions {
-                classify_hidden: true,
+                knowledge: super::EntryKnowledge::ClassifyHidden,
                 formation_capture: true,
                 attack_placement,
                 excluded: &members,
@@ -509,7 +509,7 @@ pub(crate) fn prepare_transit(
                 (*id, unit, *profile),
                 to,
                 super::EntryOptions {
-                    classify_hidden: true,
+                    knowledge: super::EntryKnowledge::ClassifyHidden,
                     formation_capture: true,
                     excluded: &participants,
                     ..super::EntryOptions::default()

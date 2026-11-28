@@ -191,6 +191,20 @@ fn add_navigation(view: &PlayerView<'_>, units: &[(UnitId, &Unit)], out: &mut Ac
                 );
             }
         }
+        let swaps: Vec<_> = view
+            .swap_unit_destinations(id)
+            .into_iter()
+            .map(|to| Command::SwapUnits { unit: id, to })
+            .collect();
+        if !swaps.is_empty() {
+            out.push(
+                ActionFamily::Base(swaps),
+                Availability::Conditional {
+                    reason: "Swap Units requires an unobstructed move in both directions".into(),
+                },
+                Vec::new(),
+            );
+        }
         if can_found && view.founder_available(id) {
             out.push(
                 ActionFamily::FoundCity(view.founding_option(id)),

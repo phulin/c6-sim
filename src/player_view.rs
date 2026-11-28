@@ -363,6 +363,7 @@ impl<'g> PlayerView<'g> {
             Command::MoveUnit { unit, to } => Ok(self
                 .navigation(*unit)
                 .is_some_and(|navigation| navigation.accepts_step(*to))),
+            Command::SwapUnits { unit, to } => Ok(self.allows_swap(*unit, *to)),
             Command::MoveTo { unit, destination } => Ok(self
                 .navigation(*unit)
                 .is_some_and(|navigation| navigation.accepts_move_to(*destination))),
@@ -741,6 +742,27 @@ impl<'g> PlayerView<'g> {
         Navigation::new(self.rules, self.game, self.actor, unit)
             .ok()
             .map(|navigation| navigation.with_published_sightings(self.has_published_sightings()))
+    }
+
+    fn allows_swap(&self, unit: UnitId, to: PlotId) -> bool {
+        self.is_alive()
+            && self.can_offer_unit_orders()
+            && crate::engine::allows_observed_swap(self.rules, self.game, self.actor, unit, to)
+    }
+
+    /// Adjacent plots whose disclosed units and movement allow Swap Units.
+    pub fn swap_unit_destinations(&self, unit: UnitId) -> Vec<PlotId> {
+        let Some(mover) = self.game.units.get(unit).filter(|mover| {
+            self.rules.id == crate::content::STOCK_RULESET_ID
+                && mover.owner == self.actor
+                && !mover.movement.is_empty()
+        }) else {
+            return Vec::new();
+        };
+        let mut destinations = self.game.board.neighbors(mover.plot);
+        destinations.retain(|&to| self.allows_swap(unit, to));
+        destinations.sort_unstable();
+        destinations
     }
 
     /// Assess an order in an owned city. A denied order returns its disclosed reason.

@@ -2613,7 +2613,7 @@ pub(crate) fn great_person_slot_blocks_unit(
 }
 
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
-    matches!(assess_entry(rules, game, id, to, false), Entry::Known(landing) if landing.can_stop())
+    matches!(assess_entry(rules, game, id, to), Entry::Known(landing) if landing.can_stop())
 }
 
 #[derive(PartialEq, Eq)]
@@ -2622,9 +2622,17 @@ enum Entry {
     HiddenBlock,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum EntryKnowledge {
+    #[default]
+    Truth,
+    ClassifyHidden,
+    Disclosed,
+}
+
+#[derive(Clone, Copy, Default)]
 struct EntryOptions<'a> {
-    classify_hidden: bool,
+    knowledge: EntryKnowledge,
     formation_capture: bool,
     attack_placement: bool,
     excluded: &'a [UnitId],
@@ -2632,27 +2640,11 @@ struct EntryOptions<'a> {
 
 /// Classify blockers against the same facts used to resolve the step. A known
 /// obstruction takes precedence even if there is also a hidden obstruction.
-fn assess_entry(
-    rules: &Ruleset,
-    game: &Game,
-    id: UnitId,
-    to: PlotId,
-    classify_hidden: bool,
-) -> Entry {
+fn assess_entry(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Entry {
     let Some(u) = game.units.get(id) else {
         return Entry::Known(Landing::Blocked);
     };
-    assess_entry_for(
-        rules,
-        game,
-        id,
-        u,
-        to,
-        EntryOptions {
-            classify_hidden,
-            ..EntryOptions::default()
-        },
-    )
+    assess_entry_for(rules, game, id, u, to, EntryOptions::default())
 }
 
 fn assess_entry_for(
@@ -2664,11 +2656,13 @@ fn assess_entry_for(
     options: EntryOptions<'_>,
 ) -> Entry {
     let EntryOptions {
-        classify_hidden,
+        knowledge,
         formation_capture,
         attack_placement,
         excluded,
     } = options;
+    let classify_hidden = knowledge == EntryKnowledge::ClassifyHidden;
+    let disclosed_only = knowledge == EntryKnowledge::Disclosed;
     if crate::trade::is_trader(&u.kind) {
         return Entry::Known(Landing::Blocked);
     }
@@ -2732,8 +2726,9 @@ fn assess_entry_for(
         return Entry::Known(Landing::Blocked);
     }
     // Music Censorship is a foreign policy absent from the actor's view.
-    let mut hidden =
-        u.kind == "rock_band" && crate::rock_bands::may_enter(rules, game, id, to) == Some(false);
+    let mut hidden = !disclosed_only
+        && u.kind == "rock_band"
+        && crate::rock_bands::may_enter(rules, game, id, to) == Some(false);
     if hidden && !classify_hidden {
         return Entry::Known(Landing::Blocked);
     }
@@ -2751,6 +2746,15 @@ fn assess_entry_for(
         let arriving_on_deck = d.domain == Domain::Land && !embarked;
         let surface = bridge_deck.then_some(arriving_on_deck);
         for person in people {
+            if disclosed_only
+                && person.owner != u.owner
+                && !game
+                    .players
+                    .get(u.owner)
+                    .is_some_and(|p| p.visible.contains(&to))
+            {
+                continue;
+            }
             let hostile = at_war(game, u.owner, person.owner);
             let entry = person.landing(mover, d, u.owner, surface, hostile);
             if classify_hidden
@@ -2771,6 +2775,9 @@ fn assess_entry_for(
         }
         let mut enemy = None;
         for (other, v) in occupants {
+            if disclosed_only && !crate::visibility::unit_visible(rules, game, u.owner, other) {
+                continue;
+            }
             let hostile = at_war(game, u.owner, v.owner);
             if defensive_district.is_some() && hostile && v.hp > 0 {
                 movement::AttackPlacementEnemy::consider(

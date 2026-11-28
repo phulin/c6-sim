@@ -93,6 +93,7 @@ pub(super) enum PreparedAction<'r, C> {
         attempt: MovementAttempt,
         plan: query::movement::StepPlan,
     },
+    SwapUnits(super::routes::stock_swap::Plan),
     UnitOrder(crate::unit_orders::Plan),
     WanderNearCamp {
         unit: UnitId,
@@ -369,6 +370,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 },
                 plan,
             });
+        }
+        Command::SwapUnits { unit, to } => {
+            return super::routes::stock_swap::prepare(rules, game, actor, *unit, *to)
+                .map(PreparedAction::SwapUnits);
         }
         Command::DisbandUnit { unit } if game.units.get(*unit).is_none() => {
             return crate::unit_orders::Plan::prepare_unplaced_disband(rules, game, actor, *unit)
@@ -1360,6 +1365,7 @@ pub(super) fn apply(
             apply_move(rules, game, actor, &attempt, plan, &mut events);
             movement = Some(attempt);
         }
+        PreparedAction::SwapUnits(_) => unreachable!("Swap Units publishes each leg separately"),
         PreparedAction::UnitOrder(plan) => {
             if let Some(owner) = plan.apply(rules, game) {
                 events.push(format!(
@@ -1892,6 +1898,7 @@ fn apply_legacy(
         }
         Command::EndTurn => unreachable!("End Turn carries a prepared action"),
         Command::MoveUnit { .. }
+        | Command::SwapUnits { .. }
         | Command::FoundCity { .. }
         | Command::SetProduction { .. }
         | Command::EditProductionQueue { .. }

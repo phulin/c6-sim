@@ -1,5 +1,5 @@
 //! Movement costs from owned unit abilities and the facts of a single step.
-use super::{Entry, EntryOptions, Landing};
+use super::{Entry, EntryKnowledge, EntryOptions, Landing};
 use crate::{
     MovementPoints, RouteTier,
     content::STOCK_RULESET_ID,
@@ -154,6 +154,32 @@ pub(crate) fn wonder_surcharge(wonder: Option<NaturalWonder>) -> i32 {
                 | NaturalWonder::UbsunurHollow
         )
     ))
+}
+
+fn stock_plot_surcharges(tile: &Plot, wonder: Option<NaturalWonder>) -> [i32; 2] {
+    let feature = wooded(tile)
+        || tile
+            .feature
+            .is_some_and(|feature| feature == Feature::Marsh || feature.is_fire_affected());
+    [
+        i32::from(tile.hills),
+        wonder_surcharge(wonder) + i32::from(feature),
+    ]
+}
+
+/// Raw plot Move cost for the Swap Units readiness check on ordinary land.
+/// Stock land improvements add zero. Routes do not enter this cost.
+pub(crate) fn stock_swap_land_plot_cost(game: &Game, plot: PlotId) -> Option<MovementPoints> {
+    let tile = game.board.get(plot)?;
+    if super::is_water(tile) {
+        return None;
+    }
+    if tile.city.is_some() {
+        return Some(MovementPoints::ONE);
+    }
+    let wonder = crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind);
+    let [terrain, feature] = stock_plot_surcharges(tile, wonder);
+    Some(MovementPoints::from_whole(1 + terrain + feature))
 }
 
 fn religious_hostility(projector: Option<ReligionId>, target: ReligionId) -> bool {
@@ -881,13 +907,10 @@ impl StockEdgePrice {
     ) -> Self {
         let tile = step.to;
         let woods = wooded(tile);
-        let feature = woods
-            || tile
-                .feature
-                .is_some_and(|feature| feature == Feature::Marsh || feature.is_fire_affected());
+        let [terrain, feature] = stock_plot_surcharges(tile, step.natural_wonder);
         let surcharges = [
-            i32::from(tile.hills),
-            wonder_surcharge(step.natural_wonder) + i32::from(feature),
+            terrain,
+            feature,
             2 * i32::from(river),
             2 * i32::from(shore_discount.is_some()),
         ];
@@ -1083,9 +1106,9 @@ pub(super) fn truth_cost(
     to: PlotId,
 ) -> Result<MovementPoints, String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
-    let mut cost = member_cost(rules, game, id, to, false)?.0;
+    let mut cost = member_cost(rules, game, id, to, EntryOptions::default())?.0;
     for peer in tactics::movement_participants(game, id).skip(1) {
-        cost = cost.combine(member_cost(rules, game, peer, to, false)?.0);
+        cost = cost.combine(member_cost(rules, game, peer, to, EntryOptions::default())?.0);
     }
     let mut cost = cost
         .with_tunnel()
@@ -1396,6 +1419,56 @@ pub(crate) fn prepare_step(
     prepare_placement(rules, game, id, to, to)
 }
 
+/// Price an adjacent Swap Units leg against the live board. Only the specified
+/// counterpart's members may be treated as already leaving the destination.
+pub(crate) fn prepare_stock_swap_step(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    to: PlotId,
+    counterpart: Option<UnitId>,
+    disclosed_only: bool,
+) -> Result<StepPlan, String> {
+    let unit = game
+        .units
+        .get(id)
+        .ok_or("Swap Units participant is missing")?;
+    if game.board.distance(unit.plot, to) != Some(1) {
+        return Err("Swap Units requires adjacent plots".into());
+    }
+    if ordinary_move_stopped(rules, game, id) {
+        return Err("Swap Units participant is stopped by Zone of Control".into());
+    }
+    if super::remaining_movement(rules, game, id).is_empty() {
+        return Err("Swap Units participant has no usable movement".into());
+    }
+    let group = tactics::active_escort(rules, game, id);
+    if group.is_none() && tactics::is_escorted(game, id) {
+        return Err("Swap Units requires a co-located escort formation".into());
+    }
+    let mut excluded: Vec<_> = tactics::movement_participants(game, id).collect();
+    if let Some(counterpart) = counterpart {
+        excluded.extend(tactics::movement_participants(game, counterpart));
+    }
+    let knowledge = if disclosed_only {
+        EntryKnowledge::Disclosed
+    } else {
+        EntryKnowledge::Truth
+    };
+    resolve_step(
+        rules,
+        game,
+        id,
+        (to, to),
+        EntryOptions {
+            knowledge,
+            excluded: &excluded,
+            ..EntryOptions::default()
+        },
+        group,
+    )
+}
+
 pub(crate) fn prepare_placement(
     rules: &Ruleset,
     game: &Game,
@@ -1470,7 +1543,16 @@ pub(crate) fn prepare_placement(
             }
         }
     }
-    match resolve_step(rules, game, id, (to, destination), visible, group) {
+    let knowledge = if visible {
+        EntryKnowledge::ClassifyHidden
+    } else {
+        EntryKnowledge::Truth
+    };
+    let entry = EntryOptions {
+        knowledge,
+        ..EntryOptions::default()
+    };
+    match resolve_step(rules, game, id, (to, destination), entry, group) {
         Ok(plan) => Ok(plan),
         Err(_) if !visible || observed_tunnel && !truth_tunnel(rules, game, unit.plot, to) => {
             Ok(stopped_step(game, id))
@@ -1490,12 +1572,12 @@ fn resolve_step(
     game: &Game,
     id: UnitId,
     (to, destination): (PlotId, PlotId),
-    visible: bool,
+    entry: EntryOptions<'_>,
     group: Option<tactics::EscortGroup<'_>>,
 ) -> Result<StepPlan, String> {
-    let (mut cost, mut hidden_block) = member_cost(rules, game, id, to, visible)?;
+    let (mut cost, mut hidden_block) = member_cost(rules, game, id, to, entry)?;
     for peer in tactics::movement_participants(game, id).skip(1) {
-        let (peer_cost, peer_block) = member_cost(rules, game, peer, to, visible)?;
+        let (peer_cost, peer_block) = member_cost(rules, game, peer, to, entry)?;
         cost = cost.combine(peer_cost);
         hidden_block |= peer_block;
     }
@@ -1731,7 +1813,7 @@ pub(crate) fn quote_homeland_step(
         (id, unit, &profile),
         to,
         EntryOptions {
-            classify_hidden: true,
+            knowledge: EntryKnowledge::ClassifyHidden,
             excluded: ignored_combat,
             ..EntryOptions::default()
         },
@@ -1803,21 +1885,12 @@ fn member_cost(
     game: &Game,
     id: UnitId,
     to: PlotId,
-    classify_hidden: bool,
+    mut options: EntryOptions<'_>,
 ) -> Result<(StepCost, bool), String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
     let profile = StepCostProfile::read(rules, game, id).ok_or("unknown movement capabilities")?;
-    let (cost, entry) = member_cost_with_profile(
-        rules,
-        game,
-        (id, unit, &profile),
-        to,
-        EntryOptions {
-            classify_hidden,
-            formation_capture: true,
-            ..EntryOptions::default()
-        },
-    )?;
+    options.formation_capture = true;
+    let (cost, entry) = member_cost_with_profile(rules, game, (id, unit, &profile), to, options)?;
     match entry {
         Entry::Known(landing) if landing.can_stop() => Ok((cost, false)),
         Entry::HiddenBlock => Ok((cost, true)),
