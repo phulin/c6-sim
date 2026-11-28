@@ -589,6 +589,225 @@ mod tests {
         assert_eq!(arrivals[&c].travel.turn, 2);
     }
 
+    fn coastal_defense_fixture(terrains: &[Terrain]) -> (Ruleset, Game, UnitId) {
+        let mut board = Board::new(terrains.len() as u32, 1, false, Plot::default());
+        for (tile, &terrain) in board.plots.iter_mut().zip(terrains) {
+            tile.terrain = terrain;
+        }
+        let (rules, mut game, mover) = defense_fixture(board, PlotId(0));
+        let player = game.players.get_mut(FREE_CITIES).unwrap();
+        player.known_cliff_edges.clear();
+        player.technologies.insert("shipbuilding".into());
+        (rules, game, mover)
+    }
+
+    #[test]
+    fn operation_applies_actual_embarkation_to_hostile_coast_placement() {
+        let [origin, target] = [0, 1].map(PlotId);
+        for (mover_kind, source, mover_embarked, defender_kind, defender_embarked, reachable) in [
+            ("warrior", Terrain::Grassland, false, "warrior", true, true),
+            ("warrior", Terrain::Grassland, false, "galley", false, true),
+            ("warrior", Terrain::Coast, true, "warrior", true, false),
+            ("galley", Terrain::Coast, false, "warrior", true, true),
+        ] {
+            let (rules, mut game, mover) = coastal_defense_fixture(&[source, Terrain::Coast]);
+            let moving = game.units.get_mut(mover).unwrap();
+            moving.kind = mover_kind.into();
+            moving.embarked = mover_embarked;
+            let defender = add_warrior(&mut game, RIVAL, target);
+            let defending = game.units.get_mut(defender).unwrap();
+            defending.kind = defender_kind.into();
+            defending.embarked = defender_embarked;
+            for visible in [true, false] {
+                let arrivals = operation_arrivals(&rules, &game, mover);
+                assert_eq!(arrivals.contains_key(&target), reachable);
+                if reachable {
+                    assert_eq!(arrivals[&target].travel.remaining, MovementPoints::ZERO);
+                }
+                if visible && source == Terrain::Grassland && defender_embarked {
+                    let attack = crate::tactics::combat_assessment::Assessment::actor(
+                        &rules,
+                        &game,
+                        FREE_CITIES,
+                        mover,
+                    )
+                    .unwrap()
+                    .attack(
+                        crate::engine::AttackMode::Melee,
+                        crate::engine::AttackTarget::Plot(target),
+                    );
+                    assert_eq!(attack.err(), Some("land melee cannot attack onto water"));
+                    let facts = Facts {
+                        game: &game,
+                        actor: FREE_CITIES,
+                        player: game.players.get(FREE_CITIES).unwrap(),
+                    };
+                    for (published, allow_attack) in [(false, false), (false, true), (true, true)] {
+                        assert!(
+                            crate::unit_orders::plan_move_to_route(
+                                &rules,
+                                facts,
+                                published,
+                                mover,
+                                target,
+                                allow_attack,
+                            )
+                            .is_none()
+                        );
+                    }
+                }
+                game.players
+                    .get_mut(FREE_CITIES)
+                    .unwrap()
+                    .visible
+                    .remove(&target);
+            }
+            if source == Terrain::Grassland {
+                game.board.get_mut(origin).unwrap().hills = true;
+                game.board.set_cliff(origin, target, true);
+                assert!(!operation_plots(&rules, &game, mover).contains(&target));
+            }
+        }
+        let (rules, mut game, mover) =
+            coastal_defense_fixture(&[Terrain::Grassland, Terrain::Coast]);
+        let defender = add_warrior(&mut game, RIVAL, target);
+        game.units.get_mut(defender).unwrap().embarked = true;
+        game.players
+            .get_mut(FREE_CITIES)
+            .unwrap()
+            .technologies
+            .clear();
+        assert!(!operation_plots(&rules, &game, mover).contains(&target));
+    }
+
+    #[test]
+    fn operation_uses_actual_mover_embarkation_after_projecting_an_embark_edge() {
+        let [shore, coast, target] = [0, 1, 2].map(PlotId);
+        let (rules, mut game, mover) =
+            coastal_defense_fixture(&[Terrain::Grassland, Terrain::Coast, Terrain::Coast]);
+        let defender = add_warrior(&mut game, RIVAL, target);
+        game.units.get_mut(defender).unwrap().embarked = true;
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_ne!(arrivals[&coast].embarked, 0);
+        assert_eq!(arrivals[&target].travel.turn, 2);
+
+        game.board.get_mut(shore).unwrap().terrain = Terrain::Coast;
+        game.board.get_mut(coast).unwrap().terrain = Terrain::Grassland;
+        game.units.get_mut(mover).unwrap().embarked = true;
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&coast].embarked, 0);
+        assert!(!arrivals.contains_key(&target));
+    }
+
+    #[test]
+    fn operation_checks_dry_hostile_coast_landings_and_city_naval_access() {
+        let target = PlotId(1);
+        for (kind, embarked) in [("warrior", true), ("galley", false)] {
+            let (rules, mut game, mover) =
+                coastal_defense_fixture(&[Terrain::Coast, Terrain::Grassland]);
+            let unit = game.units.get_mut(mover).unwrap();
+            unit.kind = kind.into();
+            unit.embarked = embarked;
+            add_warrior(&mut game, RIVAL, target);
+            game.players
+                .get_mut(FREE_CITIES)
+                .unwrap()
+                .visible
+                .remove(&target);
+            assert_eq!(
+                operation_plots(&rules, &game, mover).contains(&target),
+                embarked
+            );
+
+            let city = enemy_district(
+                &mut game,
+                "city_center",
+                target,
+                target,
+                ConstructionStatus::Complete,
+                false,
+            );
+            assert!(operation_plots(&rules, &game, mover).contains(&target));
+
+            game.cities.get_mut(city).unwrap().naval_access = Some(false);
+            assert_eq!(
+                operation_plots(&rules, &game, mover).contains(&target),
+                embarked
+            );
+        }
+    }
+
+    #[test]
+    fn operation_checks_live_open_borders_and_neutral_units_in_fog() {
+        let target = PlotId(1);
+        let (rules, mut game, mover) = coastal_defense_fixture(&[Terrain::Coast, Terrain::Coast]);
+        game.units.get_mut(mover).unwrap().embarked = true;
+        game.diplomacy.relation_mut(FREE_CITIES, RIVAL).at_war = false;
+        game.players
+            .get_mut(RIVAL)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+        game.players
+            .get_mut(FREE_CITIES)
+            .unwrap()
+            .visible
+            .remove(&target);
+        game.board.get_mut(target).unwrap().owner = Some(RIVAL);
+        assert!(!operation_plots(&rules, &game, mover).contains(&target));
+
+        game.systems
+            .diplomacy
+            .treaties
+            .push(crate::diplomacy::Treaty {
+                agreement: 0,
+                from: RIVAL,
+                to: FREE_CITIES,
+                until: game.turn + 15,
+                terms: crate::diplomacy::Terms {
+                    open_borders: true,
+                    ..Default::default()
+                },
+            });
+        assert!(operation_plots(&rules, &game, mover).contains(&target));
+
+        let defender = add_warrior(&mut game, RIVAL, target);
+        let neutral = game.units.get_mut(defender).unwrap();
+        neutral.kind = "builder".into();
+        neutral.embarked = true;
+        assert!(!operation_plots(&rules, &game, mover).contains(&target));
+        let neutral = game.units.get_mut(defender).unwrap();
+        neutral.kind = "galley".into();
+        neutral.embarked = false;
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert!(arrivals[&target].travel.remaining > MovementPoints::ZERO);
+    }
+
+    #[test]
+    fn operation_selects_strongest_foreign_occupant_and_breaks_ties_by_entry_order() {
+        let target = PlotId(1);
+        for embarked_first in [true, false] {
+            let (rules, mut game, mover) =
+                coastal_defense_fixture(&[Terrain::Coast, Terrain::Coast]);
+            game.units.get_mut(mover).unwrap().embarked = true;
+            game.diplomacy.relation_mut(FREE_CITIES, RIVAL).at_war = false;
+            for embarked in [embarked_first, !embarked_first] {
+                let id = add_warrior(&mut game, RIVAL, target);
+                let unit = game.units.get_mut(id).unwrap();
+                unit.embarked = embarked;
+                if !embarked {
+                    unit.kind = "galley".into();
+                }
+            }
+            assert!(operation_plots(&rules, &game, mover).contains(&target));
+            game.players.get_mut(RIVAL).unwrap().era = crate::model::Era::Renaissance;
+            assert_eq!(
+                operation_plots(&rules, &game, mover).contains(&target),
+                !embarked_first
+            );
+        }
+    }
+
     #[test]
     fn operation_does_not_spend_extra_movement_on_an_enemy_builder() {
         let [a, b, c] = [0, 1, 2].map(PlotId);

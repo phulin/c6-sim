@@ -2055,6 +2055,70 @@ pub(crate) enum RouteLanding {
     Move,
     Attack,
     AttackPlacement,
+    OperationReachability { assault: bool },
+}
+
+/// City Defense's CanReach selects from the board's actual location layer.
+/// The projected route still checks the terrain and shore transition separately.
+pub(crate) fn stock_operation_landing_mode(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    (plot, tile): (PlotId, &Plot),
+    attacker: Option<UnitId>,
+) -> Option<RouteLanding> {
+    let Some(attacker) = attacker.and_then(|id| facts.owned_unit(id)) else {
+        return Some(RouteLanding::OperationReachability { assault: false });
+    };
+    let game = facts.game;
+    let mut foreign = None;
+    let mut enemy = None;
+    let consider = |best: &mut Option<(i32, bool)>, strength, embarked| {
+        if best.is_none_or(|(old, _)| strength > old) {
+            *best = Some((strength, embarked));
+        }
+    };
+    for occupant in game.main_plot_occupants_in_entry_order(rules, plot) {
+        let (owner, embarked, strength) = match occupant {
+            crate::model::MainPlotOccupant::Unit(id) => {
+                let unit = game.units.get(id).unwrap();
+                if unit.owner == attacker.owner || unit.hp <= 0 {
+                    continue;
+                }
+                let Some(definition) = rules.units.get_kind(&unit.kind) else {
+                    continue;
+                };
+                (
+                    unit.owner,
+                    unit.embarked,
+                    tactics::stock_raw_combat_strengths(rules, game, id, unit, definition).melee,
+                )
+            }
+            crate::model::MainPlotOccupant::GreatPerson(index) => {
+                let person = &game.systems.culture.people[index as usize];
+                if person.owner == attacker.owner || person.charges == 0 {
+                    continue;
+                }
+                (person.owner, person.embarked(game), 0)
+            }
+        };
+        consider(&mut foreign, strength, embarked);
+        if facts.at_war(owner) {
+            consider(&mut enemy, strength, embarked);
+        }
+    }
+    if attacker.embarked
+        && (enemy.is_some_and(|(_, embarked)| embarked)
+            || foreign.is_some_and(|(_, embarked)| embarked))
+    {
+        return None;
+    }
+    let assault = enemy.is_some()
+        || tile
+            .city
+            .and_then(|id| game.cities.get(id))
+            .is_some_and(|city| city.plot == plot && facts.at_war(city.owner))
+        || stock_enemy_defensive_district(rules, game, facts.actor(), plot, tile).is_some();
+    Some(RouteLanding::OperationReachability { assault })
 }
 
 fn fact_member_landing<'a>(
@@ -2066,10 +2130,18 @@ fn fact_member_landing<'a>(
     capabilities: impl FnOnce() -> Option<super::MovementCapabilities>,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
-    let assault = mode == RouteLanding::Attack;
-    let defensive_district = facts.stock_enemy_defensive_district(rules, plot);
+    let operation = matches!(mode, RouteLanding::OperationReachability { .. });
+    let assault = matches!(
+        mode,
+        RouteLanding::Attack | RouteLanding::OperationReachability { assault: true }
+    );
+    let defensive_district = if operation {
+        stock_enemy_defensive_district(rules, facts.game, facts.actor(), plot, tile)
+    } else {
+        facts.stock_enemy_defensive_district(rules, plot)
+    };
     if defensive_district.is_some_and(|district| {
-        mode == RouteLanding::Move
+        !assault && mode != RouteLanding::AttackPlacement
             || mode == RouteLanding::AttackPlacement && !garrison_depleted(district)
             || !may_enter_defensive_district(rules, facts.game, id, unit, def)
     }) {
@@ -2085,7 +2157,20 @@ fn fact_member_landing<'a>(
         || unit.kind == "archaeologist")
         .then(capabilities)
         .flatten();
-    if !assault && facts.protected(rules, tile, plot)
+    let protected = || {
+        if operation {
+            stock_neutral_defensive_district_blocks_entry(
+                rules,
+                facts.game,
+                facts.actor(),
+                plot,
+                tile,
+            )
+        } else {
+            facts.protected(rules, tile, plot)
+        }
+    };
+    if !assault && protected()
         || def.domain == Domain::Land
             && !water
             && !bridge.dry_exit_allowed(caps.is_some_and(|caps| caps.can_embark), unit.embarked)
@@ -2098,7 +2183,12 @@ fn fact_member_landing<'a>(
                     rules,
                     caps,
                     tile,
-                    !water && facts.naval_access(rules, plot),
+                    !water
+                        && if operation {
+                            crate::canals::naval_access(rules, facts.game, plot)
+                        } else {
+                            facts.naval_access(rules, plot)
+                        },
                 )
             } else {
                 !super::step_terrain_entry_allowed(caps, tile, false, bridge, unit.embarked)
@@ -2107,13 +2197,20 @@ fn fact_member_landing<'a>(
     {
         return Landing::Blocked;
     }
-    if !facts.visible(plot) {
+    if !operation && !facts.visible(plot) {
         return Landing::Open;
     }
     if facts
         .wonder(plot)
         .is_some_and(|wonder| !crate::geography::definition(wonder).passable)
-        || !assault && facts.foreign_city(plot, published)
+        || !assault
+            && if operation {
+                tile.city
+                    .and_then(|id| facts.game.cities.get(id))
+                    .is_some_and(|city| city.plot == plot && city.owner != unit.owner)
+            } else {
+                facts.foreign_city(plot, published)
+            }
         || !facts.territorial_entry(rules, unit, caps.as_ref(), tile.owner)
     {
         return Landing::Blocked;
@@ -2124,7 +2221,12 @@ fn fact_member_landing<'a>(
     let embarked = def.domain == Domain::Land && bridge.land_arrives_embarked(unit.embarked, water);
     let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
     let arriving_on_deck = def.domain == Domain::Land && !embarked;
-    let surface = facts.deck(rules, plot).then_some(arriving_on_deck);
+    let deck = if operation {
+        crate::bridges::deck(rules, facts.game, plot)
+    } else {
+        facts.deck(rules, plot)
+    };
+    let surface = deck.then_some(arriving_on_deck);
     let mut landing = Landing::Open;
     if facts.people_at(plot, |person| {
         landing = landing.combine(person.landing(
@@ -2296,6 +2398,7 @@ pub(crate) struct RouteEdgeFacts<'a, 'r> {
     to: PlotId,
     destination: &'a Plot,
     actual_terrain: bool,
+    operation_placement: bool,
     source: OnceCell<Option<&'a Plot>>,
     bridge: OnceCell<crate::bridges::Step>,
 }
@@ -2315,15 +2418,17 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             to,
             destination,
             actual_terrain: false,
+            operation_placement: false,
             source: OnceCell::new(),
             bridge: OnceCell::new(),
         }
     }
 
-    /// Stock NPC reachability prices terrain from the board, even at an unrevealed
-    /// frontier. Occupants and diplomacy still use the acting owner's observations.
-    pub(crate) fn with_actual_terrain(mut self) -> Self {
+    /// Stock NPC reachability prices terrain from the board. City Defense also
+    /// checks live placement facts on revealed plots.
+    pub(crate) fn with_actual_terrain(mut self, operation_placement: bool) -> Self {
         self.actual_terrain = true;
+        self.operation_placement = operation_placement;
         self
     }
 
@@ -2339,6 +2444,9 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
 
     fn bridge(&self) -> crate::bridges::Step {
         *self.bridge.get_or_init(|| {
+            if self.operation_placement {
+                return crate::bridges::step(self.rules, self.facts.game, self.from, self.to);
+            }
             self.facts.bridge_step_with_tiles(
                 self.rules,
                 (self.from, self.source()),
@@ -2406,9 +2514,14 @@ impl<'r> RouteMemberFacts<'r> {
         occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
     ) -> Landing {
         let (rules, facts, to) = (edge.rules, edge.facts, edge.to);
-        if facts.cliff_with(rules, unit, to, || {
-            (edge.source(), Some(edge.destination), edge.bridge())
-        }) {
+        let cliff = if edge.operation_placement {
+            crate::cliffs::blocked_for(rules, facts.game, unit, to)
+        } else {
+            facts.cliff_with(rules, unit, to, || {
+                (edge.source(), Some(edge.destination), edge.bridge())
+            })
+        };
+        if cliff {
             return Landing::Blocked;
         }
         fact_member_landing(

@@ -1,4 +1,4 @@
-//! Rebuild a route from disclosed map and unit facts.
+//! Route planning for player orders and stock NPC behavior.
 use crate::{
     MovementPoints,
     content::STOCK_RULESET_ID,
@@ -346,7 +346,8 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         } = self;
         let (rules, facts, published) = (*rules, *facts, *published);
         let to = edge.to;
-        let actual_terrain = matches!(goal, Goal::ReachableLand | Goal::OperationReachability);
+        let operation = matches!(goal, Goal::OperationReachability);
+        let actual_terrain = operation || matches!(goal, Goal::ReachableLand);
         let tile = if actual_terrain {
             let tile = facts.game.board.get(to)?;
             if matches!(goal, Goal::ReachableLand) && crate::query::is_water(tile)
@@ -360,6 +361,29 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
             facts.tile(to)?
         };
         let occupants = self.occupants.entry(to).or_insert_with(|| {
+            if operation {
+                return facts
+                    .game
+                    .units
+                    .iter()
+                    .filter_map(|(id, unit)| {
+                        (unit.plot == to
+                            && unit.hp > 0
+                            && !members.iter().any(|(member, _)| *member == id))
+                        .then(|| Occupant {
+                            id,
+                            owner: unit.owner,
+                            kind: &unit.kind,
+                            embarked: unit.embarked,
+                            hp: unit.hp,
+                            patrolling: crate::air::deployed(facts.game, id),
+                            grounded_at_airfield: crate::air::grounded_at_airfield(
+                                rules, facts.game, id, unit,
+                            ),
+                        })
+                    })
+                    .collect();
+            }
             let mut at = Vec::new();
             facts.units_at_with_publication(rules, to, published, |other| {
                 if (!actual_terrain || other.hp > 0)
@@ -377,36 +401,45 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         {
             return None;
         }
-        let attack_placement = can_attack_from
-            && self.allows_attack_placement
-            && (actual_terrain
-                || matches!(goal, Goal::Destination(destination) if *destination == to))
-            && facts.visible(to);
-        let zero_garrison = attack_placement
-            && facts
-                .stock_enemy_defensive_district(rules, to)
-                .is_some_and(movement::garrison_depleted);
-        let assault = attack_placement
-            && edge.adjacent
-            && self.attacker.is_some_and(|id| {
-                let (_, attacker) = members.iter().find(|(member, _)| *member == id).unwrap();
-                facts
-                    .move_to_target(rules, attacker, to, occupants)
-                    .is_some()
-            });
-        let mode = if assault {
-            RouteLanding::Attack
-        } else if zero_garrison {
-            RouteLanding::AttackPlacement
+        let can_attack = can_attack_from && self.allows_attack_placement;
+        let mode = if operation {
+            movement::stock_operation_landing_mode(
+                rules,
+                facts,
+                (to, tile),
+                self.attacker.filter(|_| can_attack),
+            )?
         } else {
-            RouteLanding::Move
+            let attack_placement = can_attack
+                && (actual_terrain
+                    || matches!(goal, Goal::Destination(destination) if *destination == to))
+                && facts.visible(to);
+            let zero_garrison = attack_placement
+                && facts
+                    .stock_enemy_defensive_district(rules, to)
+                    .is_some_and(movement::garrison_depleted);
+            let assault = attack_placement
+                && edge.adjacent
+                && self.attacker.is_some_and(|id| {
+                    let (_, attacker) = members.iter().find(|(member, _)| *member == id).unwrap();
+                    facts
+                        .move_to_target(rules, attacker, to, occupants)
+                        .is_some()
+                });
+            if assault {
+                RouteLanding::Attack
+            } else if zero_garrison {
+                RouteLanding::AttackPlacement
+            } else {
+                RouteLanding::Move
+            }
         };
         let mut landing = Landing::Open;
         let mut cost: Option<movement::StepCost> = None;
         let mut embarked = 0;
         let mut edge_facts = RouteEdgeFacts::new(rules, facts, members[0].1.plot, to, tile);
         if actual_terrain {
-            edge_facts = edge_facts.with_actual_terrain();
+            edge_facts = edge_facts.with_actual_terrain(operation);
         }
         for (index, ((_, member), member_facts)) in
             members.iter().zip(&self.member_facts).enumerate()
