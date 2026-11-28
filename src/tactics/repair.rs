@@ -1,5 +1,6 @@
 //! City production repairs; builders cannot repair district structures.
 use super::*;
+use crate::model::WonderKind;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RepairTarget {
     District(DistrictId),
@@ -27,10 +28,7 @@ pub fn validate_repair(
     if let RepairTarget::Wonder(plot) = target {
         let kind = crate::production::pillaged_wonder_at(game, city, *plot)
             .ok_or("pillaged Wonder does not belong to repair city")?;
-        let definition = rules
-            .wonders
-            .get(kind.as_str())
-            .ok_or("unknown repair Wonder")?;
+        let definition = rules.wonders.get(*kind).ok_or("unknown repair Wonder")?;
         {
             let owner = game
                 .players
@@ -39,7 +37,7 @@ pub fn validate_repair(
             if !crate::query::research_requirements_met(owner, &definition.requirements) {
                 return Err("repair prerequisites unmet".into());
             }
-            let prerequisites = stock_wonder_building_prerequisites(kind.as_str());
+            let prerequisites = stock_wonder_building_prerequisites(*kind);
             if !prerequisites.is_empty()
                 && !c.districts.iter().any(|id| {
                     game.districts.get(*id).is_some_and(|district| {
@@ -108,18 +106,18 @@ pub fn validate_repair(
     }
 }
 
-fn stock_wonder_building_prerequisites(wonder: &str) -> &'static [&'static str] {
+fn stock_wonder_building_prerequisites(wonder: WonderKind) -> &'static [&'static str] {
     match wonder {
-        "big_ben" => &["bank"],
-        "colosseum" => &["arena"],
-        "estadio_do_maracana" => &["stadium"],
-        "great_library" => &["library"],
-        "great_lighthouse" => &["lighthouse"],
-        "great_zimbabwe" => &["market"],
-        "mahabodhi_temple" => &["temple"],
-        "oxford_university" | "university_of_sankore" => &["university"],
-        "ruhr_valley" => &["factory"],
-        "terracotta_army" => &["barracks", "stable"],
+        WonderKind::BigBen => &["bank"],
+        WonderKind::Colosseum => &["arena"],
+        WonderKind::EstadioDoMaracana => &["stadium"],
+        WonderKind::GreatLibrary => &["library"],
+        WonderKind::GreatLighthouse => &["lighthouse"],
+        WonderKind::GreatZimbabwe => &["market"],
+        WonderKind::MahabodhiTemple => &["temple"],
+        WonderKind::OxfordUniversity | WonderKind::UniversityOfSankore => &["university"],
+        WonderKind::RuhrValley => &["factory"],
+        WonderKind::TerracottaArmy => &["barracks", "stable"],
         _ => &[],
     }
 }
@@ -153,7 +151,7 @@ pub fn repair_cost(
         }
         RepairTarget::Wonder(plot) => {
             let kind = crate::production::pillaged_wonder_at(game, city, *plot)?;
-            let cost = rules.wonders.get(kind.as_str())?.cost;
+            let cost = rules.wonders.get(*kind)?.cost;
             // Installed Wonders are pillaged by weapons of mass destruction.
             return Some(hundredths(stock_cost(game, whole_cost(cost)?)));
         }

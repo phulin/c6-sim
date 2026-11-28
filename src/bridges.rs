@@ -1,4 +1,5 @@
 //! Completed bridges retain raw Coast terrain. Custom bridges have directional decks.
+use crate::model::WonderKind;
 use crate::{
     hex::HexGeometry,
     ids::*,
@@ -6,7 +7,7 @@ use crate::{
     rules::{Domain, Ruleset},
 };
 
-const GOLDEN_GATE: &str = "golden_gate_bridge";
+const GOLDEN_GATE: WonderKind = WonderKind::GoldenGateBridge;
 
 #[derive(Clone, Copy, Default)]
 enum Deck {
@@ -117,7 +118,7 @@ impl Step {
     }
 }
 
-pub fn is_bridge(rules: &Ruleset, kind: &str) -> bool {
+pub fn is_bridge(rules: &Ruleset, kind: WonderKind) -> bool {
     rules
         .wonders
         .get(kind)
@@ -272,7 +273,7 @@ fn site_endpoints(
     site: &WonderSite,
 ) -> Option<[PlotId; 2]> {
     if site.status != crate::production::ConstructionStatus::Complete
-        || !is_bridge(rules, &site.kind)
+        || !is_bridge(rules, site.kind)
     {
         return None;
     }
@@ -293,7 +294,7 @@ pub fn deck(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
 pub(crate) fn stock_deck(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
     game.board
         .get(plot)
-        .is_some_and(|tile| tile.wonder.as_deref() == Some(GOLDEN_GATE))
+        .is_some_and(|tile| tile.wonder == Some(GOLDEN_GATE))
         && deck(rules, game, plot)
 }
 
@@ -427,8 +428,8 @@ pub(crate) fn normalize_legacy_embarkation(rules: &Ruleset, game: &mut Game) {
     }
 }
 
-pub(crate) fn complete(game: &mut Game, plot: PlotId, axis: u8, kind: &str) {
-    if kind == "golden_gate_bridge" {
+pub(crate) fn complete(game: &mut Game, plot: PlotId, axis: u8, kind: WonderKind) {
+    if kind == GOLDEN_GATE {
         complete_golden_gate(game, plot);
         return;
     }
@@ -476,18 +477,18 @@ pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String>
     for (&plot, site) in &game.world.wonder_sites {
         match site.layout {
             WonderLayout::Bridge { axis }
-                if !is_bridge(rules, &site.kind)
+                if !is_bridge(rules, site.kind)
                     || endpoints(game.board.geometry(), plot, axis).is_none() =>
             {
                 return Err("invalid bridge layout".into());
             }
             WonderLayout::Bridge { .. } => {}
-            _ if is_bridge(rules, &site.kind) => return Err("bridge lacks physical axis".into()),
+            _ if is_bridge(rules, site.kind) => return Err("bridge lacks physical axis".into()),
             _ => {}
         }
     }
     for (i, p) in game.board.plots.iter().enumerate() {
-        if p.wonder.as_ref().is_some_and(|k| is_bridge(rules, k))
+        if p.wonder.as_ref().is_some_and(|k| is_bridge(rules, *k))
             && !deck(rules, game, PlotId(i as u32))
         {
             return Err("completed bridge lacks physical site".into());
@@ -503,7 +504,7 @@ pub(crate) fn disclosed_deck(
 ) -> bool {
     site.zip(tile).is_some_and(|(site, tile)| {
         site.status == crate::production::ConstructionStatus::Complete
-            && is_bridge(rules, &site.kind)
+            && is_bridge(rules, site.kind)
             && matches!(site.layout, WonderLayout::Bridge { .. })
             && tile.wonder.as_ref() == Some(&site.kind)
             && tile.terrain == Terrain::Coast
@@ -552,20 +553,20 @@ mod traversal_tests {
         let ends = endpoints(game.board.geometry(), center, 0).unwrap();
         let site = WonderSite {
             city: CityId(999),
-            kind: "golden_gate_bridge".into(),
+            kind: GOLDEN_GATE,
             layout: WonderLayout::Bridge { axis: 0 },
             status: crate::production::ConstructionStatus::Complete,
             admitted_feature: None,
         };
         *game.board.get_mut(center).unwrap() = Plot {
             terrain: Terrain::Coast,
-            wonder: Some(site.kind.clone()),
+            wonder: Some(site.kind),
             ..Default::default()
         };
         for end in ends {
             *game.board.get_mut(end).unwrap() = Plot::default();
         }
-        game.world.wonders.insert(site.kind.clone(), site.city);
+        game.world.wonders.insert(site.kind, site.city);
         game.world.wonder_sites.insert(center, site);
         let player = game.players.get_mut(actor).unwrap();
         for at in [center, ends[0], ends[1]] {

@@ -443,7 +443,7 @@ fn policy_slot_grants_mut<'a>(
 
 fn wonder_policy_slot_grants<'a>(
     rules: &'a Ruleset,
-    wonder: &str,
+    wonder: WonderKind,
 ) -> impl Iterator<Item = PolicySlot> + 'a {
     rules
         .wonders
@@ -457,7 +457,7 @@ pub(crate) fn prepare_wonder_policy_slot_grants(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    wonder: &str,
+    wonder: WonderKind,
 ) {
     if game
         .players
@@ -475,7 +475,7 @@ pub(crate) fn register_wonder_policy_slot_grants(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    wonder: &str,
+    wonder: WonderKind,
 ) {
     let mut grants = wonder_policy_slot_grants(rules, wonder).peekable();
     if grants.peek().is_some() {
@@ -507,7 +507,7 @@ pub(crate) fn detach_wonder_policy_slot_grants(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    wonder: &str,
+    wonder: WonderKind,
 ) {
     detach_policy_slot_grants(rules, game, actor, wonder_policy_slot_grants(rules, wonder));
 }
@@ -521,12 +521,17 @@ pub(crate) fn move_city_policy_slot_grants(
 ) {
     // Completed stock Wonders register in Buildings table order on ownership change.
     // Other definitions retain deterministic key order and their declared effect order.
-    const STOCK_ORDER: [&str; 4] = ["alhambra", "forbidden_city", "potala_palace", "big_ben"];
+    const STOCK_ORDER: [WonderKind; 4] = [
+        WonderKind::Alhambra,
+        WonderKind::ForbiddenCity,
+        WonderKind::PotalaPalace,
+        WonderKind::BigBen,
+    ];
     let mut wonders: Vec<_> = game
         .world
         .operational_wonders()
         .filter(|&(_, &source)| source == city)
-        .map(|(kind, _)| kind.as_str())
+        .map(|(kind, _)| *kind)
         .collect();
     wonders.sort_by_key(|key| {
         STOCK_ORDER

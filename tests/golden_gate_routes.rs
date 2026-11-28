@@ -1,3 +1,4 @@
+use c6_sim::model::WonderKind;
 use c6_sim::{
     RouteTier, bridges, engine,
     hex::Board,
@@ -74,9 +75,9 @@ fn at(game: &Game, plot: PlotId, direction: usize, distance: usize) -> PlotId {
     game.board.id_at(hex).unwrap()
 }
 
-fn complete(rules: &Ruleset, game: &mut Game, city: CityId, bridge: PlotId, kind: &str) {
+fn complete(rules: &Ruleset, game: &mut Game, city: CityId, bridge: PlotId, kind: WonderKind) {
     let order = Production::Wonder {
-        kind: kind.into(),
+        kind: kind,
         plot: bridge,
         layout: WonderLayout::Bridge { axis: 0 },
     };
@@ -123,7 +124,13 @@ fn golden_gate_completion_grants_local_roads_and_clears_opposite_cliffs() {
     assert!(game.board.set_cliff(third_bank, bridge, true));
     assert!(game.board.set_cliff(third_bank, coast, true));
 
-    complete(&rules, &mut game, city, bridge, "golden_gate_bridge");
+    complete(
+        &rules,
+        &mut game,
+        city,
+        bridge,
+        WonderKind::GoldenGateBridge,
+    );
 
     let route = |plot| {
         let tile = game.board.get(plot).unwrap();
@@ -154,7 +161,13 @@ fn golden_gate_completion_preserves_an_equal_route_and_an_unpaired_cliff() {
     tile.route_pillaged = true;
     assert!(game.board.set_cliff(lone_bank, bridge, true));
 
-    complete(&rules, &mut game, city, bridge, "golden_gate_bridge");
+    complete(
+        &rules,
+        &mut game,
+        city,
+        bridge,
+        WonderKind::GoldenGateBridge,
+    );
 
     assert!(game.board.has_cliff(lone_bank, bridge));
     let tile = game.board.get(lone_bank).unwrap();
@@ -163,14 +176,14 @@ fn golden_gate_completion_preserves_an_equal_route_and_an_unpaired_cliff() {
 }
 
 #[test]
-fn custom_bridge_completion_upgrades_only_the_selected_endpoints() {
+fn directional_bridge_completion_upgrades_the_selected_endpoints() {
     let (mut rules, mut game, city, bridge) = fixture();
-    let definition = rules.wonders.remove("golden_gate_bridge").unwrap();
-    rules.wonders.insert("custom_bridge".into(), definition);
+    let definition = rules.wonders.remove(WonderKind::GoldenGateBridge).unwrap();
+    rules.wonders.insert(WonderKind::Oracle, definition);
     let third_bank = at(&game, bridge, 1, 1);
     game.board.get_mut(third_bank).unwrap().terrain = Terrain::Grassland;
 
-    complete(&rules, &mut game, city, bridge, "custom_bridge");
+    complete(&rules, &mut game, city, bridge, WonderKind::Oracle);
 
     for bank in bridges::endpoints(game.board.geometry(), bridge, 0).unwrap() {
         assert_eq!(game.board.get(bank).unwrap().road, RouteTier::Modern);

@@ -98,7 +98,7 @@ pub struct State {
     #[serde(default)]
     pub initialized_units: BTreeSet<UnitId>,
     #[serde(default)]
-    pub wonder_rewards: BTreeSet<String>,
+    pub wonder_rewards: BTreeSet<crate::model::WonderKind>,
     #[serde(default)]
     pub pending_unit_grants: Vec<PendingReligiousUnit>,
     /// Stock symbols chosen by founded religions, including defeated founders.
@@ -309,11 +309,11 @@ fn has_prophet_founding_wonder(
     game.world.wonders.iter().any(|(key, &owner_city)| {
         owner_city == city
             && (include_pillaged || !game.world.pillaged_wonders.contains(key))
-            && is_prophet_founding_wonder(rules, key.as_str())
+            && is_prophet_founding_wonder(rules, *key)
     })
 }
 
-fn is_prophet_founding_wonder(rules: &Ruleset, key: &str) -> bool {
+fn is_prophet_founding_wonder(rules: &Ruleset, key: WonderKind) -> bool {
     rules.wonders.get(key).is_some_and(|wonder| {
         wonder
             .effects
@@ -1211,8 +1211,8 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
         .get(plot)
         .and_then(|p| p.wonder.as_ref())
         .is_some_and(|key| {
-            game.world.operational_wonder(key) == Some(city)
-                && is_prophet_founding_wonder(rules, key.as_str())
+            game.world.operational_wonder(*key) == Some(city)
+                && is_prophet_founding_wonder(rules, *key)
         })
 }
 

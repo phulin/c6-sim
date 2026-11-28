@@ -1,5 +1,6 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
+use crate::model::WonderKind;
 use crate::{
     diplomacy::CityStateCategory,
     modifier::{
@@ -15,7 +16,7 @@ pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
-) -> impl Iterator<Item = (&'a str, CityId, &'a WonderEffect)> + 'a {
+) -> impl Iterator<Item = (WonderKind, CityId, &'a WonderEffect)> + 'a {
     owned_wonder_definitions(rules, game, actor)
         .flat_map(|(key, city, w)| w.effects.iter().map(move |effect| (key, city, effect)))
 }
@@ -24,16 +25,11 @@ pub(crate) fn owned_wonder_definitions<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
-) -> impl Iterator<Item = (&'a str, CityId, &'a WonderDef)> + 'a {
+) -> impl Iterator<Item = (WonderKind, CityId, &'a WonderDef)> + 'a {
     game.world
         .operational_wonders()
         .filter(move |(_, city)| game.cities.get(**city).is_some_and(|c| c.owner == actor))
-        .filter_map(|(key, city)| {
-            rules
-                .wonders
-                .get(key.as_str())
-                .map(|w| (key.as_str(), *city, w))
-        })
+        .filter_map(|(key, city)| rules.wonders.get(*key).map(|w| (*key, *city, w)))
 }
 pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> bool {
     game.cities
@@ -270,7 +266,7 @@ pub fn regional_wonder(
     game: &Game,
     source: CityId,
     target: CityId,
-    key: &str,
+    key: WonderKind,
     radius: u32,
 ) -> bool {
     let Some(c) = game.cities.get(target) else {
@@ -487,8 +483,8 @@ pub(crate) fn amenities_without_luxuries_or_modifiers(
     n + infrastructure_amenities(rules, game, city)
         + regional_buildings.unwrap_or_else(|| regional_building_amenities(rules, game, city))
 }
-pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
-    let (kind, owner) = game.world.wonders.get_key_value(key)?;
+pub fn wonder_plot(game: &Game, city: CityId, key: WonderKind) -> Option<PlotId> {
+    let (kind, owner) = game.world.wonders.get_key_value(&key)?;
     if *owner != city {
         return None;
     }
@@ -852,7 +848,7 @@ pub(crate) fn loyalty_wonder_areas<'a>(
             }
             let radius = rules
                 .wonders
-                .get(key.as_str())?
+                .get(*key)?
                 .effects
                 .iter()
                 .filter_map(|effect| match *effect {
@@ -862,7 +858,7 @@ pub(crate) fn loyalty_wonder_areas<'a>(
                 .max()?;
             Some(LoyaltyWonderArea {
                 source,
-                plot: wonder_plot(game, source, key)?,
+                plot: wonder_plot(game, source, *key)?,
                 radius,
             })
         })
@@ -1134,7 +1130,7 @@ pub fn grievances_do_not_decay(rules: &Ruleset, game: &Game, actor: PlayerId) ->
     active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoGrievanceDecay)
 }
 
-pub(crate) const BIOSPHERE_KEY: &str = "biosphere";
+pub(crate) const BIOSPHERE_KEY: WonderKind = WonderKind::Biosphere;
 pub(crate) const BIOSPHERE_APPEAL_PER_NEIGHBOR: i32 = 1;
 
 pub(crate) fn stock_flat_wonder_appeal(game: &Game, plot: PlotId, tile: &Plot) -> i32 {
@@ -1308,12 +1304,12 @@ pub(crate) fn kilwa_production_q8(
 ) -> i64 {
     let Some(source) = game
         .world
-        .operational_wonder("kilwa_kisiwani")
+        .operational_wonder(WonderKind::KilwaKisiwani)
         .filter(|&source| game.cities.get(source).is_some_and(|c| c.owner == owner))
     else {
         return 0;
     };
-    let Some(wonder) = rules.wonders.get("kilwa_kisiwani") else {
+    let Some(wonder) = rules.wonders.get(WonderKind::KilwaKisiwani) else {
         return 0;
     };
     use crate::production::percent_q8;

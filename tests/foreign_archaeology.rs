@@ -1,5 +1,5 @@
 //! Public-rule approximation: typed revelation and ordinary water archaeology.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -453,9 +453,9 @@ fn terracotta_is_owned_unit_permission_and_does_not_grant_other_civilians_access
     sim.game
         .world
         .wonders
-        .insert("terracotta_army".into(), city);
+        .insert(WonderKind::TerracottaArmy, city);
     let wonder_plot = sim.game.cities.get(city).unwrap().plot;
-    sim.game.board.get_mut(wonder_plot).unwrap().wonder = Some("terracotta_army".into());
+    sim.game.board.get_mut(wonder_plot).unwrap().wonder = Some(WonderKind::TerracottaArmy);
     let caps = c6_sim::query::movement_capabilities(&sim.rules, &sim.game, unit).unwrap();
     assert!(caps.archaeologist_borders);
     let sparse: c6_sim::query::MovementCapabilities =
@@ -678,7 +678,7 @@ fn terracotta_escort_checks_each_member_and_stale_border_observations_remain_con
     sim.game
         .world
         .wonders
-        .insert("terracotta_army".into(), city);
+        .insert(WonderKind::TerracottaArmy, city);
     let from = sim.game.units.get(unit).unwrap().plot;
     let order = Command::MoveUnit { unit, to: plot };
     assert!(sim.player_view().unwrap().allows(&order).unwrap());

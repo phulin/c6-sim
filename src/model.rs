@@ -18,7 +18,6 @@ use crate::{
         compiled_improvements::ImprovementTypeNames,
         compiled_projects::ProjectNames,
         compiled_units::UnitTypeNames,
-        compiled_wonders::WonderTypeNames,
     },
     store::Store,
 };
@@ -703,14 +702,6 @@ pub enum Production {
 impl Production {
     pub(crate) fn bind_building_kind(&mut self, names: Option<&Arc<BuildingNames>>) {
         if let Self::Building(kind) = self
-            && let Some(names) = names
-        {
-            kind.bind(names);
-        }
-    }
-
-    pub(crate) fn bind_wonder_kind(&mut self, names: Option<&Arc<WonderTypeNames>>) {
-        if let Self::Wonder { kind, .. } = self
             && let Some(names) = names
         {
             kind.bind(names);
@@ -2582,11 +2573,11 @@ pub struct World {
 }
 
 impl World {
-    pub fn operational_wonder(&self, kind: &str) -> Option<CityId> {
+    pub fn operational_wonder(&self, kind: WonderKind) -> Option<CityId> {
         self.wonders
-            .get(kind)
+            .get(&kind)
             .copied()
-            .filter(|_| !self.pillaged_wonders.contains(kind))
+            .filter(|_| !self.pillaged_wonders.contains(&kind))
     }
 
     pub fn operational_wonders(&self) -> impl Iterator<Item = (&WonderKind, &CityId)> {
@@ -2787,118 +2778,6 @@ impl Game {
                 .insert(DistrictSlotSite::District(id));
         }
         id
-    }
-
-    pub(crate) fn bind_wonder_types(&mut self, rules: &Ruleset) {
-        let names = match &self.systems.wonder_types {
-            Some(names) if names.matches(rules) => Arc::clone(names),
-            _ => {
-                let names = WonderTypeNames::new(rules);
-                self.systems.wonder_types = Some(Arc::clone(&names));
-                names
-            }
-        };
-        for kind in self.plot_wonders_mut() {
-            kind.bind(&names);
-        }
-        self.bind_wonder_records(&names);
-    }
-
-    // Placement and observation retain the installed identities of live and remembered plots.
-    pub(crate) fn ensure_wonder_types(&mut self, rules: &Ruleset) {
-        let Some(names) = self
-            .systems
-            .wonder_types
-            .as_ref()
-            .filter(|names| names.matches(rules))
-            .cloned()
-        else {
-            self.bind_wonder_types(rules);
-            return;
-        };
-        self.bind_wonder_records(&names);
-    }
-
-    fn bind_wonder_records(&mut self, names: &Arc<WonderTypeNames>) {
-        for site in self.world.wonder_sites.values_mut() {
-            site.kind.bind(names);
-        }
-        if self
-            .world
-            .wonders
-            .keys()
-            .any(|kind| !kind.is_bound_to(names))
-        {
-            self.world.wonders = std::mem::take(&mut self.world.wonders)
-                .into_iter()
-                .map(|(mut kind, city)| {
-                    kind.bind(names);
-                    (kind, city)
-                })
-                .collect();
-        }
-        if self
-            .world
-            .pillaged_wonders
-            .iter()
-            .any(|kind| !kind.is_bound_to(names))
-        {
-            self.world.pillaged_wonders = std::mem::take(&mut self.world.pillaged_wonders)
-                .into_iter()
-                .map(|mut kind| {
-                    kind.bind(names);
-                    kind
-                })
-                .collect();
-        }
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                item.bind_wonder_kind(Some(names));
-            }
-        }
-    }
-
-    pub(crate) fn unbind_wonder_types(&mut self) {
-        self.systems.wonder_types = None;
-        for kind in self.plot_wonders_mut() {
-            kind.unbind();
-        }
-        for site in self.world.wonder_sites.values_mut() {
-            site.kind.unbind();
-        }
-        self.world.wonders = std::mem::take(&mut self.world.wonders)
-            .into_iter()
-            .map(|(mut kind, city)| {
-                kind.unbind();
-                (kind, city)
-            })
-            .collect();
-        self.world.pillaged_wonders = std::mem::take(&mut self.world.pillaged_wonders)
-            .into_iter()
-            .map(|mut kind| {
-                kind.unbind();
-                kind
-            })
-            .collect();
-        for (_, city) in self.cities.iter_mut() {
-            for item in city.production_orders_mut() {
-                if let Production::Wonder { kind, .. } = item {
-                    kind.unbind();
-                }
-            }
-        }
-    }
-
-    fn plot_wonders_mut(&mut self) -> impl Iterator<Item = &mut WonderKind> {
-        self.board
-            .plots
-            .iter_mut()
-            .chain(
-                self.players
-                    .iter_mut()
-                    .flat_map(|(_, player)| player.known_plots.values_mut()),
-            )
-            .filter_map(|tile| tile.wonder.as_mut())
     }
 
     pub(crate) fn bind_unit_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {

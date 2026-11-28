@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::WonderKind;
 use crate::research::{self, ResearchKind};
 use crate::{
     city_economy, civilization,
@@ -511,8 +512,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::SetProduction { city, production } => {
             own_city(game, actor, *city)?;
-            let mut item = production.clone();
-            item.bind_wonder_kind(game.systems.wonder_types.as_ref());
+            let item = production.clone();
             query::construction::confirm_spatial_acquisition(
                 rules, game, *city, &item, None, catalog,
             )?;
@@ -3225,7 +3225,6 @@ pub(super) fn complete_production(
     placement: CompletionPlacement,
     events: &mut Vec<String>,
 ) {
-    item.bind_wonder_kind(game.systems.wonder_types.as_ref());
     item.bind_project_kind(game.systems.project_names.as_ref());
     let c = game.cities.get(city).unwrap();
     let actor = c.owner;
@@ -3454,40 +3453,30 @@ pub(super) fn complete_production(
         }
         Production::Wonder { kind, plot, layout } => {
             let previous_slots = crate::ordinary_content::policy_slots(rules, game, actor).ok();
-            {
-                crate::ordinary_content::prepare_wonder_policy_slot_grants(
-                    rules, game, actor, &kind,
-                );
-            }
+            crate::ordinary_content::prepare_wonder_policy_slot_grants(rules, game, actor, kind);
             crate::production::complete_wonder_site(rules, game, city, &kind, plot, &layout);
             if let crate::model::WonderLayout::Canal(plan) = &layout {
                 crate::canals::complete_sides(rules, game, city, plan);
             }
             if let crate::model::WonderLayout::Bridge { axis } = &layout {
-                crate::bridges::complete(game, plot, *axis, kind.as_str());
+                crate::bridges::complete(game, plot, *axis, kind);
             }
-            game.world.wonders.insert(kind.clone(), city);
-            {
-                if kind == "pyramids" {
-                    // The Builder that finished the Wonder can still have a charge to spend.
-                    crate::ordinary_content::grant_existing_builder_charges(
-                        rules, game, actor, city,
-                    );
-                }
-                events.push(format!("Completed wonder {kind}"));
-                crate::production::settle_wonder_race(rules, game, city, &completed_item, events);
-                crate::ordinary_content::register_wonder_policy_slot_grants(
-                    rules, game, actor, &kind,
-                );
+            game.world.wonders.insert(kind, city);
+            if kind == WonderKind::Pyramids {
+                // The Builder that finished the Wonder can still have a charge to spend.
+                crate::ordinary_content::grant_existing_builder_charges(rules, game, actor, city);
             }
-            if crate::environment::wonder_changes_free_power(rules, &kind) {
+            events.push(format!("Completed wonder {kind}"));
+            crate::production::settle_wonder_race(rules, game, city, &completed_item, events);
+            crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, actor, kind);
+            if crate::environment::wonder_changes_free_power(rules, kind) {
                 crate::environment::refresh_owner_free_power(rules, game, actor);
             }
             crate::diplomacy::settle_wonder_loyalty(rules, game, city);
             crate::government::slots_changed(rules, game, actor, previous_slots, false);
-            crate::religion::wonder_completed(rules, game, city, &kind);
+            crate::religion::wonder_completed(rules, game, city, kind);
             let era = rules
-                .wonder_unlock_era(&kind)
+                .wonder_unlock_era(kind)
                 .unwrap_or(crate::model::Era::Ancient);
             research_boosts::record(game, actor, BoostEvent::WonderCompleted { era });
         }

@@ -1,5 +1,5 @@
 use c6_sim::city_economy::FoodBank;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -385,7 +385,7 @@ fn a_rebelling_city_still_pressures_later_cities_during_its_owners_activation() 
 
 #[test]
 fn a_later_city_can_restore_loyalty_before_the_revolt_transfers() {
-    const WONDER: &str = "statue_of_liberty";
+    const WONDER: WonderKind = WonderKind::StatueOfLiberty;
     let (mut sim, rebelling, later) = neighboring_loyalty_cities();
     let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
     challenger.civilization = "england".into();
@@ -404,7 +404,7 @@ fn a_later_city_can_restore_loyalty_before_the_revolt_transfers() {
         game,
         later,
         Production::Wonder {
-            kind: WONDER.into(),
+            kind: WONDER,
             plot: site,
             layout: WonderLayout::SinglePlot,
         },
@@ -419,7 +419,7 @@ fn a_later_city_can_restore_loyalty_before_the_revolt_transfers() {
     );
 
     let report = sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
-    assert_eq!(sim.game.world.wonders.get(WONDER), Some(&later));
+    assert_eq!(sim.game.world.wonders.get(&WONDER), Some(&later));
     let restored = sim.game.cities.get(rebelling).unwrap();
     assert_eq!(restored.owner, OUTGOING);
     assert_eq!(restored.loyalty_units(), City::MAX_LOYALTY_UNITS);

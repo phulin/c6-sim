@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -1323,14 +1323,14 @@ fn keeping_a_stock_captured_city_does_not_restart_standing_orders() {
 #[test]
 fn military_capture_respects_the_new_owners_statue_of_liberty() {
     let (mut sim, host, city, _, _) = fixture();
-    let key = "statue_of_liberty";
+    let key = WonderKind::StatueOfLiberty;
     let site = PlotId(18);
-    sim.game.world.wonders.insert(key.into(), host);
+    sim.game.world.wonders.insert(key, host);
     sim.game.world.wonder_sites.insert(
         site,
         WonderSite {
             city: host,
-            kind: key.into(),
+            kind: key,
             layout: WonderLayout::default(),
             status: ConstructionStatus::Complete,
             admitted_feature: None,
@@ -1345,7 +1345,7 @@ fn military_capture_respects_the_new_owners_statue_of_liberty() {
     let tile = sim.game.board.get_mut(site).unwrap();
     tile.owner = Some(PlayerId(0));
     tile.terrain = Terrain::Coast;
-    tile.wonder = Some(key.into());
+    tile.wonder = Some(key);
     sim.game.cities.get_mut(city).unwrap().loyalty = 81;
     diplomacy::add_grievances(
         &mut sim.game,

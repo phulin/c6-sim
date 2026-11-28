@@ -1494,7 +1494,7 @@ pub(crate) fn prepare_placement(
                         || tile
                             .wonder
                             .as_ref()
-                            .is_some_and(|k| crate::canals::is_panama(rules, k)),
+                            .is_some_and(|k| crate::canals::is_panama(rules, *k)),
                     crate::bridges::known_step(rules, game, unit.owner, member_unit.plot, to),
                     member_unit.embarked,
                 ) {

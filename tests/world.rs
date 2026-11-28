@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
     content::stock_ruleset,
@@ -489,13 +489,13 @@ fn theater_adjacency_counts_actual_wonder_tiles_and_respects_placement() {
         p.district = None;
         p.wonder = None;
     }
-    game.world.wonders.insert("pyramids".into(), city);
+    game.world.wonders.insert(WonderKind::Pyramids, city);
     assert_eq!(
         query::district_adjacency(&rules, &game, center, DistrictKind::TheaterSquare),
         c6_sim::yields::Yields::ZERO
     );
     let wonder = neighbors[0];
-    game.board.get_mut(wonder).unwrap().wonder = Some("pyramids".into());
+    game.board.get_mut(wonder).unwrap().wonder = Some(WonderKind::Pyramids);
     assert_eq!(
         query::district_adjacency(&rules, &game, center, DistrictKind::TheaterSquare),
         rules.districts[DistrictKind::TheaterSquare]
@@ -704,7 +704,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     assert_eq!(query::trade_capacity(&rules, &game, owner), 4);
     rules
         .wonders
-        .get_mut("pyramids")
+        .get_mut(WonderKind::Pyramids)
         .unwrap()
         .modifiers
         .push(Modifier {
@@ -712,7 +712,7 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
             condition: Condition::Always,
             effect: Effect::TradeCapacity(4),
         });
-    game.world.wonders.insert("pyramids".into(), city);
+    game.world.wonders.insert(WonderKind::Pyramids, city);
     assert_eq!(query::trade_capacity(&rules, &game, owner), 8);
     game.world.wonders.clear();
     game.players.get_mut(owner).unwrap().modifiers.clear();
@@ -756,7 +756,7 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
     let baseline = query::unit_stats(&rules, &game, unit).unwrap().movement;
     rules
         .wonders
-        .get_mut("great_lighthouse")
+        .get_mut(WonderKind::GreatLighthouse)
         .unwrap()
         .modifiers
         .push(Modifier {
@@ -764,7 +764,7 @@ fn unit_modifiers_include_owned_wonders_and_unpillaged_buildings_once() {
             condition: Condition::Always,
             effect: Effect::Movement(2),
         });
-    game.world.wonders.insert("great_lighthouse".into(), city);
+    game.world.wonders.insert(WonderKind::GreatLighthouse, city);
     assert_eq!(
         query::unit_stats(&rules, &game, unit).unwrap().movement,
         baseline.with_whole_bonus(2)

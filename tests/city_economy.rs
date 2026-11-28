@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command, FoodBank, HappinessLevel},
     diplomacy::loyalty_breakdown,
@@ -2134,7 +2134,7 @@ fn semantic_pantheon_and_wonder_bonuses_change_their_actual_growth_counters() {
         economy::growth_percent(&rules, &game, city),
         base * 110 / 100
     );
-    game.world.wonders.insert("hanging_gardens".into(), city);
+    game.world.wonders.insert(WonderKind::HangingGardens, city);
     assert_eq!(
         economy::growth_percent(&rules, &game, city),
         base * 125 / 100

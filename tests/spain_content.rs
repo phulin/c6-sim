@@ -1,5 +1,5 @@
 //! Independent public-documentation profile, not native Civ VI parity.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -1699,7 +1699,7 @@ fn founded_faith_capture_awards_one_exodus_bonus_alongside_war_moment() {
             });
         }
         if taj {
-            g.world.wonders.insert("taj_mahal".into(), c[0]);
+            g.world.wonders.insert(WonderKind::TajMahal, c[0]);
         }
         g.players.get_mut(A).unwrap().religion = Some(own);
         faith(&mut g, c[0], own);

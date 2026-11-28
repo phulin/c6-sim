@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, GameConfig, Simulator, engine,
     government::GovernmentPhase,
@@ -313,7 +313,7 @@ fn district_policy_modifiers_validate_scope_operations_and_district_keys() {
     set_effect(&mut rules, PolicyEffect::CityYieldModifier(rule.clone()));
     rules
         .wonders
-        .get_mut("hanging_gardens")
+        .get_mut(WonderKind::HangingGardens)
         .unwrap()
         .modifier_rules
         .push(rule);
@@ -779,7 +779,7 @@ fn wonder_growth_requires_a_city_recipient_and_a_percentage() {
     let set_growth = |rules: &mut Ruleset, recipient, operation| {
         rules
             .wonders
-            .get_mut("hanging_gardens")
+            .get_mut(WonderKind::HangingGardens)
             .unwrap()
             .modifier_rules = vec![Rule {
             recipient,

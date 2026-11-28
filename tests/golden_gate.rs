@@ -1,5 +1,5 @@
 //! Golden Gate Bridge traversal and lifecycle regressions.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -123,7 +123,7 @@ fn finish(rules: &Ruleset, game: &mut Game, city: CityId) {
 
 fn bridge_order(plot: PlotId, axis: u8) -> Production {
     Production::Wonder {
-        kind: "golden_gate_bridge".into(),
+        kind: WonderKind::GoldenGateBridge,
         plot,
         layout: WonderLayout::Bridge { axis },
     }
@@ -176,7 +176,7 @@ fn completed_bridge_grants_roads_and_shore_technology_controls_dry_approach() {
             &mut game,
             city,
             Production::Wonder {
-                kind: "golden_gate_bridge".into(),
+                kind: WonderKind::GoldenGateBridge,
                 plot,
                 layout: WonderLayout::SinglePlot
             }
@@ -316,14 +316,14 @@ fn naval_arrival_uses_water_and_land_arrival_from_water_clears_embarkation() {
     );
 }
 #[test]
-fn definition_driven_custom_bridge_and_removed_capability() {
+fn directional_bridge_loses_its_deck_when_its_layout_is_removed() {
     let (mut rules, mut game, actor, city, plot, ends) = bridge_arena();
     let off = at(&game, plot, 1);
     game.board.get_mut(off).unwrap().terrain = Terrain::Grassland;
-    let def = rules.wonders.remove("golden_gate_bridge").unwrap();
-    rules.wonders.insert("custom_bridge".into(), def);
+    let def = rules.wonders.remove(WonderKind::GoldenGateBridge).unwrap();
+    rules.wonders.insert(WonderKind::Oracle, def);
     let order = Production::Wonder {
-        kind: "custom_bridge".into(),
+        kind: WonderKind::Oracle,
         plot,
         layout: WonderLayout::Bridge { axis: 0 },
     };
@@ -356,7 +356,7 @@ fn definition_driven_custom_bridge_and_removed_capability() {
     let game = sim.game;
     rules
         .wonders
-        .get_mut("custom_bridge")
+        .get_mut(WonderKind::Oracle)
         .unwrap()
         .placement
         .retain(|p| *p != c6_sim::ordinary_content::WonderPlacement::Bridge);
@@ -364,7 +364,7 @@ fn definition_driven_custom_bridge_and_removed_capability() {
     let (mut rules, mut game, _, city, plot, _) = bridge_arena();
     rules
         .wonders
-        .get_mut("golden_gate_bridge")
+        .get_mut(WonderKind::GoldenGateBridge)
         .unwrap()
         .placement
         .retain(|p| *p != c6_sim::ordinary_content::WonderPlacement::Bridge);
@@ -374,7 +374,7 @@ fn definition_driven_custom_bridge_and_removed_capability() {
         &mut game,
         city,
         Production::Wonder {
-            kind: "golden_gate_bridge".into(),
+            kind: WonderKind::GoldenGateBridge,
             plot,
             layout: WonderLayout::SinglePlot,
         },
@@ -469,13 +469,15 @@ fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId,
 }
 
 fn complete_trade_bridge(game: &mut Game, city: CityId, plot: PlotId, axis: u8) {
-    game.board.get_mut(plot).unwrap().wonder = Some("golden_gate_bridge".into());
-    game.world.wonders.insert("golden_gate_bridge".into(), city);
+    game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::GoldenGateBridge);
+    game.world
+        .wonders
+        .insert(WonderKind::GoldenGateBridge, city);
     game.world.wonder_sites.insert(
         plot,
         WonderSite {
             city,
-            kind: "golden_gate_bridge".into(),
+            kind: WonderKind::GoldenGateBridge,
             layout: WonderLayout::Bridge { axis },
             status: production::ConstructionStatus::Complete,
             admitted_feature: None,
@@ -555,13 +557,15 @@ fn trade_deck_itinerary_progression_yield_and_connection_loss() {
     let plot = line[3];
     water(&mut game, plot);
     assert!(trade::find_itinerary(&rules, &game, actor, from, to).is_none());
-    game.board.get_mut(plot).unwrap().wonder = Some("golden_gate_bridge".into());
-    game.world.wonders.insert("golden_gate_bridge".into(), from);
+    game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::GoldenGateBridge);
+    game.world
+        .wonders
+        .insert(WonderKind::GoldenGateBridge, from);
     game.world.wonder_sites.insert(
         plot,
         WonderSite {
             city: from,
-            kind: "golden_gate_bridge".into(),
+            kind: WonderKind::GoldenGateBridge,
             layout: WonderLayout::Bridge { axis: 0 },
             status: production::ConstructionStatus::Complete,
             admitted_feature: None,
@@ -747,13 +751,15 @@ fn maritime_trade_crosses_bridge_without_a_port_and_reembarks_afterward() {
         let end = at(&game, plot, d);
         game.board.get_mut(end).unwrap().terrain = Terrain::Grassland;
     }
-    game.board.get_mut(plot).unwrap().wonder = Some("golden_gate_bridge".into());
-    game.world.wonders.insert("golden_gate_bridge".into(), from);
+    game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::GoldenGateBridge);
+    game.world
+        .wonders
+        .insert(WonderKind::GoldenGateBridge, from);
     game.world.wonder_sites.insert(
         plot,
         WonderSite {
             city: from,
-            kind: "golden_gate_bridge".into(),
+            kind: WonderKind::GoldenGateBridge,
             layout: WonderLayout::Bridge { axis: 1 },
             status: production::ConstructionStatus::Complete,
             admitted_feature: None,

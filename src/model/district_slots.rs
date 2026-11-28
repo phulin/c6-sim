@@ -139,7 +139,7 @@ impl Game {
                 };
                 let wonder = self.world.wonder_sites.get(&plot)?;
                 (wonder.status == crate::production::ConstructionStatus::Complete)
-                    .then_some((site, wonder.kind.as_str()))
+                    .then_some((site, wonder.kind))
             })
             .collect();
         completed_wonders.sort_by_key(|&(_, kind)| {

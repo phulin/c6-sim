@@ -28,7 +28,7 @@ mod turn;
 use crate::civilization::is_district;
 use crate::{
     ids::*,
-    model::{City, District, Feature, Game, Phase, Player, PlayerKind, Unit},
+    model::{City, District, Feature, Game, Phase, Player, PlayerKind, Unit, WonderKind},
     modifier::UnitAcquisitionSource,
     research::planning::Compiled,
     rules::{DecisionRules, Ruleset, compiled_construction::ConstructionCatalog},
@@ -101,7 +101,6 @@ impl DecisionSession<'_> {
         };
         Compiled::unbind_membership(&mut oracle.game);
         oracle.game.unbind_building_types();
-        oracle.game.unbind_wonder_types();
         oracle.game.unbind_improvement_types();
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
@@ -644,7 +643,6 @@ impl Simulator {
         crate::city_economy::initialize_workforces(&rules, &mut game);
         crate::research::initialize_graphs(&rules, &mut game);
         crate::research::restore_legacy_queues(&rules, &mut game);
-        game.bind_wonder_types(&rules);
         game.bind_unit_types(&rules);
         game.bind_resource_types(&rules);
         game.bind_improvement_types(&rules);
@@ -736,7 +734,6 @@ impl Simulator {
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
         self.game.bind_civilization_and_leader_types(&self.rules);
-        self.game.ensure_wonder_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.ensure_resource_types(&self.rules);
         self.game.ensure_improvement_types(&self.rules);
@@ -919,7 +916,7 @@ fn legacy_fortification_digest_matches(rules: &Ruleset, digest: &str) -> Result<
 
     // The preceding stock catalog had the same definitions without these grants.
     let mut legacy = rules.clone();
-    for wonder in ["alhambra", "mont_st_michel"] {
+    for wonder in [WonderKind::Alhambra, WonderKind::MontStMichel] {
         let Some(definition) = legacy.wonders.get_mut(wonder) else {
             return Ok(false);
         };

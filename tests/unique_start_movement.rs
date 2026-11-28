@@ -2,6 +2,7 @@
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
+use c6_sim::model::WonderKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator,
     air::{Aircraft, Base},
@@ -210,7 +211,10 @@ fn great_lighthouse_movement_stacks_with_letters_of_marque_and_follows_current_o
         [privateer, galley, warrior, rival].map(|unit| unit_movement_bonus(rules, &s.game, unit))
     };
     assert_eq!(bonuses(&s.rules, &s), [2, 0, 0, 0]);
-    s.game.world.wonders.insert("great_lighthouse".into(), port);
+    s.game
+        .world
+        .wonders
+        .insert(WonderKind::GreatLighthouse, port);
     assert_eq!(bonuses(&s.rules, &s), [3, 1, 0, 0]);
     let base = s.rules.units["privateer"].movement;
     assert_eq!(
@@ -226,7 +230,7 @@ fn great_lighthouse_movement_stacks_with_letters_of_marque_and_follows_current_o
     assert_eq!(budget(&s, privateer), Mp::ZERO);
 
     let mut legacy = (*s.rules).clone();
-    let wonder = legacy.wonders.get_mut("great_lighthouse").unwrap();
+    let wonder = legacy.wonders.get_mut(WonderKind::GreatLighthouse).unwrap();
     let rule_count = wonder.modifier_rules.len();
     wonder.modifier_rules.retain(|rule| {
         rule.recipient != RecipientKind::Unit
@@ -336,7 +340,7 @@ fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
         let mut rules = (*s.rules).clone();
         rules
             .wonders
-            .get_mut("great_lighthouse")
+            .get_mut(WonderKind::GreatLighthouse)
             .unwrap()
             .modifier_rules = vec![rule];
         let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
@@ -355,7 +359,7 @@ fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
         let mut rules = (*s.rules).clone();
         rules
             .wonders
-            .get_mut("great_lighthouse")
+            .get_mut(WonderKind::GreatLighthouse)
             .unwrap()
             .modifier_rules = vec![rule];
         let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();

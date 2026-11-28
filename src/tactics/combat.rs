@@ -1,6 +1,5 @@
 //! Conditional promotion effects and support auras. All queries are pure.
 use super::*;
-use crate::model::DistrictKind;
 use PromotionId::*;
 /// The method used by the initiating side, shared by both sides of an encounter.
 /// Unit promotion class is separate: naval ranged fire is Ranged, not Bombard.
@@ -996,7 +995,7 @@ pub(crate) fn stock_entry_fortification_turns(rules: &Ruleset, game: &Game, plot
     }) else {
         return 0;
     };
-    rules.wonders.get(wonder.as_str()).map_or(0, |definition| {
+    rules.wonders.get(*wonder).map_or(0, |definition| {
         definition
             .effects
             .iter()

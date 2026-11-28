@@ -1589,7 +1589,9 @@ mod tests {
             owner: VISITOR,
             ..Default::default()
         });
-        game.world.wonders.insert("terracotta_army".into(), city);
+        game.world
+            .wonders
+            .insert(crate::model::WonderKind::TerracottaArmy, city);
         assert!(crate::ordinary_content::archaeologist_open_borders(
             &rules, &game, VISITOR
         ));

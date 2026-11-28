@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -760,7 +760,7 @@ fn unavailable_swaps_reject_occupation_protection_and_spatial_reservations() {
             city: donor,
             edit: QueueEdit::Append {
                 item: Production::Wonder {
-                    kind: "oracle".into(),
+                    kind: WonderKind::Oracle,
                     plot,
                     layout: WonderLayout::SinglePlot,
                 },

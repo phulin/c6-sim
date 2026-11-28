@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -136,8 +136,8 @@ fn grant_open_borders(game: &mut Game, from: PlayerId, to: PlayerId) {
 fn stock_tourism_open_borders_require_a_grant_from_the_destination() {
     let (rules, mut game, home, away) = fixture();
     let (actor, target) = (PlayerId(0), PlayerId(1));
-    game.world.wonders.insert("pyramids".into(), home);
-    game.world.wonders.insert("hanging_gardens".into(), away);
+    game.world.wonders.insert(WonderKind::Pyramids, home);
+    game.world.wonders.insert(WonderKind::HangingGardens, away);
     let pressure = |game: &Game| {
         (
             culture::tourism_to(&rules, game, actor, target),
@@ -180,8 +180,10 @@ fn stock_pressure_truncates_each_nominal_city_source_before_combining_cities() {
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
     tile.city = Some(second);
-    game.world.wonders.insert("pyramids".into(), home);
-    game.world.wonders.insert("hanging_gardens".into(), second);
+    game.world.wonders.insert(WonderKind::Pyramids, home);
+    game.world
+        .wonders
+        .insert(WonderKind::HangingGardens, second);
     assert_eq!(culture::tourism_with_rules(&rules, &game, actor), 500);
     assert_eq!(
         culture::tourism_to_with_rules(&rules, &game, actor, target),
@@ -194,7 +196,7 @@ fn fractional_stock_pressure_survives_save_and_carries_into_visit_settlement() {
     let (rules, mut game, home, _) = fixture();
     let (actor, target) = (PlayerId(0), PlayerId(1));
     game.players.get_mut(target).unwrap().government = "democracy".into();
-    game.world.wonders.insert("pyramids".into(), home);
+    game.world.wonders.insert(WonderKind::Pyramids, home);
     let threshold = culture::tourist_threshold(&game);
     culture::record_culture(&mut game, target, 10_000);
     culture::accrue_tourism(&mut game, actor, target, threshold - 319);
@@ -263,8 +265,8 @@ fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
         p.last_adopted_government_by_tier =
             c6_sim::government::initial_tier_history(&rules, government);
     }
-    game.world.wonders.insert("pyramids".into(), home);
-    game.world.wonders.insert("hanging_gardens".into(), away);
+    game.world.wonders.insert(WonderKind::Pyramids, home);
+    game.world.wonders.insert(WonderKind::HangingGardens, away);
     grant_open_borders(&mut game, target, actor);
     let recurring = |rules: &Ruleset, game: &Game, from, to| {
         culture::tourism_to_with_rules(rules, game, from, to)
@@ -342,7 +344,7 @@ fn tourism_cards_apply_to_great_work_sources_and_qualifying_trade_partners() {
         PlotId(101),
         &["amphitheater", "archaeological_museum", "broadcast_center"],
     );
-    game.world.wonders.insert("hermitage".into(), home);
+    game.world.wonders.insert(WonderKind::Hermitage, home);
     let mut sim = c6_sim::Simulator {
         rules: std::sync::Arc::new(rules.clone()),
         game: game.clone(),
@@ -658,10 +660,10 @@ fn wonder_tourism_uses_research_unlock_and_owner_eras() {
     let actor = PlayerId(0);
     g.world.era = Era::Modern;
     for (kind, unlock, next) in [
-        ("machu_picchu", Era::Classical, Era::Medieval),
-        ("torre_de_belem", Era::Renaissance, Era::Industrial),
+        (WonderKind::MachuPicchu, Era::Classical, Era::Medieval),
+        (WonderKind::TorreDeBelem, Era::Renaissance, Era::Industrial),
     ] {
-        g.world.wonders.insert(kind.into(), city);
+        g.world.wonders.insert(kind, city);
         g.players.get_mut(actor).unwrap().era = unlock;
         assert_eq!(
             culture::tourism_sources(&r, &g, actor).secular,
@@ -675,7 +677,7 @@ fn wonder_tourism_uses_research_unlock_and_owner_eras() {
             300,
             "{kind}"
         );
-        g.world.wonders.remove(kind);
+        g.world.wonders.remove(&kind);
     }
 }
 
@@ -685,10 +687,10 @@ fn wonder_tourism_and_production_use_the_later_research_prerequisite() {
 
     let (mut r, mut g, city, _) = fixture();
     let actor = PlayerId(0);
-    let mut wonder = r.wonders["pyramids"].clone();
+    let mut wonder = r.wonders[WonderKind::Pyramids].clone();
     wonder.requirements.technology = Some("engineering".into());
     wonder.requirements.civic = Some("civil_engineering".into());
-    r.wonders.insert("test_wonder".into(), wonder);
+    r.wonders.insert(WonderKind::Oracle, wonder);
 
     let player = g.players.get_mut(actor).unwrap();
     player.era = Era::Modern;
@@ -698,12 +700,12 @@ fn wonder_tourism_and_production_use_the_later_research_prerequisite() {
     age.age = Age::Golden;
     age.dedications.insert(Dedication::HeartbeatOfSteam);
 
-    g.world.wonders.insert("test_wonder".into(), city);
+    g.world.wonders.insert(WonderKind::Oracle, city);
     assert_eq!(culture::tourism_sources(&r, &g, actor).secular, 300);
-    g.world.wonders.remove("test_wonder");
+    g.world.wonders.remove(&WonderKind::Oracle);
 
     let wonder_order = Production::Wonder {
-        kind: "test_wonder".into(),
+        kind: WonderKind::Oracle,
         plot: g.cities.get(city).unwrap().plot,
         layout: WonderLayout::SinglePlot,
     };
@@ -823,7 +825,9 @@ fn golden_gate_tourism_fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
         tile.owner = Some(actor);
         tile.city = Some(id);
     }
-    game.world.wonders.insert("golden_gate_bridge".into(), host);
+    game.world
+        .wonders
+        .insert(WonderKind::GoldenGateBridge, host);
     (rules, game, actor, [host, other])
 }
 
@@ -838,7 +842,7 @@ fn secular_tourism(rules: &Ruleset, game: &Game, actor: PlayerId, cities: [CityI
 #[test]
 fn golden_gate_improvement_tourism_applies_after_cristo_and_flight() {
     let (mut rules, mut game, actor, cities @ [host, other]) = golden_gate_tourism_fixture();
-    game.world.wonders.insert("cristo_redentor".into(), other);
+    game.world.wonders.insert(WonderKind::CristoRedentor, other);
     game.players
         .get_mut(actor)
         .unwrap()
@@ -884,16 +888,16 @@ fn golden_gate_improvement_tourism_applies_after_cristo_and_flight() {
     };
     check(&rules, &game, &improved, 200, 200);
 
-    let custom_key = "custom_city_improvement_tourism";
-    let mut custom = rules.wonders["pyramids"].clone();
+    let custom_key = WonderKind::HangingGardens;
+    let mut custom = rules.wonders[WonderKind::Pyramids].clone();
     custom.effects = vec![WonderEffect::Tourism(TourismSource::Improvements, 25)];
-    rules.wonders.insert(custom_key.into(), custom);
+    rules.wonders.insert(custom_key, custom);
     for game in [&mut game, &mut improved] {
-        game.world.wonders.insert(custom_key.into(), host);
+        game.world.wonders.insert(custom_key, host);
     }
     check(&rules, &game, &improved, 225, 200);
 
-    let bridge = rules.wonders.get_mut("golden_gate_bridge").unwrap();
+    let bridge = rules.wonders.get_mut(WonderKind::GoldenGateBridge).unwrap();
     let improvement_operation = Operation::AddPercent(Value::Tourism {
         source: TourismSource::Improvements,
         percent: 100,
@@ -908,7 +912,7 @@ fn golden_gate_improvement_tourism_applies_after_cristo_and_flight() {
 
     let player_rule = rules
         .wonders
-        .get_mut("cristo_redentor")
+        .get_mut(WonderKind::CristoRedentor)
         .unwrap()
         .modifier_rules
         .iter_mut()
@@ -920,14 +924,14 @@ fn golden_gate_improvement_tourism_applies_after_cristo_and_flight() {
     });
     check(&rules, &game, &improved, 100, 150);
 
-    let cristo = rules.wonders.get_mut("cristo_redentor").unwrap();
+    let cristo = rules.wonders.get_mut(WonderKind::CristoRedentor).unwrap();
     cristo
         .modifier_rules
         .retain(|rule| rule.recipient != RecipientKind::Player);
     check(&rules, &game, &improved, 100, 100);
     rules
         .wonders
-        .get_mut("cristo_redentor")
+        .get_mut(WonderKind::CristoRedentor)
         .unwrap()
         .effects
         .push(WonderEffect::SeasideResortTourism(40));
@@ -987,7 +991,7 @@ fn golden_gate_national_park_tourism_uses_installed_city_effects_with_dedication
     }
     check(&rules, &game, &with_parks, inner * 4, outer * 2);
 
-    let bridge = rules.wonders.get_mut("golden_gate_bridge").unwrap();
+    let bridge = rules.wonders.get_mut(WonderKind::GoldenGateBridge).unwrap();
     let park_operation = Operation::AddPercent(Value::Tourism {
         source: TourismSource::NationalParks,
         percent: 100,
@@ -998,12 +1002,12 @@ fn golden_gate_national_park_tourism_uses_installed_city_effects_with_dedication
     }
     check(&rules, &game, &with_parks, inner * 2, outer * 2);
 
-    let custom_key = "custom_national_park_tourism";
-    let mut custom = rules.wonders["pyramids"].clone();
+    let custom_key = WonderKind::HangingGardens;
+    let mut custom = rules.wonders[WonderKind::Pyramids].clone();
     custom.effects = vec![WonderEffect::Tourism(TourismSource::NationalParks, 100)];
-    rules.wonders.insert(custom_key.into(), custom);
+    rules.wonders.insert(custom_key, custom);
     for game in [&mut game, &mut with_parks] {
-        game.world.wonders.insert(custom_key.into(), other);
+        game.world.wonders.insert(custom_key, other);
     }
     check(&rules, &game, &with_parks, inner * 2, outer * 4);
 }
@@ -1012,8 +1016,8 @@ fn golden_gate_national_park_tourism_uses_installed_city_effects_with_dedication
 fn national_park_tourism_uses_signed_appeal_and_retains_submerged_members() {
     let (rules, mut game, actor, [host, other]) = golden_gate_tourism_fixture();
     let target = PlayerId(2);
-    game.world.wonders.remove("golden_gate_bridge");
-    game.world.wonders.insert("pyramids".into(), other);
+    game.world.wonders.remove(&WonderKind::GoldenGateBridge);
+    game.world.wonders.insert(WonderKind::Pyramids, other);
     let center = game.board.hex(game.cities.get(host).unwrap().plot).unwrap();
     let plots = [(1, -1), (2, -1), (2, -2), (1, 0)].map(|(q, r)| {
         let plot = game
@@ -1061,7 +1065,7 @@ fn national_park_tourism_uses_signed_appeal_and_retains_submerged_members() {
 fn wonder_tourism_percent_is_scoped_to_current_city_and_owner() {
     let (rules, mut game, actor, [host, other]) = golden_gate_tourism_fixture();
     let captor = PlayerId(1);
-    game.world.wonders.insert("cristo_redentor".into(), other);
+    game.world.wonders.insert(WonderKind::CristoRedentor, other);
     let local_sources = [TourismSource::NationalParks, TourismSource::Improvements];
     for source in local_sources {
         assert_eq!(tourism_percent(&rules, &game, actor, host, source), 100);
@@ -1110,15 +1114,15 @@ fn st_basils_cathedral_adds_base_relic_tourism_to_reliquaries() {
             expected.iter().sum::<i64>()
         );
     };
-    let wonder = "st_basils_cathedral";
+    let wonder = WonderKind::StBasilsCathedral;
     check(&game, [800, 800]);
-    game.world.wonders.insert(wonder.into(), host);
+    game.world.wonders.insert(wonder, host);
     check(&game, [1600, 800]);
     assert_eq!(culture::city_yields(&rules, &game, host).faith, 400);
     assert_eq!(
         culture::slots(&game, host)
             .iter()
-            .filter(|slot| slot.building == wonder)
+            .filter(|slot| slot.building == wonder.as_str())
             .count(),
         3
     );
@@ -1132,10 +1136,10 @@ fn st_basils_cathedral_adds_base_relic_tourism_to_reliquaries() {
     for city in [host, neighbor] {
         c6_sim::religion::force_majority(&mut game, city, religion);
     }
-    game.world.wonders.remove(wonder);
+    game.world.wonders.remove(&wonder);
     check(&game, [2400, 2400]);
     assert_eq!(culture::city_yields(&rules, &game, host).faith, 1200);
-    game.world.wonders.insert(wonder.into(), host);
+    game.world.wonders.insert(wonder, host);
     check(&game, [3200, 2400]);
     assert_eq!(culture::city_yields(&rules, &game, host).faith, 1200);
 
@@ -1171,15 +1175,19 @@ fn heritage_organization_adds_unthemed_base_to_themed_relics() {
     let (rules, mut game, city, _) = fixture();
     let actor = PlayerId(0);
     game.players.get_mut(actor).unwrap().leader = "kristina".into();
-    let wonder = "st_basils_cathedral";
-    game.world.wonders.insert(wonder.into(), city);
+    let wonder = WonderKind::StBasilsCathedral;
+    game.world.wonders.insert(wonder, city);
     for index in 0..3 {
-        game.systems
-            .culture
-            .works
-            .push(work(city, wonder, index, WorkKind::Relic, "relic", actor));
+        game.systems.culture.works.push(work(
+            city,
+            wonder.as_str(),
+            index,
+            WorkKind::Relic,
+            "relic",
+            actor,
+        ));
     }
-    assert!(culture::themed(&game, city, wonder));
+    assert!(culture::themed(&game, city, wonder.as_str()));
     let before = culture::tourism_sources(&rules, &game, actor).religious;
     game.systems.congress.active.push(Enactment {
         resolution: Resolution::HeritageOrganization,
@@ -1209,9 +1217,9 @@ fn st_basils_cathedral_religious_tourism_follows_live_wonder_rules_and_ownership
     let local = |rules: &Ruleset, game: &Game, actor, city| {
         culture::tourism_sources_in_city(rules, game, actor, city).religious
     };
-    let wonder = "st_basils_cathedral";
+    let wonder = WonderKind::StBasilsCathedral;
     assert_eq!(local(&rules, &game, actor, host), 800);
-    game.world.wonders.insert(wonder.into(), host);
+    game.world.wonders.insert(wonder, host);
     assert_eq!(local(&rules, &game, actor, host), 1600);
     assert_eq!(local(&rules, &game, actor, neighbor), 800);
     assert_eq!(
@@ -1255,10 +1263,14 @@ fn st_basils_cathedral_religious_tourism_follows_live_wonder_rules_and_ownership
         tourism_percent(&rules, &game, actor, host, TourismSource::Relics),
         75
     );
-    game.systems
-        .culture
-        .works
-        .push(work(host, wonder, 0, WorkKind::Relic, "relic", actor));
+    game.systems.culture.works.push(work(
+        host,
+        wonder.as_str(),
+        0,
+        WorkKind::Relic,
+        "relic",
+        actor,
+    ));
     assert_eq!(local(&rules, &game, actor, host), 2400);
 
     transfer_city(&rules, &mut game, host, captor).unwrap();
@@ -1318,7 +1330,7 @@ fn wonder_tourism_rules_require_supported_sources_operations_and_recipients() {
     ] {
         rules
             .wonders
-            .get_mut("golden_gate_bridge")
+            .get_mut(WonderKind::GoldenGateBridge)
             .unwrap()
             .modifier_rules = vec![invalid];
         let error = c6_sim::validation::validate_game(&rules, &game).unwrap_err();
@@ -1559,8 +1571,8 @@ fn researched_enlightenment_halves_religious_tourism_until_cristo_redentor() {
     let tile = g.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
     tile.city = Some(cristo_city);
-    let cristo = "cristo_redentor";
-    g.world.wonders.insert(cristo.into(), cristo_city);
+    let cristo = WonderKind::CristoRedentor;
+    g.world.wonders.insert(cristo, cristo_city);
     let secular_with_cristo = culture::tourism_sources(&r, &g, actor).secular;
     assert_eq!(
         culture::tourism_to(&r, &g, actor, target),
@@ -1585,23 +1597,20 @@ fn researched_enlightenment_halves_religious_tourism_until_cristo_redentor() {
         secular_with_cristo + 800
     );
 
-    let custom_wonder = "custom_religious_tourism_wonder";
+    let custom_wonder = WonderKind::HangingGardens;
     custom_wonder_rules
         .wonders
-        .insert(custom_wonder.into(), definition);
+        .insert(custom_wonder, definition);
     let mut custom_game = g.clone();
-    custom_game.world.wonders.remove(cristo);
-    custom_game
-        .world
-        .wonders
-        .insert(custom_wonder.into(), cristo_city);
+    custom_game.world.wonders.remove(&cristo);
+    custom_game.world.wonders.insert(custom_wonder, cristo_city);
     assert_eq!(
         culture::tourism_to(&custom_wonder_rules, &custom_game, actor, target),
         secular_with_cristo + 1600
     );
 
     transfer_city(&r, &mut g, cristo_city, third).unwrap();
-    assert_eq!(g.world.wonders[cristo], cristo_city);
+    assert_eq!(g.world.wonders[&cristo], cristo_city);
     assert_eq!(culture::tourism_to(&r, &g, actor, target), 1000);
 
     let mut custom_rules = r.clone();
@@ -1649,7 +1658,7 @@ fn religious_tourism_halves_each_city_subtotal_before_combining_them() {
         .unwrap()
         .religion_followers
         .insert(other_faith, 5);
-    let mut wonder = r.wonders["st_basils_cathedral"].clone();
+    let mut wonder = r.wonders[WonderKind::StBasilsCathedral].clone();
     let modifier = Operation::AddPercent(Value::Tourism {
         source: TourismSource::Religious,
         percent: 100,
@@ -1664,12 +1673,10 @@ fn religious_tourism_halves_each_city_subtotal_before_combining_them() {
         percent: 1,
     })];
     r.wonders
-        .insert("st_basils_cathedral".into(), wonder.clone());
-    r.wonders.insert("second_religious_wonder".into(), wonder);
-    g.world.wonders.insert("st_basils_cathedral".into(), home);
-    g.world
-        .wonders
-        .insert("second_religious_wonder".into(), second);
+        .insert(WonderKind::StBasilsCathedral, wonder.clone());
+    r.wonders.insert(WonderKind::HangingGardens, wonder);
+    g.world.wonders.insert(WonderKind::StBasilsCathedral, home);
+    g.world.wonders.insert(WonderKind::HangingGardens, second);
     let sources = culture::tourism_sources(&r, &g, actor);
     assert_eq!(sources.religious, 2020);
     assert_eq!(sources.secular, 500);
@@ -1930,10 +1937,7 @@ fn rock_band_purchase_uses_owned_city_deployment_and_name_constraint() {
 
 #[test]
 fn rock_band_concert_advertising_uses_public_venue_facts() {
-    use c6_sim::{
-        action_space::{ActionFamily, Availability},
-        production::ConstructionStatus,
-    };
+    use c6_sim::{action_space::ActionFamily, production::ConstructionStatus};
 
     let (mut rules, mut game, _, foreign) = fixture_in(GameConfig {
         natural_wonder_pool: Some(Vec::new()),
@@ -3087,7 +3091,7 @@ fn music_festival_admits_concerts_on_canonical_natural_wonders() {
     game.systems.culture.parks.clear();
 
     game.systems.geography.wonders.remove(&wonder);
-    game.board.get_mut(plot).unwrap().wonder = Some("fountain_of_youth".into());
+    game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::Oracle);
     assert!(rock_bands::validate(&rules, &game, owner, &concert).is_err());
 }
 

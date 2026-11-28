@@ -246,7 +246,7 @@ impl ObserverKnowledge {
             if let Some((city, kind)) = wonder
                 && let Some(known) = self.observe_city(rules, game, city)
             {
-                known.wonders.insert(kind.clone());
+                known.wonders.insert(*kind);
             }
         }
     }
@@ -478,14 +478,14 @@ mod tests {
             .technologies
             .insert("bronze_working".into());
         f.game.systems.culture.works[0].location = WorkLocation::Reserve { owner: MAJOR };
-        f.game.world.wonders.insert("pyramids".into(), city);
-        f.game.board.get_mut(PlotId(9)).unwrap().wonder = Some("pyramids".into());
+        f.game.world.wonders.insert(WonderKind::Pyramids, city);
+        f.game.board.get_mut(PlotId(9)).unwrap().wonder = Some(WonderKind::Pyramids);
         let player = f.game.players.get_mut(f.observer).unwrap();
         player.discovered.remove(&PlotId(4));
         player.visible.insert(PlotId(9));
         f.sweep();
         assert_eq!(f.records()[0].capture_assets.as_ref(), Some(&remembered));
-        assert!(f.records()[0].wonders.contains("pyramids"));
+        assert!(f.records()[0].wonders.contains(&WonderKind::Pyramids));
         let population = f.records()[0].population;
 
         f.game.cities.get_mut(city).unwrap().population += 1;
@@ -947,20 +947,20 @@ mod tests {
         let mut f = Fixture::new();
         let wonder_city = f.city(MAJOR, 6);
         let district_city = f.city(OTHER_MAJOR, 2);
-        let place_wonder = |game: &mut Game, plot, kind: &str| {
+        let place_wonder = |game: &mut Game, plot, kind| {
             game.world.wonder_sites.insert(
                 PlotId(plot),
                 WonderSite {
                     city: wonder_city,
-                    kind: kind.into(),
+                    kind,
                     layout: WonderLayout::default(),
                     status: ConstructionStatus::Placed,
                     admitted_feature: None,
                 },
             );
         };
-        place_wonder(&mut f.game, 0, "oracle");
-        place_wonder(&mut f.game, 1, "pyramids");
+        place_wonder(&mut f.game, 0, WonderKind::Oracle);
+        place_wonder(&mut f.game, 1, WonderKind::Pyramids);
         let player = f.game.players.get_mut(f.observer).unwrap();
         player.discovered.extend([PlotId(0), PlotId(2)]);
         f.reveal(1, true);
@@ -968,15 +968,18 @@ mod tests {
 
         f.sweep();
         assert_eq!(f.ids(), [wonder_city, district_city]);
-        assert_eq!(f.records()[0].wonders, BTreeSet::from(["pyramids".into()]));
+        assert_eq!(
+            f.records()[0].wonders,
+            BTreeSet::from([WonderKind::Pyramids])
+        );
         assert_eq!(f.records()[0].num_defensive_districts(), 0);
 
         f.game.world.wonder_sites.remove(&PlotId(1));
-        f.game.board.get_mut(PlotId(3)).unwrap().wonder = Some("stonehenge".into());
+        f.game.board.get_mut(PlotId(3)).unwrap().wonder = Some(WonderKind::Stonehenge);
         f.game
             .world
             .wonders
-            .insert("stonehenge".into(), wonder_city);
+            .insert(WonderKind::Stonehenge, wonder_city);
         let player = f.game.players.get_mut(f.observer).unwrap();
         player.visible.remove(&PlotId(1));
         f.reveal(3, true);
@@ -985,7 +988,7 @@ mod tests {
         f.sweep();
         assert_eq!(
             f.records()[0].wonders,
-            BTreeSet::from(["pyramids".into(), "stonehenge".into()]),
+            BTreeSet::from([WonderKind::Pyramids, WonderKind::Stonehenge]),
         );
     }
 
@@ -1018,7 +1021,7 @@ mod tests {
             production: 8,
             science: -3,
             culture: 1,
-            wonders: BTreeSet::from(["pyramids".into(), "oracle".into()]),
+            wonders: BTreeSet::from([WonderKind::Pyramids, WonderKind::Oracle]),
             defensive_districts: Vec::new(),
             capture_assets: None,
             sampled_this_activation: true,

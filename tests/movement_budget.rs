@@ -2,6 +2,7 @@
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
+use c6_sim::model::WonderKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -486,8 +487,8 @@ fn great_lighthouse_adds_one_to_its_owners_embarked_movement_and_shore_projectio
     assert_eq!(movement(&sim, galley), Mp::from_whole(3));
     let robot_movement = movement(&sim, robot);
 
-    let wonder = "great_lighthouse";
-    sim.game.world.wonders.insert(wonder.into(), city);
+    let wonder = WonderKind::GreatLighthouse;
+    sim.game.world.wonders.insert(wonder, city);
     assert_eq!(movement(&sim, horseman), Mp::from_whole(4));
     assert_eq!(movement(&sim, galley), Mp::from_whole(4));
     assert_eq!(movement(&sim, robot), robot_movement);
@@ -500,9 +501,9 @@ fn great_lighthouse_adds_one_to_its_owners_embarked_movement_and_shore_projectio
             civilian: builder,
         },
     );
-    sim.game.world.pillaged_wonders.insert(wonder.into());
+    sim.game.world.pillaged_wonders.insert(wonder);
     assert_eq!(quote(&sim), Some(Mp::ZERO));
-    sim.game.world.pillaged_wonders.remove(wonder);
+    sim.game.world.pillaged_wonders.remove(&wonder);
     assert_eq!(quote(&sim), Some(Mp::ONE));
     let outcome = sim
         .execute(
@@ -525,9 +526,9 @@ fn great_lighthouse_adds_one_to_its_owners_embarked_movement_and_shore_projectio
     );
     assert_eq!(movement(&sim, horseman), Mp::from_whole(4));
 
-    sim.game.world.pillaged_wonders.insert(wonder.into());
+    sim.game.world.pillaged_wonders.insert(wonder);
     assert_eq!(movement(&sim, horseman), Mp::from_whole(3));
-    sim.game.world.pillaged_wonders.remove(wonder);
+    sim.game.world.pillaged_wonders.remove(&wonder);
     sim.game.cities.get_mut(city).unwrap().owner = RIVAL;
     assert_eq!(movement(&sim, horseman), Mp::from_whole(3));
 

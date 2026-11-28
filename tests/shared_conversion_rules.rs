@@ -1,7 +1,7 @@
 //! Shared public-rule conversion profile; no native parity claim.
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     MovementPoints,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity, Quest},
@@ -348,11 +348,11 @@ fn war_and_holy_moments_stack_recur_and_preserve_component_taj_profile() {
         g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[2]);
         g.diplomacy.relation_mut(A, C).at_war = true;
         if taj {
-            g.world.wonders.insert("taj_mahal".into(), c[0]);
+            g.world.wonders.insert(WonderKind::TajMahal, c[0]);
             g.cities.get_mut(c[0]).unwrap().territory.insert(PlotId(14));
             let plot = g.board.get_mut(PlotId(14)).unwrap();
             plot.owner = Some(A);
-            plot.wonder = Some("taj_mahal".into());
+            plot.wonder = Some(WonderKind::TajMahal);
         }
         let u = missionary(&mut g, A, c[2], f[0]);
         let mut s = Simulator {
@@ -1400,11 +1400,14 @@ fn stock_passive_city_pressure_accumulates_each_speed_scaled_q8_addition() {
         .districts
         .push(site);
     let mut stonehenge = game.clone();
-    stonehenge.world.wonders.insert("stonehenge".into(), source);
+    stonehenge
+        .world
+        .wonders
+        .insert(WonderKind::Stonehenge, source);
     stonehenge
         .world
         .pillaged_wonders
-        .insert("stonehenge".into());
+        .insert(WonderKind::Stonehenge);
     let mut jerusalem_stonehenge = stonehenge.clone();
     let jerusalem = jerusalem_stonehenge.players.insert(Player {
         kind: PlayerKind::CityState,

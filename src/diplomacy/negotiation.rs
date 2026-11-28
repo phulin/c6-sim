@@ -1342,7 +1342,7 @@ pub enum GossipKind {
     },
     Wonder {
         city: CityId,
-        kind: String,
+        kind: crate::model::WonderKind,
     },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1766,7 +1766,7 @@ pub fn on_game_event(
             *actor,
             GossipKind::Wonder {
                 city: *city,
-                kind: kind.as_str().to_owned(),
+                kind: *kind,
             },
             1,
         ),

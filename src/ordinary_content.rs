@@ -440,7 +440,7 @@ pub enum WonderGrant {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
-    pub completed_wonder_grants: BTreeSet<Key>,
+    pub completed_wonder_grants: BTreeSet<crate::model::WonderKind>,
     /// Authored lifetime title eligibility and old stock records with no source identity.
     pub government_plaza_titles: BTreeSet<(PlayerId, u8)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -450,7 +450,8 @@ pub struct State {
     pub diplomatic_quarter_envoys: BTreeSet<DistrictId>,
     pub pending_units: Vec<PendingUnitGrant>,
     #[serde(default)]
-    pub builder_charged_units: std::collections::BTreeMap<Key, BTreeSet<UnitId>>,
+    pub builder_charged_units:
+        std::collections::BTreeMap<crate::model::WonderKind, BTreeSet<UnitId>>,
     pub capture_production_until: std::collections::BTreeMap<PlayerId, u32>,
     /// Legacy cards unlocked for each player. Stock teardown can lock them again.
     pub legacy_cards: std::collections::BTreeMap<PlayerId, BTreeSet<String>>,

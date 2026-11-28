@@ -56,7 +56,8 @@ fn collection_themed(
                 | "queens_bibliotheque"
                 | "national_history_museum"
         ) && works.len() >= 3)
-            || game.world.wonders.get(building) == Some(&city))
+            || WonderKind::from_key(building)
+                .is_some_and(|kind| game.world.wonders.get(&kind) == Some(&city)))
         && works.len() == capacity()
 }
 
@@ -445,7 +446,7 @@ fn tourism_sources_in(
             if matches!(p.civilization.as_str(), "france" | "civilization_france") {
                 percent += 100;
             }
-            let unlock_era = rules.wonder_unlock_era(key).unwrap_or(Era::Ancient);
+            let unlock_era = rules.wonder_unlock_era(*key).unwrap_or(Era::Ancient);
             let amount = (2 + (era_number(p.era) - era_number(unlock_era)).max(0)) * percent;
             out.add_secular(city, i64::from(amount));
         }
@@ -1675,16 +1676,19 @@ pub(crate) fn create_martyr_relic(game: &mut Game, owner: PlayerId, death_plot: 
         .filter_map(|(index, slot)| {
             let plot = work_slot_plot(game, &slot)?;
             let distance = game.board.distance(death_plot, plot)?;
-            let building_order = match slot.building.as_str() {
-                "palace" => 0,
-                "temple" => 1,
-                "stave_church" => 2,
-                "mont_st_michel" => 3,
-                "national_history_museum" => 4,
-                "apadana" => 5,
-                "st_basils_cathedral" => 6,
-                "prasat" => 7,
-                _ => return None,
+            let building_order = match slot.wonder_kind() {
+                Some(WonderKind::MontStMichel) => 3,
+                Some(WonderKind::Apadana) => 5,
+                Some(WonderKind::StBasilsCathedral) => 6,
+                Some(_) => return None,
+                None => match slot.building.as_str() {
+                    "palace" => 0,
+                    "temple" => 1,
+                    "stave_church" => 2,
+                    "national_history_museum" => 4,
+                    "prasat" => 7,
+                    _ => return None,
+                },
             };
             Some(((distance, building_order, index, slot.index), slot))
         })
@@ -1902,9 +1906,11 @@ pub(crate) fn on_district_removed(game: &mut Game, district: &crate::model::Dist
 }
 
 /// Retain the created Work identity after the Wonder's physical slot is lost.
-pub(crate) fn on_wonder_removed(game: &mut Game, city: CityId, wonder: &str) {
+pub(crate) fn on_wonder_removed(game: &mut Game, city: CityId, wonder: WonderKind) {
     for (index, work) in game.systems.culture.works.iter().enumerate() {
-        if work.location.city() == Some(city) && work.location.building() == Some(wonder) {
+        if work.location.city() == Some(city)
+            && work.location.slot().and_then(Slot::wonder_kind) == Some(wonder)
+        {
             game.systems.culture.destroyed_works.insert(index as u32);
         }
     }

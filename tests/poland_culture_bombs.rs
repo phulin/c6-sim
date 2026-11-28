@@ -1,5 +1,5 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
     civilization::complete,
@@ -538,7 +538,7 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
         .unwrap();
     claim(&mut sim.game, foreign, wonder_plot);
     let wonder = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: wonder_plot,
         layout: Default::default(),
     };
@@ -596,8 +596,8 @@ fn protected_sites_radius_identity_and_founding_are_respected() {
         .find(|&p| p != STOLEN && p != ORIGIN)
         .unwrap();
     claim(&mut sim.game, foreign, wonder);
-    sim.game.board.get_mut(wonder).unwrap().wonder = Some("pyramids".into());
-    sim.game.world.wonders.insert("pyramids".into(), foreign);
+    sim.game.board.get_mut(wonder).unwrap().wonder = Some(WonderKind::Pyramids);
+    sim.game.world.wonders.insert(WonderKind::Pyramids, foreign);
     complete::culture_bomb(&sim.rules, &mut sim.game, POLAND, TRIGGER, true);
     assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(FOREIGN));
     assert!(sim.game.districts.contains(completed));

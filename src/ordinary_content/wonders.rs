@@ -1,6 +1,7 @@
 //! Public Civilopedia GS/NFP wonder facts, with typed placement and effects.
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::WonderKind;
 use crate::{
     culture::Class,
     diplomacy::CityStateCategory,
@@ -17,7 +18,7 @@ use WonderGrant::*;
 use WonderPlacement::*;
 use std::sync::LazyLock;
 struct WonderRule {
-    key: &'static str,
+    key: WonderKind,
     name: &'static str,
     cost: i32,
     technology: Option<&'static str>,
@@ -102,10 +103,10 @@ fn plot_yields_in_city_context(
     }
 }
 
-pub(super) static STOCK_APPEAL_RULES: LazyLock<[(&str, Rule); 2]> = LazyLock::new(|| {
+pub(super) static STOCK_APPEAL_RULES: LazyLock<[(WonderKind, Rule); 2]> = LazyLock::new(|| {
     [
         (
-            "eiffel_tower",
+            WonderKind::EiffelTower,
             Rule {
                 recipient: RecipientKind::OwnedPlot,
                 conditions: vec![RecipientCondition::SameOwner],
@@ -113,7 +114,7 @@ pub(super) static STOCK_APPEAL_RULES: LazyLock<[(&str, Rule); 2]> = LazyLock::ne
             },
         ),
         (
-            "golden_gate_bridge",
+            WonderKind::GoldenGateBridge,
             Rule {
                 recipient: RecipientKind::Plot,
                 conditions: vec![RecipientCondition::SameOwner, RecipientCondition::SameCity],
@@ -123,7 +124,7 @@ pub(super) static STOCK_APPEAL_RULES: LazyLock<[(&str, Rule); 2]> = LazyLock::ne
     ]
 });
 
-fn stock_appeal_rule(key: &str) -> Rule {
+fn stock_appeal_rule(key: WonderKind) -> Rule {
     STOCK_APPEAL_RULES
         .iter()
         .find(|(wonder, _)| *wonder == key)
@@ -135,7 +136,7 @@ fn stock_appeal_rule(key: &str) -> Rule {
 fn build_wonder_rules() -> Vec<WonderRule> {
     vec![
         WonderRule {
-            key: "alhambra",
+            key: WonderKind::Alhambra,
             name: "Alhambra",
             cost: 71000,
             technology: Some("castles"),
@@ -151,7 +152,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "amundsen_scott_research_station",
+            key: WonderKind::AmundsenScottResearchStation,
             name: "Amundsen-Scott Research Station",
             cost: 162000,
             technology: None,
@@ -192,7 +193,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "angkor_wat",
+            key: WonderKind::AngkorWat,
             name: "Angkor Wat",
             cost: 71000,
             technology: None,
@@ -211,7 +212,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![Population(1)],
         },
         WonderRule {
-            key: "apadana",
+            key: WonderKind::Apadana,
             name: "Apadana",
             cost: 40000,
             technology: None,
@@ -231,7 +232,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "big_ben",
+            key: WonderKind::BigBen,
             name: "Big Ben",
             cost: 145000,
             technology: Some("economics"),
@@ -265,7 +266,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "bolshoi_theatre",
+            key: WonderKind::BolshoiTheatre,
             name: "Bolshoi Theatre",
             cost: 124000,
             technology: None,
@@ -285,7 +286,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![Civic(2)],
         },
         WonderRule {
-            key: "broadway",
+            key: WonderKind::Broadway,
             name: "Broadway",
             cost: 162000,
             technology: None,
@@ -305,7 +306,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![CivicBoost(Era::Atomic)],
         },
         WonderRule {
-            key: "casa_de_contratacion",
+            key: WonderKind::CasaDeContratacion,
             name: "Casa de Contratación ",
             cost: 92000,
             technology: Some("cartography"),
@@ -332,7 +333,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![GovernorTitles(3)],
         },
         WonderRule {
-            key: "chichen_itza",
+            key: WonderKind::ChichenItza,
             name: "Chichen Itza",
             cost: 71000,
             technology: None,
@@ -348,7 +349,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "colosseum",
+            key: WonderKind::Colosseum,
             name: "Colosseum",
             cost: 40000,
             technology: None,
@@ -371,7 +372,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "colossus",
+            key: WonderKind::Colossus,
             name: "Colossus",
             cost: 40000,
             technology: Some("shipbuilding"),
@@ -391,7 +392,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![WonderGrant::Unit("trader".into(), 1)],
         },
         WonderRule {
-            key: "cristo_redentor",
+            key: WonderKind::CristoRedentor,
             name: "Cristo Redentor",
             cost: 162000,
             technology: None,
@@ -413,7 +414,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "eiffel_tower",
+            key: WonderKind::EiffelTower,
             name: "Eiffel Tower",
             cost: 162000,
             technology: Some("steel"),
@@ -421,11 +422,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, Flat, AdjacentDistrict(DistrictKind::CityCenter)],
             amenities: 0,
             effects: vec![],
-            modifier_rules: vec![stock_appeal_rule("eiffel_tower")],
+            modifier_rules: vec![stock_appeal_rule(WonderKind::EiffelTower)],
             grants: vec![],
         },
         WonderRule {
-            key: "estadio_do_maracana",
+            key: WonderKind::EstadioDoMaracana,
             name: "Estádio do Maracanã",
             cost: 174000,
             technology: None,
@@ -444,7 +445,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "etemenanki",
+            key: WonderKind::Etemenanki,
             name: "Etemenanki",
             cost: 22000,
             technology: Some("writing"),
@@ -474,7 +475,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "forbidden_city",
+            key: WonderKind::ForbiddenCity,
             name: "Forbidden City",
             cost: 92000,
             technology: Some("printing"),
@@ -486,7 +487,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "golden_gate_bridge",
+            key: WonderKind::GoldenGateBridge,
             name: "Golden Gate Bridge",
             cost: 162000,
             technology: Some("combustion"),
@@ -495,7 +496,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             amenities: 3,
             effects: vec![],
             modifier_rules: vec![
-                stock_appeal_rule("golden_gate_bridge"),
+                stock_appeal_rule(WonderKind::GoldenGateBridge),
                 local_city_modifier(vec![
                     AddPercent(Value::Tourism {
                         source: TourismSource::NationalParks,
@@ -510,7 +511,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "great_bath",
+            key: WonderKind::GreatBath,
             name: "Great Bath",
             cost: 18000,
             technology: Some("pottery"),
@@ -522,7 +523,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "great_library",
+            key: WonderKind::GreatLibrary,
             name: "Great Library",
             cost: 40000,
             technology: None,
@@ -545,7 +546,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![TechnologyBoosts(Era::Ancient, Era::Classical)],
         },
         WonderRule {
-            key: "great_lighthouse",
+            key: WonderKind::GreatLighthouse,
             name: "Great Lighthouse",
             cost: 29000,
             technology: Some("celestial_navigation"),
@@ -568,7 +569,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "great_zimbabwe",
+            key: WonderKind::GreatZimbabwe,
             name: "Great Zimbabwe",
             cost: 92000,
             technology: Some("banking"),
@@ -601,7 +602,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "hagia_sophia",
+            key: WonderKind::HagiaSophia,
             name: "Hagia Sophia",
             cost: 71000,
             technology: Some("education"),
@@ -618,7 +619,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "mausoleum_at_halicarnassus",
+            key: WonderKind::MausoleumAtHalicarnassus,
             name: "Mausoleum at Halicarnassus ",
             cost: 40000,
             technology: None,
@@ -638,7 +639,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "hanging_gardens",
+            key: WonderKind::HangingGardens,
             name: "Hanging Gardens",
             cost: 18000,
             technology: Some("irrigation"),
@@ -657,7 +658,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "hermitage",
+            key: WonderKind::Hermitage,
             name: "Hermitage",
             cost: 145000,
             technology: None,
@@ -674,7 +675,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "huey_teocalli",
+            key: WonderKind::HueyTeocalli,
             name: "Huey Teocalli",
             cost: 71000,
             technology: Some("military_tactics"),
@@ -701,7 +702,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "jebel_barkal",
+            key: WonderKind::JebelBarkal,
             name: "Jebel Barkal",
             cost: 40000,
             technology: Some("iron_working"),
@@ -720,7 +721,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "kilwa_kisiwani",
+            key: WonderKind::KilwaKisiwani,
             name: "Kilwa Kisiwani",
             cost: 71000,
             technology: Some("machinery"),
@@ -732,7 +733,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![Envoys(3)],
         },
         WonderRule {
-            key: "kotoku_in",
+            key: WonderKind::KotokuIn,
             name: "Kotoku-in",
             cost: 71000,
             technology: None,
@@ -744,7 +745,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![WonderGrant::ReligiousUnit("warrior_monk".into(), 4)],
         },
         WonderRule {
-            key: "machu_picchu",
+            key: WonderKind::MachuPicchu,
             name: "Machu Picchu",
             cost: 40000,
             technology: Some("engineering"),
@@ -756,7 +757,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "mahabodhi_temple",
+            key: WonderKind::MahabodhiTemple,
             name: "Mahabodhi Temple",
             cost: 40000,
             technology: None,
@@ -773,7 +774,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![QueuedReligiousUnit("apostle".into(), 2)],
         },
         WonderRule {
-            key: "meenakshi_temple",
+            key: WonderKind::MeenakshiTemple,
             name: "Meenakshi Temple",
             cost: 71000,
             technology: None,
@@ -792,7 +793,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![QueuedReligiousUnit("guru".into(), 2)],
         },
         WonderRule {
-            key: "mont_st_michel",
+            key: WonderKind::MontStMichel,
             name: "Mont St. Michel",
             cost: 71000,
             technology: None,
@@ -814,7 +815,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "oracle",
+            key: WonderKind::Oracle,
             name: "Oracle",
             cost: 29000,
             technology: None,
@@ -829,7 +830,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "orszaghaz",
+            key: WonderKind::Orszaghaz,
             name: "Országház",
             cost: 92000,
             technology: Some("sanitation"),
@@ -841,7 +842,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "oxford_university",
+            key: WonderKind::OxfordUniversity,
             name: "Oxford University",
             cost: 124000,
             technology: Some("scientific_theory"),
@@ -866,7 +867,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![Technology(2)],
         },
         WonderRule {
-            key: "panama_canal",
+            key: WonderKind::PanamaCanal,
             name: "Panama Canal",
             cost: 92000,
             technology: Some("steam_power"),
@@ -878,7 +879,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "petra",
+            key: WonderKind::Petra,
             name: "Petra",
             cost: 40000,
             technology: Some("mathematics"),
@@ -902,7 +903,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "potala_palace",
+            key: WonderKind::PotalaPalace,
             name: "Potala Palace",
             cost: 106000,
             technology: Some("astronomy"),
@@ -917,7 +918,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![DiplomaticVictory(1)],
         },
         WonderRule {
-            key: "pyramids",
+            key: WonderKind::Pyramids,
             name: "Pyramids",
             cost: 22000,
             technology: Some("masonry"),
@@ -939,7 +940,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![WonderGrant::Unit("builder".into(), 1)],
         },
         WonderRule {
-            key: "ruhr_valley",
+            key: WonderKind::RuhrValley,
             name: "Ruhr Valley",
             cost: 124000,
             technology: Some("industrialization"),
@@ -961,7 +962,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "st_basils_cathedral",
+            key: WonderKind::StBasilsCathedral,
             name: "St. Basil's Cathedral",
             cost: 92000,
             technology: None,
@@ -987,7 +988,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "statue_of_liberty",
+            key: WonderKind::StatueOfLiberty,
             name: "Statue of Liberty",
             cost: 124000,
             technology: None,
@@ -999,7 +1000,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![DiplomaticVictory(4)],
         },
         WonderRule {
-            key: "statue_of_zeus",
+            key: WonderKind::StatueOfZeus,
             name: "Statue of Zeus",
             cost: 40000,
             technology: None,
@@ -1025,7 +1026,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             ],
         },
         WonderRule {
-            key: "stonehenge",
+            key: WonderKind::Stonehenge,
             name: "Stonehenge",
             cost: 18000,
             technology: Some("astrology"),
@@ -1037,7 +1038,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "sydney_opera_house",
+            key: WonderKind::SydneyOperaHouse,
             name: "Sydney Opera House",
             cost: 185000,
             technology: None,
@@ -1057,7 +1058,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "taj_mahal",
+            key: WonderKind::TajMahal,
             name: "Taj Mahal",
             cost: 92000,
             technology: None,
@@ -1072,7 +1073,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "temple_of_artemis",
+            key: WonderKind::TempleOfArtemis,
             name: "Temple of Artemis",
             cost: 18000,
             technology: Some("archery"),
@@ -1089,7 +1090,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "terracotta_army",
+            key: WonderKind::TerracottaArmy,
             name: "Terracotta Army",
             cost: 40000,
             technology: Some("construction"),
@@ -1106,7 +1107,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![AllUnitsPromotion],
         },
         WonderRule {
-            key: "torre_de_belem",
+            key: WonderKind::TorreDeBelem,
             name: "Torre de Belém",
             cost: 92000,
             technology: None,
@@ -1131,7 +1132,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![ForeignContinentLowerTierBuildings],
         },
         WonderRule {
-            key: "university_of_sankore",
+            key: WonderKind::UniversityOfSankore,
             name: "University of Sankore",
             cost: 71000,
             technology: Some("education"),
@@ -1177,7 +1178,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![],
         },
         WonderRule {
-            key: "venetian_arsenal",
+            key: WonderKind::VenetianArsenal,
             name: "Venetian Arsenal",
             cost: 92000,
             technology: Some("mass_production"),
@@ -1191,30 +1192,28 @@ fn build_wonder_rules() -> Vec<WonderRule> {
     ]
 }
 pub(super) fn install(rules: &mut Ruleset) {
-    rules
-        .wonders
-        .extend(build_wonder_rules().into_iter().map(|w| {
-            (
-                w.key.into(),
-                WonderDef {
-                    name: w.name.into(),
-                    cost: w.cost,
-                    requirements: Requirements {
-                        technology: w.technology.map(Into::into),
-                        civic: w.civic.map(Into::into),
-                        resource: None,
-                    },
-                    placement: w.placement,
-                    effects: w.effects,
-                    grants: w.grants,
-                    modifier_rules: w.modifier_rules,
-                    yields: Yields::ZERO,
-                    housing: 0,
-                    amenities: w.amenities,
-                    modifiers: Vec::new(),
+    for w in build_wonder_rules() {
+        rules.wonders.insert(
+            w.key,
+            WonderDef {
+                name: w.name.into(),
+                cost: w.cost,
+                requirements: Requirements {
+                    technology: w.technology.map(Into::into),
+                    civic: w.civic.map(Into::into),
+                    resource: None,
                 },
-            )
-        }));
+                placement: w.placement,
+                effects: w.effects,
+                grants: w.grants,
+                modifier_rules: w.modifier_rules,
+                yields: Yields::ZERO,
+                housing: 0,
+                amenities: w.amenities,
+                modifiers: Vec::new(),
+            },
+        );
+    }
 }
 
 pub use crate::geography::is_lake;
@@ -1223,7 +1222,7 @@ pub fn wonder_allowed(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    key: &str,
+    key: WonderKind,
     plot: PlotId,
 ) -> Result<(), String> {
     crate::query::construction::truth_wonder_placement(rules, game, city, key, plot)

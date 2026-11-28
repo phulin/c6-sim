@@ -1,5 +1,5 @@
 //! Approximate public-rule Mvemba completion rewards; no native parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -480,8 +480,11 @@ fn district_gift_uses_shared_charges_and_automatic_martyr_without_spending_faith
         .districts
         .push(district);
     sim.game.board.get_mut(PlotId(63)).unwrap().district = Some(district);
-    sim.game.world.wonders.insert("hagia_sophia".into(), city);
-    sim.game.world.wonders.insert("mont_st_michel".into(), city);
+    sim.game.world.wonders.insert(WonderKind::HagiaSophia, city);
+    sim.game
+        .world
+        .wonders
+        .insert(WonderKind::MontStMichel, city);
     let before = sim
         .game
         .players

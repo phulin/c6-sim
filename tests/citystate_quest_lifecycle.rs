@@ -1,5 +1,5 @@
 //! Independent approximate public-rule profile; no original-engine parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use super::city_state_opening::found_city_state_capital;
@@ -1144,14 +1144,14 @@ fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
         for &tile in &capital.territory {
             s.game.board.get_mut(tile).unwrap().terrain = Terrain::Grassland;
         }
-        s.game.world.wonders.insert("statue_of_zeus".into(), city);
+        s.game.world.wonders.insert(WonderKind::StatueOfZeus, city);
         engine::emit_game_event(
             &mut s.game,
             GameEvent::ProductionCompleted {
                 actor: A,
                 city,
                 item: Production::Wonder {
-                    kind: "statue_of_zeus".into(),
+                    kind: WonderKind::StatueOfZeus,
                     plot,
                     layout: Default::default(),
                 },

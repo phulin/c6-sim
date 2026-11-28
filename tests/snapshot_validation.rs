@@ -1,5 +1,5 @@
 use c6_sim::action_space::resolves;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Simulator,
     engine::{Command, Error},
@@ -490,7 +490,7 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
     ];
     rules
         .wonders
-        .get_mut("pyramids")
+        .get_mut(WonderKind::Pyramids)
         .unwrap()
         .modifier_rules
         .push(Rule {
@@ -548,7 +548,11 @@ fn unsupported_legacy_modifier_definitions_report_their_source_and_supported_sco
         ),
     ] {
         let mut rules = (*sim.rules).clone();
-        rules.wonders.get_mut("pyramids").unwrap().modifiers = vec![Modifier {
+        rules
+            .wonders
+            .get_mut(WonderKind::Pyramids)
+            .unwrap()
+            .modifiers = vec![Modifier {
             target,
             condition: Condition::Always,
             effect,
@@ -600,8 +604,8 @@ fn placed_wonders_require_consistent_unique_city_links() {
         .find(|&&p| p != plot && p != city.plot)
         .unwrap();
     let kind = sim.rules.wonders.keys().next().unwrap().clone();
-    sim.game.board.get_mut(plot).unwrap().wonder = Some((&kind).into());
-    sim.game.world.wonders.insert((&kind).into(), city_id);
+    sim.game.board.get_mut(plot).unwrap().wonder = Some(kind);
+    sim.game.world.wonders.insert(kind, city_id);
     validate_game(&sim.rules, &sim.game).unwrap();
     let json = sim.snapshot_json().unwrap();
     Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
@@ -620,27 +624,28 @@ fn placed_wonders_require_consistent_unique_city_links() {
 
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().wonder = None;
-    game.world.wonders.remove(kind.as_str());
+    game.world.wonders.remove(&kind);
     validate_game(&sim.rules, &game).unwrap();
 
     let mut game = sim.game.clone();
-    game.board.get_mut(other).unwrap().wonder = Some((&kind).into());
+    game.board.get_mut(other).unwrap().wonder = Some(kind);
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
-    game.world.wonders.remove(kind.as_str());
+    game.world.wonders.remove(&kind);
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().wonder = None;
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
-    game.world.wonders.insert((&kind).into(), CityId(999));
+    game.world.wonders.insert(kind, CityId(999));
     assert!(validate_game(&sim.rules, &game).is_err());
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().owner = Some(PlayerId(0));
     assert!(validate_game(&sim.rules, &game).is_err());
-    let mut game = sim.game.clone();
-    game.board.get_mut(plot).unwrap().wonder = Some("unknown".into());
-    assert!(validate_game(&sim.rules, &game).is_err());
+    let game = sim.game.clone();
+    let mut invalid = serde_json::to_value(game.board.get(plot).unwrap()).unwrap();
+    invalid["wonder"] = serde_json::json!("unknown");
+    assert!(serde_json::from_value::<c6_sim::model::Plot>(invalid).is_err());
     let mut game = sim.game.clone();
     game.board.get_mut(plot).unwrap().wonder = None;
     game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {

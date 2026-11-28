@@ -1,6 +1,6 @@
 //! Derived values respond to current authoritative state without consuming RNG.
 use c6_sim::city_economy::FoodBank;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -1754,7 +1754,7 @@ fn construction_choices_include_spatial_production_and_unit_purchases_with_known
     };
     let commands = construction_commands(&sim);
     assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::District{kind,..},..}if *kind==DistrictKind::Campus)));
-    assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if kind=="oracle")));
+    assert!(commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Wonder{kind,..},..}if *kind == WonderKind::Oracle)));
     assert!(commands.iter().any(|c| matches!(
         c,
         Command::Purchase {
@@ -1930,7 +1930,7 @@ fn construction_discovery_applies_known_catalog_gates_to_unconfirmed_sites() {
         layout: Default::default(),
     };
     let oracle = Production::Wonder {
-        kind: "oracle".into(),
+        kind: WonderKind::Oracle,
         plot: target,
         layout: Default::default(),
     };
@@ -1961,7 +1961,7 @@ fn construction_discovery_applies_known_catalog_gates_to_unconfirmed_sites() {
         .technology
         .as_ref()
         .unwrap();
-    let oracle_civic = sim.rules.wonders["oracle"]
+    let oracle_civic = sim.rules.wonders[WonderKind::Oracle]
         .requirements
         .civic
         .as_ref()
@@ -1983,7 +1983,7 @@ fn construction_discovery_applies_known_catalog_gates_to_unconfirmed_sites() {
         oracle_availability(&sim),
         Some(Availability::Unconfirmed { .. })
     ));
-    sim.game.world.wonders.insert("oracle".into(), city);
+    sim.game.world.wonders.insert(WonderKind::Oracle, city);
     assert_eq!(oracle_availability(&sim), None);
 }
 
@@ -2013,7 +2013,7 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
         actor_state.known_plots.remove(plot);
     }
     let production = Production::Wonder {
-        kind: "stonehenge".into(),
+        kind: WonderKind::Stonehenge,
         plot: site,
         layout: Default::default(),
     };

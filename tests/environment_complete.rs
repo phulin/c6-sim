@@ -1,5 +1,5 @@
 use c6_sim::city_economy::FoodBank;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/vegetation.rs"]
@@ -3152,8 +3152,8 @@ fn great_bath_protects_connected_river_and_adds_city_faith() {
     let (r, mut g, _, c, d) = fixture();
     let plot = g.cities.get(c).unwrap().plot;
     g.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
-    g.board.get_mut(plot).unwrap().wonder = Some("great_bath".into());
-    g.world.wonders.insert("great_bath".into(), c);
+    g.board.get_mut(plot).unwrap().wonder = Some(WonderKind::GreatBath);
+    g.world.wonders.insert(WonderKind::GreatBath, c);
     resolve_disaster(&r, &mut g, DisasterKind::Flood, plot, 3);
     assert!(!g.districts.get(d).unwrap().pillaged);
     assert_eq!(g.cities.get(c).unwrap().population, 6);
@@ -3506,8 +3506,8 @@ fn great_bath_faith_counts_all_floods_on_each_city_tiles_river() {
     );
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, coarse, 2);
 
-    game.board.get_mut(bath).unwrap().wonder = Some("great_bath".into());
-    game.world.wonders.insert("great_bath".into(), city);
+    game.board.get_mut(bath).unwrap().wonder = Some(WonderKind::GreatBath);
+    game.world.wonders.insert(WonderKind::GreatBath, city);
     assert_eq!(plot_yield_adjustment(&game, bath).faith, 100);
     assert_eq!(plot_yield_adjustment(&game, far_city_plot).faith, 100);
     assert_eq!(
@@ -3642,8 +3642,8 @@ fn great_bath_uses_only_the_first_river_at_an_overlapping_floodplain() {
         tile.feature = Some(Feature::Floodplains);
         game.cities.get_mut(city).unwrap().territory.insert(plot);
     }
-    game.board.get_mut(first).unwrap().wonder = Some("great_bath".into());
-    game.world.wonders.insert("great_bath".into(), city);
+    game.board.get_mut(first).unwrap().wonder = Some(WonderKind::GreatBath);
+    game.world.wonders.insert(WonderKind::GreatBath, city);
 
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, second, 1);
     assert_eq!(plot_yield_adjustment(&game, second).faith, 100);
@@ -3709,8 +3709,8 @@ fn explicit_rivers_use_their_own_floodplains_and_history_at_a_shared_bank() {
     ));
     assert_eq!(river_flood_count(&game, first), 0);
     assert_eq!(river_flood_count(&game, second), 1);
-    game.board.get_mut(first_bank).unwrap().wonder = Some("great_bath".into());
-    game.world.wonders.insert("great_bath".into(), city);
+    game.board.get_mut(first_bank).unwrap().wonder = Some(WonderKind::GreatBath);
+    game.world.wonders.insert(WonderKind::GreatBath, city);
     assert_eq!(plot_yield_adjustment(&game, first_bank).faith, 0);
     assert_eq!(plot_yield_adjustment(&game, shared).faith, 0);
     assert_eq!(plot_yield_adjustment(&game, second_bank).faith, 100);
@@ -3823,8 +3823,8 @@ fn desertification_removes_capped_credits_and_preserves_regrowth_and_great_bath_
         assert_eq!(hazard.fertility, retained + credits);
     }
 
-    game.board.get_mut(bath).unwrap().wonder = Some("great_bath".into());
-    game.world.wonders.insert("great_bath".into(), city);
+    game.board.get_mut(bath).unwrap().wonder = Some(WonderKind::GreatBath);
+    game.world.wonders.insert(WonderKind::GreatBath, city);
     game.players.get_mut(actor).unwrap().visible.insert(target);
     game.systems.environment.climate_phase = 4;
     // Select a successful Phase V roll at the round the fire has fully regrown.

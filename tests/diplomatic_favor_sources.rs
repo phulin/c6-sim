@@ -1,5 +1,5 @@
 use crate::owner_activation::next_activation;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::CivilizationSelection,
@@ -349,7 +349,7 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
         &mut sim,
         city,
         Production::Wonder {
-            kind: "orszaghaz".into(),
+            kind: WonderKind::Orszaghaz,
             plot,
             layout: Default::default(),
         },

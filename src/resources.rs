@@ -123,7 +123,6 @@ fn revelation_district(game: &Game, actor: PlayerId, plot: PlotId, tile: &Plot) 
                 .is_some_and(|city| city.owner == actor);
     }
     tile.wonder
-        .as_deref()
         .and_then(|kind| game.world.operational_wonder(kind))
         .and_then(|id| game.cities.get(id))
         .is_some_and(|city| city.owner == actor)

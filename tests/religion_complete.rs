@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -667,7 +667,10 @@ fn holy_cities_and_jerusalem_use_a_single_passive_base_rate() {
     let mut stonehenge = game.clone();
     stonehenge.cities.get_mut(source).unwrap().districts.clear();
     assert_eq!(pressure_at_target(stonehenge.clone()), 1);
-    stonehenge.world.wonders.insert("stonehenge".into(), source);
+    stonehenge
+        .world
+        .wonders
+        .insert(WonderKind::Stonehenge, source);
     assert_eq!(pressure_at_target(stonehenge), 2);
 
     game.districts.get_mut(site).unwrap().pillaged = false;
@@ -1138,7 +1141,7 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
         "chaplain".into(),
         "heathen_conversion".into(),
     ]);
-    g.board.get_mut(PlotId(11)).unwrap().wonder = Some("crater_lake".into());
+    g.board.get_mut(PlotId(11)).unwrap().wonder = Some(WonderKind::Oracle);
     religion::on_unit_moved(&r, &mut g);
     assert_eq!(g.units.get(apostle).unwrap().charges, 6);
     religion::on_unit_moved(&r, &mut g);
@@ -1357,13 +1360,19 @@ fn warrior_monk_holy_sites_claim_eligible_natural_wonders_and_preserve_world_won
     let adjacent = g.board.neighbors(g.districts.get(site).unwrap().plot);
     let natural = adjacent[0];
     let world = adjacent[1];
-    for (plot, key) in [(natural, "crater_lake"), (world, "pyramids")] {
-        let p = g.board.get_mut(plot).unwrap();
-        p.owner = Some(PlayerId(1));
-        p.wonder = Some(key.into());
+    *g.board.get_mut(natural).unwrap() = Plot::default();
+    c6_sim::geography::place_wonder(
+        &mut g,
+        c6_sim::geography::NaturalWonder::MountVesuvius,
+        [natural].into(),
+    )
+    .unwrap();
+    for plot in [natural, world] {
+        g.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
         g.cities.get_mut(b).unwrap().territory.insert(plot);
     }
-    g.world.wonders.insert("pyramids".into(), b);
+    g.board.get_mut(world).unwrap().wonder = Some(WonderKind::Pyramids);
+    g.world.wonders.insert(WonderKind::Pyramids, b);
     religion::district_completed(&r, &mut g, a, site);
     assert_eq!(g.board.get(natural).unwrap().owner, Some(PlayerId(0)));
     assert!(!g.cities.get(b).unwrap().territory.contains(&natural));
@@ -1412,12 +1421,12 @@ fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
     let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
-    g.world.wonders.insert("hagia_sophia".into(), a);
-    religion::wonder_completed(&r, &mut g, a, "hagia_sophia");
-    religion::wonder_completed(&r, &mut g, a, "hagia_sophia");
+    g.world.wonders.insert(WonderKind::HagiaSophia, a);
+    religion::wonder_completed(&r, &mut g, a, WonderKind::HagiaSophia);
+    religion::wonder_completed(&r, &mut g, a, WonderKind::HagiaSophia);
     assert_eq!(g.units.get(apostle).unwrap().charges, 4);
-    g.world.wonders.insert("meenakshi_temple".into(), a);
-    religion::wonder_completed(&r, &mut g, a, "meenakshi_temple");
+    g.world.wonders.insert(WonderKind::MeenakshiTemple, a);
+    religion::wonder_completed(&r, &mut g, a, WonderKind::MeenakshiTemple);
     assert_eq!(
         g.units
             .iter()
@@ -1430,8 +1439,8 @@ fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
         religion::movement_bonus(&r, &g, g.units.get(apostle).unwrap()),
         1
     );
-    g.world.wonders.insert("mont_st_michel".into(), a);
-    religion::wonder_completed(&r, &mut g, a, "mont_st_michel");
+    g.world.wonders.insert(WonderKind::MontStMichel, a);
+    religion::wonder_completed(&r, &mut g, a, WonderKind::MontStMichel);
     assert!(g.units.get(apostle).unwrap().promotions.contains("martyr"));
     // Automatic Martyr must not prevent the other eight choices cycling again.
     g.systems.religion.promotion_cycle.insert(
@@ -1443,9 +1452,9 @@ fn religious_wonders_grant_units_charges_promotions_and_guru_auras_once() {
             .collect(),
     );
     let before = g.units.len();
-    g.world.wonders.insert("mahabodhi_temple".into(), a);
-    religion::wonder_completed(&r, &mut g, a, "mahabodhi_temple");
-    religion::wonder_completed(&r, &mut g, a, "mahabodhi_temple");
+    g.world.wonders.insert(WonderKind::MahabodhiTemple, a);
+    religion::wonder_completed(&r, &mut g, a, WonderKind::MahabodhiTemple);
+    religion::wonder_completed(&r, &mut g, a, WonderKind::MahabodhiTemple);
     let spawned = g.units.len() - before;
     let pending: u32 = g
         .systems
@@ -2156,22 +2165,22 @@ fn divine_inspiration_counts_local_completed_wonders_after_capture() {
         planned,
         WonderSite {
             city,
-            kind: "hanging_gardens".into(),
+            kind: WonderKind::HangingGardens,
             layout: WonderLayout::SinglePlot,
             status: ConstructionStatus::Placed,
             admitted_feature: None,
         },
     );
-    game.world.wonders.insert("pyramids".into(), other);
+    game.world.wonders.insert(WonderKind::Pyramids, other);
     let local = |rules: &_, game: &_, id| religion::city_yields(rules, game, id);
     assert_eq!(local(&rules, &game, city).faith, 0);
     assert_eq!(local(&rules, &game, other).faith, 400);
 
-    game.world.wonders.insert("stonehenge".into(), city);
+    game.world.wonders.insert(WonderKind::Stonehenge, city);
     assert_eq!(local(&rules, &game, city).faith, 400);
     game.world.wonder_sites.get_mut(&planned).unwrap().status = ConstructionStatus::Complete;
-    game.board.get_mut(planned).unwrap().wonder = Some("hanging_gardens".into());
-    game.world.wonders.insert("hanging_gardens".into(), city);
+    game.board.get_mut(planned).unwrap().wonder = Some(WonderKind::HangingGardens);
+    game.world.wonders.insert(WonderKind::HangingGardens, city);
     assert_eq!(local(&rules, &game, city).faith, 800);
     transfer_city(&rules, &mut game, city, PlayerId(1)).unwrap();
     assert_eq!(local(&rules, &game, city).faith, 800);
@@ -2876,14 +2885,14 @@ fn sacred_places_counts_only_majority_cities_once_each() {
         .unwrap()
         .religion_followers
         .insert(faith, 2);
-    game.world.wonders.insert("pyramids".into(), foreign);
+    game.world.wonders.insert(WonderKind::Pyramids, foreign);
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, actor),
         Yields::ZERO
     );
 
-    game.world.wonders.insert("stonehenge".into(), own);
-    game.world.wonders.insert("hanging_gardens".into(), own);
+    game.world.wonders.insert(WonderKind::Stonehenge, own);
+    game.world.wonders.insert(WonderKind::HangingGardens, own);
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, actor),
         Yields {
@@ -3400,8 +3409,10 @@ fn stock_prophet_founding_settles_completed_sites_against_remaining_pressure() {
         });
         game.cities.get_mut(city).unwrap().districts.push(district);
     }
-    game.world.wonders.insert("stonehenge".into(), stonehenge);
-    game.world.pillaged_wonders.insert("stonehenge".into());
+    game.world
+        .wonders
+        .insert(WonderKind::Stonehenge, stonehenge);
+    game.world.pillaged_wonders.insert(WonderKind::Stonehenge);
     game.systems.environment.speed_percent = GameSpeed::Marathon.percent();
     let rival = game.world.religions.insert(Religion {
         founder: PlayerId(1),
@@ -3464,8 +3475,8 @@ fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
     });
     game.players.get_mut(actor).unwrap().cities = vec![holy_city, operating_site];
     let prophet_plot = PlotId(14);
-    game.world.wonders.insert("stonehenge".into(), holy_city);
-    game.board.get_mut(prophet_plot).unwrap().wonder = Some("stonehenge".into());
+    game.world.wonders.insert(WonderKind::Stonehenge, holy_city);
+    game.board.get_mut(prophet_plot).unwrap().wonder = Some(WonderKind::Stonehenge);
     let prophet = add_unit(&mut game, actor, prophet_plot, "great_prophet", None, 0);
     game.players.get_mut(actor).unwrap().pantheon = Some("god_of_the_sea".into());
 

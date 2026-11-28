@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
@@ -1285,17 +1285,19 @@ fn biosphere_offsets_each_adjacent_penalty_for_its_owners_tiles() {
     }
 
     assert_eq!(appeal_value(&game, plot), -4);
-    game.world.wonders.insert("biosphere".into(), host);
+    game.world.wonders.insert(WonderKind::Biosphere, host);
     assert_eq!(appeal_value(&game, plot), -2);
     assert_eq!(appeal(&rules, &game, plot), -2);
     assert_eq!(appeal_bonus(&rules, &game, plot), 2);
 
-    game.world.wonders.insert("eiffel_tower".into(), host);
-    game.world.wonders.insert("golden_gate_bridge".into(), city);
+    game.world.wonders.insert(WonderKind::EiffelTower, host);
+    game.world
+        .wonders
+        .insert(WonderKind::GoldenGateBridge, city);
     assert_eq!(appeal_value(&game, plot), 4);
     assert_eq!(appeal_bonus(&rules, &game, plot), 8);
-    game.world.wonders.remove("eiffel_tower");
-    game.world.wonders.remove("golden_gate_bridge");
+    game.world.wonders.remove(&WonderKind::EiffelTower);
+    game.world.wonders.remove(&WonderKind::GoldenGateBridge);
 
     for owner in [None, Some(other)] {
         game.board.get_mut(plot).unwrap().owner = owner;
@@ -1304,7 +1306,7 @@ fn biosphere_offsets_each_adjacent_penalty_for_its_owners_tiles() {
     }
     game.cities.get_mut(host).unwrap().owner = other;
     assert_eq!(appeal_value(&game, plot), -2);
-    game.world.wonders.remove("biosphere");
+    game.world.wonders.remove(&WonderKind::Biosphere);
     assert_eq!(appeal_value(&game, plot), -4);
 }
 
@@ -1324,16 +1326,19 @@ fn rules_aware_wonder_appeal_evaluates_custom_adjacency_values() {
         owner: player,
         ..Default::default()
     });
-    let mut custom = rules.wonders["biosphere"].clone();
+    let mut custom = rules.wonders[WonderKind::Biosphere].clone();
     custom.effects = vec![WonderEffect::MarshAdjacentAppeal(3)];
-    rules.wonders.insert("custom_wonder".into(), custom);
-    game.world.wonders.insert("custom_wonder".into(), host);
+    rules.wonders.insert(WonderKind::HangingGardens, custom);
+    game.world.wonders.insert(WonderKind::HangingGardens, host);
     assert_eq!(appeal_bonus(&rules, &game, plot), 6);
     assert_eq!(appeal(&rules, &game, plot), -2);
     assert_eq!(appeal_value(&game, plot), -2);
 
-    rules.wonders.get_mut("custom_wonder").unwrap().effects =
-        vec![WonderEffect::MarshAdjacentAppeal(i32::MAX)];
+    rules
+        .wonders
+        .get_mut(WonderKind::HangingGardens)
+        .unwrap()
+        .effects = vec![WonderEffect::MarshAdjacentAppeal(i32::MAX)];
     assert_eq!(appeal_bonus(&rules, &game, plot), i16::MAX);
 }
 
@@ -1350,8 +1355,8 @@ fn mountain_and_wonder_base_appeal_ignore_neighbors_but_accept_empire_bonus() {
         territory: [tile].into(),
         ..Default::default()
     });
-    g.world.wonders.insert("eiffel_tower".into(), c);
-    g.world.wonders.insert("biosphere".into(), c);
+    g.world.wonders.insert(WonderKind::EiffelTower, c);
+    g.world.wonders.insert(WonderKind::Biosphere, c);
     let neighbor = g.board.neighbors(tile)[0];
     g.board.get_mut(neighbor).unwrap().feature = Some(Feature::Rainforest);
     assert_eq!(appeal(&r, &g, tile), 7);

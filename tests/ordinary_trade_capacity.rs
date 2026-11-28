@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -411,7 +411,7 @@ fn completed_wonder_capacity_follows_capture_without_canceling_unrelated_routes(
         &mut g,
         host,
         Production::Wonder {
-            kind: "great_zimbabwe".into(),
+            kind: WonderKind::GreatZimbabwe,
             plot: site,
             layout: Default::default(),
         },
@@ -457,7 +457,7 @@ fn completed_wonder_capacity_follows_capture_without_canceling_unrelated_routes(
 #[test]
 fn serialized_wonder_capacity_rules_stack_with_legacy_slots() {
     let (mut r, mut g, a, _, _) = fixture(8);
-    let wonder = r.wonders.get_mut("colossus").unwrap();
+    let wonder = r.wonders.get_mut(WonderKind::Colossus).unwrap();
     assert!(
         !wonder
             .effects
@@ -470,10 +470,10 @@ fn serialized_wonder_capacity_rules_stack_with_legacy_slots() {
     wonder
         .effects
         .push(serde_json::from_value(serde_json::json!({"TradeCapacity": 4})).unwrap());
-    g.world.wonders.insert("colossus".into(), a);
+    g.world.wonders.insert(WonderKind::Colossus, a);
     assert_eq!(capacity(&r, &g), 5);
 
-    let installed = r.wonders.get_mut("colossus").unwrap();
+    let installed = r.wonders.get_mut(WonderKind::Colossus).unwrap();
     installed.modifier_rules.push(
         serde_json::from_value(serde_json::json!({
             "recipient": "Player",
@@ -489,7 +489,7 @@ fn serialized_wonder_capacity_rules_stack_with_legacy_slots() {
 fn wonder_capacity_rules_require_player_ownership_and_additive_slots() {
     let mut r = stock_ruleset();
     let g = new_game(&r, GameConfig::default()).unwrap();
-    let stock = r.wonders["colossus"]
+    let stock = r.wonders[WonderKind::Colossus]
         .modifier_rules
         .iter()
         .find(|rule| rule.recipient == RecipientKind::Player)
@@ -521,7 +521,10 @@ fn wonder_capacity_rules_require_player_ownership_and_additive_slots() {
         },
     ];
     for rule in invalid {
-        r.wonders.get_mut("colossus").unwrap().modifier_rules = vec![rule];
+        r.wonders
+            .get_mut(WonderKind::Colossus)
+            .unwrap()
+            .modifier_rules = vec![rule];
         let error = c6_sim::validation::validate_game(&r, &g).unwrap_err();
         assert!(
             error.contains("wonder") && error.contains("modifier"),

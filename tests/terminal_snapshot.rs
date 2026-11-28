@@ -1,3 +1,4 @@
+use c6_sim::model::WonderKind;
 use c6_sim::{
     Simulator,
     engine::{Command, Error, Report},
@@ -137,9 +138,9 @@ fn bankruptcy_finishes_when_the_last_major_next_activates() {
 #[test]
 fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
     let mut rules = Ruleset::stock();
-    let wonder = "loyalty_fixture";
+    let wonder = WonderKind::StatueOfLiberty;
     rules.wonders.insert(
-        wonder.into(),
+        wonder,
         WonderDef {
             name: "Loyalty test wonder".into(),
             cost: 1,
@@ -177,7 +178,7 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
                 Command::SetProduction {
                     production: Production::Wonder { kind, .. },
                     ..
-                } if kind == wonder
+                } if *kind == wonder
             )
         })
         .unwrap();
@@ -198,7 +199,7 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
             .iter()
             .any(|event| event == "Turn limit reached without a winner")
     );
-    assert!(!at_limit.game.world.wonders.contains_key(wonder));
+    assert!(!at_limit.game.world.wonders.contains_key(&wonder));
     assert_eq!(at_limit.game.cities.get(city).unwrap().owner, ACTOR);
     assert!(!at_limit.game.players.get(ACTOR).unwrap().alive);
 

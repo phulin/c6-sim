@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::owner_activation::next_activation;
@@ -633,7 +633,7 @@ fn unique_grants_clear_only_matching_investment_but_unit_purchase_retains_traini
 fn wonder_race_refund_is_once_and_includes_switched_away_target() {
     let (_, mut game, _, city) = fixture();
     let wonder = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: PlotId(0),
         layout: Default::default(),
     };
@@ -648,7 +648,7 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
         &mut game,
         CityId(u32::MAX),
         &Production::Wonder {
-            kind: "pyramids".into(),
+            kind: WonderKind::Pyramids,
             plot: PlotId(1),
             layout: Default::default(),
         },
@@ -666,7 +666,7 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
         &mut game,
         CityId(u32::MAX),
         &Production::Wonder {
-            kind: "pyramids".into(),
+            kind: WonderKind::Pyramids,
             plot: PlotId(1),
             layout: Default::default(),
         },

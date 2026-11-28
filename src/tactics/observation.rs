@@ -182,16 +182,16 @@ mod tests {
             [("warrior", false, "galley"), ("galley", true, "warrior")]
         {
             let mut game = game.clone();
-            let kind = String::from("golden_gate_bridge");
+            let kind = crate::model::WonderKind::GoldenGateBridge;
             let tile = game.board.get_mut(plot).unwrap();
             tile.terrain = Terrain::Coast;
-            tile.wonder = Some((&kind).into());
-            game.world.wonders.insert((&kind).into(), CityId(0));
+            tile.wonder = Some(kind);
+            game.world.wonders.insert(kind, CityId(0));
             game.world.wonder_sites.insert(
                 plot,
                 WonderSite {
                     city: CityId(0),
-                    kind: kind.into(),
+                    kind,
                     layout: WonderLayout::Bridge { axis: 0 },
                     status: crate::production::ConstructionStatus::Complete,
                     admitted_feature: None,

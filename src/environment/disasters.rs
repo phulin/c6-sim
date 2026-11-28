@@ -2,6 +2,7 @@ use super::*;
 pub(crate) use crate::hex::RiverEdge;
 use crate::hex::{Board, Hex, HexGeometry, river_edge};
 use crate::model::DistrictKind;
+use crate::model::WonderKind;
 
 /// Setup level for naturally scheduled disasters. The saved representation
 /// matches the 0–4 setup scale.
@@ -1175,7 +1176,7 @@ fn flood_protection<'a>(
     }
     (
         false,
-        members.any(|p| p.wonder.as_deref() == Some("great_bath")),
+        members.any(|p| p.wonder == Some(WonderKind::GreatBath)),
     )
 }
 

@@ -1,5 +1,5 @@
 //! Public-reference approximate rules; these tests make no native-parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -95,8 +95,8 @@ fn district(
     d
 }
 fn wonder(s: &mut Simulator, city: CityId, plot: PlotId) {
-    s.game.world.wonders.insert("biosphere".into(), city);
-    s.game.board.get_mut(plot).unwrap().wonder = Some("biosphere".into());
+    s.game.world.wonders.insert(WonderKind::Biosphere, city);
+    s.game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::Biosphere);
 }
 fn tourism(s: &Simulator, city: CityId) -> u32 {
     environment::renewable_power_tourism(&s.rules, &s.game, city)
@@ -136,7 +136,7 @@ fn completion_unlocks_all_five_unworked_sources_without_demand() {
         .technologies
         .insert("synthetic_materials".into());
     let item = Production::Wonder {
-        kind: "biosphere".into(),
+        kind: WonderKind::Biosphere,
         plot,
         layout: Default::default(),
     };
@@ -261,7 +261,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
     installation(&mut s, p[0], "solar_farm");
     wonder(&mut s, c, p[5]);
     let r = Arc::make_mut(&mut s.rules);
-    let stock = r.wonders.remove("biosphere").unwrap();
+    let stock = r.wonders.remove(WonderKind::Biosphere).unwrap();
     assert_eq!(
         stock
             .effects
@@ -276,15 +276,15 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
         WonderEffect::PowerYieldPercent(50),
         WonderEffect::RenewablePowerTourism,
     ];
-    r.wonders.insert("custom_green".into(), custom);
+    r.wonders.insert(WonderKind::EiffelTower, custom);
     assert_eq!(tourism(&s, c), 0);
     assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 2);
     s.game.world.wonders.clear();
-    s.game.world.wonders.insert("custom_green".into(), c);
+    s.game.world.wonders.insert(WonderKind::EiffelTower, c);
     assert_eq!(tourism(&s, c), 3);
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("custom_green")
+        .get_mut(WonderKind::EiffelTower)
         .unwrap()
         .effects
         .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));
@@ -292,7 +292,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
     assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 3);
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("custom_green")
+        .get_mut(WonderKind::EiffelTower)
         .unwrap()
         .effects = vec![
         WonderEffect::PowerYieldPercent(200),
@@ -358,7 +358,7 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
     let pillaged_sources = environment::renewable_generation(&s.rules, &s.game, c);
     Arc::make_mut(&mut s.rules)
         .wonders
-        .insert("custom_green".into(), stock);
+        .insert(WonderKind::EiffelTower, stock);
     assert_eq!(
         environment::renewable_generation(&s.rules, &s.game, c),
         pillaged_sources
@@ -377,7 +377,7 @@ fn installed_power_modifier_edits_removals_and_legacy_percentages_compose() {
             tourism(s, c),
         )
     };
-    let stock = &s.rules.wonders["biosphere"];
+    let stock = &s.rules.wonders[WonderKind::Biosphere];
     assert!(
         stock
             .effects
@@ -398,13 +398,13 @@ fn installed_power_modifier_edits_removals_and_legacy_percentages_compose() {
     edited.operations = vec![Operation::AddPercent(Value::RenewablePower(75))];
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .modifier_rules = vec![edited.clone()];
     assert_eq!(amounts(&s), (3, 3));
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .modifier_rules
         .clear();
@@ -415,12 +415,12 @@ fn installed_power_modifier_edits_removals_and_legacy_percentages_compose() {
     let rules = Arc::make_mut(&mut s.rules);
     rules
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .modifier_rules
         .push(edited);
     rules.wonders.insert(
-        "custom_power".into(),
+        WonderKind::EiffelTower,
         WonderDef {
             name: "Custom Power".into(),
             cost: 100,
@@ -428,11 +428,11 @@ fn installed_power_modifier_edits_removals_and_legacy_percentages_compose() {
             ..Default::default()
         },
     );
-    s.game.world.wonders.insert("custom_power".into(), c);
+    s.game.world.wonders.insert(WonderKind::EiffelTower, c);
     assert_eq!(amounts(&s), (3, 3));
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("custom_power")
+        .get_mut(WonderKind::EiffelTower)
         .unwrap()
         .effects
         .push(WonderEffect::PowerYieldPercent(-200));
@@ -443,7 +443,7 @@ fn installed_power_modifier_edits_removals_and_legacy_percentages_compose() {
 fn renewable_power_modifier_requires_percentage_and_player_owner_scope() {
     let (s, _, _) = fixture();
     let mut rules = (*s.rules).clone();
-    let stock = rules.wonders["biosphere"].modifier_rules[0].clone();
+    let stock = rules.wonders[WonderKind::Biosphere].modifier_rules[0].clone();
     validate_game(&rules, &s.game).unwrap();
     for invalid in [
         Rule {
@@ -467,7 +467,11 @@ fn renewable_power_modifier_requires_percentage_and_player_owner_scope() {
             ..stock.clone()
         },
     ] {
-        rules.wonders.get_mut("biosphere").unwrap().modifier_rules = vec![invalid];
+        rules
+            .wonders
+            .get_mut(WonderKind::Biosphere)
+            .unwrap()
+            .modifier_rules = vec![invalid];
         assert!(
             validate_game(&rules, &s.game)
                 .unwrap_err()
@@ -514,7 +518,7 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
     // Remove capability to isolate the conversion from wonder's own Tourism.
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects
         .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));
@@ -525,7 +529,7 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
     );
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects
         .push(WonderEffect::RenewablePowerTourism);
@@ -543,7 +547,7 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
     let open_with = culture::tourism_to(&s.rules, &s.game, a, b);
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects
         .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));
@@ -554,7 +558,7 @@ fn city_local_global_rival_film_studio_and_activation_snapshot_pressure() {
     s.game.systems.diplomacy.treaties.pop();
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects
         .push(WonderEffect::RenewablePowerTourism);
@@ -621,7 +625,7 @@ fn tourism_belongs_to_generating_city_and_excludes_plants_and_projects() {
         .map(|city| culture::tourism_sources_in_city(&s.rules, &s.game, PlayerId(0), city).secular);
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects
         .retain(|e| !matches!(e, WonderEffect::RenewablePowerTourism));

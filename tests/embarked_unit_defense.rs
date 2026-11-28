@@ -4,6 +4,7 @@ mod owner_activation;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
+use c6_sim::model::WonderKind;
 use c6_sim::{
     MovementPoints, Simulator, air,
     diplomacy::{Alliance, AllianceKind},
@@ -390,17 +391,17 @@ fn giant_death_robot_jump_can_land_on_the_golden_gate_bridge_without_shipbuildin
 
     let (mut sim, city, _, _, _) = fixture();
     let [origin, bridge] = [43, 45].map(PlotId);
-    let wonder = "golden_gate_bridge";
+    let wonder = WonderKind::GoldenGateBridge;
     coast(&mut sim, bridge);
     let tile = sim.game.board.get_mut(bridge).unwrap();
-    tile.wonder = Some(wonder.into());
+    tile.wonder = Some(wonder);
     tile.owner = Some(ACTOR);
-    sim.game.world.wonders.insert(wonder.into(), city);
+    sim.game.world.wonders.insert(wonder, city);
     sim.game.world.wonder_sites.insert(
         bridge,
         WonderSite {
             city,
-            kind: wonder.into(),
+            kind: wonder,
             layout: WonderLayout::Bridge { axis: 0 },
             status: ConstructionStatus::Complete,
             admitted_feature: None,

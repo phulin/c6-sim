@@ -1,5 +1,5 @@
 use crate::owner_activation::next_activation;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
@@ -651,7 +651,7 @@ fn theater_square_counts_completed_world_wonders_and_operational_entertainment_f
         .technologies
         .insert("masonry".into());
     let order = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: wonder,
         layout: Default::default(),
     };

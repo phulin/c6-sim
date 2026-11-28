@@ -1,6 +1,6 @@
 //! Public-reference Nkisi scenarios for the independent approximate simulator.
 use crate::owner_activation::next_activation;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
     civilization::{Ability, traits::Trait},
@@ -210,7 +210,7 @@ fn reliquaries_triples_total_relic_faith_and_st_basil_changes_only_tourism() {
     assert_eq!(culture::city_yields(&r, &g, city).faith, 1500);
     assert_eq!(bonus(&r, &g, city), expected(1, 300));
     let before = culture::tourism_sources(&r, &g, PlayerId(0)).religious;
-    g.world.wonders.insert("st_basils_cathedral".into(), city);
+    g.world.wonders.insert(WonderKind::StBasilsCathedral, city);
     assert_eq!(culture::city_yields(&r, &g, city).faith, 1500);
     assert!(culture::tourism_sources(&r, &g, PlayerId(0)).religious > before);
     let alternate = g.world.religions.insert(Religion {

@@ -173,7 +173,7 @@ mod tests {
             pillaged: false,
         });
         board.plots[2].resource = Some("wheat".into());
-        board.plots[3].wonder = Some("pyramids".into());
+        board.plots[3].wonder = Some(crate::model::WonderKind::Pyramids);
         let wonders = BTreeMap::from([(
             WonderId(0),
             WonderInstance {

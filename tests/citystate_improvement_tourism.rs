@@ -320,7 +320,7 @@ fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
     s.game
         .world
         .wonders
-        .insert("golden_gate_bridge".into(), city);
+        .insert(WonderKind::GoldenGateBridge, city);
     let improvement = s.game.board.get_mut(plot).unwrap().improvement.take();
     let wonder_only = tourism(&s, a);
     s.game.board.get_mut(plot).unwrap().improvement = improvement;

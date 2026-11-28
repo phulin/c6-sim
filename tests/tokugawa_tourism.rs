@@ -1,5 +1,5 @@
 //! Synthetic public-reference rules; no original-game parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::{Ability, traits::Trait},
@@ -179,7 +179,7 @@ fn bakuhan_cancels_the_ordinary_bonus_from_a_trade_partner() {
 fn stock_trade_tourism_and_its_bonuses_apply_once_in_either_direction() {
     let (mut r, mut g, [a, b, c]) = fixture();
     writing(&mut g, a);
-    g.world.wonders.insert("pyramids".into(), b);
+    g.world.wonders.insert(WonderKind::Pyramids, b);
     let actor = g.players.get_mut(PlayerId(0)).unwrap();
     actor.leader = "trajan".into();
     actor.government = "merchant_republic".into();
@@ -319,7 +319,7 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
         DistrictKind::CityCenter,
         &["ancient_walls"],
     );
-    g.world.wonders.insert("oracle".into(), a);
+    g.world.wonders.insert(WonderKind::Oracle, a);
     g.world.religions.insert(Religion {
         founder: PlayerId(0),
         name: "Synthetic faith".into(),
@@ -384,21 +384,25 @@ fn converted_improvement_and_power_tourism_reach_route_settlement() {
         .as_mut()
         .unwrap()
         .kind = "solar_farm".into();
-    g.world.wonders.insert("biosphere".into(), a);
+    g.world.wonders.insert(WonderKind::Biosphere, a);
     assert!(environment::renewable_power_tourism(&r, &g, a) > 0);
     let with_power = pressure(&r, &g, 1);
-    r.wonders.get_mut("biosphere").unwrap().effects.retain(|e| {
-        !matches!(
-            e,
-            c6_sim::ordinary_content::WonderEffect::RenewablePowerTourism
-        )
-    });
+    r.wonders
+        .get_mut(WonderKind::Biosphere)
+        .unwrap()
+        .effects
+        .retain(|e| {
+            !matches!(
+                e,
+                c6_sim::ordinary_content::WonderEffect::RenewablePowerTourism
+            )
+        });
     let power_delta = with_power - pressure(&r, &g, 1);
     assert!(power_delta > 0);
     g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
     let without = pressure(&r, &g, 1);
     r.wonders
-        .get_mut("biosphere")
+        .get_mut(WonderKind::Biosphere)
         .unwrap()
         .effects
         .push(c6_sim::ordinary_content::WonderEffect::RenewablePowerTourism);
@@ -531,9 +535,9 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
         .unwrap();
     let plot = g.board.get_mut(venue).unwrap();
     plot.owner = Some(PlayerId(1));
-    plot.wonder = Some("oracle".into());
+    plot.wonder = Some(WonderKind::Oracle);
     g.cities.get_mut(b).unwrap().territory.insert(venue);
-    g.world.wonders.insert("oracle".into(), b);
+    g.world.wonders.insert(WonderKind::Oracle, b);
     let unit = g.units.insert(Unit {
         owner: PlayerId(0),
         kind: "rock_band".into(),

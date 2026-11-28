@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     city_economy,
     engine::{Command, Simulator, complete_city_production, grant_research},
@@ -66,7 +66,7 @@ fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
     let monument = Production::Building("monument".into());
     let city_center = sim.game.cities.get(city).unwrap().plot;
     let wonder = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: city_center,
         layout: Default::default(),
     };

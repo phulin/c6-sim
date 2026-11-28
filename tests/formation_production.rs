@@ -1,5 +1,5 @@
 //! Public-rule coverage for the independent approximate simulator.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -1887,7 +1887,10 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
         Err(blocked.into())
     );
     s.game.districts.get_mut(district).unwrap().pillaged = false;
-    s.game.world.wonders.insert("venetian_arsenal".into(), city);
+    s.game
+        .world
+        .wonders
+        .insert(WonderKind::VenetianArsenal, city);
     s.execute(
         a,
         Command::SetProduction {

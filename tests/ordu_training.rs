@@ -1,5 +1,5 @@
 //! Public-rule Ordu scenarios in the approximate simulator; no native parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -400,7 +400,7 @@ fn free_grants_do_not_receive_city_instruction() {
     let (mut sim, city, _) = fixture();
     let mut rules = (*sim.rules).clone();
     rules.wonders.insert(
-        "training_grant".into(),
+        WonderKind::Oracle,
         c6_sim::rules::WonderDef {
             grants: vec![c6_sim::ordinary_content::WonderGrant::Unit(
                 "horseman".into(),
@@ -418,7 +418,7 @@ fn free_grants_do_not_receive_city_instruction() {
             actor: PlayerId(0),
             city,
             item: Production::Wonder {
-                kind: "training_grant".into(),
+                kind: WonderKind::Oracle,
                 plot,
                 layout: Default::default(),
             },

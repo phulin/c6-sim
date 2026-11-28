@@ -916,7 +916,7 @@ pub(crate) fn contextual_production_percent_at(
     out += production_on_river_percent(r, g, p, construction_plot);
     if has(r, p, Trait::GrandTour)
         && let Production::Wonder { kind, .. } = production
-        && r.wonders.get(kind.as_str()).is_some_and(|d| {
+        && r.wonders.get(*kind).is_some_and(|d| {
             d.requirements
                 .technology
                 .as_ref()

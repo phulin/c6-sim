@@ -137,7 +137,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
                     pillaged: true,
                 })
             }
-            9 => sim.game.board.get_mut(plot).unwrap().wonder = Some("pyramids".into()),
+            9 => sim.game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::Pyramids),
             10 => sim.game.board.get_mut(plot).unwrap().city = Some(CityId(999)),
             11 => sim.game.board.get_mut(plot).unwrap().district = Some(DistrictId(999)),
             12 => {
@@ -271,7 +271,7 @@ fn repeated_second_growth_clears_have_no_rewards_even_with_bonuses() {
             established_turn: sim.game.turn,
             ..Default::default()
         });
-    sim.game.world.wonders.insert("pyramids".into(), city);
+    sim.game.world.wonders.insert(WonderKind::Pyramids, city);
     sim.game.systems.congress.active.push(Enactment {
         resolution: Resolution::DeforestationTreaty,
         side: Side::A,

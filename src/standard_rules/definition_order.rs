@@ -1,5 +1,5 @@
 //! Definition order in ordinary Gathering Storm. Supplemental definitions follow in key order.
-use crate::model::DistrictKind;
+use crate::model::{DistrictKind, WonderKind};
 
 use crate::{
     model::Key,
@@ -84,15 +84,43 @@ pub(crate) const BUILDINGS: &[&str] = &[
 ];
 
 /// Relative order of World Wonders in the verified ordinary Building rows.
-#[rustfmt::skip]
-pub(crate) const WONDERS: &[&str] = &[
-    "stonehenge", "hanging_gardens", "pyramids", "oracle", "great_lighthouse", "colossus", "petra",
-    "colosseum", "great_library", "mahabodhi_temple", "terracotta_army", "hagia_sophia", "alhambra",
-    "chichen_itza", "mont_st_michel", "venetian_arsenal", "great_zimbabwe", "forbidden_city",
-    "potala_palace", "ruhr_valley", "bolshoi_theatre", "oxford_university", "big_ben", "hermitage",
-    "eiffel_tower", "broadway", "cristo_redentor", "estadio_do_maracana", "sydney_opera_house",
-    "great_bath", "machu_picchu", "meenakshi_temple", "university_of_sankore", "orszaghaz",
-    "panama_canal", "golden_gate_bridge",
+pub(crate) const WONDERS: &[WonderKind] = &[
+    WonderKind::Stonehenge,
+    WonderKind::HangingGardens,
+    WonderKind::Pyramids,
+    WonderKind::Oracle,
+    WonderKind::GreatLighthouse,
+    WonderKind::Colossus,
+    WonderKind::Petra,
+    WonderKind::Colosseum,
+    WonderKind::GreatLibrary,
+    WonderKind::MahabodhiTemple,
+    WonderKind::TerracottaArmy,
+    WonderKind::HagiaSophia,
+    WonderKind::Alhambra,
+    WonderKind::ChichenItza,
+    WonderKind::MontStMichel,
+    WonderKind::VenetianArsenal,
+    WonderKind::GreatZimbabwe,
+    WonderKind::ForbiddenCity,
+    WonderKind::PotalaPalace,
+    WonderKind::RuhrValley,
+    WonderKind::BolshoiTheatre,
+    WonderKind::OxfordUniversity,
+    WonderKind::BigBen,
+    WonderKind::Hermitage,
+    WonderKind::EiffelTower,
+    WonderKind::Broadway,
+    WonderKind::CristoRedentor,
+    WonderKind::EstadioDoMaracana,
+    WonderKind::SydneyOperaHouse,
+    WonderKind::GreatBath,
+    WonderKind::MachuPicchu,
+    WonderKind::MeenakshiTemple,
+    WonderKind::UniversityOfSankore,
+    WonderKind::Orszaghaz,
+    WonderKind::PanamaCanal,
+    WonderKind::GoldenGateBridge,
 ];
 
 #[rustfmt::skip]

@@ -1,5 +1,6 @@
 //! Public-prose colonial policy profile, independently authored; no native parity claim.
 use c6_sim::city_economy::{FoodBank, HappinessLevel};
+use c6_sim::model::WonderKind;
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 
@@ -395,7 +396,7 @@ fn growth_rules_stack_on_surplus_and_match_legacy_effects() {
     sim.game
         .world
         .wonders
-        .insert("hanging_gardens".into(), home);
+        .insert(WonderKind::HangingGardens, home);
 
     assert_eq!(family(&sim, home), (15, 0, 0, 0));
     assert_eq!(family(&sim, overseas), (30, 3, 0, 0));
@@ -405,7 +406,7 @@ fn growth_rules_stack_on_surplus_and_match_legacy_effects() {
         base_food
     );
     let wonder = wonder_modifiers(&sim.rules, &sim.game, Recipient::City(overseas))
-        .find(|modifier| modifier.wonder == "hanging_gardens")
+        .find(|modifier| modifier.wonder == WonderKind::HangingGardens)
         .unwrap();
     assert_eq!(wonder.adjustments.percent.growth, 15);
     assert_eq!(wonder.adjustments.percent.yields, Yields::ZERO);
@@ -415,7 +416,7 @@ fn growth_rules_stack_on_surplus_and_match_legacy_effects() {
         PolicyEffect::Growth(CityCondition::ForeignContinent, 15),
         PolicyEffect::Loyalty(CityCondition::ForeignContinent, 3),
     ];
-    let gardens = legacy.wonders.get_mut("hanging_gardens").unwrap();
+    let gardens = legacy.wonders.get_mut(WonderKind::HangingGardens).unwrap();
     gardens.modifier_rules.clear();
     gardens.effects = vec![WonderEffect::Growth(15)];
     let legacy: Ruleset = serde_json::from_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
@@ -472,7 +473,7 @@ fn garrison_loyalty_combines_with_legacy_regional_loyalty_before_wonder_percent(
 
     let wonder = Arc::make_mut(&mut sim.rules)
         .wonders
-        .get_mut("colosseum")
+        .get_mut(WonderKind::Colosseum)
         .unwrap();
     wonder.effects.push(WonderEffect::RegionalYields {
         radius: 0,
@@ -485,8 +486,11 @@ fn garrison_loyalty_combines_with_legacy_regional_loyalty_before_wonder_percent(
         conditions: vec![RecipientCondition::SameCity],
         operations: vec![Operation::AddPercent(Value::Loyalty(100))],
     });
-    sim.game.world.wonders.insert("colosseum".into(), overseas);
-    sim.game.board.get_mut(plot).unwrap().wonder = Some("colosseum".into());
+    sim.game
+        .world
+        .wonders
+        .insert(WonderKind::Colosseum, overseas);
+    sim.game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::Colosseum);
     assert_eq!(loyalty(&sim), (baseline + 2 + 5 + 2) * 2);
     sim.game.units.get_mut(garrison).unwrap().plot = sim.game.cities.get(home).unwrap().plot;
     assert_eq!(loyalty(&sim), (baseline + 5 + 2) * 2);

@@ -575,11 +575,11 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     }
 
     pub(crate) fn wonder_definition(&self, kind: &WonderKind) -> Option<&'r WonderDef> {
-        Some(self.rules.wonders.entry_for(kind)?.definition)
+        Some(self.rules.wonders.entry_for(*kind)?.definition)
     }
 
     pub(crate) fn wonder_entry(&self, kind: &WonderKind) -> Option<WonderConstruction<'_, 'r>> {
-        Some(self.installed_wonder(self.rules.wonders.entry_for(kind)?))
+        Some(self.installed_wonder(self.rules.wonders.entry_for(*kind)?))
     }
 
     pub(crate) fn wonders(&self) -> impl Iterator<Item = (WonderKind, WonderConstruction<'_, 'r>)> {

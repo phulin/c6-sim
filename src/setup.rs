@@ -949,7 +949,6 @@ pub fn new_game_with_roster(
         crate::npc::place_village(&mut game, plot)?;
     }
     crate::research::initialize_graphs(rules, &mut game);
-    game.bind_wonder_types(rules);
     game.bind_improvement_types(rules);
     // Preserve the existing Standard snapshot value (zero means 100%).
     if config.game_speed != GameSpeed::Standard {

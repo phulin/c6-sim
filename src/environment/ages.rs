@@ -113,7 +113,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &
     if golden_dedication(game, actor, Dedication::HeartbeatOfSteam)
         && let Production::Wonder { kind, .. } = item
         && rules
-            .wonder_unlock_era(kind)
+            .wonder_unlock_era(*kind)
             .is_some_and(|era| era >= Era::Industrial)
     {
         10
@@ -277,7 +277,7 @@ pub enum HistoricMoment {
         era: Era,
     },
     Wonder {
-        key: String,
+        key: WonderKind,
         era: Era,
     },
     UniqueUnit {
@@ -1070,17 +1070,11 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             Production::Wonder { kind, .. } => {
                 let era = rules
                     .wonders
-                    .get(kind.as_str())
+                    .get(*kind)
                     .and_then(|d| d.requirements.technology.as_ref())
                     .and_then(|t| rules.technologies.get(t))
                     .map_or(game.world.era, |t| t.era);
-                moments.push((
-                    *actor,
-                    HistoricMoment::Wonder {
-                        key: kind.as_str().to_owned(),
-                        era,
-                    },
-                ));
+                moments.push((*actor, HistoricMoment::Wonder { key: *kind, era }));
             }
             Production::Building(key) => {
                 if rules.unique_content.contains_key(key.as_str()) {

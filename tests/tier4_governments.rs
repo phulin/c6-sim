@@ -1,5 +1,5 @@
 //! Public-reference approximate Gathering Storm governments; no native parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -830,7 +830,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .or_default()
         .insert(culture::CityBonusKind::AdjacencyTourism, 1);
     // Wonder tourism is an ordinary source independent of district adjacency.
-    s.game.world.wonders.insert("pyramids".into(), c);
+    s.game.world.wonders.insert(WonderKind::Pyramids, c);
     s.game
         .players
         .get_mut(PlayerId(0))
@@ -959,8 +959,8 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
         environment::renewable_generation(&s.rules, &s.game, c).government,
         7
     );
-    s.game.world.wonders.insert("biosphere".into(), c);
-    s.game.board.get_mut(p[4]).unwrap().wonder = Some("biosphere".into());
+    s.game.world.wonders.insert(WonderKind::Biosphere, c);
+    s.game.board.get_mut(p[4]).unwrap().wonder = Some(WonderKind::Biosphere);
     assert_eq!(
         environment::renewable_generation(&s.rules, &s.game, c).government,
         21
@@ -1212,7 +1212,7 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     district(&mut s, c, p[0], DistrictKind::Campus);
     s.game.board.get_mut(p[1]).unwrap().terrain = Terrain::Mountain;
-    s.game.world.wonders.insert("pyramids".into(), c);
+    s.game.world.wonders.insert(WonderKind::Pyramids, c);
     s.game
         .systems
         .culture

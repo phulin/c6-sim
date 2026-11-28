@@ -194,10 +194,9 @@ impl ItemProductionSelector {
                 .get(*kind)
                 .is_some_and(|district| !district.specialty),
             (Self::Wonders { from, through }, Production::Wonder { kind, .. }) => rules
-                .wonder_unlock_era(kind)
+                .wonder_unlock_era(*kind)
                 .or_else(|| {
-                    prerequisite_free_wonder_era
-                        .filter(|_| rules.wonders.contains_key(kind.as_str()))
+                    prerequisite_free_wonder_era.filter(|_| rules.wonders.contains_key(*kind))
                 })
                 .is_some_and(|era| (*from..=*through).contains(&era)),
             (Self::Projects, Production::Project(_)) => true,

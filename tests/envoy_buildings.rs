@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     civilization::{ContentKind, UniqueContent},
     culture::{Person, PersonLocation},
@@ -319,7 +319,7 @@ fn worship_scope_and_production_categories_remain_restricted() {
             Category::Industrial,
             "electronics_factory",
             Production::Wonder {
-                kind: "pyramids".into(),
+                kind: WonderKind::Pyramids,
                 plot: PlotId(3),
                 layout: Default::default(),
             },

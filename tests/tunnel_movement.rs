@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     content::stock_ruleset,
@@ -203,7 +203,7 @@ fn machu_picchu_replaces_a_tunnel_source() {
         Command::SetProduction {
             city,
             production: Production::Wonder {
-                kind: "machu_picchu".into(),
+                kind: WonderKind::MachuPicchu,
                 plot: source,
                 layout: WonderLayout::SinglePlot,
             },

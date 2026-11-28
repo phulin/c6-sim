@@ -1,5 +1,5 @@
 //! Independent approximate public-reference government profile; no native parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -448,7 +448,7 @@ fn autocracy_counted_buildings_and_target_only_production() {
     s.game.cities.get_mut(c).unwrap().production = Some(Production::Building("monument".into()));
     assert_eq!(query::production_yield(&s.rules, &s.game, c, 10000), 10000);
     s.game.cities.get_mut(c).unwrap().production = Some(Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: plots[2],
         layout: Default::default(),
     });

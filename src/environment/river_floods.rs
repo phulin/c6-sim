@@ -27,7 +27,11 @@ pub(super) fn apply_scheduled_river_flood(
         let (dam, bath) = occurrence
             .river
             .map_or(protection, |river| river_flood_protection_for(game, river));
-        dam || bath && game.world.operational_wonder("great_bath").is_some()
+        dam || bath
+            && game
+                .world
+                .operational_wonder(WonderKind::GreatBath)
+                .is_some()
     };
     let mut settlement = Settlement::new(DisasterKind::Flood);
     for &(effect, chance) in rows {

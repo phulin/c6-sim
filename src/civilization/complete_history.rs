@@ -286,7 +286,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                 Production::Wonder { kind, .. } => {
                     if source == crate::engine::ProductionSource::Production
                         && owns(r, g, actor, Trait::AbuSimbel)
-                        && let Some(d) = r.wonders.get(kind.as_str())
+                        && let Some(d) = r.wonders.get(*kind)
                     {
                         reward(
                             r,
@@ -304,7 +304,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     {
                         let era = r
                             .wonders
-                            .get(kind.as_str())
+                            .get(*kind)
                             .and_then(|w| {
                                 w.requirements
                                     .technology

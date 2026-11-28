@@ -2,7 +2,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
     action_space::{ActionFamily, PolicyLoadoutOptions, PolicyOption},
@@ -1021,9 +1021,9 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
     let mut r = rules();
     r.policies.get_mut("m1").unwrap().effects = vec![ordinary_content::PolicyEffect::NoSettlers];
     // A bounded fixture wonder uses the stock slot capability and ordinary physical lifecycle.
-    let mut wonder = r.wonders["forbidden_city"].clone();
+    let mut wonder = r.wonders[WonderKind::ForbiddenCity].clone();
     wonder.requirements = Default::default();
-    r.wonders.insert("configuration_wonder".into(), wonder);
+    r.wonders.insert(WonderKind::ForbiddenCity, wonder);
     let mut s = fixture(r);
     s.game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Score]);
     let (city, plots) = found_city(&mut s);
@@ -1033,7 +1033,7 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
         &mut s,
         city,
         Production::Wonder {
-            kind: "configuration_wonder".into(),
+            kind: WonderKind::ForbiddenCity,
             plot: plots[0],
             layout: Default::default(),
         },
@@ -1094,7 +1094,12 @@ fn slot_wonder_rules() -> Ruleset {
     }
     r.governments
         .insert("gov_a".into(), GovernmentDef::default());
-    for key in ["alhambra", "big_ben", "forbidden_city", "potala_palace"] {
+    for key in [
+        WonderKind::Alhambra,
+        WonderKind::BigBen,
+        WonderKind::ForbiddenCity,
+        WonderKind::PotalaPalace,
+    ] {
         let wonder = r.wonders.get_mut(key).unwrap();
         wonder.requirements = Default::default();
         wonder.placement.clear();
@@ -1102,12 +1107,12 @@ fn slot_wonder_rules() -> Ruleset {
     r
 }
 
-fn complete_slot_wonder(s: &mut Simulator, city: CityId, plot: PlotId, kind: &str) {
+fn complete_slot_wonder(s: &mut Simulator, city: CityId, plot: PlotId, kind: WonderKind) {
     complete_physical(
         s,
         city,
         Production::Wonder {
-            kind: kind.into(),
+            kind: kind,
             plot,
             layout: Default::default(),
         },
@@ -1134,8 +1139,8 @@ fn repeated_wildcard_detach_removes_the_first_record_and_survives_replay() {
     crate::end_free_cities_turn_if_active(&mut s);
     engine::transfer_city(&s.rules, &mut s.game, away, A).unwrap();
 
-    complete_slot_wonder(&mut s, home, home_plots[0], "alhambra");
-    complete_slot_wonder(&mut s, away, away_plots[0], "forbidden_city");
+    complete_slot_wonder(&mut s, home, home_plots[0], WonderKind::Alhambra);
+    complete_slot_wonder(&mut s, away, away_plots[0], WonderKind::ForbiddenCity);
     assert_eq!(
         s.game.players.get(A).unwrap().policy_slot_grants.as_deref(),
         Some([Wildcard, Military, Wildcard].as_slice())
@@ -1212,9 +1217,14 @@ fn multi_wonder_transfer_uses_buildings_registration_order_for_policy_carry() {
     player.civilization = "rome".into();
     player.leader = "trajan".into();
     let (city, plots) = found_city(&mut s);
-    for (kind, plot) in ["big_ben", "potala_palace", "forbidden_city", "alhambra"]
-        .into_iter()
-        .zip(plots)
+    for (kind, plot) in [
+        WonderKind::BigBen,
+        WonderKind::PotalaPalace,
+        WonderKind::ForbiddenCity,
+        WonderKind::Alhambra,
+    ]
+    .into_iter()
+    .zip(plots)
     {
         complete_slot_wonder(&mut s, city, plot, kind);
     }
@@ -1268,7 +1278,7 @@ fn destroying_a_completed_wonder_detaches_its_policy_slot_grant() {
     let mut s = fixture(slot_wonder_rules());
     let (city, plots) = found_city(&mut s);
     let plot = plots[0];
-    complete_slot_wonder(&mut s, city, plot, "forbidden_city");
+    complete_slot_wonder(&mut s, city, plot, WonderKind::ForbiddenCity);
     let mut direct = s.game.clone();
     c6_sim::production::wonder_site_removed(&s.rules, &mut direct, plot);
     let direct = Simulator::new(s.rules.clone(), direct).unwrap();
@@ -1282,7 +1292,12 @@ fn destroying_a_completed_wonder_detaches_its_policy_slot_grant() {
     vegetation_fixture::advance_climate_to(&s.rules, &mut s.game, 7);
 
     for sim in [&s, &direct] {
-        assert!(!sim.game.world.wonders.contains_key("forbidden_city"));
+        assert!(
+            !sim.game
+                .world
+                .wonders
+                .contains_key(&WonderKind::ForbiddenCity)
+        );
         assert_eq!(
             sim.game
                 .players

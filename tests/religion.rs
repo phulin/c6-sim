@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -877,7 +877,7 @@ fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
         ));
     rules
         .wonders
-        .get_mut("great_lighthouse")
+        .get_mut(WonderKind::GreatLighthouse)
         .unwrap()
         .modifiers
         .push(unit_modifier(
@@ -928,7 +928,7 @@ fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
     };
 
     check_damage(&game, 8); // Player, city and belief.
-    game.world.wonders.insert("great_lighthouse".into(), city);
+    game.world.wonders.insert(WonderKind::GreatLighthouse, city);
     check_damage(&game, 15); // Wonder matches the attacker's terrain. Astrology is absent.
     game.players
         .get_mut(actor)

@@ -19,7 +19,9 @@ use crate::{
         WonderEffect, active_policy_definitions, city_condition, intact_building_definitions,
         operating_building_definitions, public_transportation_yield_rules,
     },
-    rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, UnitDef, WonderDef},
+    rules::{
+        BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, UnitDef, WonderDef, WonderKind,
+    },
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -1077,7 +1079,7 @@ impl TradeRouteContext {
             game.world
                 .operational_wonders()
                 .filter(move |&(_, &city)| city == source)
-                .filter_map(|(key, _)| rules.wonders.get(key.as_str()))
+                .filter_map(|(key, _)| rules.wonders.get(*key))
         };
         if recipient == TradeRouteEndpoint::Origin {
             // Host bonuses precede the destination's international sender payouts.
@@ -1317,7 +1319,7 @@ impl Adjustments {
         result
     }
 
-    fn accumulate<'a>(contributions: impl Iterator<Item = WonderModifier<'a>>) -> Self {
+    fn accumulate(contributions: impl Iterator<Item = WonderModifier>) -> Self {
         let mut total = Self::default();
         for contribution in contributions {
             total.add_adjustments(contribution.adjustments);
@@ -1333,8 +1335,8 @@ impl Adjustments {
 
 /// An applicable adjustment from a completed wonder, in definition order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WonderModifier<'a> {
-    pub wonder: &'a str,
+pub struct WonderModifier {
+    pub wonder: WonderKind,
     pub city: CityId,
     /// Absent for legacy direct adjustments.
     pub rule_index: Option<usize>,
@@ -2017,7 +2019,7 @@ pub(crate) fn stock_wonder_plot_appeal(
     game: &Game,
     plot: PlotId,
     tile: &Plot,
-    rules: &[(&str, Rule)],
+    rules: &[(WonderKind, Rule)],
 ) -> i32 {
     let Some(facts) = AppealRecipient::new(None, plot, tile) else {
         return 0;
@@ -2025,14 +2027,14 @@ pub(crate) fn stock_wonder_plot_appeal(
     rules
         .iter()
         .filter_map(|(key, rule)| {
-            let city_id = game.world.operational_wonder(key)?;
+            let city_id = game.world.operational_wonder(*key)?;
             let city = game.cities.get(city_id)?;
             facts.location.same_owner(city.owner).then(|| {
                 facts.rule_amount(
                     game,
                     city_id,
                     city.owner,
-                    || crate::ordinary_content::wonder_plot(game, city_id, key),
+                    || crate::ordinary_content::wonder_plot(game, city_id, *key),
                     || city.territory.contains(&plot).then_some((city_id, city)),
                     rule,
                 ) as i32
@@ -2105,14 +2107,14 @@ pub(crate) fn installed_wonder_plot_appeal(
 
 #[derive(Clone, Copy)]
 struct WonderSource<'a> {
-    key: &'a str,
+    key: WonderKind,
     city: CityId,
     owner: PlayerId,
     definition: &'a WonderDef,
 }
 
 impl<'a> WonderSource<'a> {
-    fn legacy_add_modifier(self, values: Values) -> WonderModifier<'a> {
+    fn legacy_add_modifier(self, values: Values) -> WonderModifier {
         WonderModifier {
             wonder: self.key,
             city: self.city,
@@ -2216,10 +2218,10 @@ fn wonder_sources<'a>(
         .operational_wonders()
         .filter_map(move |(key, &city)| {
             Some(WonderSource {
-                key,
+                key: *key,
                 city,
                 owner: game.cities.get(city)?.owner,
-                definition: rules.wonders.get(key.as_str())?,
+                definition: rules.wonders.get(*key)?,
             })
         })
 }
@@ -2230,7 +2232,7 @@ pub fn wonder_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     recipient: Recipient,
-) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
+) -> impl Iterator<Item = WonderModifier> + 'a {
     wonder_modifiers_in_channel(rules, game, recipient, WonderChannel::All)
 }
 
@@ -2239,7 +2241,7 @@ pub(crate) fn wonder_modifiers_in_channel<'a>(
     game: &'a Game,
     recipient: Recipient,
     channel: WonderChannel,
-) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
+) -> impl Iterator<Item = WonderModifier> + 'a {
     let facts = RecipientFacts::resolve(rules, game, recipient);
     wonder_sources(rules, game).flat_map(move |source| {
         let flat_yields = matches!(
@@ -3177,7 +3179,7 @@ pub(crate) fn wonder_plot_amenities(
     game: &Game,
     city_id: CityId,
     source_city: CityId,
-    wonder: &str,
+    wonder: WonderKind,
     definition: &WonderDef,
 ) -> i32 {
     let amenity_rules = definition
@@ -3303,10 +3305,10 @@ mod tests {
         for plot in [site, PlotId(4), receiving_plot] {
             game.board.get_mut(plot).unwrap().owner = Some(owner);
         }
-        game.board.get_mut(site).unwrap().wonder = Some("fixture_wonder".into());
-        game.world.wonders.insert("fixture_wonder".into(), source);
+        game.board.get_mut(site).unwrap().wonder = Some(WonderKind::Colosseum);
+        game.world.wonders.insert(WonderKind::Colosseum, source);
         rules.wonders.insert(
-            "fixture_wonder".into(),
+            WonderKind::Colosseum,
             WonderDef {
                 modifier_rules: [RecipientKind::City, RecipientKind::Plot]
                     .map(|recipient| Rule {
@@ -3329,7 +3331,7 @@ mod tests {
         for (index, recipient) in [city, plot].into_iter().enumerate() {
             let results: Vec<_> = wonder_modifiers(&rules, &game, recipient).collect();
             assert_eq!(results.len(), 1);
-            assert_eq!(results[0].wonder, "fixture_wonder");
+            assert_eq!(results[0].wonder, WonderKind::Colosseum);
             assert_eq!(results[0].city, source);
             assert_eq!(results[0].rule_index, Some(index));
             assert_eq!(results[0].adjustments.add.yields.gold, 100);
@@ -3354,16 +3356,16 @@ mod tests {
             territory: [site].into(),
             ..City::default()
         });
-        let key = "fixture_wonder";
-        game.world.wonders.insert(key.into(), city);
-        game.board.get_mut(site).unwrap().wonder = Some(key.into());
+        let key = WonderKind::Colosseum;
+        game.world.wonders.insert(key, city);
+        game.board.get_mut(site).unwrap().wonder = Some(key);
         let science = Rule {
             recipient: RecipientKind::City,
             conditions: vec![RecipientCondition::WithinRadius(0)],
             operations: vec![Operation::AddPercent(Value::Science(20))],
         };
         rules.wonders.insert(
-            key.into(),
+            key,
             WonderDef {
                 yields: Yields {
                     gold: i32::MAX,

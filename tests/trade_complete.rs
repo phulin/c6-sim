@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use super::owner_activation::next_activation;
@@ -277,15 +277,15 @@ fn trader_does_not_build_roads_on_coast_or_golden_gate_deck() {
         let tile = game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Coast;
         if bridge {
-            tile.wonder = Some("golden_gate_bridge".into());
+            tile.wonder = Some(WonderKind::GoldenGateBridge);
             game.world
                 .wonders
-                .insert("golden_gate_bridge".into(), origin);
+                .insert(WonderKind::GoldenGateBridge, origin);
             game.world.wonder_sites.insert(
                 plot,
                 WonderSite {
                     city: origin,
-                    kind: "golden_gate_bridge".into(),
+                    kind: WonderKind::GoldenGateBridge,
                     layout: WonderLayout::Bridge { axis: 0 },
                     status: c6_sim::production::ConstructionStatus::Complete,
                     admitted_feature: None,
@@ -1178,14 +1178,14 @@ fn plunder_uses_live_endpoint_yields_and_rounds_before_the_reward_modifier() {
         .unwrap()
         .districts
         .push(campus);
-    let definition = rules.wonders.get_mut("alhambra").unwrap();
+    let definition = rules.wonders.get_mut(WonderKind::Alhambra).unwrap();
     definition.effects = vec![WonderEffect::CityTradeIncoming(Yields {
         gold: 50,
         faith: 257,
         ..Yields::ZERO
     })];
     definition.modifier_rules.clear();
-    game.world.wonders.insert("alhambra".into(), destination);
+    game.world.wonders.insert(WonderKind::Alhambra, destination);
     let origin = game.trade_routes.get(route).unwrap().origin;
     let center = game.cities.get(origin).unwrap().districts[0];
     game.districts
@@ -1391,15 +1391,15 @@ fn golden_gate_plunder_uses_raw_water_immunity_for_land_and_sea_attackers() {
     game.board = board;
     let tile = game.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Coast;
-    tile.wonder = Some("golden_gate_bridge".into());
+    tile.wonder = Some(WonderKind::GoldenGateBridge);
     game.world
         .wonders
-        .insert("golden_gate_bridge".into(), origin);
+        .insert(WonderKind::GoldenGateBridge, origin);
     game.world.wonder_sites.insert(
         plot,
         WonderSite {
             city: origin,
-            kind: "golden_gate_bridge".into(),
+            kind: WonderKind::GoldenGateBridge,
             layout: WonderLayout::Bridge { axis: 0 },
             status: c6_sim::production::ConstructionStatus::Complete,
             admitted_feature: None,
@@ -2418,7 +2418,7 @@ fn city_economy_collects_current_route_income_once() {
 
 #[test]
 fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
-    const WONDER: &str = "university_of_sankore";
+    const WONDER: WonderKind = WonderKind::UniversityOfSankore;
     let (rules, mut game, origin, other_city, trader) = fixture(9);
     let (actor, neighbor) = (PlayerId(0), PlayerId(1));
     let (host_plot, campus_plot, wonder_plot) = (PlotId(4), PlotId(5), PlotId(6));
@@ -2445,7 +2445,7 @@ fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
         .insert("education".into());
 
     let order = Production::Wonder {
-        kind: WONDER.into(),
+        kind: WONDER,
         plot: wonder_plot,
         layout: Default::default(),
     };
@@ -2480,7 +2480,7 @@ fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
 
     c6_sim::engine::transfer_city(&rules, &mut game, host, neighbor).unwrap();
     assert!(!game.trade_routes.contains(domestic));
-    assert_eq!(game.world.wonders.get(WONDER), Some(&host));
+    assert_eq!(game.world.wonders.get(&WONDER), Some(&host));
     assert_eq!(trade::incoming_yields(&rules, &game, host), Yields::ZERO);
 
     let remembered = game.board.get(host_plot).unwrap().clone();
@@ -2564,14 +2564,14 @@ fn legacy_wonder_route_effects_keep_their_individual_addition_order() {
     };
     for (key, effects) in [
         (
-            "alhambra",
+            WonderKind::Alhambra,
             vec![
                 CityTradeIncoming(science(i32::MAX)),
                 CityTradeIncomingForeign(science(i32::MAX)),
             ],
         ),
         (
-            "university_of_sankore",
+            WonderKind::UniversityOfSankore,
             vec![
                 CityTradeIncomingDomestic(science(100)),
                 CityTradeIncoming(science(-200)),
@@ -2584,7 +2584,7 @@ fn legacy_wonder_route_effects_keep_their_individual_addition_order() {
         definition.effects = effects;
         definition.modifier_rules.clear();
         *definition = serde_json::from_value(serde_json::to_value(&*definition).unwrap()).unwrap();
-        game.world.wonders.insert(key.into(), host);
+        game.world.wonders.insert(key, host);
     }
     let outgoing =
         |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
@@ -2707,7 +2707,7 @@ fn wonder_trade_route_modifiers_validate_only_supported_rule_shapes() {
     ] {
         rules
             .wonders
-            .get_mut("university_of_sankore")
+            .get_mut(WonderKind::UniversityOfSankore)
             .unwrap()
             .modifier_rules = vec![c6_sim::modifier::Rule {
             recipient,
@@ -3250,7 +3250,7 @@ fn great_zimbabwe_counts_live_bonus_resources_within_three_hexes_of_its_origin()
     player.technologies.insert("banking".into());
 
     let order = Production::Wonder {
-        kind: "great_zimbabwe".into(),
+        kind: WonderKind::GreatZimbabwe,
         plot: wonder,
         layout: Default::default(),
     };
@@ -3344,13 +3344,13 @@ fn torre_de_belem_counts_live_connected_luxury_deposits_at_foreign_destinations(
             .yields
             .gold
     };
-    let wonder = "torre_de_belem";
+    let wonder = WonderKind::TorreDeBelem;
     let foreign_base = quote(&game, foreign);
     let domestic_base = quote(&game, domestic);
-    game.world.wonders.insert(wonder.into(), foreign);
+    game.world.wonders.insert(wonder, foreign);
     assert_eq!(quote(&game, foreign), foreign_base);
 
-    game.world.wonders.insert(wonder.into(), origin);
+    game.world.wonders.insert(wonder, origin);
     assert_eq!(quote(&game, domestic), domestic_base);
     assert_eq!(quote(&game, foreign), foreign_base + 400);
 
@@ -3421,7 +3421,7 @@ fn market_economy_counts_live_connected_luxury_and_strategic_deposits() {
         &mut game,
         foreign,
         Production::Wonder {
-            kind: "pyramids".into(),
+            kind: WonderKind::Pyramids,
             plot: reserved,
             layout: Default::default(),
         },
@@ -3615,8 +3615,8 @@ fn counted_wonder_trade_gold_preserves_legacy_serialization_and_saturated_order(
         tile.resource = Some("cattle".into());
     }
     for (key, amounts) in [
-        ("great_zimbabwe", vec![i32::MAX, -5]),
-        ("torre_de_belem", vec![-70]),
+        (WonderKind::GreatZimbabwe, vec![i32::MAX, -5]),
+        (WonderKind::TorreDeBelem, vec![-70]),
     ] {
         let definition = rules.wonders.get_mut(key).unwrap();
         let rule = definition
@@ -3633,22 +3633,23 @@ fn counted_wonder_trade_gold_preserves_legacy_serialization_and_saturated_order(
             .into_iter()
             .map(|amount| Operation::Add(Value::Gold(amount)))
             .collect();
-        game.world.wonders.insert(key.into(), origin);
+        game.world.wonders.insert(key, origin);
     }
-    game.world.wonders.insert("alhambra".into(), destination);
-    rules.wonders.get_mut("alhambra").unwrap().effects = vec![CityTradeIncomingForeign(Yields {
-        gold: -80,
-        ..Yields::ZERO
-    })];
+    game.world.wonders.insert(WonderKind::Alhambra, destination);
+    rules.wonders.get_mut(WonderKind::Alhambra).unwrap().effects =
+        vec![CityTradeIncomingForeign(Yields {
+            gold: -80,
+            ..Yields::ZERO
+        })];
 
     let mut legacy_rules = rules.clone();
     for (key, effects) in [
         (
-            "great_zimbabwe",
+            WonderKind::GreatZimbabwe,
             vec![CityTradeGoldPerBonus(i32::MAX), CityTradeGoldPerBonus(-5)],
         ),
         (
-            "torre_de_belem",
+            WonderKind::TorreDeBelem,
             vec![CityTradeGoldPerDestinationLuxury(-70)],
         ),
     ] {

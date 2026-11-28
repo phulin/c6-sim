@@ -1,5 +1,5 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -729,7 +729,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
 fn grant_unit(sim: &mut Simulator, city: CityId, kind: &str) -> UnitId {
     let mut rules = (*sim.rules).clone();
     rules.wonders.insert(
-        "unit_grant".into(),
+        WonderKind::GreatLibrary,
         c6_sim::rules::WonderDef {
             grants: vec![c6_sim::ordinary_content::WonderGrant::Unit(kind.into(), 1)],
             ..Default::default()
@@ -743,7 +743,7 @@ fn grant_unit(sim: &mut Simulator, city: CityId, kind: &str) -> UnitId {
             actor: PlayerId(0),
             city,
             item: Production::Wonder {
-                kind: "unit_grant".into(),
+                kind: WonderKind::GreatLibrary,
                 plot,
                 layout: Default::default(),
             },

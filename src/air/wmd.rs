@@ -611,7 +611,7 @@ fn pillage_blast_plot(rules: &Ruleset, game: &mut Game, plot: PlotId) -> Option<
     let passable = (crate::query::is_passable_land(tile) || crate::query::is_navigable_water(tile))
         && crate::geography::passable(game, plot);
 
-    if let Some(kind) = tile.wonder.clone() {
+    if let Some(kind) = tile.wonder {
         let owner_city = game.world.wonders.get(&kind).copied();
         crate::production::pillage_wonder(rules, game, kind);
         if let Some(owner_city) = owner_city {

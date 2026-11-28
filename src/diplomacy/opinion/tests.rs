@@ -147,7 +147,7 @@ fn exploitative_uses_all_city_territory_and_counts_pillaged_improvements() {
     });
     // Count water, wonders and pillaged improvements. Exclude Districts, Mountains and Natural Wonders.
     game.board.plots[0].terrain = Terrain::Coast;
-    game.board.plots[1].wonder = Some("pyramids".into());
+    game.board.plots[1].wonder = Some(crate::model::WonderKind::Pyramids);
     game.board.plots[2].district = Some(DistrictId(0));
     game.board.plots[3].terrain = Terrain::Mountain;
     game.systems.geography.wonders.insert(

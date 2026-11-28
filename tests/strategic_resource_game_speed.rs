@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -395,7 +395,7 @@ fn revelation_credits_a_world_wonder_site_before_any_production() {
         train(
             city,
             Production::Wonder {
-                kind: "oracle".into(),
+                kind: WonderKind::Oracle,
                 plot,
                 layout: Default::default(),
             },

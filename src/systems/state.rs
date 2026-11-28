@@ -15,9 +15,6 @@ pub struct SystemsState {
     pub(crate) improvement_types:
         Option<std::sync::Arc<crate::rules::compiled_improvements::ImprovementTypeNames>>,
     #[serde(skip)]
-    pub(crate) wonder_types:
-        Option<std::sync::Arc<crate::rules::compiled_wonders::WonderTypeNames>>,
-    #[serde(skip)]
     pub(crate) government_names:
         Option<std::sync::Arc<crate::rules::compiled_governments::GovernmentNames>>,
     #[serde(skip)]

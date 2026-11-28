@@ -656,9 +656,11 @@ mod tests {
             territory: [bath].into(),
             ..Default::default()
         });
-        game.world.wonders.insert("great_bath".into(), city);
+        game.world
+            .wonders
+            .insert(crate::model::WonderKind::GreatBath, city);
         let tile = game.board.get_mut(bath).unwrap();
-        tile.wonder = Some("great_bath".into());
+        tile.wonder = Some(crate::model::WonderKind::GreatBath);
         tile.feature = Some(Feature::Floodplains);
         tile.road = crate::RouteTier::Ancient;
 

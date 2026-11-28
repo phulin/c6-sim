@@ -71,7 +71,7 @@ impl Rush {
             Production::District { .. } if has(r, p, Trait::FiveSuns) => Some(Self::District),
             Production::Wonder { kind, .. }
                 if has(r, p, Trait::MandateHeaven)
-                    && r.wonders.get(kind.as_str()).is_some_and(|def| {
+                    && r.wonders.get(*kind).is_some_and(|def| {
                         def.requirements
                             .technology
                             .as_ref()

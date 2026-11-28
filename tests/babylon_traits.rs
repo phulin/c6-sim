@@ -1,5 +1,5 @@
 //! Independent public-rules profile; these checks do not establish native parity.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -746,7 +746,7 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
     let (mut s, city) = fixture();
     let a = PlayerId(0);
     scientific_city_state(&mut s, "bologna");
-    s.game.world.wonders.insert("kilwa_kisiwani".into(), city);
+    s.game.world.wonders.insert(WonderKind::KilwaKisiwani, city);
     assert_eq!(
         ordinary_content::kilwa_city_yield_percent(&s.rules, &s.game, city).science,
         15
@@ -779,7 +779,7 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -18);
     let wonder = Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("kilwa_kisiwani")
+        .get_mut(WonderKind::KilwaKisiwani)
         .unwrap();
     wonder.modifier_rules.clear();
     wonder.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
@@ -790,7 +790,7 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -18);
     Arc::make_mut(&mut s.rules)
         .wonders
-        .get_mut("kilwa_kisiwani")
+        .get_mut(WonderKind::KilwaKisiwani)
         .unwrap()
         .effects
         .clear();
@@ -1086,7 +1086,7 @@ fn sacred_places_science_starts_after_the_wonder_completion_settlement() {
     let a = PlayerId(0);
     founder(&mut s, city, "sacred_places");
     Arc::make_mut(&mut s.rules).wonders.insert(
-        "test_wonder".into(),
+        WonderKind::HangingGardens,
         WonderDef {
             cost: 100,
             ..Default::default()
@@ -1112,7 +1112,7 @@ fn sacred_places_science_starts_after_the_wonder_completion_settlement() {
         &mut s,
         city,
         Production::Wonder {
-            kind: "test_wonder".into(),
+            kind: WonderKind::HangingGardens,
             plot,
             layout: Default::default(),
         },

@@ -1,5 +1,5 @@
 //! Command-level coverage for ordinary and Sultan Saladin combat adjacency.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/fortified_sites.rs"]
@@ -518,15 +518,15 @@ fn support_ignores_bridge_and_canal_connections() {
         let plot = g.units.get(helper).unwrap().plot;
         let target = g.units.get(b).unwrap().plot;
         let city = fortified_sites::city(&mut g, 1, PlotId(0));
-        let kind = "directional_bridge".to_owned();
-        let definition = r.wonders["golden_gate_bridge"].clone();
-        r.wonders.insert((&kind).into(), definition);
-        g.world.wonders.insert((&kind).into(), city);
+        let kind = WonderKind::Oracle;
+        let definition = r.wonders[WonderKind::GoldenGateBridge].clone();
+        r.wonders.insert(kind, definition);
+        g.world.wonders.insert(kind, city);
         g.world.wonder_sites.insert(
             plot,
             WonderSite {
                 city,
-                kind: (&kind).into(),
+                kind: kind,
                 layout: WonderLayout::Bridge {
                     axis: u8::from(!connects),
                 },
@@ -536,7 +536,7 @@ fn support_ignores_bridge_and_canal_connections() {
         );
         let tile = g.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Coast;
-        tile.wonder = Some(kind.into());
+        tile.wonder = Some(kind);
         assert_eq!(c6_sim::bridges::land_edge(&r, &g, plot, target), connects);
         check_strength(r, g, a, b, 1, 2);
 

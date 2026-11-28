@@ -2,7 +2,7 @@
 mod vegetation_fixture;
 use super::configuration_fixture;
 use super::owner_activation::next_activation;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::*,
@@ -89,9 +89,9 @@ fn found_pyramids_city(sim: &mut Simulator, actor: PlayerId) -> (CityId, PlotId)
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (city, plot)
 }
-fn wonder(kind: &str, plot: PlotId) -> Production {
+fn wonder(kind: WonderKind, plot: PlotId) -> Production {
     Production::Wonder {
-        kind: kind.into(),
+        kind: kind,
         plot,
         layout: WonderLayout::SinglePlot,
     }
@@ -122,7 +122,7 @@ fn placement_clears_once_without_harvest_and_reserves_after_switch_and_snapshot(
     let gold = game.players.get(actor).unwrap().gold.cents();
     let food = game.cities.get(city).unwrap().food;
     let rng_before = serde_json::to_string(&game.rng).unwrap();
-    let order = wonder("pyramids", plot);
+    let order = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, order.clone());
     assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng_before);
     let p = game.board.get(plot).unwrap();
@@ -151,7 +151,7 @@ fn placement_clears_once_without_harvest_and_reserves_after_switch_and_snapshot(
         c6_sim::yields::Yields::ZERO
     );
     assert!(query::can_place_district(&rules, &game, city, plot, DistrictKind::Campus).is_err());
-    assert!(query::can_produce(&rules, &game, city, &wonder("oracle", plot)).is_err());
+    assert!(query::can_produce(&rules, &game, city, &wonder(WonderKind::Oracle, plot)).is_err());
     select(&rules, &mut game, city, order.clone());
     assert_eq!(production::progress(&game, city), 123);
     visibility::refresh_visibility(&rules, &mut game);
@@ -186,7 +186,10 @@ fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
                 .insert(tech.into());
         }
         let before = state(&game);
-        assert!(production::select(&rules, &mut game, city, wonder("pyramids", plot)).is_err());
+        assert!(
+            production::select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot))
+                .is_err()
+        );
         assert_eq!(state(&game), before);
     }
     let (rules, mut game, actor, city, plot) = fixture();
@@ -198,14 +201,16 @@ fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
         .entry(actor)
         .or_default()
         .insert("iron".into());
-    assert!(production::select(&rules, &mut game, city, wonder("pyramids", plot)).is_err());
+    assert!(
+        production::select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot)).is_err()
+    );
 }
 
 #[test]
 fn revealed_hidden_deposit_does_not_invalidate_site_and_connects_before_completion() {
     let (rules, mut game, actor, city, plot) = fixture();
     game.board.get_mut(plot).unwrap().resource = Some("iron".into());
-    let order = wonder("pyramids", plot);
+    let order = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, order.clone());
     assert_eq!(
         game.board.get(plot).unwrap().resource.as_deref(),
@@ -232,7 +237,7 @@ fn required_marsh_is_consumed_but_admission_survives_switch_and_completion() {
     let p = game.players.get_mut(actor).unwrap();
     p.technologies
         .extend(["writing".into(), "irrigation".into()]);
-    let order = wonder("etemenanki", plot);
+    let order = wonder(WonderKind::Etemenanki, plot);
     select(&rules, &mut game, city, order.clone());
     assert!(game.board.get(plot).unwrap().feature.is_none());
     select(&rules, &mut game, city, Production::Unit("scout".into()));
@@ -246,7 +251,7 @@ fn required_marsh_is_consumed_but_admission_survives_switch_and_completion() {
     assert!(view.allows(&resume).unwrap());
     assert!(view.action_space().unwrap().contains(&resume));
     sim.execute(actor, resume).unwrap();
-    let cost = sim.rules.wonders["etemenanki"].cost;
+    let cost = sim.rules.wonders[WonderKind::Etemenanki].cost;
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
     next_activation(&mut sim, actor);
     assert_eq!(
@@ -254,8 +259,8 @@ fn required_marsh_is_consumed_but_admission_survives_switch_and_completion() {
         ConstructionStatus::Complete
     );
     assert_eq!(
-        sim.game.board.get(plot).unwrap().wonder.as_deref(),
-        Some("etemenanki")
+        sim.game.board.get(plot).unwrap().wonder,
+        Some(WonderKind::Etemenanki)
     );
     assert!(
         sim.game
@@ -285,13 +290,19 @@ fn chichen_retains_its_prerequisite_rainforest_across_finish() {
         .technologies
         .insert("bronze_working".into());
     configuration_fixture::repair_state(&mut rules, &mut game, actor);
-    let order = wonder("chichen_itza", plot);
+    let order = wonder(WonderKind::ChichenItza, plot);
     select(&rules, &mut game, city, order.clone());
     assert_eq!(
         game.board.get(plot).unwrap().feature,
         Some(Feature::Rainforest)
     );
-    production::add(&rules, &mut game, city, rules.wonders["chichen_itza"].cost).unwrap();
+    production::add(
+        &rules,
+        &mut game,
+        city,
+        rules.wonders[WonderKind::ChichenItza].cost,
+    )
+    .unwrap();
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     next_activation(&mut sim, actor);
@@ -314,7 +325,7 @@ fn active_wonder_salvage_finishes_replacement_and_carries_only_raw_refund() {
         select(&sim.rules, &mut sim.game, city, warrior.clone());
         let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &warrior).unwrap();
         production::add(&sim.rules, &mut sim.game, city, cost - remaining).unwrap();
-        let lost = wonder("pyramids", plot);
+        let lost = wonder(WonderKind::Pyramids, plot);
         select(&sim.rules, &mut sim.game, city, lost.clone());
         production::add(&sim.rules, &mut sim.game, city, 2599).unwrap();
         sim.execute(
@@ -330,7 +341,7 @@ fn active_wonder_salvage_finishes_replacement_and_carries_only_raw_refund() {
         sim.execute(loser, Command::EndTurn).unwrap();
         let winner = sim.game.active_player;
         let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
-        let winning_order = wonder("pyramids", winning_plot);
+        let winning_order = wonder(WonderKind::Pyramids, winning_plot);
         select(
             &sim.rules,
             &mut sim.game,
@@ -423,13 +434,18 @@ fn a_wonder_finished_by_salvage_settles_its_own_race_immediately() {
             .technologies
             .insert("pottery".into());
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
-        wonder("great_bath", plot)
+        wonder(WonderKind::GreatBath, plot)
     };
     let bath = great_bath(&mut sim, loser, city, plot);
     select(&sim.rules, &mut sim.game, city, bath.clone());
     let bath_cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &bath).unwrap();
     production::add(&sim.rules, &mut sim.game, city, bath_cost - 500).unwrap();
-    select(&sim.rules, &mut sim.game, city, wonder("pyramids", plot));
+    select(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        wonder(WonderKind::Pyramids, plot),
+    );
     production::add(&sim.rules, &mut sim.game, city, 2599).unwrap();
     sim.execute(
         loser,
@@ -451,7 +467,7 @@ fn a_wonder_finished_by_salvage_settles_its_own_race_immediately() {
         competing_bath.clone(),
     );
     production::add(&sim.rules, &mut sim.game, winning_city, 199).unwrap();
-    let pyramids = wonder("pyramids", winning_plot);
+    let pyramids = wonder(WonderKind::Pyramids, winning_plot);
     select(&sim.rules, &mut sim.game, winning_city, pyramids.clone());
     let cost =
         query::production_cost_in_city(&sim.rules, &sim.game, winning_city, &pyramids).unwrap();
@@ -465,8 +481,14 @@ fn a_wonder_finished_by_salvage_settles_its_own_race_immediately() {
         winning_city,
         &mut trace
     ));
-    assert_eq!(sim.game.world.wonders.get("pyramids"), Some(&winning_city));
-    assert_eq!(sim.game.world.wonders.get("great_bath"), Some(&city));
+    assert_eq!(
+        sim.game.world.wonders.get(&WonderKind::Pyramids),
+        Some(&winning_city)
+    );
+    assert_eq!(
+        sim.game.world.wonders.get(&WonderKind::GreatBath),
+        Some(&city)
+    );
     assert_eq!(
         trace,
         ["Completed wonder pyramids", "Completed wonder great_bath"]
@@ -485,7 +507,7 @@ fn a_wonder_finished_by_salvage_settles_its_own_race_immediately() {
 fn stock_transfer_releases_the_captured_wonder_and_preserves_other_cities_work() {
     let (rules, game, loser, city, plot) = fixture();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let paused = wonder("pyramids", plot);
+    let paused = wonder(WonderKind::Pyramids, plot);
     select(&sim.rules, &mut sim.game, city, paused.clone());
     production::add(&sim.rules, &mut sim.game, city, 150).unwrap();
     sim.game
@@ -497,7 +519,7 @@ fn stock_transfer_releases_the_captured_wonder_and_preserves_other_cities_work()
     sim.execute(loser, Command::EndTurn).unwrap();
     let winner = sim.game.active_player;
     let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
-    let selected = wonder("pyramids", winning_plot);
+    let selected = wonder(WonderKind::Pyramids, winning_plot);
     select(&sim.rules, &mut sim.game, winning_city, selected.clone());
     let cost =
         query::production_cost_in_city(&sim.rules, &sim.game, winning_city, &selected).unwrap();
@@ -525,7 +547,7 @@ fn stock_transfer_releases_the_captured_wonder_and_preserves_other_cities_work()
         &mut Vec::new()
     ));
     assert_eq!(
-        restored.game.world.wonders.get("pyramids"),
+        restored.game.world.wonders.get(&WonderKind::Pyramids),
         Some(&winning_city)
     );
     assert!(!restored.game.world.wonder_sites.contains_key(&plot));
@@ -551,7 +573,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
         .unwrap()
         .0;
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    let lost_wonder = wonder("pyramids", plot);
+    let lost_wonder = wonder(WonderKind::Pyramids, plot);
     let order = |city, production| Command::SetProduction { city, production };
     sim.execute(loser, order(city, lost_wonder.clone()))
         .unwrap();
@@ -563,7 +585,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     sim.execute(loser, Command::EndTurn).unwrap();
     let winner = sim.game.active_player;
     let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
-    let rival_wonder = wonder("pyramids", winning_plot);
+    let rival_wonder = wonder(WonderKind::Pyramids, winning_plot);
     sim.execute(winner, order(winning_city, rival_wonder.clone()))
         .unwrap();
     let cost =
@@ -717,7 +739,7 @@ fn stock_transfer_rebuilds_production_and_keeps_completed_infrastructure() {
         plot: site,
         layout: DistrictLayout::SinglePlot,
     };
-    let unfinished_wonder = wonder("pyramids", plot);
+    let unfinished_wonder = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, unfinished_wonder);
     production::add(&rules, &mut game, city, 2599).unwrap();
     select(&rules, &mut game, city, campus);
@@ -763,12 +785,12 @@ fn stock_wonder_grants_its_policy_slot_once_without_legacy_grant_history() {
     let (mut rules, mut game, actor, city, plot) = fixture();
     rules
         .wonders
-        .get_mut("pyramids")
+        .get_mut(WonderKind::Pyramids)
         .unwrap()
         .effects
         .push(WonderEffect::PolicySlot(PolicySlot::Military));
     game.players.get_mut(actor).unwrap().policy_slot_grants = None;
-    let item = wonder("pyramids", plot);
+    let item = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, item.clone());
     let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
     production::add(&rules, &mut game, city, cost).unwrap();
@@ -798,7 +820,7 @@ fn stock_wonder_grants_its_policy_slot_once_without_legacy_grant_history() {
 #[test]
 fn explicit_site_destruction_releases_order_without_recreating_cleared_material() {
     let (rules, mut game, _, city, plot) = fixture();
-    let order = wonder("pyramids", plot);
+    let order = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, order.clone());
     production::wonder_site_removed(&rules, &mut game, plot);
     assert!(!game.world.wonder_sites.contains_key(&plot));
@@ -834,7 +856,12 @@ fn retained_feature_cannot_be_chopped_or_improved_and_menu_agrees() {
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().units.push(builder);
-    select(&rules, &mut game, city, wonder("chichen_itza", plot));
+    select(
+        &rules,
+        &mut game,
+        city,
+        wonder(WonderKind::ChichenItza, plot),
+    );
     select(&rules, &mut game, city, Production::Unit("scout".into()));
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -859,7 +886,7 @@ fn retained_feature_cannot_be_chopped_or_improved_and_menu_agrees() {
 #[test]
 fn permanent_submergence_removes_the_site_and_its_selected_commitment() {
     let (rules, mut game, _, city, plot) = fixture();
-    select(&rules, &mut game, city, wonder("pyramids", plot));
+    select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot));
     game.systems
         .environment
         .hazards
@@ -883,7 +910,7 @@ fn permanent_submergence_removes_the_site_and_its_selected_commitment() {
 #[test]
 fn another_city_of_same_owner_cannot_start_reserved_wonder() {
     let (rules, mut game, actor, city, plot) = fixture();
-    select(&rules, &mut game, city, wonder("pyramids", plot));
+    select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot));
     let center = game.cities.get(city).unwrap().plot;
     let other_plot = game
         .board
@@ -899,7 +926,7 @@ fn another_city_of_same_owner_cannot_start_reserved_wonder() {
     });
     game.board.get_mut(other_plot).unwrap().owner = Some(actor);
     game.board.get_mut(other_plot).unwrap().terrain = Terrain::Desert;
-    let other_wonder = wonder("pyramids", other_plot);
+    let other_wonder = wonder(WonderKind::Pyramids, other_plot);
     let blocked = |game: &Game| {
         assert_eq!(
             query::can_produce(&rules, game, other, &other_wonder).unwrap_err(),
@@ -909,7 +936,7 @@ fn another_city_of_same_owner_cannot_start_reserved_wonder() {
     blocked(&game);
     select(&rules, &mut game, city, Production::Unit("scout".into()));
     blocked(&game);
-    select(&rules, &mut game, city, wonder("pyramids", plot));
+    select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot));
     game.world.wonder_sites.remove(&plot);
     blocked(&game);
 }
@@ -917,10 +944,10 @@ fn another_city_of_same_owner_cannot_start_reserved_wonder() {
 #[test]
 fn each_wet_feature_wonder_resumes_after_its_own_initial_clearance() {
     for (kind, feature, retained) in [
-        ("great_bath", Feature::Floodplains, true),
-        ("etemenanki", Feature::Floodplains, true),
-        ("mont_st_michel", Feature::Floodplains, true),
-        ("mont_st_michel", Feature::Marsh, false),
+        (WonderKind::GreatBath, Feature::Floodplains, true),
+        (WonderKind::Etemenanki, Feature::Floodplains, true),
+        (WonderKind::MontStMichel, Feature::Floodplains, true),
+        (WonderKind::MontStMichel, Feature::Marsh, false),
     ] {
         let (rules, mut game, actor, city, plot) = fixture();
         let p = game.players.get_mut(actor).unwrap();
@@ -979,7 +1006,7 @@ fn mahabodhi_retains_woods_and_resumes_after_placement_adjacency_changes() {
     let tile = game.board.get_mut(plot).unwrap();
     tile.feature = Some(Feature::Woods);
     tile.original_vegetation = OriginalVegetation::Intact(VegetationKind::Woods);
-    let order = wonder("mahabodhi_temple", plot);
+    let order = wonder(WonderKind::MahabodhiTemple, plot);
     select(&rules, &mut game, city, order.clone());
     assert_eq!(game.board.get(plot).unwrap().feature, Some(Feature::Woods));
     select(&rules, &mut game, city, Production::Unit("scout".into()));
@@ -995,8 +1022,14 @@ fn mahabodhi_retains_woods_and_resumes_after_placement_adjacency_changes() {
 #[test]
 fn completed_wonder_submergence_preserves_historical_completion_claim() {
     let (rules, mut game, actor, city, plot) = fixture();
-    select(&rules, &mut game, city, wonder("pyramids", plot));
-    production::add(&rules, &mut game, city, rules.wonders["pyramids"].cost).unwrap();
+    select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot));
+    production::add(
+        &rules,
+        &mut game,
+        city,
+        rules.wonders[WonderKind::Pyramids].cost,
+    )
+    .unwrap();
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     next_activation(&mut sim, actor);
@@ -1005,7 +1038,7 @@ fn completed_wonder_submergence_preserves_historical_completion_claim() {
             .systems
             .ordinary_content
             .completed_wonder_grants
-            .contains("pyramids")
+            .contains(&WonderKind::Pyramids)
     );
     sim.game
         .systems
@@ -1016,14 +1049,14 @@ fn completed_wonder_submergence_preserves_historical_completion_claim() {
         .lowland = Some(0);
     vegetation_fixture::advance_climate_to(&sim.rules, &mut sim.game, 7);
     assert!(!sim.game.world.wonder_sites.contains_key(&plot));
-    assert!(!sim.game.world.wonders.contains_key("pyramids"));
+    assert!(!sim.game.world.wonders.contains_key(&WonderKind::Pyramids));
     assert!(sim.game.board.get(plot).unwrap().wonder.is_none());
     assert!(
         sim.game
             .systems
             .ordinary_content
             .completed_wonder_grants
-            .contains("pyramids")
+            .contains(&WonderKind::Pyramids)
     );
     let other = sim
         .game
@@ -1032,21 +1065,32 @@ fn completed_wonder_submergence_preserves_historical_completion_claim() {
         .into_iter()
         .find(|p| *p != plot)
         .unwrap();
-    assert!(query::can_produce(&sim.rules, &sim.game, city, &wonder("pyramids", other)).is_err());
+    assert!(
+        query::can_produce(
+            &sim.rules,
+            &sim.game,
+            city,
+            &wonder(WonderKind::Pyramids, other)
+        )
+        .is_err()
+    );
 }
 
 #[test]
-fn installed_definition_owns_retention_for_custom_and_stock_keys() {
+fn installed_definition_controls_wonder_feature_retention() {
     use c6_sim::ordinary_content::WonderEffect;
-    for (key, keep_declaration) in [("custom_rainforest_wonder", true), ("chichen_itza", false)] {
+    for (key, keep_declaration) in [
+        (WonderKind::HangingGardens, true),
+        (WonderKind::ChichenItza, false),
+    ] {
         let (mut rules, mut game, actor, city, plot) = fixture();
-        let mut definition = rules.wonders["chichen_itza"].clone();
+        let mut definition = rules.wonders[WonderKind::ChichenItza].clone();
         if !keep_declaration {
             definition
                 .effects
                 .retain(|effect| !matches!(effect, WonderEffect::PreserveFeature(_)));
         }
-        rules.wonders.insert(key.into(), definition);
+        rules.wonders.insert(key, definition);
         game.board.get_mut(plot).unwrap().feature = Some(Feature::Rainforest);
         game.board.get_mut(plot).unwrap().original_vegetation =
             OriginalVegetation::Intact(VegetationKind::Rainforest);
@@ -1076,15 +1120,21 @@ fn installed_definition_owns_retention_for_custom_and_stock_keys() {
 fn completed_transport_capability_requires_retained_physical_layout() {
     use c6_sim::ordinary_content::WonderEffect;
     let (rules, mut game, actor, city, plot) = fixture();
-    select(&rules, &mut game, city, wonder("pyramids", plot));
-    production::add(&rules, &mut game, city, rules.wonders["pyramids"].cost).unwrap();
+    select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot));
+    production::add(
+        &rules,
+        &mut game,
+        city,
+        rules.wonders[WonderKind::Pyramids].cost,
+    )
+    .unwrap();
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     next_activation(&mut sim, actor);
     let mut transport_rules = rules.clone();
     transport_rules
         .wonders
-        .get_mut("pyramids")
+        .get_mut(WonderKind::Pyramids)
         .unwrap()
         .effects
         .push(WonderEffect::Canals);
@@ -1101,7 +1151,7 @@ fn flooded_coastal_lowlands_block_new_wonder_sites_without_leaking_under_fog() {
     use c6_sim::{action_space::Availability, production::QueueEdit};
 
     let (rules, mut game, actor, city, plot) = fixture();
-    let order = wonder("pyramids", plot);
+    let order = wonder(WonderKind::Pyramids, plot);
     let command = Command::SetProduction {
         city,
         production: order.clone(),
@@ -1196,7 +1246,7 @@ fn flooded_coastal_lowlands_block_new_wonder_sites_without_leaking_under_fog() {
 #[test]
 fn existing_wonder_site_can_resume_when_coastal_lowlands_flood() {
     let (rules, mut game, actor, city, plot) = fixture();
-    let order = wonder("pyramids", plot);
+    let order = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, order.clone());
     select(&rules, &mut game, city, Production::Unit("scout".into()));
     let hazard = game.systems.environment.hazards.entry(plot).or_default();
@@ -1224,7 +1274,7 @@ fn repaired_coastal_lowlands_and_submerged_coast_use_current_wonder_terrain() {
     use c6_sim::{action_space::Availability, ordinary_content::WonderPlacement};
 
     let (rules, mut game, _, city, plot) = fixture();
-    let dry_wonder = wonder("pyramids", plot);
+    let dry_wonder = wonder(WonderKind::Pyramids, plot);
     let hazard = game.systems.environment.hazards.entry(plot).or_default();
     hazard.lowland = Some(1);
     hazard.flooded = true;
@@ -1262,7 +1312,7 @@ fn repaired_coastal_lowlands_and_submerged_coast_use_current_wonder_terrain() {
 
     Arc::make_mut(&mut sim.rules)
         .wonders
-        .get_mut("pyramids")
+        .get_mut(WonderKind::Pyramids)
         .unwrap()
         .placement = vec![WonderPlacement::Water];
     assert!(offered(&sim));

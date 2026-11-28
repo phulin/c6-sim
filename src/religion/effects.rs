@@ -897,7 +897,7 @@ pub struct PendingReligiousUnit {
     #[serde(default)]
     pub religion: Option<ReligionId>,
 }
-pub fn wonder_completed(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) {
+pub fn wonder_completed(rules: &Ruleset, game: &mut Game, city: CityId, key: WonderKind) {
     let Some(c) = game.cities.get(city) else {
         return;
     };

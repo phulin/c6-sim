@@ -32,6 +32,7 @@ pub use compiled_districts::DistrictKind;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
 pub use compiled_units::{UnitCatalog, UnitEntry};
+pub use compiled_wonders::WonderKind;
 
 /// Immutable installed definitions compiled for decision sessions.
 pub(crate) struct DecisionRules<'r> {
@@ -83,11 +84,7 @@ impl<'r> DecisionRules<'r> {
                 rules,
                 systems.improvement_types.as_ref(),
             ),
-            wonders: compiled_wonders::CompiledWonders::new(
-                rules,
-                systems.wonder_types.as_ref(),
-                &construction,
-            ),
+            wonders: compiled_wonders::CompiledWonders::new(rules, &construction),
             policies: compiled_policies::CompiledPolicies::new(&rules.policies, &construction),
             construction,
             building_names,
@@ -122,7 +119,7 @@ pub struct Ruleset {
     pub resources: BTreeMap<Key, ResourceDef>,
     pub governments: BTreeMap<Key, GovernmentDef>,
     pub policies: PolicyCatalog,
-    pub wonders: BTreeMap<Key, WonderDef>,
+    pub wonders: stock_kinds::KindMap<WonderKind, WonderDef>,
     pub projects: BTreeMap<Key, ProjectDef>,
     pub beliefs: BTreeMap<Key, BeliefDef>,
 }
@@ -182,7 +179,7 @@ impl Ruleset {
     }
 
     /// The latest era among the wonder's technology and civic prerequisites.
-    pub(crate) fn wonder_unlock_era(&self, kind: &str) -> Option<Era> {
+    pub(crate) fn wonder_unlock_era(&self, kind: WonderKind) -> Option<Era> {
         let requirements = &self.wonders.get(kind)?.requirements;
         let technology = requirements
             .technology

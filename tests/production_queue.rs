@@ -1,6 +1,6 @@
 use super::owner_activation::next_activation;
 use c6_sim::action_space::resolves;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     engine::{
         Command, Currency, Obligation, Simulator, complete_city_production, grant_research,
@@ -864,7 +864,7 @@ fn pyramids_fixture() -> (Simulator, PlayerId, CityId, [Production; 2]) {
         tile.resource = None;
         tile.improvement = None;
         Production::Wonder {
-            kind: "pyramids".into(),
+            kind: WonderKind::Pyramids,
             plot,
             layout: Default::default(),
         }
@@ -916,7 +916,7 @@ fn queued_wonder_race_loss_releases_only_its_site_and_refunds_banked_work() {
     assert!(production::wonder_site_reserved(&sim.game, plot));
 
     let elsewhere = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: before.plot,
         layout: Default::default(),
     };

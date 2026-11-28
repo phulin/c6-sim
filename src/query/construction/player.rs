@@ -2,6 +2,7 @@
 use super::*;
 use crate::civilization::ReplacementIndex;
 use crate::model::DistrictKind;
+use crate::model::WonderKind;
 use crate::production::{
     QueueEdit, can_swap_active, check_append, check_direct_selection,
     explicit_wonder_plot_occupied, placed_wonder_order, stock_spatial_order,
@@ -1342,15 +1343,12 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         let mut districts = map.districts.clone();
         order_facts.extra_specialty_districts = extra_specialty_districts(game, self.id);
         if let Production::Wonder { kind, .. } = item {
-            let kind = wonder_fact_kind(game, Cow::Borrowed(kind));
             facts.completed_wonders_known = true;
-            if let Some(city) = self.view.own_wonder_in_progress(kind.as_ref(), self.id) {
-                facts
-                    .own_wonders_in_progress
-                    .insert(kind.as_ref().clone(), city);
+            if let Some(city) = self.view.own_wonder_in_progress(kind, self.id) {
+                facts.own_wonders_in_progress.insert(*kind, city);
             }
-            if self.view.completed_wonders().contains(kind.as_ref()) {
-                facts.completed_wonders.insert(kind.into_owned());
+            if self.view.completed_wonders().contains(kind) {
+                facts.completed_wonders.insert(*kind);
             }
             if let Some(resources) = game
                 .systems
@@ -1529,7 +1527,6 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     rules
                         .wonders
                         .iter()
-                        .map(|(key, def)| (WonderKind::from(key), def))
                         .filter(|(kind, def)| {
                             !completed.contains(kind)
                                 && start_era.allows_wonder(rules, def)
@@ -1541,7 +1538,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     for (kind, def) in &kinds {
                         if def.has_canal_layout() {
                             let item = Production::Wonder {
-                                kind: kind.clone(),
+                                kind: *kind,
                                 plot,
                                 layout: WonderLayout::SinglePlot,
                             };
@@ -1563,7 +1560,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                             };
                             for plan in canal_plans(&context, plot).0 {
                                 visit(Production::Wonder {
-                                    kind: kind.clone(),
+                                    kind: *kind,
                                     plot,
                                     layout: WonderLayout::Canal(plan),
                                 });
@@ -1571,14 +1568,14 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         } else if def.has_bridge_layout() {
                             if let Some(site) = self.view.disclosed_wonder_site(plot) {
                                 visit(Production::Wonder {
-                                    kind: kind.clone(),
+                                    kind: *kind,
                                     plot,
                                     layout: site.layout.clone(),
                                 });
                             } else {
-                                let placement = map.bridge_axes(kind, plot);
+                                let placement = map.bridge_axes(*kind, plot);
                                 let mut axes = placement.possible;
-                                if kind == "golden_gate_bridge" {
+                                if *kind == WonderKind::GoldenGateBridge {
                                     // Stock placement chooses a plot. Keep one layout for the
                                     // serialized command, preferring a disclosed valid pair.
                                     if !placement.certain.is_empty() {
@@ -1588,7 +1585,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                                 }
                                 for axis in axes {
                                     visit(Production::Wonder {
-                                        kind: kind.clone(),
+                                        kind: *kind,
                                         plot,
                                         layout: WonderLayout::Bridge { axis },
                                     });
@@ -1596,7 +1593,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                             }
                         } else {
                             visit(Production::Wonder {
-                                kind: kind.clone(),
+                                kind: *kind,
                                 plot,
                                 layout: WonderLayout::SinglePlot,
                             });
@@ -1739,33 +1736,20 @@ mod tests {
     }
 
     #[test]
-    fn wonder_admission_rebinds_keys_and_keeps_rival_commitments_private() {
-        use crate::rules::compiled_wonders::WonderTypeNames;
-
+    fn wonder_admission_keeps_rival_commitments_private() {
         let (mut sim, [city, sibling], rival) = fixture();
         let actor = sim.game.active_player;
-        let key = "authored_wonder";
-        let mut old_rules = Ruleset::default();
-        old_rules.wonders.insert(key.into(), WonderDef::default());
-        let old_names = WonderTypeNames::new(&old_rules);
-        let mut foreign: WonderKind = key.into();
-        foreign.bind(&old_names);
-
-        let rules = Arc::make_mut(&mut sim.rules);
-        rules.wonders.extend(old_rules.wonders);
-        rules
+        let kind = WonderKind::HangingGardens;
+        Arc::make_mut(&mut sim.rules)
             .wonders
-            .insert("aaa_wonder".into(), WonderDef::default());
-        sim.game.bind_wonder_types(rules);
-        let installed = sim.game.systems.wonder_types.as_ref().unwrap().clone();
-        assert_ne!(installed.resolve(key), old_names.resolve(key));
+            .insert(kind, WonderDef::default());
 
         let order = |kind, plot| Production::Wonder {
             kind,
             plot: PlotId(plot),
             layout: WonderLayout::SinglePlot,
         };
-        let requested = order(key.into(), 12);
+        let requested = order(kind, 12);
         let check = |sim: &mut Simulator, expected: Result<(), &str>| {
             let expected = expected.map_err(str::to_owned);
             assert_eq!(
@@ -1789,17 +1773,15 @@ mod tests {
             assess(sim.decision_session().player_view().unwrap().construction());
         };
 
-        sim.game.cities.get_mut(rival).unwrap().production = Some(order(foreign.clone(), 34));
+        sim.game.cities.get_mut(rival).unwrap().production = Some(order(kind, 34));
         check(&mut sim, Ok(()));
 
-        sim.game.cities.get_mut(sibling).unwrap().production = Some(order(foreign.clone(), 25));
+        sim.game.cities.get_mut(sibling).unwrap().production = Some(order(kind, 25));
         let facts = placement_facts(&sim.rules, &sim.game, actor, city);
-        let (committed, witness) = facts.own_wonders_in_progress.get_key_value(key).unwrap();
-        assert!(committed.is_bound_to(&installed));
-        assert_eq!(*witness, sibling);
+        assert_eq!(facts.own_wonders_in_progress.get(&kind), Some(&sibling));
         check(&mut sim, Err("another city already started this wonder"));
 
-        sim.game.world.wonders.insert(foreign, rival);
+        sim.game.world.wonders.insert(kind, rival);
         check(&mut sim, Err("wonder already completed"));
 
         sim.game.world.wonders.clear();
@@ -1807,19 +1789,16 @@ mod tests {
             .systems
             .ordinary_content
             .completed_wonder_grants
-            .insert(key.into());
+            .insert(kind);
         let facts = placement_facts(&sim.rules, &sim.game, actor, city);
-        assert!(
-            facts
-                .completed_wonders
-                .get(key)
-                .unwrap()
-                .is_bound_to(&installed)
-        );
+        assert!(facts.completed_wonders.contains(&kind));
         let wire = serde_json::to_value(&facts).unwrap();
-        assert_eq!(wire["completed_wonders"], serde_json::json!([key]));
         assert_eq!(
-            wire["own_wonders_in_progress"][key],
+            wire["completed_wonders"],
+            serde_json::json!(["hanging_gardens"])
+        );
+        assert_eq!(
+            wire["own_wonders_in_progress"]["hanging_gardens"],
             serde_json::json!(sibling)
         );
         let restored: ConstructionFacts = serde_json::from_value(wire).unwrap();
@@ -1868,16 +1847,20 @@ mod tests {
 
     #[test]
     fn stock_water_construction_uses_uncharted_connections_without_revealing_plots() {
-        for key in [
-            "huey_teocalli",
-            DistrictKind::Aqueduct.as_str(),
-            "kilwa_kisiwani",
+        for wonder in [
+            Some(WonderKind::HueyTeocalli),
+            None,
+            Some(WonderKind::KilwaKisiwani),
         ] {
             let (mut sim, [city, _], _) = fixture();
             let actor = sim.game.active_player;
             let center = sim.game.cities.get(city).unwrap().plot;
             let site = PlotId(12);
-            let first_water = if key == "huey_teocalli" { site.0 } else { 13 };
+            let first_water = if wonder == Some(WonderKind::HueyTeocalli) {
+                site.0
+            } else {
+                13
+            };
             let extending_water = PlotId(first_water + 9);
             sim.game.board.clear_rivers();
             sim.game.systems.geography = Default::default();
@@ -1901,7 +1884,7 @@ mod tests {
                 .map(|plot| (plot, sim.game.board.get(plot).unwrap().clone()))
                 .collect::<BTreeMap<_, _>>()
                 .into();
-            let item = if key == DistrictKind::Aqueduct.as_str() {
+            let item = if wonder.is_none() {
                 Production::District {
                     kind: DistrictKind::Aqueduct,
                     plot: site,
@@ -1909,7 +1892,7 @@ mod tests {
                 }
             } else {
                 Production::Wonder {
-                    kind: key.into(),
+                    kind: wonder.unwrap(),
                     plot: site,
                     layout: WonderLayout::SinglePlot,
                 }
@@ -1925,7 +1908,7 @@ mod tests {
                     tile.terrain = TileTerrain::Ocean;
                     tile.feature = Some(Feature::Ice);
                 }
-                let eligible = lake != (key == "kilwa_kisiwani");
+                let eligible = lake != (wonder == Some(WonderKind::KilwaKisiwani));
                 let view = sim.player_view().unwrap();
                 assert!(!view.is_visible(extending_water));
                 assert!(view.known_plot(extending_water).is_none());
@@ -1939,17 +1922,17 @@ mod tests {
                         .find(|(candidate, _)| candidate == &item)
                         .map(|(_, choice)| &choice.availability),
                     eligible.then_some(&Availability::Known),
-                    "{key}, Lake {lake}"
+                    "{wonder:?}, Lake {lake}"
                 );
                 assert_eq!(
                     view.allows(&command).unwrap(),
                     eligible,
-                    "{key}, Lake {lake}"
+                    "{wonder:?}, Lake {lake}"
                 );
                 assert_eq!(
                     sim.validate(actor, &command).is_ok(),
                     eligible,
-                    "{key}, Lake {lake}"
+                    "{wonder:?}, Lake {lake}"
                 );
             }
         }
@@ -2248,7 +2231,7 @@ mod tests {
             },
         );
         rules.wonders.insert(
-            key.into(),
+            WonderKind::HangingGardens,
             WonderDef {
                 cost: 60,
                 requirements,
@@ -2264,7 +2247,7 @@ mod tests {
                 layout: DistrictLayout::SinglePlot,
             },
             Production::Wonder {
-                kind: key.into(),
+                kind: WonderKind::HangingGardens,
                 plot: PlotId(12),
                 layout: WonderLayout::SinglePlot,
             },

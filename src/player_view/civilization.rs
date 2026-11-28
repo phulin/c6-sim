@@ -273,7 +273,7 @@ mod tests {
             (
                 ("china", "qin_shi_huang"),
                 Production::Wonder {
-                    kind: "pyramids".into(),
+                    kind: crate::model::WonderKind::Pyramids,
                     plot: PlotId(0),
                     layout: Default::default(),
                 },

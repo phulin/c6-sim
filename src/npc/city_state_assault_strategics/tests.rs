@@ -386,7 +386,8 @@ fn rate_samples_purchased_deposits_independently_of_other_income() {
         game.board.get_mut(plot).unwrap().district = Some(district);
     }
     game.board.get_mut(center).unwrap().city = Some(city);
-    game.board.get_mut(covered_by_wonder).unwrap().wonder = Some("pyramids".into());
+    game.board.get_mut(covered_by_wonder).unwrap().wonder =
+        Some(crate::model::WonderKind::Pyramids);
     for plot in [improved, no_owning_city] {
         game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
             kind: "oil_well".into(),

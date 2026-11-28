@@ -302,7 +302,7 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
         validate_plot_keys(rules, plot)?;
         if let Some(kind) = &plot.wonder {
             require(
-                placed_wonders.insert(kind.as_str()),
+                placed_wonders.insert(*kind),
                 format!("duplicate placed wonder {kind}"),
             )?;
             let city = game
@@ -337,7 +337,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     if let Some(kind) = &plot.wonder {
         require(
-            rules.wonders.contains_key(kind.as_str()),
+            rules.wonders.contains_key(*kind),
             format!("unknown wonder {kind}"),
         )?;
     }
@@ -771,7 +771,7 @@ fn validate_production(
             "invalid district production kind or plot",
         ),
         Production::Wonder { kind, plot, .. } => require(
-            rules.wonders.contains_key(kind.as_str()) && city.territory.contains(plot),
+            rules.wonders.contains_key(*kind) && city.territory.contains(plot),
             "invalid wonder production kind or plot",
         ),
         Production::Project(k) => require(
@@ -859,14 +859,14 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     for (k, &city) in &game.world.wonders {
         require(
-            rules.wonders.contains_key(k.as_str()) && game.cities.contains(city),
+            rules.wonders.contains_key(*k) && game.cities.contains(city),
             "invalid world wonder",
         )?;
     }
     for (key, units) in &game.systems.ordinary_content.builder_charged_units {
         let source_exists = rules
             .wonders
-            .get(key)
+            .get(*key)
             .and_then(crate::ordinary_content::wonder_builder_charges)
             .is_some();
         require(
@@ -1876,7 +1876,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }),
         "policy and wonder production rules belong in their definitions",
     )?;
-    for (key, d) in &rules.wonders {
+    for (key, d) in rules.wonders.iter() {
         require(d.cost > 0, "invalid wonder cost")?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers, format_args!("wonder {key:?}"))?;

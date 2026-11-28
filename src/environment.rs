@@ -755,7 +755,7 @@ fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
     if game.board.get(plot).is_some_and(floodplain)
         && game
             .world
-            .operational_wonder("great_bath")
+            .operational_wonder(WonderKind::GreatBath)
             .and_then(|city| game.cities.get(city))
             .is_some_and(|c| c.territory.contains(&plot))
     {
@@ -983,7 +983,7 @@ pub fn award_era_score(game: &mut Game, actor: PlayerId, points: i32, reason: &s
     let taj = points >= 2
         && game
             .world
-            .operational_wonder("taj_mahal")
+            .operational_wonder(WonderKind::TajMahal)
             .and_then(|city| game.cities.get(city))
             .is_some_and(|c| c.owner == actor);
     let points = points + i32::from(taj);
@@ -1702,10 +1702,10 @@ fn submerge_coastal_plot(
             crate::lifecycle::remove_district(rules, game, district);
         }
         crate::bridges::before_removal(rules, game, plot);
-        if let Some(wonder) = game.board.get(plot).and_then(|tile| tile.wonder.clone())
+        if let Some(wonder) = game.board.get(plot).and_then(|tile| tile.wonder)
             && let Some(&city) = game.world.wonders.get(&wonder)
         {
-            crate::culture::on_wonder_removed(game, city, &wonder);
+            crate::culture::on_wonder_removed(game, city, wonder);
         }
         crate::production::wonder_site_removed(rules, game, plot);
     }

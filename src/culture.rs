@@ -232,6 +232,12 @@ pub struct Slot {
     pub building: String,
     pub index: u8,
 }
+impl Slot {
+    // Keep the serialized building-or-wonder key until both slot owners are typed.
+    fn wonder_kind(&self) -> Option<WonderKind> {
+        WonderKind::from_key(&self.building)
+    }
+}
 /// One authoritative location for each Great Work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkLocation {
@@ -420,7 +426,7 @@ fn work_building_present(game: &Game, city: CityId, key: &str) -> bool {
     if key == "palace" {
         return crate::capital::has_palace(game, city);
     }
-    game.world.wonders.get(key) == Some(&city)
+    WonderKind::from_key(key).is_some_and(|kind| game.world.wonders.get(&kind) == Some(&city))
         || installed_building_district(game, city, key).is_some()
 }
 
@@ -447,14 +453,16 @@ fn work_slot_plot(game: &Game, slot: &Slot) -> Option<PlotId> {
     if key == "palace" {
         return Some(city.plot);
     }
-    if game.world.wonders.get(key) == Some(&slot.city) {
+    if let Some(kind) = slot.wonder_kind()
+        && game.world.wonders.get(&kind) == Some(&slot.city)
+    {
         return game
             .board
             .ids()
             .find(|&id| {
-                game.board.get(id).is_some_and(|tile| {
-                    tile.owner == Some(city.owner) && tile.wonder.as_deref() == Some(key)
-                })
+                game.board
+                    .get(id)
+                    .is_some_and(|tile| tile.owner == Some(city.owner) && tile.wonder == Some(kind))
             })
             .or(Some(city.plot));
     }
@@ -482,15 +490,15 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
                 1
             },
         ),
-        ("apadana", 2),
-        ("great_library", 2),
-        ("bolshoi_theatre", 2),
-        ("broadway", 3),
-        ("sydney_opera_house", 3),
+        (WonderKind::Apadana.as_str(), 2),
+        (WonderKind::GreatLibrary.as_str(), 2),
+        (WonderKind::BolshoiTheatre.as_str(), 2),
+        (WonderKind::Broadway.as_str(), 3),
+        (WonderKind::SydneyOperaHouse.as_str(), 3),
         ("national_history_museum", 4),
         ("cathedral", 1),
-        ("mont_st_michel", 2),
-        ("st_basils_cathedral", 3),
+        (WonderKind::MontStMichel.as_str(), 2),
+        (WonderKind::StBasilsCathedral.as_str(), 3),
         ("prasat", 1),
         ("stave_church", 1),
         ("queens_bibliotheque", 6),
@@ -518,8 +526,8 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
                 0
             },
         ),
-        ("hermitage", 4),
-        ("oxford_university", 2),
+        (WonderKind::Hermitage.as_str(), 4),
+        (WonderKind::OxfordUniversity.as_str(), 2),
         ("amphitheater", 2),
         ("art_museum", 3),
         ("archaeological_museum", 3),
@@ -553,31 +561,31 @@ pub fn slots(game: &Game, city: CityId) -> Vec<Slot> {
     out
 }
 fn accepts(slot: &Slot, kind: WorkKind) -> bool {
+    if let Some(wonder) = slot.wonder_kind() {
+        return match wonder {
+            WonderKind::Apadana => kind != WorkKind::Product,
+            WonderKind::GreatLibrary | WonderKind::OxfordUniversity => kind == WorkKind::Writing,
+            WonderKind::BolshoiTheatre | WonderKind::Broadway => {
+                if slot.index == 0 {
+                    kind == WorkKind::Writing
+                } else {
+                    kind == WorkKind::Music
+                }
+            }
+            WonderKind::SydneyOperaHouse => kind == WorkKind::Music,
+            WonderKind::MontStMichel | WonderKind::StBasilsCathedral => kind == WorkKind::Relic,
+            WonderKind::Hermitage => matches!(kind, WorkKind::Art(_)),
+            _ => false,
+        };
+    }
     match slot.building.as_str() {
-        "palace" | "apadana" | "national_history_museum" | "bank" | "grand_bazaar" => {
+        "palace" | "national_history_museum" | "bank" | "grand_bazaar" => {
             return kind != WorkKind::Product;
         }
         "stock_exchange" | "seaport" => return kind == WorkKind::Product,
-        "great_library" | "market" => return kind == WorkKind::Writing,
-        "bolshoi_theatre" => {
-            return if slot.index == 0 {
-                kind == WorkKind::Writing
-            } else {
-                kind == WorkKind::Music
-            };
-        }
-        "broadway" => {
-            return if slot.index == 0 {
-                kind == WorkKind::Writing
-            } else {
-                kind == WorkKind::Music
-            };
-        }
-        "sydney_opera_house" => return kind == WorkKind::Music,
+        "market" => return kind == WorkKind::Writing,
         "cathedral" => return kind == WorkKind::Art(ArtKind::Religious),
-        "mont_st_michel" | "st_basils_cathedral" | "prasat" | "stave_church" => {
-            return kind == WorkKind::Relic;
-        }
+        "prasat" | "stave_church" => return kind == WorkKind::Relic,
         "queens_bibliotheque" => {
             return match slot.index {
                 0 | 1 => kind == WorkKind::Writing,
@@ -586,12 +594,6 @@ fn accepts(slot: &Slot, kind: WorkKind) -> bool {
             };
         }
         _ => {}
-    }
-    if slot.building == "hermitage" {
-        return matches!(kind, WorkKind::Art(_));
-    }
-    if slot.building == "oxford_university" {
-        return kind == WorkKind::Writing;
     }
     matches!(
         (slot.building.as_str(), kind),

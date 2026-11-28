@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -599,7 +599,7 @@ fn airstrip_construction_respects_shared_worker_site_protection() {
         plot,
         WonderSite {
             city,
-            kind: "pyramids".into(),
+            kind: WonderKind::Pyramids,
             layout: WonderLayout::default(),
             status: c6_sim::production::ConstructionStatus::Placed,
             admitted_feature: None,

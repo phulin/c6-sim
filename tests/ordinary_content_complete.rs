@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -107,9 +107,9 @@ fn district(
     game.board.get_mut(plot).unwrap().district = Some(id);
     id
 }
-fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: &str, plot: PlotId) {
-    game.world.wonders.insert(key.into(), city);
-    game.board.get_mut(plot).unwrap().wonder = Some(key.into());
+fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: WonderKind, plot: PlotId) {
+    game.world.wonders.insert(key, city);
+    game.board.get_mut(plot).unwrap().wonder = Some(key);
     ordinary::on_event(
         rules,
         game,
@@ -117,7 +117,7 @@ fn completion(game: &mut Game, rules: &Ruleset, city: CityId, key: &str, plot: P
             actor: PlayerId(0),
             city,
             item: Production::Wonder {
-                kind: key.into(),
+                kind: key,
                 plot,
                 layout: Default::default(),
             },
@@ -387,7 +387,7 @@ fn petra_and_etemenanki_preserve_city_and_feature_scopes() {
     let (r, mut g, c) = fixture();
     let plot = PlotId(1);
     g.board.get_mut(plot).unwrap().terrain = Terrain::Desert;
-    completion(&mut g, &r, c, "petra", PlotId(2));
+    completion(&mut g, &r, c, WonderKind::Petra, PlotId(2));
     let y = ordinary::plot_yields(&r, &g, c, plot);
     assert_eq!((y.food, y.production, y.gold), (200, 100, 200));
     g.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
@@ -395,7 +395,7 @@ fn petra_and_etemenanki_preserve_city_and_feature_scopes() {
         ordinary::plot_yields(&r, &g, c, plot),
         c6_sim::yields::Yields::ZERO
     );
-    completion(&mut g, &r, c, "etemenanki", PlotId(3));
+    completion(&mut g, &r, c, WonderKind::Etemenanki, PlotId(3));
     let y = ordinary::plot_yields(&r, &g, c, plot);
     assert_eq!((y.science, y.production), (100, 100));
     g.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
@@ -407,16 +407,16 @@ fn wonders_validate_adjacency_and_terrain_not_just_unlocks() {
     let (r, mut g, c) = fixture();
     let plot = PlotId(64);
     g.board.get_mut(plot).unwrap().terrain = Terrain::Desert;
-    assert!(ordinary::wonder_allowed(&r, &g, c, "pyramids", plot).is_ok());
+    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::Pyramids, plot).is_ok());
     g.board.get_mut(plot).unwrap().hills = true;
-    assert!(ordinary::wonder_allowed(&r, &g, c, "pyramids", plot).is_err());
-    assert!(ordinary::wonder_allowed(&r, &g, c, "oracle", plot).is_ok());
+    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::Pyramids, plot).is_err());
+    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::Oracle, plot).is_ok());
     let n = g.board.neighbors(plot)[0];
     g.board.get_mut(plot).unwrap().hills = false;
     g.board.get_mut(plot).unwrap().river = true;
-    assert!(ordinary::wonder_allowed(&r, &g, c, "big_ben", plot).is_err());
+    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::BigBen, plot).is_err());
     district(&mut g, c, DistrictKind::CommercialHub, n, &["bank"]);
-    assert!(ordinary::wonder_allowed(&r, &g, c, "big_ben", plot).is_ok());
+    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::BigBen, plot).is_ok());
 }
 #[test]
 fn unique_wonder_race_preserves_the_losing_city_investment() {
@@ -429,14 +429,14 @@ fn unique_wonder_race_preserves_the_losing_city_investment() {
         .technologies
         .insert("masonry".into());
     let item = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot,
         layout: Default::default(),
     };
     let cost = query::production_cost_in_city(&r, &g, c, &item).unwrap();
     c6_sim::production::select(&r, &mut g, c, item).unwrap();
     c6_sim::production::add(&r, &mut g, c, cost + 50).unwrap();
-    g.world.wonders.insert("pyramids".into(), CityId(999));
+    g.world.wonders.insert(WonderKind::Pyramids, CityId(999));
     let before = serde_json::to_value(g.cities.get(c).unwrap()).unwrap();
     assert!(!engine::complete_city_production(
         &r,
@@ -456,7 +456,7 @@ fn unique_wonder_race_preserves_the_losing_city_investment() {
         &mut Vec::new()
     ));
     assert_eq!(g.cities.get(c).unwrap().production_bank.overflow, 50);
-    assert_eq!(g.world.wonders.get("pyramids"), Some(&c));
+    assert_eq!(g.world.wonders.get(&WonderKind::Pyramids), Some(&c));
 }
 #[test]
 fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
@@ -466,9 +466,9 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
         .unwrap()
         .gold
         .set_cents(10000);
-    completion(&mut g, &r, c, "big_ben", PlotId(1));
+    completion(&mut g, &r, c, WonderKind::BigBen, PlotId(1));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents(), 15000);
-    completion(&mut g, &r, c, "big_ben", PlotId(1));
+    completion(&mut g, &r, c, WonderKind::BigBen, PlotId(1));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold.cents(), 15000);
     assert_eq!(
         ordinary::policy_slot_bonus(&r, &g, PlayerId(0), PolicySlot::Economic),
@@ -482,7 +482,7 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
     for plot in &mut g.board.plots {
         plot.terrain = Terrain::Mountain;
     }
-    completion(&mut g, &r, c, "statue_of_zeus", PlotId(2));
+    completion(&mut g, &r, c, WonderKind::StatueOfZeus, PlotId(2));
     let pending = ordinary::pending_unit_grants(&g, PlayerId(0));
     assert_eq!(pending.iter().map(|p| p.remaining).sum::<u32>(), 7);
     assert_eq!(g.systems.tactics.strongest_melee[&PlayerId(0)], 20);
@@ -707,7 +707,7 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
 #[test]
 fn capture_uses_current_ownership_for_persistent_wonder_effects() {
     let (r, mut g, c) = fixture();
-    completion(&mut g, &r, c, "hanging_gardens", PlotId(2));
+    completion(&mut g, &r, c, WonderKind::HangingGardens, PlotId(2));
     assert_eq!(ordinary::growth_percent(&r, &g, c), 15);
     engine::transfer_city(&r, &mut g, c, PlayerId(1)).unwrap();
     assert_eq!(ordinary::wonder_effects(&r, &g, PlayerId(0)).count(), 0);
@@ -717,7 +717,7 @@ fn capture_uses_current_ownership_for_persistent_wonder_effects() {
 fn free_wonder_units_use_grant_origin_and_do_not_retrigger_training_rewards() {
     let (mut r, mut g, c) = fixture();
     policies(&mut r, &mut g, &["serfdom"]);
-    completion(&mut g, &r, c, "pyramids", PlotId(1));
+    completion(&mut g, &r, c, WonderKind::Pyramids, PlotId(1));
     let builders: Vec<_> = g
         .units
         .iter()
@@ -728,7 +728,7 @@ fn free_wonder_units_use_grant_origin_and_do_not_retrigger_training_rewards() {
         builders[0].1.charges, 4,
         "The Pyramids grants its Builder one extra charge"
     );
-    completion(&mut g, &r, c, "venetian_arsenal", PlotId(2));
+    completion(&mut g, &r, c, WonderKind::VenetianArsenal, PlotId(2));
     let sea = PlotId(64);
     g.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
     ordinary::on_event(
@@ -813,8 +813,8 @@ fn kotoku_is_constructible_and_its_conditional_monks_use_the_religion_factory() 
         .find(|p| *p != g.cities.get(c).unwrap().plot)
         .unwrap();
     district(&mut g, c, DistrictKind::HolySite, holy, &["temple"]);
-    assert!(r.wonders.contains_key("kotoku_in"));
-    assert!(ordinary::wonder_allowed(&r, &g, c, "kotoku_in", wonder).is_ok());
+    assert!(r.wonders.contains_key(WonderKind::KotokuIn));
+    assert!(ordinary::wonder_allowed(&r, &g, c, WonderKind::KotokuIn, wonder).is_ok());
     let religion = g.world.religions.insert(Religion {
         founder: PlayerId(0),
         name: "Fixture".into(),
@@ -822,7 +822,7 @@ fn kotoku_is_constructible_and_its_conditional_monks_use_the_religion_factory() 
         ..Religion::default()
     });
     g.players.get_mut(PlayerId(0)).unwrap().religion = Some(religion);
-    completion(&mut g, &r, c, "kotoku_in", wonder);
+    completion(&mut g, &r, c, WonderKind::KotokuIn, wonder);
     let monks: Vec<_> = g
         .units
         .iter()
@@ -836,7 +836,7 @@ fn kotoku_is_constructible_and_its_conditional_monks_use_the_religion_factory() 
     );
     assert_eq!(ordinary::city_yield_percent(&r, &g, c).faith, 20);
     let (r, mut g, c) = fixture();
-    completion(&mut g, &r, c, "kotoku_in", wonder);
+    completion(&mut g, &r, c, WonderKind::KotokuIn, wonder);
     assert!(g.units.iter().all(|(_, u)| u.kind != "warrior_monk"));
     assert!(ordinary::pending_unit_grants(&g, PlayerId(0)).is_empty());
     assert_eq!(ordinary::city_yield_percent(&r, &g, c).faith, 20);
@@ -906,8 +906,13 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
     p.government = "democracy".into();
     p.government_history = c6_sim::government::initial_history(&p.government);
     p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &p.government);
-    for key in ["alhambra", "big_ben", "potala_palace", "forbidden_city"] {
-        g.world.wonders.insert(key.into(), c);
+    for key in [
+        WonderKind::Alhambra,
+        WonderKind::BigBen,
+        WonderKind::PotalaPalace,
+        WonderKind::ForbiddenCity,
+    ] {
+        g.world.wonders.insert(key, c);
     }
     let gov = &r.governments["democracy"];
     assert_eq!(
@@ -966,21 +971,21 @@ fn dark_cards_use_world_era_and_capital_effects_use_current_capital_identity() {
     assert_eq!(ordinary::city_yields(&r, &g, former).gold, 0);
 }
 #[test]
-fn custom_wonder_history_survives_raze_and_still_triggers_apadana() {
+fn wonder_history_survives_raze_and_still_triggers_apadana() {
     let (mut r, mut g, c) = fixture();
     r.wonders.insert(
-        "fixture_wonder".into(),
+        WonderKind::Oracle,
         c6_sim::rules::WonderDef {
             name: "Fixture".into(),
             cost: 100,
             ..Default::default()
         },
     );
-    g.world.wonders.insert("apadana".into(), c);
-    completion(&mut g, &r, c, "fixture_wonder", PlotId(4));
+    g.world.wonders.insert(WonderKind::Apadana, c);
+    completion(&mut g, &r, c, WonderKind::Oracle, PlotId(4));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().unassigned_envoys, 2);
-    g.world.wonders.remove("fixture_wonder");
-    assert!(ordinary::wonder_previously_built(&g, "fixture_wonder"));
+    g.world.wonders.remove(&WonderKind::Oracle);
+    assert!(ordinary::wonder_previously_built(&g, WonderKind::Oracle));
     ordinary::on_event(
         &r,
         &mut g,
@@ -988,7 +993,7 @@ fn custom_wonder_history_survives_raze_and_still_triggers_apadana() {
             actor: PlayerId(0),
             city: c,
             item: Production::Wonder {
-                kind: "fixture_wonder".into(),
+                kind: WonderKind::Oracle,
                 plot: PlotId(4),
                 layout: Default::default(),
             },
@@ -1006,17 +1011,17 @@ fn installed_wonder_replacement_drives_placement_effects_grants_and_production()
     use c6_sim::yields::Yields;
 
     let (mut rules, mut game, city) = fixture();
-    let key = "statue_of_zeus";
+    let key = WonderKind::StatueOfZeus;
     let plot = PlotId(64);
     let item = Production::Wonder {
-        kind: key.into(),
+        kind: key,
         plot,
         layout: Default::default(),
     };
     assert!(query::can_produce(&rules, &game, city, &item).is_err());
 
     rules.wonders.insert(
-        key.into(),
+        key,
         WonderDef {
             name: "Custom statue".into(),
             cost: 100,
@@ -1070,7 +1075,7 @@ fn installed_wonder_replacement_drives_placement_effects_grants_and_production()
     assert!(matches!(event, GameEvent::ProductionCompleted {
         item: Production::Wonder { ref kind, .. },
         ..
-    } if kind == key));
+    } if *kind == key));
     ordinary::on_event(&rules, &mut game, &event);
     assert_eq!(
         game.players.get(actor).unwrap().unassigned_envoys,
@@ -1093,7 +1098,7 @@ fn installed_wonder_replacement_drives_placement_effects_grants_and_production()
             .into_iter()
             .filter_map(|contribution| match contribution.source {
                 c6_sim::production_rules::ProductionRuleSource::Wonder(ref source)
-                    if source == key =>
+                    if *source == key =>
                 {
                     Some(contribution.percent)
                 }
@@ -1123,18 +1128,22 @@ fn snapshot_identity_includes_wonder_placement_effects_and_grants() {
     let mut changed = rules.as_ref().clone();
     changed
         .wonders
-        .get_mut("pyramids")
+        .get_mut(WonderKind::Pyramids)
         .unwrap()
         .placement
         .push(WonderPlacement::Hills);
     assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
     let mut changed = rules.as_ref().clone();
-    changed.wonders.get_mut("pyramids").unwrap().effects = vec![WonderEffect::BuilderCharges(3)];
+    changed
+        .wonders
+        .get_mut(WonderKind::Pyramids)
+        .unwrap()
+        .effects = vec![WonderEffect::BuilderCharges(3)];
     assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
     let mut changed = rules.as_ref().clone();
     changed
         .wonders
-        .get_mut("pyramids")
+        .get_mut(WonderKind::Pyramids)
         .unwrap()
         .grants
         .push(WonderGrant::Envoys(1));
@@ -1144,7 +1153,7 @@ fn snapshot_identity_includes_wonder_placement_effects_and_grants() {
 #[test]
 fn legacy_wonder_placement_field_cannot_silently_disappear() {
     let rules = stock_ruleset();
-    let mut definition = serde_json::to_value(&rules.wonders["pyramids"]).unwrap();
+    let mut definition = serde_json::to_value(&rules.wonders[WonderKind::Pyramids]).unwrap();
     definition["required_terrain"] = serde_json::json!("Desert");
     assert!(serde_json::from_value::<c6_sim::rules::WonderDef>(definition).is_err());
 }

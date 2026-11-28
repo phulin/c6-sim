@@ -281,7 +281,7 @@ fn non_luxury_amenities_with_modifiers(
     }
     for (kind, id) in game.world.operational_wonders() {
         if game.cities.get(*id).is_some_and(|c| c.plot == city.plot) {
-            total += rules.wonders.get(kind.as_str()).map_or(0, |d| d.amenities);
+            total += rules.wonders.get(*kind).map_or(0, |d| d.amenities);
         }
     }
     let (trait_amenities, trait_luxuries) =
@@ -1961,7 +1961,7 @@ fn personal_movement_on_surface(
 pub(crate) fn stock_embarked_base(game: &Game, actor: PlayerId, owner: &Player) -> i32 {
     let lighthouse = game
         .world
-        .operational_wonder("great_lighthouse")
+        .operational_wonder(WonderKind::GreatLighthouse)
         .and_then(|city| game.cities.get(city))
         .is_some_and(|city| city.owner == actor);
     let dedication = crate::environment::golden_dedication(
@@ -2859,7 +2859,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
         }
         Production::Building(k) => rules.buildings.get(k.as_str()).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(*kind).map(|d| d.cost),
-        Production::Wonder { kind, .. } => rules.wonders.get(kind.as_str()).map(|d| d.cost),
+        Production::Wonder { kind, .. } => rules.wonders.get(*kind).map(|d| d.cost),
         Production::Project(k) => rules
             .projects
             .get(k.as_str())
@@ -3202,7 +3202,7 @@ pub(crate) fn modifiers<'a>(
     }
     for (kind, id) in game.world.operational_wonders() {
         if let Some(source) = game.cities.get(*id).filter(|c| c.owner == owner)
-            && let Some(w) = rules.wonders.get(kind.as_str())
+            && let Some(w) = rules.wonders.get(*kind)
         {
             result.extend(w.modifiers.iter().filter(|m| relevant(source, m)));
         }

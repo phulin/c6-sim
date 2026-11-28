@@ -1,5 +1,5 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/owner_activation.rs"]
@@ -332,7 +332,7 @@ fn harbor_completion_destroys_only_affected_unfinished_commitments() {
     let plot = neutral(&sim);
     claim(&mut sim.game, foreign, plot);
     let wonder = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot,
         layout: Default::default(),
     };
@@ -378,8 +378,8 @@ fn completed_sites_cities_cultural_allies_and_outer_radius_are_protected() {
                 );
             }
             "wonder" => {
-                sim.game.board.get_mut(STOLEN).unwrap().wonder = Some("pyramids".into());
-                sim.game.world.wonders.insert("pyramids".into(), foreign);
+                sim.game.board.get_mut(STOLEN).unwrap().wonder = Some(WonderKind::Pyramids);
+                sim.game.world.wonders.insert(WonderKind::Pyramids, foreign);
             }
             "city" => {
                 city(&sim.rules, &mut sim.game, FOREIGN, STOLEN);

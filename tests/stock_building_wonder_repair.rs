@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, GameConfig, Simulator,
     air::{self, Command as Air, Device, Launcher},
@@ -79,15 +79,15 @@ fn campus(sim: &mut Simulator, city: CityId, plot: PlotId) -> DistrictId {
     id
 }
 
-fn wonder(sim: &mut Simulator, city: CityId, plot: PlotId, kind: &str) {
+fn wonder(sim: &mut Simulator, city: CityId, plot: PlotId, kind: WonderKind) {
     claim(sim, city, plot);
-    sim.game.board.get_mut(plot).unwrap().wonder = Some(kind.into());
-    sim.game.world.wonders.insert(kind.into(), city);
+    sim.game.board.get_mut(plot).unwrap().wonder = Some(kind);
+    sim.game.world.wonders.insert(kind, city);
     sim.game.world.wonder_sites.insert(
         plot,
         WonderSite {
             city,
-            kind: kind.into(),
+            kind: kind,
             layout: WonderLayout::SinglePlot,
             status: ConstructionStatus::Complete,
             admitted_feature: None,
@@ -182,11 +182,11 @@ fn wonder_prerequisite_building_is_city_wide_and_invalidity_retires_the_order() 
         .find(|&other| sim.game.board.distance(plot, other) == Some(2))
         .unwrap();
     let district = campus(&mut sim, city, campus_plot);
-    wonder(&mut sim, city, plot, "great_library");
+    wonder(&mut sim, city, plot, WonderKind::GreatLibrary);
     sim.game
         .world
         .pillaged_wonders
-        .insert("great_library".into());
+        .insert(WonderKind::GreatLibrary);
     let repair = Production::Repair(RepairTarget::Wonder(plot));
 
     assert!(!has_choice(&sim, city, &repair, ConstructionMethod::Select));
@@ -246,8 +246,18 @@ fn wonder_prerequisite_building_is_city_wide_and_invalidity_retires_the_order() 
 
     sim.game.world.wonder_sites.remove(&plot);
     production::wonder_site_removed(&sim.rules, &mut sim.game, plot);
-    assert!(!sim.game.world.wonders.contains_key("great_library"));
-    assert!(!sim.game.world.pillaged_wonders.contains("great_library"));
+    assert!(
+        !sim.game
+            .world
+            .wonders
+            .contains_key(&WonderKind::GreatLibrary)
+    );
+    assert!(
+        !sim.game
+            .world
+            .pillaged_wonders
+            .contains(&WonderKind::GreatLibrary)
+    );
     assert!(sim.game.board.get(plot).unwrap().wonder.is_none());
     assert!(
         sim.game
@@ -278,7 +288,7 @@ fn a_second_blast_clears_repair_work_and_installed_wonder_repairs_in_fallout() {
         .find(|&other| sim.game.board.distance(center, other) == Some(1))
         .unwrap();
     let district = campus(&mut sim, city, campus_plot);
-    wonder(&mut sim, city, plot, "potala_palace");
+    wonder(&mut sim, city, plot, WonderKind::PotalaPalace);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("astronomy".into());
     player.discovered.insert(plot);
@@ -382,7 +392,7 @@ fn a_second_blast_clears_repair_work_and_installed_wonder_repairs_in_fallout() {
     assert!(complete(&mut sim, city));
     assert!(air::fallout_at(&sim.game, plot));
     assert_eq!(
-        sim.game.world.operational_wonder("potala_palace"),
+        sim.game.world.operational_wonder(WonderKind::PotalaPalace),
         Some(city)
     );
     assert_eq!(

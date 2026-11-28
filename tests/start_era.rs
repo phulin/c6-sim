@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 
@@ -646,7 +646,7 @@ fn later_starts_count_completed_research_in_plot_prices_and_block_past_wonders()
     let wonder = Command::SetProduction {
         city,
         production: Production::Wonder {
-            kind: "pyramids".into(),
+            kind: WonderKind::Pyramids,
             plot,
             layout: Default::default(),
         },

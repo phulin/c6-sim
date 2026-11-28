@@ -1,6 +1,7 @@
 //! Resource harvest yields and the external-policy contract.
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::WonderKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Obligation},
@@ -448,7 +449,7 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
                 sim.game.board.get_mut(plot).unwrap().district = Some(c6_sim::ids::DistrictId(99));
             }
             8 => {
-                sim.game.board.get_mut(plot).unwrap().wonder = Some("pyramids".into());
+                sim.game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::Pyramids);
             }
             9 => {
                 sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {

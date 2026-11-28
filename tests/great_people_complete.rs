@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -1699,10 +1699,10 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
 #[test]
 fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
     let (mut r, mut g, c) = fixture();
-    r.wonders.get_mut("pyramids").unwrap().cost = 80_000;
+    r.wonders.get_mut(WonderKind::Pyramids).unwrap().cost = 80_000;
     let id = person(&mut g, "imhotep", PlotId(65));
     let item = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: PlotId(66),
         layout: Default::default(),
     };
@@ -1767,7 +1767,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
 #[test]
 fn great_engineer_uses_banked_production_and_wonder_bonus_without_generating_carry() {
     let (mut rules, mut game, city) = fixture();
-    rules.wonders.get_mut("pyramids").unwrap().cost = 50_000;
+    rules.wonders.get_mut(WonderKind::Pyramids).unwrap().cost = 50_000;
     let actor = PlayerId(0);
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("masonry".into());
@@ -1781,7 +1781,7 @@ fn great_engineer_uses_banked_production_and_wonder_bonus_without_generating_car
     tile.terrain = Terrain::Desert;
     game.cities.get_mut(city).unwrap().territory.insert(plot);
     let order = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot,
         layout: Default::default(),
     };
@@ -1802,7 +1802,7 @@ fn great_engineer_uses_banked_production_and_wonder_bonus_without_generating_car
     );
     let id = person(&mut game, "imhotep", PlotId(65));
     activate(&rules, &mut game, id, Target::City(city));
-    assert_eq!(game.world.wonders.get("pyramids"), Some(&city));
+    assert_eq!(game.world.wonders.get(&WonderKind::Pyramids), Some(&city));
     assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 0);
 }
 
@@ -2387,8 +2387,8 @@ fn stock_patronage_discounts_apply_in_native_currency_units() {
     player.great_people_points.insert_class(class, 5_550);
     let city = player.capital.unwrap();
     let plot = sim.game.cities.get(city).unwrap().plot;
-    sim.game.world.wonders.insert("oracle".into(), city);
-    sim.game.board.get_mut(plot).unwrap().wonder = Some("oracle".into());
+    sim.game.world.wonders.insert(WonderKind::Oracle, city);
+    sim.game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::Oracle);
     assert_eq!(culture::patronage_cost(&sim.game, actor, candidate), 22_100);
     assert_eq!(
         culture::faith_patronage_cost(&sim.rules, &sim.game, actor, candidate),
@@ -3312,7 +3312,7 @@ fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
     let p = person(&mut g, "isidore_of_miletus", PlotId(65));
     g.world
         .wonders
-        .insert("mausoleum_at_halicarnassus".into(), c);
+        .insert(WonderKind::MausoleumAtHalicarnassus, c);
     culture::refresh_people_charge_grants(&r, &mut g, PlayerId(0));
     assert_eq!(g.systems.culture.people[p as usize].charges, 3);
     assert_eq!(
@@ -3321,7 +3321,9 @@ fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
     );
     culture::refresh_people_charge_grants(&r, &mut g, PlayerId(0));
     assert_eq!(g.systems.culture.people[p as usize].charges, 3);
-    g.world.wonders.remove("mausoleum_at_halicarnassus");
+    g.world
+        .wonders
+        .remove(&WonderKind::MausoleumAtHalicarnassus);
     culture::reconcile_people(&r, &mut g);
     assert_eq!(g.systems.culture.people[p as usize].charges, 2);
     assert_eq!(

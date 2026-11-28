@@ -1,5 +1,5 @@
 //! Canal construction, placement, and naval movement.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -428,13 +428,13 @@ fn panama_reserves_completes_real_side_canals_and_rejects_forged_axis() {
     let mut forged = plan.clone();
     forged.axis = 3;
     let bad = Production::Wonder {
-        kind: "panama_canal".into(),
+        kind: WonderKind::PanamaCanal,
         plot,
         layout: WonderLayout::Canal(forged),
     };
     assert!(production::select(&rules, &mut game, city, bad).is_err());
     let item = Production::Wonder {
-        kind: "panama_canal".into(),
+        kind: WonderKind::PanamaCanal,
         plot,
         layout: WonderLayout::Canal(plan.clone()),
     };
@@ -483,7 +483,7 @@ fn panama_race_clears_only_incomplete_adjacent_canals_of_the_losing_city() {
         &mut game,
         winning_city,
         Production::Wonder {
-            kind: "panama_canal".into(),
+            kind: WonderKind::PanamaCanal,
             plot: winning_plot,
             layout: WonderLayout::Canal(plan.clone()),
         },
@@ -514,14 +514,14 @@ fn panama_race_clears_only_incomplete_adjacent_canals_of_the_losing_city() {
     // Deliberately retain a plan naming no nearby districts. The adjacent plots control cleanup.
     let layout = WonderLayout::Canal(plan);
     let lost = Production::Wonder {
-        kind: "panama_canal".into(),
+        kind: WonderKind::PanamaCanal,
         plot: losing_plot,
         layout: layout.clone(),
     };
     game.world.wonder_sites.insert(
         losing_plot,
         WonderSite {
-            kind: "panama_canal".into(),
+            kind: WonderKind::PanamaCanal,
             city: losing_city,
             layout,
             status: production::ConstructionStatus::Placed,
@@ -599,7 +599,7 @@ fn two_side_panama_feature_resource_gates_and_explicit_choice() {
         .unwrap();
     assert_eq!(plan.districts.len(), 2);
     let order = Production::Wonder {
-        kind: "panama_canal".into(),
+        kind: WonderKind::PanamaCanal,
         plot,
         layout: WonderLayout::Canal(plan.clone()),
     };
@@ -694,7 +694,7 @@ fn destroying_a_reserved_side_releases_the_parent_commitment() {
         .find(|p| p.axis == 0)
         .unwrap();
     let item = Production::Wonder {
-        kind: "panama_canal".into(),
+        kind: WonderKind::PanamaCanal,
         plot,
         layout: WonderLayout::Canal(plan),
     };
@@ -722,12 +722,12 @@ fn destroying_a_reserved_side_releases_the_parent_commitment() {
 }
 
 #[test]
-fn installed_capability_and_effect_follow_custom_keys() {
+fn installed_canal_capabilities_follow_the_reassigned_definitions() {
     let (mut rules, mut game, _, city) = fixture();
     let canal = rules.districts.remove(DistrictKind::Canal).unwrap();
     rules.districts.insert(DistrictKind::Aerodrome, canal);
-    let panama = rules.wonders.remove("panama_canal").unwrap();
-    rules.wonders.insert("custom_cut".into(), panama);
+    let panama = rules.wonders.remove(WonderKind::PanamaCanal).unwrap();
+    rules.wonders.insert(WonderKind::Oracle, panama);
     let plot = at(&game, game.cities.get(city).unwrap().plot, 0);
     let side = at(&game, plot, 0);
     let outer = at(&game, side, 0);
@@ -738,7 +738,7 @@ fn installed_capability_and_effect_follow_custom_keys() {
         .unwrap();
     assert_eq!(plan.districts[0].kind, DistrictKind::Aerodrome);
     let item = Production::Wonder {
-        kind: "custom_cut".into(),
+        kind: WonderKind::Oracle,
         plot,
         layout: WonderLayout::Canal(plan),
     };
@@ -923,13 +923,13 @@ fn installed_panama(
     }
     districts.sort_by_key(|d| d.plot);
     game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
-    game.board.get_mut(plot).unwrap().wonder = Some("panama_canal".into());
-    game.world.wonders.insert("panama_canal".into(), city);
+    game.board.get_mut(plot).unwrap().wonder = Some(WonderKind::PanamaCanal);
+    game.world.wonders.insert(WonderKind::PanamaCanal, city);
     game.world.wonder_sites.insert(
         plot,
         WonderSite {
             city,
-            kind: "panama_canal".into(),
+            kind: WonderKind::PanamaCanal,
             layout: WonderLayout::Canal(canals::CanalPlan {
                 axis: 0,
                 sides,

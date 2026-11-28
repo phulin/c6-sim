@@ -1,3 +1,4 @@
+use c6_sim::model::WonderKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     engine::complete_city_production,
@@ -131,7 +132,7 @@ fn movement_scores_each_major_distinctly_and_awards_one_world_first() {
     let third = unit(&mut sim.game, THIRD, 11, 4);
     city(&mut sim.game, CITY_STATE, 3, 5);
     let taj = city(&mut sim.game, ACTOR, 0, 10);
-    sim.game.world.wonders.insert("taj_mahal".into(), taj);
+    sim.game.world.wonders.insert(WonderKind::TajMahal, taj);
     refresh_visibility(&sim.rules, &mut sim.game);
     assert!(
         sim.game

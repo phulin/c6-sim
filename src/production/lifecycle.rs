@@ -137,7 +137,6 @@ fn plan_from_source(
     item.bind_unit_kind(&game.units);
     item.bind_project_kind(game.systems.project_names.as_ref());
     item.bind_building_kind(game.systems.building_names.as_ref());
-    item.bind_wonder_kind(game.systems.wonder_types.as_ref());
     let from_queue = queue_entry.is_some();
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
@@ -1013,7 +1012,7 @@ fn settle_wonder_loss(
     bank.queue.retain(|item| !matching(item));
     bank.investments.retain(|entry| !matching(&entry.item));
     for plot in sites {
-        if kind == "panama_canal" {
+        if *kind == WonderKind::PanamaCanal {
             super::remove_placed_wonder_marker(game, plot);
             remove_adjacent_canals(rules, game, owner, city, plot);
         } else {

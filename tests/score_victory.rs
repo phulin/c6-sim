@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -160,10 +160,10 @@ fn score_counts_completed_assets_and_historical_recruitment() {
         capital.territory.insert(plot);
     }
     let wonder_plot = PlotId(3);
-    game.world.wonders.insert("pyramids".into(), capital);
+    game.world.wonders.insert(WonderKind::Pyramids, capital);
     let tile = game.board.get_mut(wonder_plot).unwrap();
     tile.owner = Some(A);
-    tile.wonder = Some("pyramids".into());
+    tile.wonder = Some(WonderKind::Pyramids);
     game.cities
         .get_mut(capital)
         .unwrap()

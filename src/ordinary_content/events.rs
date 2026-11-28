@@ -99,7 +99,7 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
             .systems
             .ordinary_content
             .completed_wonder_grants
-            .contains("kotoku_in");
+            .contains(&WonderKind::KotokuIn);
     if grant.source == UnitGrantSource::StatueOfZeus || kotoku_in {
         crate::tactics::on_unit_created(rules, game, id);
     }
@@ -192,7 +192,7 @@ fn complete_wonder(
     game: &mut Game,
     actor: PlayerId,
     city: CityId,
-    key: &str,
+    key: WonderKind,
     trace: &mut Vec<String>,
 ) {
     let Some(wonder) = rules.wonders.get(key) else {
@@ -229,7 +229,7 @@ fn complete_wonder(
                     grant_units(rules, game, actor, city, key, count)
                 }
             }
-            WonderGrant::Unit(ref kind, count) if key == "statue_of_zeus" => deploy_grant(
+            WonderGrant::Unit(ref kind, count) if key == WonderKind::StatueOfZeus => deploy_grant(
                 rules,
                 game,
                 PendingUnitGrant {
@@ -288,7 +288,7 @@ fn complete_wonder(
                     boost(rules, game, actor, &k, false)
                 }
             }
-            WonderGrant::AllUnitsPromotion if key == "terracotta_army" => {
+            WonderGrant::AllUnitsPromotion if key == WonderKind::TerracottaArmy => {
                 let ids: Vec<_> = game.units.ids_for_owner_in_slot_order(actor).collect();
                 for id in ids {
                     let Some(unit) = game.units.get(id).filter(|unit| unit.hp > 0) else {
@@ -396,7 +396,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             city,
             item: Production::Wonder { kind, .. },
             ..
-        } => complete_wonder(rules, game, *actor, *city, kind, &mut trace),
+        } => complete_wonder(rules, game, *actor, *city, *kind, &mut trace),
         GameEvent::ProductionCompleted {
             actor,
             city,
@@ -565,19 +565,13 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
     let mut total = 0u32;
     let ledger = &mut game.systems.ordinary_content.builder_charged_units;
     for (key, city) in game.world.operational_wonders() {
-        if wonder_charge_recipient(rules, key, recipient)
+        if wonder_charge_recipient(rules, *key, recipient)
             && game
                 .cities
                 .get(*city)
                 .is_some_and(|c| c.owner == recipient.owner)
-            && let Some(amount) = rules
-                .wonders
-                .get(key.as_str())
-                .and_then(wonder_builder_charges)
-            && ledger
-                .entry(key.as_str().to_owned())
-                .or_default()
-                .insert(unit)
+            && let Some(amount) = rules.wonders.get(*key).and_then(wonder_builder_charges)
+            && ledger.entry(*key).or_default().insert(unit)
         {
             total = total.saturating_add(amount);
         }
@@ -585,8 +579,8 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
     total
 }
 
-fn wonder_charge_recipient(rules: &Ruleset, wonder: &str, unit: &crate::model::Unit) -> bool {
-    if wonder == "pyramids" {
+fn wonder_charge_recipient(rules: &Ruleset, wonder: WonderKind, unit: &crate::model::Unit) -> bool {
+    if wonder == WonderKind::Pyramids {
         return unit.kind == "builder";
     }
     rules
@@ -608,11 +602,7 @@ pub(crate) fn grant_existing_builder_charges(
         if source != city {
             continue;
         }
-        let Some(amount) = rules
-            .wonders
-            .get(key.as_str())
-            .and_then(wonder_builder_charges)
-        else {
+        let Some(amount) = rules.wonders.get(*key).and_then(wonder_builder_charges) else {
             continue;
         };
         if amount == 0 {
@@ -622,12 +612,12 @@ pub(crate) fn grant_existing_builder_charges(
             .systems
             .ordinary_content
             .builder_charged_units
-            .entry(key.as_str().to_owned())
+            .entry(*key)
             .or_default();
         for (id, unit) in game
             .units
             .iter_mut()
-            .filter(|(_, unit)| unit.owner == actor && wonder_charge_recipient(rules, key, unit))
+            .filter(|(_, unit)| unit.owner == actor && wonder_charge_recipient(rules, *key, unit))
         {
             if charged.insert(id) {
                 unit.charges = unit.charges.saturating_add(amount);
@@ -636,13 +626,13 @@ pub(crate) fn grant_existing_builder_charges(
     }
 }
 
-pub fn wonder_previously_built(game: &Game, key: &str) -> bool {
-    game.world.wonders.contains_key(key)
+pub fn wonder_previously_built(game: &Game, key: WonderKind) -> bool {
+    game.world.wonders.contains_key(&key)
         || game
             .systems
             .ordinary_content
             .completed_wonder_grants
-            .contains(key)
+            .contains(&key)
 }
 
 fn diplomatic_quarter_envoy(

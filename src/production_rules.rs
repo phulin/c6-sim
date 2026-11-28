@@ -5,7 +5,7 @@
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
-    model::{City, DistrictKind, Era, Key, Player},
+    model::{City, DistrictKind, Era, Key, Player, WonderKind},
     modifier::{
         Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target, Value,
     },
@@ -26,7 +26,7 @@ pub enum ProductionRuleSource {
     Civilization(Key),
     Leader(Key),
     CityStateLeader,
-    Wonder(Key),
+    Wonder(WonderKind),
     District(DistrictKind),
     Building(Key),
     Pantheon(Key),
@@ -441,7 +441,7 @@ fn total_percent(
         let ProductionRuleSource::Wonder(key) = &activated.source else {
             continue;
         };
-        let Some(wonder) = context.rules.wonders.get(key) else {
+        let Some(wonder) = context.rules.wonders.get(*key) else {
             continue;
         };
         for (index, effect) in wonder.effects.iter().enumerate() {
@@ -471,7 +471,7 @@ fn total_percent(
             };
             if percent != 0 {
                 let describe = || (format!("wonder:{key}:{index}"), activated.source.clone());
-                if key == "kilwa_kisiwani"
+                if *key == WonderKind::KilwaKisiwani
                     && matches!(effect, WonderEffect::SuzerainYieldPercent(_))
                 {
                     total.describe(percent, describe);
@@ -496,7 +496,7 @@ fn total_percent(
                         activated.source.clone(),
                     )
                 };
-                if key == "kilwa_kisiwani" {
+                if *key == WonderKind::KilwaKisiwani {
                     total.describe(percent, describe);
                 } else {
                     total.add(percent, describe);

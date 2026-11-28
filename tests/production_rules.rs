@@ -1,6 +1,6 @@
 //! Domain integration checks for the approximate simulator, not native parity.
 use super::owner_activation::next_activation;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::{CityId, PlotId},
@@ -199,7 +199,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
             .unit_production_percent = percent;
     };
     set_government_percent(&mut rules, -125);
-    game.world.wonders.insert("statue_of_zeus".into(), city);
+    game.world.wonders.insert(WonderKind::StatueOfZeus, city);
     let city_state = game.cities.get_mut(city).unwrap();
     city_state.districts.push(game.districts.insert(District {
         city,
@@ -253,7 +253,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
             ("policy:agoge:0", Source::Policy("agoge".into()), 50),
             (
                 "wonder:statue_of_zeus:0",
-                Source::Wonder("statue_of_zeus".into()),
+                Source::Wonder(WonderKind::StatueOfZeus),
                 50
             ),
             ("custom_formation", source, -75),
@@ -803,7 +803,7 @@ fn invalid_unit_production_modifiers_are_rejected() {
         let mut wonder_rules = rules.clone();
         wonder_rules
             .wonders
-            .get_mut("statue_of_zeus")
+            .get_mut(WonderKind::StatueOfZeus)
             .unwrap()
             .effects = vec![WonderEffect::UnitProductionModifier(modifier)];
         let Err(error) = Simulator::new(Arc::new(wonder_rules), game.clone()) else {
@@ -819,7 +819,7 @@ fn invalid_unit_production_modifiers_are_rejected() {
 
 #[test]
 fn statue_of_zeus_unit_rate_follows_ownership_and_matches_legacy_rules() {
-    let key = "statue_of_zeus";
+    let key = WonderKind::StatueOfZeus;
     let (rules, mut game, host) = fixture(Ruleset::stock());
     let owner = game.active_player;
     let rival = game.players.ids().find(|&id| id != owner).unwrap();
@@ -828,7 +828,7 @@ fn statue_of_zeus_unit_rate_follows_ownership_and_matches_legacy_rules() {
     };
     let wonder_contribution = production_rules::ProductionContribution {
         rule: "wonder:statue_of_zeus:0".into(),
-        source: Source::Wonder(key.into()),
+        source: Source::Wonder(key),
         percent: 50,
     };
     let wonder_contributions = std::slice::from_ref(&wonder_contribution);
@@ -869,7 +869,7 @@ fn statue_of_zeus_unit_rate_follows_ownership_and_matches_legacy_rules() {
     player.policies = ["agoge".into(), "god_king".into()].into();
 
     assert_eq!(rate(&rules, &game, other_city, "spearman").amount, 154);
-    game.world.wonders.insert(key.into(), host);
+    game.world.wonders.insert(key, host);
     let stacked = rate(&rules, &game, other_city, "spearman");
     assert_eq!((stacked.percent, stacked.amount), (100, 206));
     assert_eq!(stacked.contributions[0].rule, "policy:agoge:0");
@@ -939,7 +939,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     };
     let check_rates = |rules: &Ruleset, game: &mut Game, city, unit, infrastructure| {
         let mut unboosted = game.clone();
-        unboosted.world.wonders.remove("kilwa_kisiwani");
+        unboosted.world.wonders.remove(&WonderKind::KilwaKisiwani);
         for (order, expected) in [
             (Production::Unit("builder".into()), unit),
             (
@@ -955,7 +955,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
                 },
                 infrastructure,
             ),
-            (wonder_order("pyramids", plot), infrastructure),
+            (wonder_order(WonderKind::Pyramids, plot), infrastructure),
             (Production::Project("campus_research_grants".into()), 100),
         ] {
             game.cities.get_mut(city).unwrap().production = Some(order.clone());
@@ -995,7 +995,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         123
     );
     game.cities.get_mut(host).unwrap().production = Some(Production::Unit("builder".into()));
-    game.world.wonders.insert("kilwa_kisiwani".into(), host);
+    game.world.wonders.insert(WonderKind::KilwaKisiwani, host);
     check_rates(&rules, &mut game, host, 115, 115);
     check_rates(&rules, &mut game, other_city, 100, 100);
 
@@ -1005,7 +1005,10 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         CityStateCategory::Militaristic,
     );
     let mut legacy_rules = rules.clone();
-    let legacy = legacy_rules.wonders.get_mut("kilwa_kisiwani").unwrap();
+    let legacy = legacy_rules
+        .wonders
+        .get_mut(WonderKind::KilwaKisiwani)
+        .unwrap();
     legacy.modifier_rules.clear();
     legacy.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
     for definition in [&rules, &legacy_rules] {
@@ -1019,7 +1022,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         rate.contributions,
         [10, 11].map(|index| production_rules::ProductionContribution {
             rule: format!("wonder:kilwa_kisiwani:modifier:{index}"),
-            source: Source::Wonder("kilwa_kisiwani".into()),
+            source: Source::Wonder(WonderKind::KilwaKisiwani),
             percent: 15,
         })
     );
@@ -1051,9 +1054,9 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     }
 }
 
-fn wonder_order(kind: &str, plot: PlotId) -> Production {
+fn wonder_order(kind: WonderKind, plot: PlotId) -> Production {
     Production::Wonder {
-        kind: kind.into(),
+        kind: kind,
         plot,
         layout: WonderLayout::SinglePlot,
     }
@@ -1100,7 +1103,7 @@ fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_co
         (district_order(DistrictKind::Aqueduct), 125),
         (Production::Building("monument".into()), 100),
         (Production::Unit("warrior".into()), 100),
-        (wonder_order("pyramids", plot), 100),
+        (wonder_order(WonderKind::Pyramids, plot), 100),
         (Production::Project("campus_research_grants".into()), 100),
     ] {
         game.cities.get_mut(city).unwrap().production = Some(item);
@@ -1144,14 +1147,14 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
     let actor = game.active_player;
     let plot = game.cities.get(city).unwrap().plot;
     let displayed = query::city_yields(&rules, &game, city).production;
-    let mut prerequisite_free = rules.wonders["pyramids"].clone();
+    let mut prerequisite_free = rules.wonders[WonderKind::Pyramids].clone();
     prerequisite_free.requirements = Default::default();
     rules
         .wonders
-        .insert("prerequisite_free".into(), prerequisite_free);
-    let mut mixed_eras = rules.wonders["pyramids"].clone();
+        .insert(WonderKind::HangingGardens, prerequisite_free);
+    let mut mixed_eras = rules.wonders[WonderKind::Pyramids].clone();
     mixed_eras.requirements.civic = Some("divine_right".into());
-    rules.wonders.insert("mixed_eras".into(), mixed_eras);
+    rules.wonders.insert(WonderKind::Oracle, mixed_eras);
     let player = game.players.get_mut(actor).unwrap();
     player.pantheon = Some("monument_to_the_gods".into());
     player.civics.insert("state_workforce".into());
@@ -1165,11 +1168,11 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
         .clear();
 
     for (kind, expected) in [
-        ("pyramids", q8_amount(104, &[15, 15])),
-        ("apadana", q8_amount(104, &[15, 15])),
-        ("forbidden_city", 104),
-        ("mixed_eras", 104),
-        ("prerequisite_free", 119),
+        (WonderKind::Pyramids, q8_amount(104, &[15, 15])),
+        (WonderKind::Apadana, q8_amount(104, &[15, 15])),
+        (WonderKind::ForbiddenCity, 104),
+        (WonderKind::Oracle, 104),
+        (WonderKind::HangingGardens, 119),
     ] {
         game.cities.get_mut(city).unwrap().production = Some(wonder_order(kind, plot));
         for definition in [&rules, &legacy] {
@@ -1337,11 +1340,11 @@ fn stock_wonder_policies_apply_only_in_their_eras_and_while_active() {
     let actor = game.active_player;
     let plot = game.cities.get(city).unwrap().plot;
     let displayed = query::city_yields(&rules, &game, city).production;
-    let mut prerequisite_free = rules.wonders["pyramids"].clone();
+    let mut prerequisite_free = rules.wonders[WonderKind::Pyramids].clone();
     prerequisite_free.requirements = Default::default();
     rules
         .wonders
-        .insert("prerequisite_free".into(), prerequisite_free);
+        .insert(WonderKind::HangingGardens, prerequisite_free);
 
     for (policy, civic, through, expected) in [
         (
@@ -1375,7 +1378,8 @@ fn stock_wonder_policies_apply_only_in_their_eras_and_while_active() {
         );
         let player = game.players.get_mut(actor).unwrap();
         player.policies = [policy.into()].into();
-        game.cities.get_mut(city).unwrap().production = Some(wonder_order("pyramids", plot));
+        game.cities.get_mut(city).unwrap().production =
+            Some(wonder_order(WonderKind::Pyramids, plot));
         assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
 
         game.players
@@ -1384,11 +1388,11 @@ fn stock_wonder_policies_apply_only_in_their_eras_and_while_active() {
             .civics
             .insert(civic.into());
         for (kind, amount) in [
-            "pyramids",
-            "apadana",
-            "forbidden_city",
-            "ruhr_valley",
-            "prerequisite_free",
+            WonderKind::Pyramids,
+            WonderKind::Apadana,
+            WonderKind::ForbiddenCity,
+            WonderKind::RuhrValley,
+            WonderKind::HangingGardens,
         ]
         .into_iter()
         .zip(expected)
@@ -1415,7 +1419,7 @@ fn stock_wonder_policies_apply_only_in_their_eras_and_while_active() {
     }
 
     game.players.get_mut(actor).unwrap().policies = ["corvee".into()].into();
-    game.cities.get_mut(city).unwrap().production = Some(wonder_order("pyramids", plot));
+    game.cities.get_mut(city).unwrap().production = Some(wonder_order(WonderKind::Pyramids, plot));
     assert_eq!(query::production_yield(&rules, &game, city, 103), 103);
 }
 
@@ -1442,7 +1446,7 @@ fn brussels_and_corvee_multiply_separate_wonder_factors() {
     player.civics.insert("state_workforce".into());
     player.policies.insert("corvee".into());
     let c = game.cities.get_mut(city).unwrap();
-    c.production = Some(wonder_order("pyramids", c.plot));
+    c.production = Some(wonder_order(WonderKind::Pyramids, c.plot));
     assert_eq!(query::production_yield(&rules, &game, city, 2_000), 2_632);
 }
 
@@ -1516,7 +1520,7 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
         },
         Command::SetProduction {
             city,
-            production: wonder_order("pyramids", plot),
+            production: wonder_order(WonderKind::Pyramids, plot),
         },
         Command::ChooseResearch {
             technology: "pottery".into(),
@@ -1679,7 +1683,7 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
         for (item, expected) in items.into_iter().chain([
             (Production::Unit("warrior".into()), 103),
             (Production::Unit("galley".into()), 103),
-            (wonder_order("pyramids", plot), 103),
+            (wonder_order(WonderKind::Pyramids, plot), 103),
             (Production::Project("campus_research_grants".into()), 103),
         ]) {
             game.cities.get_mut(city).unwrap().production = Some(item.clone());
@@ -1750,7 +1754,7 @@ fn stock_project_operations_match_legacy_order_scope_and_accrue() {
             ),
             (Production::Unit("warrior".into()), 0),
             (Production::Building("monument".into()), 0),
-            (wonder_order("pyramids", plot), 0),
+            (wonder_order(WonderKind::Pyramids, plot), 0),
         ] {
             game.cities.get_mut(city).unwrap().production = Some(item.clone());
             let amount = query::production_yield(&rules, &game, city, 103);

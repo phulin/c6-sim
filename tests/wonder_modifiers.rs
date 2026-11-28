@@ -1,7 +1,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::configuration_fixture;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     capital::CapitalIdentity,
     city_economy,
@@ -9,7 +9,6 @@ use c6_sim::{
     culture::{self, Class},
     diplomacy,
     engine::{self, Command, GameEvent, Simulator},
-    environment,
     espionage::{self, Mission, MissionState, Spy},
     geography::ContinentId,
     hex::{Board, Hex},
@@ -117,9 +116,9 @@ fn district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind, bui
     game.cities.get_mut(city).unwrap().districts.push(district);
 }
 
-fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: &str, plot: PlotId) {
+fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: WonderKind, plot: PlotId) {
     let wonder = Production::Wonder {
-        kind: kind.into(),
+        kind: kind,
         plot,
         layout: WonderLayout::SinglePlot,
     };
@@ -211,7 +210,7 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
         tactics::experience_gain(&rules, &game, veteran, encounter),
         4
     );
-    select_wonder(&rules, &mut game, host, "terracotta_army", site);
+    select_wonder(&rules, &mut game, host, WonderKind::TerracottaArmy, site);
     assert!(engine::complete_city_production(
         &rules,
         &mut game,
@@ -277,7 +276,7 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
 
 #[test]
 fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_capture() {
-    const WONDER: &str = "pyramids";
+    const WONDER: WonderKind = WonderKind::Pyramids;
     const CUSTOM_BUILDER: &str = "custom_builder";
     let (mut rules, mut game) = fixture();
     let amount = 1;
@@ -379,7 +378,7 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
     capture(&mut game, RIVAL, OWNER);
     assert_eq!(charges(&game, rival), 1 + amount);
     assert_eq!(charges(&game, trained), 3 + amount);
-    let ledger = &game.systems.ordinary_content.builder_charged_units[WONDER];
+    let ledger = &game.systems.ordinary_content.builder_charged_units[&WONDER];
     assert_eq!(ledger.contains(&original), amount > 0);
     assert_eq!(ledger.contains(&rival), amount > 0);
     assert!(ledger.contains(&free));
@@ -392,7 +391,7 @@ fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_captu
 #[test]
 fn angkor_wat_grants_population_once_and_housing_to_the_current_owners_cities() {
     let (rules, mut game) = fixture();
-    let key = "angkor_wat";
+    let key = WonderKind::AngkorWat;
     let home = city(&mut game, OWNER, 4, 4);
     let host = city(&mut game, OWNER, 9, 4);
     let rival = city(&mut game, RIVAL, 15, 4);
@@ -504,12 +503,12 @@ fn local_wonder_housing_matches_serialized_legacy_fields() {
     let rival = city(&mut game, RIVAL, 15, 4);
     let mut legacy = rules.clone();
     let cases = [
-        ("great_bath", 3),
-        ("hanging_gardens", 2),
-        ("temple_of_artemis", 3),
+        (WonderKind::GreatBath, 3),
+        (WonderKind::HangingGardens, 2),
+        (WonderKind::TempleOfArtemis, 3),
     ];
     for (key, amount) in cases {
-        game.world.wonders.insert(key.into(), host);
+        game.world.wonders.insert(key, host);
         let definition = legacy.wonders.get_mut(key).unwrap();
         assert_eq!(definition.housing, 0);
         definition.housing = amount;
@@ -541,7 +540,7 @@ fn local_wonder_housing_matches_serialized_legacy_fields() {
 #[test]
 fn legacy_wonder_housing_grants_still_apply_once_to_existing_cities() {
     let (mut rules, mut game) = fixture();
-    let key = "angkor_wat";
+    let key = WonderKind::AngkorWat;
     let definition = rules.wonders.get_mut(key).unwrap();
     let grant: WonderGrant = serde_json::from_str(r#"{"Housing":1}"#).unwrap();
     definition.grants.push(grant);
@@ -576,7 +575,7 @@ fn legacy_wonder_housing_grants_still_apply_once_to_existing_cities() {
 #[test]
 fn casa_de_contratacion_follows_the_current_owner_and_original_capital() {
     let (rules, mut game) = fixture();
-    let key = "casa_de_contratacion";
+    let key = WonderKind::CasaDeContratacion;
     let home = city(&mut game, OWNER, 4, 4);
     let host = city(&mut game, OWNER, 9, 4);
     let foreign = city(&mut game, OWNER, 15, 4);
@@ -695,7 +694,7 @@ fn casa_de_contratacion_follows_the_current_owner_and_original_capital() {
 #[test]
 fn amundsen_scott_counts_snow_in_each_recipient_citys_nearby_territory() {
     let (rules, mut game) = fixture();
-    let key = "amundsen_scott_research_station";
+    let key = WonderKind::AmundsenScottResearchStation;
     let host = city(&mut game, OWNER, 5, 4);
     let target = city(&mut game, OWNER, 13, 4);
     let rival = city(&mut game, RIVAL, 17, 1);
@@ -780,7 +779,7 @@ fn territory_terrain_conditions_require_a_city_and_positive_minimum() {
     for (recipient, minimum) in [(RecipientKind::Plot, 5), (RecipientKind::City, 0)] {
         let definition = rules
             .wonders
-            .get_mut("amundsen_scott_research_station")
+            .get_mut(WonderKind::AmundsenScottResearchStation)
             .unwrap();
         definition.modifier_rules = vec![Rule {
             recipient,
@@ -811,7 +810,7 @@ fn select_statue_of_liberty(rules: &Ruleset, game: &mut Game, host: CityId) -> P
         .unwrap()
         .civics
         .insert("civil_engineering".into());
-    select_wonder(rules, game, host, "statue_of_liberty", site);
+    select_wonder(rules, game, host, WonderKind::StatueOfLiberty, site);
     site
 }
 
@@ -941,7 +940,12 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
     systems::apply(&rules, &mut game, RIVAL, raze);
     assert!(!ordinary_content::loyalty_immune(&rules, &game, rival));
     assert_eq!(game.cities.get(rival).unwrap().loyalty, 100);
-    assert!(!game.world.wonders.contains_key("statue_of_liberty"));
+    assert!(
+        !game
+            .world
+            .wonders
+            .contains_key(&WonderKind::StatueOfLiberty)
+    );
 }
 
 #[test]
@@ -1083,7 +1087,7 @@ fn colossus_adds_host_gold_and_grants_one_trader_on_completion() {
         .technologies
         .insert("shipbuilding".into());
 
-    select_wonder(&rules, &mut game, host, "colossus", site);
+    select_wonder(&rules, &mut game, host, WonderKind::Colossus, site);
     let cities = [host, other, rival];
     let before = cities.map(|id| query::city_yields(&rules, &game, id));
     let capacity = query::trade_capacity(&rules, &game, OWNER);
@@ -1096,7 +1100,7 @@ fn colossus_adds_host_gold_and_grants_one_trader_on_completion() {
     ));
     let completion = game.flow.pending_events.pop_back().unwrap();
     assert!(
-        matches!(&completion, GameEvent::ProductionCompleted { item: Production::Wonder { kind, .. }, .. } if kind == "colossus")
+        matches!(&completion, GameEvent::ProductionCompleted { item: Production::Wonder { kind, .. }, .. } if *kind == WonderKind::Colossus)
     );
     for (id, original) in cities.into_iter().zip(before) {
         assert_eq!(
@@ -1157,7 +1161,7 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
     // the seven-hex city is five away. Only the built wonder plot is in range.
     let cities = [host, six, seven, rival];
     let before = cities.map(|id| colosseum_outputs(&rules, &game, id));
-    select_wonder(&rules, &mut game, host, "colosseum", site);
+    select_wonder(&rules, &mut game, host, WonderKind::Colosseum, site);
     assert_eq!(
         cities.map(|id| colosseum_outputs(&rules, &game, id)),
         before
@@ -1269,7 +1273,7 @@ fn jebel_barkal_grants_regional_faith_and_recurring_iron_to_its_current_owner() 
         })
     };
     let before = faith(&game);
-    select_wonder(&rules, &mut game, host, "jebel_barkal", site);
+    select_wonder(&rules, &mut game, host, WonderKind::JebelBarkal, site);
     assert_eq!(faith(&game), before);
     unit_economy::settle_resources(&rules, &mut game, OWNER);
     assert_eq!(iron_stockpiles(&game), [0, 0]);
@@ -1298,7 +1302,10 @@ fn jebel_barkal_grants_regional_faith_and_recurring_iron_to_its_current_owner() 
             )
         })
         .collect();
-    assert_eq!(contributions, [("jebel_barkal", host, Some(0), 400)]);
+    assert_eq!(
+        contributions,
+        [(WonderKind::JebelBarkal, host, Some(0), 400)]
+    );
 
     engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
     assert_eq!(
@@ -1310,7 +1317,7 @@ fn jebel_barkal_grants_regional_faith_and_recurring_iron_to_its_current_owner() 
     assert_eq!(iron_stockpiles(&game), [6, 6]);
 
     let mut legacy = rules.clone();
-    let definition = legacy.wonders.get_mut("jebel_barkal").unwrap();
+    let definition = legacy.wonders.get_mut(WonderKind::JebelBarkal).unwrap();
     definition.modifier_rules.clear();
     definition.effects.push(WonderEffect::RegionalFaith {
         radius: 6,
@@ -1350,7 +1357,7 @@ fn estadio_amenities_follow_current_owner_and_stack_per_source() {
         .insert("professional_sports".into());
     let cities = [host, distant, rival];
     let before = cities.map(|city| query::amenities(&rules, &game, city));
-    select_wonder(&rules, &mut game, host, "estadio_do_maracana", site);
+    select_wonder(&rules, &mut game, host, WonderKind::EstadioDoMaracana, site);
     assert_eq!(
         cities.map(|city| query::amenities(&rules, &game, city)),
         before
@@ -1366,12 +1373,14 @@ fn estadio_amenities_follow_current_owner_and_stack_per_source() {
         [before[0] + 2, before[1] + 2, before[2]]
     );
 
-    let mut second = rules.wonders["estadio_do_maracana"].clone();
+    let mut second = rules.wonders[WonderKind::EstadioDoMaracana].clone();
     second.effects.push(WonderEffect::EmpireAmenities(3));
-    rules.wonders.insert("second_stadium".into(), second);
+    rules.wonders.insert(WonderKind::SydneyOperaHouse, second);
     let second_site = plot(&game, 17, 8);
-    claim(&mut game, distant, second_site).wonder = Some("second_stadium".into());
-    game.world.wonders.insert("second_stadium".into(), distant);
+    claim(&mut game, distant, second_site).wonder = Some(WonderKind::SydneyOperaHouse);
+    game.world
+        .wonders
+        .insert(WonderKind::SydneyOperaHouse, distant);
     assert_eq!(query::amenities(&rules, &game, distant), before[1] + 7);
     let sources: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(distant))
         .filter(|source| source.adjustments.add.amenities != 0)
@@ -1380,8 +1389,8 @@ fn estadio_amenities_follow_current_owner_and_stack_per_source() {
     assert_eq!(
         sources,
         [
-            ("estadio_do_maracana", host, 2),
-            ("second_stadium", distant, 2)
+            (WonderKind::EstadioDoMaracana, host, 2),
+            (WonderKind::SydneyOperaHouse, distant, 2)
         ]
     );
 
@@ -1394,7 +1403,7 @@ fn estadio_amenities_follow_current_owner_and_stack_per_source() {
 fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
     let (mut rules, mut game) = fixture();
     game.systems.luxury_amenities = None;
-    let key = "temple_of_artemis";
+    let key = WonderKind::TempleOfArtemis;
     let host = city(&mut game, OWNER, 8, 4);
     let friendly = city(&mut game, OWNER, 13, 4);
     let rival = city(&mut game, RIVAL, 9, 0);
@@ -1580,16 +1589,21 @@ fn wonder_appeal_follows_tile_assignment_and_the_captured_city() {
             std::array::from_fn(|i| baseline[i] + expected[i])
         );
     };
-    for (key, q, r) in [("eiffel_tower", 3, 4), ("golden_gate_bridge", 4, 3)] {
+    for (key, q, r) in [
+        (WonderKind::EiffelTower, 3, 4),
+        (WonderKind::GoldenGateBridge, 4, 3),
+    ] {
         let site = plot(&game, q, r);
-        claim(&mut game, host, site).wonder = Some(key.into());
+        claim(&mut game, host, site).wonder = Some(key);
     }
     let baseline = recipients.map(|tile| c6_sim::geography::appeal_value(&game, tile));
     check(&game, baseline, [0; 6]);
 
-    game.world.wonders.insert("eiffel_tower".into(), host);
+    game.world.wonders.insert(WonderKind::EiffelTower, host);
     check(&game, baseline, [2, 2, 2, 2, 0, 0]);
-    game.world.wonders.insert("golden_gate_bridge".into(), host);
+    game.world
+        .wonders
+        .insert(WonderKind::GoldenGateBridge, host);
     check(&game, baseline, [6, 6, 2, 2, 0, 0]);
 
     let swap = city_economy::Command::SwapTile {
@@ -1613,16 +1627,16 @@ fn wonder_appeal_uses_declared_plot_facts_and_keeps_serialized_flat_effects() {
     let local = plot(&game, 5, 4);
     let unassigned = plot(&game, 5, 5);
     let distant = plot(&game, 8, 4);
-    claim(&mut game, host, site).wonder = Some("eiffel_tower".into());
+    claim(&mut game, host, site).wonder = Some(WonderKind::EiffelTower);
     claim(&mut game, host, local).feature = Some(Feature::Marsh);
     for tile in [unassigned, distant] {
         let plot = game.board.get_mut(tile).unwrap();
         plot.owner = Some(OWNER);
         plot.feature = Some(Feature::Marsh);
     }
-    game.world.wonders.insert("eiffel_tower".into(), host);
+    game.world.wonders.insert(WonderKind::EiffelTower, host);
 
-    let wonder = rules.wonders.get_mut("eiffel_tower").unwrap();
+    let wonder = rules.wonders.get_mut(WonderKind::EiffelTower).unwrap();
     wonder.effects = vec![
         serde_json::from_str(r#"{"Appeal":2}"#).unwrap(),
         serde_json::from_str(r#"{"CityAppeal":4}"#).unwrap(),
@@ -1659,7 +1673,7 @@ fn wonder_appeal_uses_declared_plot_facts_and_keeps_serialized_flat_effects() {
 fn wonder_appeal_rule_validation_requires_owned_plot_scope_and_flat_values() {
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let key = "eiffel_tower";
+    let key = WonderKind::EiffelTower;
     let valid = rules.wonders[key].modifier_rules[0].clone();
     rules.wonders.get_mut(key).unwrap().modifier_rules[0]
         .conditions
@@ -1715,7 +1729,7 @@ fn wonder_appeal_rule_validation_requires_owned_plot_scope_and_flat_values() {
 fn wonder_plot_amenity_rules_require_owned_plot_scope_and_flat_values() {
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let key = "temple_of_artemis";
+    let key = WonderKind::TempleOfArtemis;
     validate_game(&rules, &game).unwrap();
     let valid = rules.wonders[key].modifier_rules[1].clone();
     let mut invalid = vec![
@@ -1754,7 +1768,7 @@ fn wonder_plot_amenity_rules_require_owned_plot_scope_and_flat_values() {
 #[test]
 fn wonder_plot_amenities_compose_with_other_plot_conditions_and_yields() {
     let (mut rules, mut game) = fixture();
-    let key = "temple_of_artemis";
+    let key = WonderKind::TempleOfArtemis;
     rules.wonders.get_mut(key).unwrap().modifier_rules = vec![Rule {
         recipient: RecipientKind::Plot,
         conditions: vec![
@@ -1774,7 +1788,7 @@ fn wonder_plot_amenities_compose_with_other_plot_conditions_and_yields() {
     let recipient = city(&mut game, OWNER, 9, 4);
     let marsh = plot(&game, 10, 4);
     claim(&mut game, recipient, marsh).feature = Some(Feature::Marsh);
-    game.world.wonders.insert(key.into(), host);
+    game.world.wonders.insert(key, host);
     assert_eq!(ordinary_content::amenities(&rules, &game, recipient), 2);
     assert_eq!(
         ordinary_content::plot_yields(&rules, &game, recipient, marsh).food,
@@ -1796,7 +1810,7 @@ fn wonder_plot_amenities_compose_with_other_plot_conditions_and_yields() {
 fn wonder_neighborhood_amenity_rules_require_host_scope_range_and_flat_values() {
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let key = "huey_teocalli";
+    let key = WonderKind::HueyTeocalli;
     let valid = rules.wonders[key].modifier_rules[1].clone();
     let mut site_only = valid.clone();
     site_only.conditions[1] = RecipientCondition::WithinRadius(0);
@@ -1878,11 +1892,11 @@ fn huey_placement_uses_connected_water_without_publishing_the_hidden_tile() {
         rules: std::sync::Arc::new(rules),
         game,
     };
-    let kind = "huey_teocalli";
+    let kind = WonderKind::HueyTeocalli;
     let command = Command::SetProduction {
         city: host,
         production: Production::Wonder {
-            kind: kind.into(),
+            kind: kind,
             plot: site,
             layout: WonderLayout::SinglePlot,
         },
@@ -1946,7 +1960,7 @@ fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
         .insert("military_tactics".into());
     rules
         .wonders
-        .get_mut("huey_teocalli")
+        .get_mut(WonderKind::HueyTeocalli)
         .unwrap()
         .modifier_rules
         .push(Rule {
@@ -1965,7 +1979,7 @@ fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
         );
     };
     let tile_baseline = query::worked_plot_yields(&rules, &game, friendly, friendly_lake);
-    select_wonder(&rules, &mut game, host, "huey_teocalli", site);
+    select_wonder(&rules, &mut game, host, WonderKind::HueyTeocalli, site);
     assert!(engine::complete_city_production(
         &rules,
         &mut game,
@@ -1978,7 +1992,7 @@ fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
         ..Yields::ZERO
     };
     let mut legacy = rules.clone();
-    let definition = legacy.wonders.get_mut("huey_teocalli").unwrap();
+    let definition = legacy.wonders.get_mut(WonderKind::HueyTeocalli).unwrap();
     definition
         .modifier_rules
         .retain(|rule| rule.recipient == RecipientKind::Plot);
@@ -2000,7 +2014,7 @@ fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
     .unwrap();
     assert_eq!(
         (grant.wonder, grant.city, grant.rule_index),
-        ("huey_teocalli", host, None)
+        (WonderKind::HueyTeocalli, host, None)
     );
     assert_eq!(grant.adjustments.add.yields, lake_yields);
     assert_eq!(
@@ -2065,13 +2079,13 @@ fn ruhr_valley_requires_an_operating_mine_or_quarry_in_its_city_context() {
     let host = city(&mut game, OWNER, 9, 4);
     let friendly = city(&mut game, OWNER, 4, 4);
     let site = plot(&game, 10, 4);
-    claim(&mut game, host, site).wonder = Some("ruhr_valley".into());
-    game.world.wonders.insert("ruhr_valley".into(), host);
+    claim(&mut game, host, site).wonder = Some(WonderKind::RuhrValley);
+    game.world.wonders.insert(WonderKind::RuhrValley, host);
     let tile = plot(&game, 8, 4);
     claim(&mut game, host, tile);
 
     let mut legacy = rules.clone();
-    let definition = legacy.wonders.get_mut("ruhr_valley").unwrap();
+    let definition = legacy.wonders.get_mut(WonderKind::RuhrValley).unwrap();
     definition.modifier_rules.truncate(1);
     definition
         .effects
@@ -2109,7 +2123,7 @@ fn ruhr_valley_requires_an_operating_mine_or_quarry_in_its_city_context() {
         .kind = "mine".into();
     legacy
         .wonders
-        .get_mut("ruhr_valley")
+        .get_mut(WonderKind::RuhrValley)
         .unwrap()
         .effects
         .extend([
@@ -2153,7 +2167,7 @@ fn petra_adds_yields_only_to_the_host_citys_owned_desert_without_floodplains() {
         .technologies
         .insert("mathematics".into());
 
-    select_wonder(&rules, &mut game, host, "petra", site);
+    select_wonder(&rules, &mut game, host, WonderKind::Petra, site);
     let command = city_economy::Command::LockTile {
         city: host,
         plot: desert,
@@ -2248,7 +2262,7 @@ fn legacy_wonder_plot_yields_keep_serialized_conditions_and_pipeline_order() {
         science: i32::MAX,
         ..Yields::ZERO
     };
-    let petra = rules.wonders.get_mut("petra").unwrap();
+    let petra = rules.wonders.get_mut(WonderKind::Petra).unwrap();
     petra.effects = serde_json::from_value(serde_json::json!([{ "PlotYields": {
         "empire": false, "terrain": "Tundra", "feature": "Woods", "improvement": improvement,
         "hills": true, "exclude_floodplains": true, "yields": structured
@@ -2259,14 +2273,17 @@ fn legacy_wonder_plot_yields_keep_serialized_conditions_and_pipeline_order() {
         Operation::Add(Value::Food(25)),
         Operation::AddPercent(Value::Food(-20)),
     ])];
-    let basil = rules.wonders.get_mut("st_basils_cathedral").unwrap();
+    let basil = rules
+        .wonders
+        .get_mut(WonderKind::StBasilsCathedral)
+        .unwrap();
     basil.modifier_rules.clear();
     basil.effects.push(WonderEffect::TundraYields(Yields {
         gold: -100,
         ..Yields::ZERO
     }));
-    for key in ["st_basils_cathedral", "petra"] {
-        game.world.wonders.insert(key.into(), host);
+    for key in [WonderKind::StBasilsCathedral, WonderKind::Petra] {
+        game.world.wonders.insert(key, host);
     }
     let grants: Vec<_> = wonder_modifiers(
         &rules,
@@ -2283,9 +2300,9 @@ fn legacy_wonder_plot_yields_keep_serialized_conditions_and_pipeline_order() {
             .map(|grant| (grant.wonder, grant.city, grant.rule_index))
             .collect::<Vec<_>>(),
         [
-            ("petra", host, None),
-            ("petra", host, Some(0)),
-            ("st_basils_cathedral", host, None)
+            (WonderKind::Petra, host, None),
+            (WonderKind::Petra, host, Some(0)),
+            (WonderKind::StBasilsCathedral, host, None)
         ]
     );
     assert_eq!(grants[0].adjustments.add.yields, structured);
@@ -2309,7 +2326,7 @@ fn legacy_wonder_plot_yields_keep_serialized_conditions_and_pipeline_order() {
 
     let has_structured_grant = |game: &Game, city| {
         wonder_modifiers(&rules, game, Recipient::Plot { city, plot: tile })
-            .any(|grant| grant.wonder == "petra" && grant.rule_index.is_none())
+            .any(|grant| grant.wonder == WonderKind::Petra && grant.rule_index.is_none())
     };
     game.board.get_mut(tile).unwrap().owner = Some(RIVAL);
     assert!(has_structured_grant(&game, host));
@@ -2345,26 +2362,32 @@ fn stock_wonder_points_use_flat_rules_for_the_host_city() {
     use Class::*;
 
     let rules = Ruleset::stock();
-    let expected: &[(&str, &[(Class, i32)])] = &[
-        ("alhambra", &[(General, 200)]),
-        ("amundsen_scott_research_station", &[(Scientist, 500)]),
-        ("big_ben", &[(Merchant, 300)]),
-        ("bolshoi_theatre", &[(Writer, 200), (Musician, 200)]),
-        ("broadway", &[(Writer, 300), (Musician, 300)]),
-        ("casa_de_contratacion", &[(Merchant, 300)]),
-        ("colossus", &[(Admiral, 100)]),
-        ("great_library", &[(Scientist, 100), (Writer, 100)]),
-        ("great_lighthouse", &[(Admiral, 100)]),
-        ("great_zimbabwe", &[(Merchant, 200)]),
-        ("hermitage", &[(Artist, 300)]),
-        ("oxford_university", &[(Scientist, 300)]),
-        ("sydney_opera_house", &[(Musician, 500)]),
-        ("terracotta_army", &[(General, 100)]),
-        ("torre_de_belem", &[(Admiral, 100)]),
-        ("university_of_sankore", &[(Scientist, 200)]),
-        ("venetian_arsenal", &[(Engineer, 200)]),
+    let expected: &[(WonderKind, &[(Class, i32)])] = &[
+        (WonderKind::Alhambra, &[(General, 200)]),
+        (
+            WonderKind::AmundsenScottResearchStation,
+            &[(Scientist, 500)],
+        ),
+        (WonderKind::BigBen, &[(Merchant, 300)]),
+        (
+            WonderKind::BolshoiTheatre,
+            &[(Writer, 200), (Musician, 200)],
+        ),
+        (WonderKind::Broadway, &[(Writer, 300), (Musician, 300)]),
+        (WonderKind::CasaDeContratacion, &[(Merchant, 300)]),
+        (WonderKind::Colossus, &[(Admiral, 100)]),
+        (WonderKind::GreatLibrary, &[(Scientist, 100), (Writer, 100)]),
+        (WonderKind::GreatLighthouse, &[(Admiral, 100)]),
+        (WonderKind::GreatZimbabwe, &[(Merchant, 200)]),
+        (WonderKind::Hermitage, &[(Artist, 300)]),
+        (WonderKind::OxfordUniversity, &[(Scientist, 300)]),
+        (WonderKind::SydneyOperaHouse, &[(Musician, 500)]),
+        (WonderKind::TerracottaArmy, &[(General, 100)]),
+        (WonderKind::TorreDeBelem, &[(Admiral, 100)]),
+        (WonderKind::UniversityOfSankore, &[(Scientist, 200)]),
+        (WonderKind::VenetianArsenal, &[(Engineer, 200)]),
     ];
-    for (key, definition) in &rules.wonders {
+    for (key, definition) in rules.wonders.iter() {
         assert!(
             !definition
                 .effects
@@ -2427,7 +2450,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
         serde_json::from_str(r#"{"GreatPeople":{"class":"Writer","points":137}}"#).unwrap();
     rules
         .wonders
-        .get_mut("broadway")
+        .get_mut(WonderKind::Broadway)
         .unwrap()
         .effects
         .push(legacy);
@@ -2435,7 +2458,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
     let city_points = |game: &Game, city| culture::city_great_people_points(&rules, game, city);
     let player_points =
         |game: &Game, player| culture::great_people_points_per_turn(&rules, game, player);
-    select_wonder(&rules, &mut game, host, "broadway", site);
+    select_wonder(&rules, &mut game, host, WonderKind::Broadway, site);
     assert_eq!(city_points(&game, host)[&Class::Writer], 400);
     assert!(engine::complete_city_production(
         &rules,
@@ -2449,7 +2472,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
     assert_eq!(points[&Class::Artist], 100 * 2);
     assert_eq!(player_points(&game, OWNER)[&Class::Writer], 1465);
 
-    game.world.wonders.insert("oracle".into(), host);
+    game.world.wonders.insert(WonderKind::Oracle, host);
     let points = city_points(&game, host);
     assert_eq!(points[&Class::Writer], (200 + 300 + 137 + 200) * 2);
     assert_eq!(points[&Class::Musician], (100 + 300 + 200) * 2);
@@ -2485,7 +2508,11 @@ fn wonder_housing_and_point_rules_reject_percentages_and_non_city_recipients() {
             ),
             (RecipientKind::Unit, Operation::Add(value), false),
         ] {
-            rules.wonders.get_mut("broadway").unwrap().modifier_rules = vec![Rule {
+            rules
+                .wonders
+                .get_mut(WonderKind::Broadway)
+                .unwrap()
+                .modifier_rules = vec![Rule {
                 recipient,
                 conditions: if recipient == RecipientKind::Unit {
                     vec![
@@ -2518,10 +2545,10 @@ fn stock_local_percent_rules_keep_scope_and_source_attribution() {
     let friendly = city(&mut game, OWNER, 4, 4);
     let rival = city(&mut game, RIVAL, 11, 0);
     let cases = [
-        ("broadway", Value::Culture(20)),
-        ("kotoku_in", Value::Faith(20)),
-        ("oxford_university", Value::Science(20)),
-        ("ruhr_valley", Value::Production(20)),
+        (WonderKind::Broadway, Value::Culture(20)),
+        (WonderKind::KotokuIn, Value::Faith(20)),
+        (WonderKind::OxfordUniversity, Value::Science(20)),
+        (WonderKind::RuhrValley, Value::Production(20)),
     ];
     for (key, value) in cases {
         let definition = &rules.wonders[key];
@@ -2550,7 +2577,7 @@ fn stock_local_percent_rules_keep_scope_and_source_attribution() {
     // The registry represents completed wonders; a selected order is not a source.
     let site = plot(&game, 10, 4);
     game.cities.get_mut(host).unwrap().production = Some(Production::Wonder {
-        kind: "broadway".into(),
+        kind: WonderKind::Broadway,
         plot: site,
         layout: WonderLayout::SinglePlot,
     });
@@ -2560,7 +2587,7 @@ fn stock_local_percent_rules_keep_scope_and_source_attribution() {
     );
     let unaffected = [friendly, rival].map(|id| query::city_yields(&rules, &game, id));
     for (key, _) in cases {
-        game.world.wonders.insert(key.into(), host);
+        game.world.wonders.insert(key, host);
     }
     assert_eq!(
         [friendly, rival].map(|id| query::city_yields(&rules, &game, id)),
@@ -2607,7 +2634,7 @@ fn kilwa_yield_modifiers_follow_live_suzerainty_and_wonder_ownership() {
     let host = city(&mut game, OWNER, 9, 4);
     let friendly = city(&mut game, OWNER, 4, 4);
     let rival = city(&mut game, RIVAL, 11, 0);
-    let key = "kilwa_kisiwani";
+    let key = WonderKind::KilwaKisiwani;
     assert_eq!(rules.wonders[key].grants, [WonderGrant::Envoys(3)]);
     assert!(rules.wonders[key].effects.is_empty());
     let mut legacy = rules.clone();
@@ -2652,7 +2679,7 @@ fn kilwa_yield_modifiers_follow_live_suzerainty_and_wonder_ownership() {
 
     set_envoys(&mut game, OWNER, kumasi, 3);
     compare(&game, [0, 0, 0]);
-    game.world.wonders.insert(key.into(), host);
+    game.world.wonders.insert(key, host);
     compare(&game, [15, 0, 0]);
     set_envoys(&mut game, OWNER, antananarivo, 3);
     compare(&game, [30, 15, 0]);
@@ -2682,7 +2709,7 @@ fn kilwa_yield_modifiers_follow_live_suzerainty_and_wonder_ownership() {
     compare(&game, [0, 0, 0]);
     game.cities.get_mut(host).unwrap().owner = RIVAL;
     compare(&game, [30, 0, 15]);
-    game.world.wonders.remove(key);
+    game.world.wonders.remove(&key);
     compare(&game, [0, 0, 0]);
 }
 
@@ -2691,12 +2718,12 @@ fn kilwa_scoped_modifier_definitions_roundtrip_and_validate() {
     use c6_sim::{diplomacy::CityStateCategory, modifier::ItemProductionTarget};
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    let wonder = &rules.wonders["kilwa_kisiwani"];
+    let wonder = &rules.wonders[WonderKind::KilwaKisiwani];
     let encoded = serde_json::to_value(wonder).unwrap();
     let decoded: c6_sim::rules::WonderDef = serde_json::from_value(encoded).unwrap();
     assert_eq!(decoded.modifier_rules, wonder.modifier_rules);
     assert_eq!(decoded.grants, wonder.grants);
-    rules.wonders.insert("kilwa_kisiwani".into(), decoded);
+    rules.wonders.insert(WonderKind::KilwaKisiwani, decoded);
     assert!(validate_game(&rules, &game).is_ok());
 
     for (recipient, conditions, operation, message) in [
@@ -2730,7 +2757,7 @@ fn kilwa_scoped_modifier_definitions_roundtrip_and_validate() {
     ] {
         rules
             .wonders
-            .get_mut("kilwa_kisiwani")
+            .get_mut(WonderKind::KilwaKisiwani)
             .unwrap()
             .modifier_rules = vec![Rule {
             recipient,
@@ -2753,8 +2780,13 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
         faith: 20,
         ..Yields::ZERO
     };
-    for key in ["broadway", "kotoku_in", "oxford_university", "ruhr_valley"] {
-        game.world.wonders.insert(key.into(), host);
+    for key in [
+        WonderKind::Broadway,
+        WonderKind::KotokuIn,
+        WonderKind::OxfordUniversity,
+        WonderKind::RuhrValley,
+    ] {
+        game.world.wonders.insert(key, host);
     }
     // Odd hundredths distinguish one additive percentage application from
     // sequential multiplication or rounding each source's bonus separately.
@@ -2771,7 +2803,12 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
         }),
     });
     let mut baseline = rules.clone();
-    for key in ["broadway", "kotoku_in", "oxford_university", "ruhr_valley"] {
+    for key in [
+        WonderKind::Broadway,
+        WonderKind::KotokuIn,
+        WonderKind::OxfordUniversity,
+        WonderKind::RuhrValley,
+    ] {
         baseline
             .wonders
             .get_mut(key)
@@ -2796,7 +2833,7 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
     // Custom legacy effects still combine with stock typed rules.
     rules
         .wonders
-        .get_mut("broadway")
+        .get_mut(WonderKind::Broadway)
         .unwrap()
         .effects
         .push(WonderEffect::CityYieldPercent(
@@ -2825,12 +2862,17 @@ fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline(
         }
     );
     let mut legacy = rules.clone();
-    for key in ["broadway", "kotoku_in", "oxford_university", "ruhr_valley"] {
+    for key in [
+        WonderKind::Broadway,
+        WonderKind::KotokuIn,
+        WonderKind::OxfordUniversity,
+        WonderKind::RuhrValley,
+    ] {
         legacy.wonders.get_mut(key).unwrap().modifier_rules.clear();
     }
     legacy
         .wonders
-        .get_mut("broadway")
+        .get_mut(WonderKind::Broadway)
         .unwrap()
         .effects
         .push(WonderEffect::CityYieldPercent(CityCondition::All, percent));

@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -1114,7 +1114,7 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
         layout: Default::default(),
     };
     let wonder = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: pyramids,
         layout: Default::default(),
     };

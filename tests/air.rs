@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -2049,9 +2049,9 @@ fn nuclear_wonder_pillage_suspends_modifiers_and_tourism_and_preserves_the_claim
     let plot = PlotId(4);
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
-    tile.wonder = Some("great_library".into());
+    tile.wonder = Some(WonderKind::GreatLibrary);
     game.cities.get_mut(city).unwrap().territory.insert(plot);
-    game.world.wonders.insert("great_library".into(), city);
+    game.world.wonders.insert(WonderKind::GreatLibrary, city);
     let slot = culture::Slot {
         city,
         building: "great_library".into(),
@@ -2080,18 +2080,26 @@ fn nuclear_wonder_pillage_suspends_modifiers_and_tourism_and_preserves_the_claim
         culture::city_yields(&rules, &game, city).culture,
         writing_culture
     );
-    assert_eq!(game.world.wonders.get("great_library"), Some(&city));
+    assert_eq!(
+        game.world.wonders.get(&WonderKind::GreatLibrary),
+        Some(&city)
+    );
     assert!(c6_sim::ordinary_content::wonder_previously_built(
         &game,
-        "great_library"
+        WonderKind::GreatLibrary
     ));
     assert_eq!(
-        game.board.get(plot).unwrap().wonder.as_deref(),
-        Some("great_library")
+        game.board.get(plot).unwrap().wonder,
+        Some(WonderKind::GreatLibrary)
     );
     let state = serde_json::to_string(&game).unwrap();
     let loaded: Game = serde_json::from_str(&state).unwrap();
-    assert!(loaded.world.pillaged_wonders.contains("great_library"));
+    assert!(
+        loaded
+            .world
+            .pillaged_wonders
+            .contains(&WonderKind::GreatLibrary)
+    );
     assert_eq!(yields(&loaded).science, yields(&game).science);
     assert_eq!(culture::tourism(&rules, &loaded, actor), remaining_tourism);
 }

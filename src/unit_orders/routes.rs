@@ -756,7 +756,9 @@ mod tests {
             plot: PlotId(5),
             ..Default::default()
         });
-        game.world.wonders.insert("great_lighthouse".into(), port);
+        game.world
+            .wonders
+            .insert(crate::model::WonderKind::GreatLighthouse, port);
         visibility::refresh_visibility(&rules, &mut game);
         for (dedication, whole_movement) in [(false, 3), (true, 5)] {
             if dedication {

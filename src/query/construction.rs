@@ -23,7 +23,6 @@ use crate::rules::{
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -382,7 +381,7 @@ pub(crate) fn wonder_definition<'r>(
 ) -> Option<&'r WonderDef> {
     match catalog {
         Some(catalog) => catalog.wonder_definition(kind),
-        None => rules.wonders.get(kind.as_str()),
+        None => rules.wonders.get(*kind),
     }
 }
 
@@ -769,23 +768,13 @@ pub(crate) fn observe_wonder_sites(
         .collect()
 }
 
-fn wonder_fact_kind<'a>(game: &Game, mut kind: Cow<'a, WonderKind>) -> Cow<'a, WonderKind> {
-    if let Some(names) = &game.systems.wonder_types
-        && !kind.is_bound_to(names)
-    {
-        kind.to_mut().bind(names);
-    }
-    kind
-}
-
 fn completed_wonders(game: &Game) -> BTreeSet<WonderKind> {
     let legacy_grants = &game.systems.ordinary_content.completed_wonder_grants;
     game.world
         .wonders
         .keys()
-        .map(Cow::Borrowed)
-        .chain(legacy_grants.iter().map(|key| Cow::Owned(key.into())))
-        .map(|kind| wonder_fact_kind(game, kind).into_owned())
+        .chain(legacy_grants)
+        .copied()
         .collect()
 }
 
@@ -812,8 +801,7 @@ fn own_wonders_in_progress(
         });
     let mut commitments = BTreeMap::<_, BTreeSet<_>>::new();
     for (kind, city) in active.chain(placed) {
-        let kind = wonder_fact_kind(game, Cow::Borrowed(kind)).into_owned();
-        commitments.entry(kind).or_default().insert(city);
+        commitments.entry(*kind).or_default().insert(city);
     }
     commitments
 }
@@ -1088,8 +1076,8 @@ impl<'a> PlacementMap<'a> {
             }
         }
     }
-    fn bridge_axes(&self, kind: &str, plot: PlotId) -> crate::bridges::PlacementAxes {
-        if kind == "golden_gate_bridge" {
+    fn bridge_axes(&self, kind: WonderKind, plot: PlotId) -> crate::bridges::PlacementAxes {
+        if kind == WonderKind::GoldenGateBridge {
             use crate::bridges::GoldenGateNeighbor;
             return crate::bridges::golden_gate_axes(self.geometry, plot, |id| {
                 let tile = self.tile(id)?;
@@ -2131,8 +2119,6 @@ fn wonder_placement(
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let kind = wonder_fact_kind(map.game, Cow::Borrowed(kind));
-    let kind = kind.as_ref();
     if !start_era_allowed {
         return Err("wonder unavailable for the selected Start Era".into());
     }
@@ -2372,7 +2358,7 @@ fn wonder_placement(
                 }
             }
             Bridge => {
-                let axes = map.bridge_axes(kind, plot);
+                let axes = map.bridge_axes(*kind, plot);
                 if !axes.certain.is_empty() {
                     Check::Yes
                 } else if axes.possible.is_empty() {
@@ -2888,7 +2874,7 @@ fn eligibility(
                         facts.start_era.allows_wonder_era(wonder.era),
                     )
                 }),
-                None => rules.wonders.get(kind.as_str()).map(|def| {
+                None => rules.wonders.get(*kind).map(|def| {
                     (
                         def,
                         AcquisitionPrerequisites::Named(&def.requirements),
@@ -2932,7 +2918,7 @@ fn eligibility(
                 }
                 // A retained physical commitment is not reoriented on resume.
                 if !facts.wonder_sites.contains_key(plot) {
-                    let axes = map.bridge_axes(kind, *plot);
+                    let axes = map.bridge_axes(*kind, *plot);
                     if !axes.possible.contains(axis) {
                         return Err("invalid bridge span".into());
                     }
@@ -3597,7 +3583,7 @@ pub(crate) fn truth_wonder_placement(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    kind: &str,
+    kind: WonderKind,
     plot: PlotId,
 ) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
@@ -3626,7 +3612,7 @@ pub(crate) fn truth_wonder_placement(
     wonder_placement(
         &context,
         plot,
-        &kind.into(),
+        &kind,
         def,
         facts.start_era.allows_wonder(rules, def),
         false,
@@ -4256,7 +4242,7 @@ mod tests {
             DecisionRules, compiled_buildings::BuildingNames, compiled_projects::ProjectNames,
             compiled_units::UnitTypeNames,
         },
-        setup::{GameConfig, StartEra, new_game},
+        setup::{GameConfig, new_game},
         visibility::refresh_visibility,
     };
     use std::sync::Arc;
@@ -4661,7 +4647,7 @@ mod tests {
         const HARVEST: &str = "test_harvest_without_definition";
         const REVEAL: &str = "test_reveal";
         const DISTRICT: DistrictKind = DistrictKind::Aerodrome;
-        const WONDER: &str = "test_wonder";
+        const WONDER: WonderKind = WonderKind::HangingGardens;
 
         let mut rules = Ruleset::stock();
         rules.technologies.insert(
@@ -4688,7 +4674,7 @@ mod tests {
             },
         );
         rules.wonders.insert(
-            WONDER.into(),
+            WONDER,
             WonderDef {
                 cost: 500,
                 placement: vec![WonderPlacement::Land],
@@ -4723,7 +4709,7 @@ mod tests {
             (
                 ConstructionCategory::Wonders,
                 Production::Wonder {
-                    kind: WONDER.into(),
+                    kind: WONDER,
                     plot: site,
                     layout: WonderLayout::SinglePlot,
                 },

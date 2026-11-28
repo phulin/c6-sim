@@ -1,3 +1,4 @@
+use c6_sim::model::WonderKind;
 use c6_sim::{
     Simulator,
     action_space::Availability,
@@ -12,7 +13,7 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-const GOLDEN_GATE: &str = "golden_gate_bridge";
+const GOLDEN_GATE: WonderKind = WonderKind::GoldenGateBridge;
 const LAND: Terrain = Terrain::Grassland;
 const COAST: Terrain = Terrain::Coast;
 const OCEAN: Terrain = Terrain::Ocean;
@@ -101,15 +102,20 @@ fn disclose(sim: &mut Simulator) {
         .collect();
 }
 
-fn order(kind: &str, plot: PlotId, axis: u8) -> Production {
+fn order(kind: WonderKind, plot: PlotId, axis: u8) -> Production {
     Production::Wonder {
-        kind: kind.into(),
+        kind: kind,
         plot,
         layout: WonderLayout::Bridge { axis },
     }
 }
 
-fn candidates(sim: &Simulator, city: CityId, kind: &str, plot: PlotId) -> Vec<(u8, Availability)> {
+fn candidates(
+    sim: &Simulator,
+    city: CityId,
+    kind: WonderKind,
+    plot: PlotId,
+) -> Vec<(u8, Availability)> {
     sim.player_view()
         .unwrap()
         .construction_candidates(
@@ -184,12 +190,12 @@ fn an_opposite_pair_needs_passable_raw_land() {
 }
 
 #[test]
-fn stock_advertises_one_layout_while_custom_bridges_keep_directional_choices() {
+fn golden_gate_collapses_directional_bridge_choices() {
     let plot = PlotId(20 * 6 + 6);
     let (mut sim, city) = fixture(20, false, plot);
     let rules = Arc::get_mut(&mut sim.rules).unwrap();
     let definition = rules.wonders.get(GOLDEN_GATE).unwrap().clone();
-    rules.wonders.insert("custom_bridge".into(), definition);
+    rules.wonders.insert(WonderKind::Oracle, definition);
     set_neighbors(&mut sim, plot, [LAND, LAND, COAST, LAND, LAND, COAST]);
     disclose(&mut sim);
     assert_eq!(
@@ -197,7 +203,7 @@ fn stock_advertises_one_layout_while_custom_bridges_keep_directional_choices() {
         vec![(0, Availability::Known)]
     );
     assert_eq!(
-        candidates(&sim, city, "custom_bridge", plot),
+        candidates(&sim, city, WonderKind::Oracle, plot),
         vec![(0, Availability::Known), (1, Availability::Known)]
     );
     assert!(query::can_produce(&sim.rules, &sim.game, city, &order(GOLDEN_GATE, plot, 1)).is_ok());
@@ -206,7 +212,7 @@ fn stock_advertises_one_layout_while_custom_bridges_keep_directional_choices() {
     disclose(&mut sim);
     assert!(candidates(&sim, city, GOLDEN_GATE, plot).is_empty());
     assert_eq!(
-        candidates(&sim, city, "custom_bridge", plot),
+        candidates(&sim, city, WonderKind::Oracle, plot),
         vec![(0, Availability::Known)]
     );
 }

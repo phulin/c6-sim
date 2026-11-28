@@ -1,3 +1,4 @@
+use c6_sim::model::WonderKind;
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     ids::{PlayerId, PlotId, UnitId},
@@ -217,16 +218,16 @@ fn occupied_bridge_retains_live_placement_when_the_exit_cost_no_longer_fits() {
     let tile = sim.game.board.get_mut(bridge).unwrap();
     tile.terrain = Terrain::Coast;
     tile.owner = Some(ACTOR);
-    tile.wonder = Some("golden_gate_bridge".into());
+    tile.wonder = Some(WonderKind::GoldenGateBridge);
     sim.game
         .world
         .wonders
-        .insert("golden_gate_bridge".into(), city);
+        .insert(WonderKind::GoldenGateBridge, city);
     sim.game.world.wonder_sites.insert(
         bridge,
         WonderSite {
             city,
-            kind: "golden_gate_bridge".into(),
+            kind: WonderKind::GoldenGateBridge,
             layout: WonderLayout::Bridge { axis: 0 },
             status: ConstructionStatus::Complete,
             admitted_feature: None,

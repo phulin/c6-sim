@@ -1,6 +1,6 @@
 //! Feature clearing and charged worker operations.
 use c6_sim::city_economy::FoodBank;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -524,7 +524,7 @@ fn feature_requiring_wonder_keeps_placement_requirement_and_removal_gate() {
     let command = Command::SetProduction {
         city,
         production: Production::Wonder {
-            kind: "chichen_itza".into(),
+            kind: WonderKind::ChichenItza,
             plot,
             layout: Default::default(),
         },
@@ -571,7 +571,7 @@ fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
     };
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let item = Production::Wonder {
-        kind: "pyramids".into(),
+        kind: WonderKind::Pyramids,
         plot: target,
         layout: Default::default(),
     };
@@ -606,7 +606,10 @@ fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
     assert_eq!(worker.charges, 1);
     assert!(worker.movement.is_empty());
     assert_eq!(sim.game.units.get(engineer).unwrap().charges, 2);
-    assert_eq!(sim.game.world.wonders.get("pyramids"), Some(&city));
+    assert_eq!(
+        sim.game.world.wonders.get(&WonderKind::Pyramids),
+        Some(&city)
+    );
     assert!(
         sim.game
             .units

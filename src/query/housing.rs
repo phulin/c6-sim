@@ -4,7 +4,7 @@ use crate::{
     civilization::traits::Trait,
     diplomacy::{Promotion, SuzerainAbility},
     ids::*,
-    model::{City, District, DistrictKind, Game, Terrain},
+    model::{City, District, DistrictKind, Game, Terrain, WonderKind},
     modifier::{
         Context, Effect, Modifier, Recipient, Target, WonderChannel, wonder_modifiers_in_channel,
     },
@@ -33,7 +33,7 @@ pub enum HousingSource<'a> {
     UniqueImprovement(PlotId, &'a str),
     District(DistrictId, DistrictKind),
     Building(DistrictId, &'a str),
-    Wonder(&'a str),
+    Wonder(WonderKind),
     /// Position in the existing deterministic city modifier traversal.
     Modifier(usize),
     CivilizationTrait(Trait),

@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 #[path = "support/vegetation.rs"]
@@ -1570,7 +1570,7 @@ fn great_people_refresh_from_their_embarkation_flag_and_owner_modifiers() {
     sim.game
         .world
         .wonders
-        .insert("great_lighthouse".into(), port);
+        .insert(WonderKind::GreatLighthouse, port);
     culture::refresh_people_movement(&sim.rules, &mut sim.game, owner);
     assert_eq!(movement(&sim), [4, 8, 10, 4].map(points));
     let era = sim.game.systems.environment.eras.entry(owner).or_default();
@@ -1713,14 +1713,14 @@ fn stock_coastal_submergence_preserves_the_lost_wonders_great_work_identity() {
     let (rules, mut game, owner, city) = fixture();
     let center = game.cities.get(city).unwrap().plot;
     let plot = game.board.neighbors(center)[0];
-    let wonder = "broadway";
+    let wonder = WonderKind::Broadway;
     game.cities.get_mut(city).unwrap().territory.insert(plot);
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(owner);
     tile.terrain = Terrain::Grassland;
-    tile.wonder = Some(wonder.into());
+    tile.wonder = Some(wonder);
     tile.improvement = None;
-    game.world.wonders.insert(wonder.into(), city);
+    game.world.wonders.insert(wonder, city);
     game.systems.culture.works.push(Work {
         name: "Great Work".into(),
         creator: "test".into(),
@@ -1729,7 +1729,7 @@ fn stock_coastal_submergence_preserves_the_lost_wonders_great_work_identity() {
         origin: owner,
         location: Slot {
             city,
-            building: wonder.into(),
+            building: wonder.to_string(),
             index: 0,
         }
         .into(),
@@ -1748,7 +1748,7 @@ fn stock_coastal_submergence_preserves_the_lost_wonders_great_work_identity() {
 
     vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
     assert!(game.systems.environment.hazards[&plot].submerged);
-    assert!(!game.world.wonders.contains_key(wonder));
+    assert!(!game.world.wonders.contains_key(&wonder));
     assert!(game.board.get(plot).unwrap().wonder.is_none());
     assert_eq!(game.systems.culture.works[0].name, "Great Work");
     assert!(game.systems.culture.destroyed_works.contains(&0));
@@ -2075,7 +2075,7 @@ fn great_bath_rebuilds_missing_river_history_and_replays_future_floods() {
     assert_eq!(resumed.snapshot_json().unwrap(), saved);
     for state in [&mut sim, &mut resumed] {
         let bath = Production::Wonder {
-            kind: "great_bath".into(),
+            kind: WonderKind::GreatBath,
             plot: site,
             layout: Default::default(),
         };

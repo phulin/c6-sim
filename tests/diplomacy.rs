@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     action_space::Availability,
     content::stock_ruleset,
@@ -1657,7 +1657,7 @@ fn army_levy_scores_each_purchase_with_a_six_tile_wartime_threshold() {
     let home = free_plot_at(1);
     city(&mut game, b, far, 1);
     let taj = city(&mut game, a, home, 1);
-    game.world.wonders.insert("taj_mahal".into(), taj);
+    game.world.wonders.insert(WonderKind::TajMahal, taj);
     d::grant_envoys(&rules, &mut game, a, cs, 3);
     game.players.get_mut(a).unwrap().gold.set_cents(50_000);
     place_levy_on_open_plots(&mut game, cs);

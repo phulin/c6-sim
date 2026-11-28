@@ -1,5 +1,5 @@
 //! Admission/discovery regressions for this independent approximate simulator.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     MovementPoints as Mp,
     action_space::{ActionFamily, Availability},
@@ -1378,20 +1378,20 @@ fn bridge_assault_arena(
         .unwrap()
         .cities
         .push(city);
-    let kind = "golden_gate_bridge".to_string();
-    s.game.world.wonders.insert((&kind).into(), city);
+    let kind = WonderKind::GoldenGateBridge;
+    s.game.world.wonders.insert(kind, city);
     s.game.world.wonder_sites.insert(
         center,
         WonderSite {
             city,
-            kind: (&kind).into(),
+            kind: kind,
             layout: WonderLayout::Bridge { axis: 0 },
             status: c6_sim::production::ConstructionStatus::Complete,
             admitted_feature: None,
         },
     );
     s.game.board.get_mut(center).unwrap().terrain = Terrain::Coast;
-    s.game.board.get_mut(center).unwrap().wonder = Some(kind.into());
+    s.game.board.get_mut(center).unwrap().wonder = Some(kind);
     for (_, player) in s.game.players.iter_mut() {
         player
             .known_plots

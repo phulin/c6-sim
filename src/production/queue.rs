@@ -308,7 +308,6 @@ pub(crate) fn plan_queue_edit(
             );
             if starting || spatial {
                 let mut item = item.clone();
-                item.bind_wonder_kind(game.systems.wonder_types.as_ref());
                 if stock_spatial_order(rules, &item) {
                     let placed = placed_wonder_order(c, &item);
                     if placed.is_some_and(|prior| prior != &item)
@@ -555,19 +554,16 @@ pub(crate) fn valid_wonder_footprint(rules: &Ruleset, game: &Game, item: &Produc
     };
     let geometry = game.board.geometry();
     game.board.get(*plot).is_some()
-        && rules
-            .wonders
-            .get(kind.as_str())
-            .is_some_and(|def| match layout {
-                WonderLayout::SinglePlot => !def.has_canal_layout() && !def.has_bridge_layout(),
-                WonderLayout::Canal(plan) => {
-                    def.has_canal_layout() && plan.valid_shape(geometry, *plot)
-                }
-                WonderLayout::Bridge { axis } => {
-                    def.has_bridge_layout()
-                        && crate::bridges::endpoints(geometry, *plot, *axis).is_some()
-                }
-            })
+        && rules.wonders.get(*kind).is_some_and(|def| match layout {
+            WonderLayout::SinglePlot => !def.has_canal_layout() && !def.has_bridge_layout(),
+            WonderLayout::Canal(plan) => {
+                def.has_canal_layout() && plan.valid_shape(geometry, *plot)
+            }
+            WonderLayout::Bridge { axis } => {
+                def.has_bridge_layout()
+                    && crate::bridges::endpoints(geometry, *plot, *axis).is_some()
+            }
+        })
 }
 
 pub(super) fn validate_queue(

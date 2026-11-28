@@ -122,7 +122,7 @@ impl<'a> Facts<'a> {
                 tile.terrain == Terrain::Coast
                     && tile.wonder.as_ref() == Some(&site.kind)
                     && site.status == crate::production::ConstructionStatus::Complete
-                    && crate::bridges::is_bridge(rules, &site.kind)
+                    && crate::bridges::is_bridge(rules, site.kind)
                     && matches!(site.layout, WonderLayout::Bridge { .. })
             })
     }
@@ -176,7 +176,7 @@ impl<'a> Facts<'a> {
             || tile
                 .wonder
                 .as_ref()
-                .is_some_and(|kind| crate::canals::is_panama(rules, kind))
+                .is_some_and(|kind| crate::canals::is_panama(rules, *kind))
     }
 
     fn naval_ports(self, plot: PlotId) -> Option<&'a [PlotId; 2]> {

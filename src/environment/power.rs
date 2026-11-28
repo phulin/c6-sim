@@ -492,7 +492,7 @@ pub(crate) fn refresh_owner_free_power(rules: &Ruleset, game: &mut Game, actor: 
     }
 }
 
-pub(crate) fn wonder_changes_free_power(rules: &Ruleset, key: &str) -> bool {
+pub(crate) fn wonder_changes_free_power(rules: &Ruleset, key: WonderKind) -> bool {
     use crate::ordinary_content::WonderEffect;
     rules.wonders.get(key).is_some_and(|wonder| {
         wonder
@@ -509,7 +509,7 @@ pub(crate) fn wonder_changes_free_power(rules: &Ruleset, key: &str) -> bool {
 pub(crate) fn city_has_free_power_wonder(rules: &Ruleset, game: &Game, city: CityId) -> bool {
     game.world
         .operational_wonders()
-        .any(|(key, &owner)| owner == city && wonder_changes_free_power(rules, key))
+        .any(|(key, &owner)| owner == city && wonder_changes_free_power(rules, *key))
 }
 
 fn fully_powered_by_project(city: &City) -> bool {

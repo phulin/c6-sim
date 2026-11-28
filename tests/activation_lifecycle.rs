@@ -1,6 +1,6 @@
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     RouteTier, city_economy,
     civilization::CivilizationSelection,
@@ -243,10 +243,10 @@ fn babylon_opening_eureka_finishes_research_before_publication() {
 
 #[test]
 fn wonder_research_updates_personal_era_on_the_following_activation() {
-    const WONDER: &str = "research_library";
+    const WONDER: WonderKind = WonderKind::GreatLibrary;
     let mut rules = Ruleset::stock();
     rules.wonders.insert(
-        WONDER.into(),
+        WONDER,
         WonderDef {
             name: "Research Library".into(),
             cost: 2_000,
@@ -291,7 +291,7 @@ fn wonder_research_updates_personal_era_on_the_following_activation() {
         .territory
         .iter()
         .map(|&plot| Production::Wonder {
-            kind: WONDER.into(),
+            kind: WONDER,
             plot,
             layout: Default::default(),
         })
@@ -309,7 +309,7 @@ fn wonder_research_updates_personal_era_on_the_following_activation() {
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
     end_turn_through_free_cities(&mut sim, actor);
 
-    assert_eq!(sim.game.world.wonders.get(WONDER), Some(&city));
+    assert_eq!(sim.game.world.wonders.get(&WONDER), Some(&city));
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(
         player
@@ -1672,11 +1672,11 @@ fn campus_begins_earning_great_person_points_at_the_following_owner_activation()
 
 #[test]
 fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income() {
-    const WONDER: &str = "regional_workshop";
+    const WONDER: WonderKind = WonderKind::HangingGardens;
     const CIVIC: &str = "code_of_laws";
     let mut rules = Ruleset::stock();
     rules.wonders.insert(
-        WONDER.into(),
+        WONDER,
         WonderDef {
             name: "Regional Workshop".into(),
             cost: 2_000,
@@ -1735,7 +1735,7 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
         .territory
         .iter()
         .map(|&plot| Production::Wonder {
-            kind: WONDER.into(),
+            kind: WONDER,
             plot,
             layout: Default::default(),
         })
@@ -1789,7 +1789,7 @@ fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income(
     let (production, culture) = rates(&sim);
     let (initial_work, initial_culture) = investments_q8(&sim);
     let report = end_turn_through_free_cities(&mut sim, actor);
-    assert_eq!(sim.game.world.wonders.get(WONDER), Some(&host));
+    assert_eq!(sim.game.world.wonders.get(&WONDER), Some(&host));
     assert!(
         report
             .events

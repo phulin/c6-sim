@@ -355,12 +355,10 @@ pub(crate) fn apply_completion_triggers(
             item: Production::Wonder { kind, .. },
             ..
         } => {
-            if !rules.wonders.contains_key(kind.as_str())
-                || stock_boost_player(game, *actor).is_none()
-            {
+            if !rules.wonders.contains_key(*kind) || stock_boost_player(game, *actor).is_none() {
                 return Vec::new();
             }
-            let era = rules.wonder_unlock_era(kind).unwrap_or_default();
+            let era = rules.wonder_unlock_era(*kind).unwrap_or_default();
             let boosts = catalog::WONDER_COMPLETION
                 .iter()
                 .filter_map(|&(kind, key)| catalog::automatic_entry(rules, kind, key))

@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -533,7 +533,7 @@ fn stock_negative_domestic_balance_and_flags_keep_their_own_settlement_history()
 #[test]
 fn stock_visitors_from_teammates_count_toward_dominance_over_other_rivals() {
     let (rules, mut game, _, home, _, _) = fixture();
-    game.world.wonders.insert("pyramids".into(), home);
+    game.world.wonders.insert(WonderKind::Pyramids, home);
     let rival = game.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,

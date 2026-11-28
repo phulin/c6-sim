@@ -4,7 +4,7 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget, Command, Simulator},
     ids::*,
     model::*,
-    rules::{ImprovementDef, Ruleset},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     tactics,
@@ -264,11 +264,11 @@ fn checked_stock_move_grants_fortification_on_the_wonder_tile() {
     let from = PlotId(0);
     let to = game.board.neighbors(from)[0];
     for (kind, pillaged_wonder, improvement, expected) in [
-        ("alhambra", false, None, 2),
-        ("mont_st_michel", false, None, 2),
-        ("alhambra", true, None, 2),
-        ("mont_st_michel", false, Some(("farm", false)), 0),
-        ("alhambra", false, Some(("fort", true)), 0),
+        (WonderKind::Alhambra, false, None, 2),
+        (WonderKind::MontStMichel, false, None, 2),
+        (WonderKind::Alhambra, true, None, 2),
+        (WonderKind::MontStMichel, false, Some(("farm", false)), 0),
+        (WonderKind::Alhambra, false, Some(("fort", true)), 0),
     ] {
         let mut sim = Simulator {
             rules: rules.clone(),
@@ -288,14 +288,14 @@ fn checked_stock_move_grants_fortification_on_the_wonder_tile() {
         center.owner = Some(actor);
         let tile = sim.game.board.get_mut(to).unwrap();
         tile.owner = Some(actor);
-        tile.wonder = Some(kind.into());
+        tile.wonder = Some(kind);
         tile.improvement = improvement.map(|(kind, pillaged)| Improvement {
             kind: kind.into(),
             pillaged,
         });
-        sim.game.world.wonders.insert(kind.into(), city);
+        sim.game.world.wonders.insert(kind, city);
         if pillaged_wonder {
-            sim.game.world.pillaged_wonders.insert(kind.into());
+            sim.game.world.pillaged_wonders.insert(kind);
         }
         let id = unit(&mut sim.game, actor, "warrior", from);
 
@@ -415,7 +415,7 @@ fn legacy_stock_snapshots_restore_formerly_derived_fortification_once() {
     let partial_unit = unit(&mut game, actor, "warrior", partial);
     game.units.get_mut(partial_unit).unwrap().fortified_turns = 1;
     let mut legacy = rules.clone();
-    for wonder in ["alhambra", "mont_st_michel"] {
+    for wonder in [WonderKind::Alhambra, WonderKind::MontStMichel] {
         let effect = legacy.wonders.get_mut(wonder).unwrap().effects.pop();
         assert!(matches!(effect, Some(GrantFortification(2))));
     }

@@ -106,7 +106,7 @@ pub fn ports_valid(geometry: HexGeometry, plot: PlotId, ports: [PlotId; 2]) -> b
 pub fn is_canal(rules: &Ruleset, kind: DistrictKind) -> bool {
     rules.districts.get(kind).is_some_and(|d| d.naval_passage)
 }
-pub fn is_panama(rules: &Ruleset, kind: &str) -> bool {
+pub fn is_panama(rules: &Ruleset, kind: WonderKind) -> bool {
     rules
         .wonders
         .get(kind)
@@ -127,7 +127,7 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
         })
         || p.wonder
             .as_ref()
-            .is_some_and(|kind| is_panama(rules, kind) && game.world.wonders.contains_key(kind))
+            .is_some_and(|kind| is_panama(rules, *kind) && game.world.wonders.contains_key(kind))
 }
 
 /// Access to a City Center, Canal or Panama Canal for a ship landing on land.
@@ -252,7 +252,7 @@ pub(crate) fn disclosed_naval_passage(
         || tile
             .wonder
             .as_ref()
-            .is_some_and(|kind| is_panama(rules, kind))
+            .is_some_and(|kind| is_panama(rules, *kind))
 }
 
 /// Install the already validated side footprint atomically with the wonder order.
@@ -405,13 +405,13 @@ pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String>
     for (&plot, site) in &game.world.wonder_sites {
         match &site.layout {
             WonderLayout::Canal(plan)
-                if !is_panama(rules, &site.kind)
+                if !is_panama(rules, site.kind)
                     || !plan.valid_shape(geometry, plot)
                     || plan.districts.iter().any(|d| !is_canal(rules, d.kind)) =>
             {
                 return Err("invalid retained Canal wonder layout".into());
             }
-            WonderLayout::SinglePlot if is_panama(rules, &site.kind) => {
+            WonderLayout::SinglePlot if is_panama(rules, site.kind) => {
                 return Err("Canal wonder site lacks layout".into());
             }
             _ => {}
@@ -436,7 +436,7 @@ pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String>
                     plot,
                     layout: WonderLayout::Canal(plan),
                 } => {
-                    if !is_panama(rules, kind) || !plan.valid_shape(geometry, *plot) {
+                    if !is_panama(rules, *kind) || !plan.valid_shape(geometry, *plot) {
                         return Err("invalid Canal wonder commitment".into());
                     }
                     for side in &plan.districts {
@@ -458,7 +458,7 @@ pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String>
                         }
                     }
                 }
-                Production::Wonder { kind, .. } if is_panama(rules, kind) => {
+                Production::Wonder { kind, .. } if is_panama(rules, *kind) => {
                     return Err("Canal wonder lacks layout".into());
                 }
                 _ => {}

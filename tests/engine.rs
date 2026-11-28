@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -301,7 +301,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         Command::SetProduction {
             city,
             production: Production::Wonder {
-                kind: "pyramids".into(),
+                kind: WonderKind::Pyramids,
                 plot,
                 layout: Default::default(),
             },
@@ -321,7 +321,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         &s.rules,
         &mut s.game,
         city,
-        s.rules.wonders["pyramids"].cost,
+        s.rules.wonders[WonderKind::Pyramids].cost,
     )
     .unwrap();
     s.execute(
@@ -335,10 +335,10 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     finish_other_opening(&mut s);
     assert_eq!(vegetation_fixture::removed(&s.game), cleared_before + 1);
     let tile = s.game.board.get(plot).unwrap();
-    assert_eq!(tile.wonder.as_deref(), Some("pyramids"));
+    assert_eq!(tile.wonder, Some(WonderKind::Pyramids));
     assert!(tile.improvement.is_none());
     assert!(tile.feature.is_none());
-    assert_eq!(s.game.world.wonders["pyramids"], city);
+    assert_eq!(s.game.world.wonders[&WonderKind::Pyramids], city);
     assert_eq!(
         s.game.world.wonder_sites[&plot].status,
         c6_sim::production::ConstructionStatus::Complete

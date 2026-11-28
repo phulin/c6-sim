@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 use std::sync::Arc;
 
 use c6_sim::{
@@ -297,14 +297,14 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
     tile.resource = None;
     tile.original_vegetation = Default::default();
     sim.game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
-    let wonder = "potala_palace";
+    let wonder = WonderKind::PotalaPalace;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
         A,
         Command::SetProduction {
             city,
             production: Production::Wonder {
-                kind: wonder.into(),
+                kind: wonder,
                 plot,
                 layout: WonderLayout::SinglePlot,
             },
@@ -334,7 +334,7 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
             .systems
             .ordinary_content
             .completed_wonder_grants
-            .contains(wonder)
+            .contains(&wonder)
     );
     assert!(sim.game.world.winner.is_none());
     let order = Production::Unit("warrior".into());

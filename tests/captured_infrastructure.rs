@@ -1,5 +1,5 @@
 //! Ownership normalization is an approximate public-prose profile, not native parity.
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -534,14 +534,14 @@ fn linked_canal_reservation_is_removed_on_capture() {
             plot,
             WonderSite {
                 city,
-                kind: "panama_canal".into(),
+                kind: WonderKind::PanamaCanal,
                 layout: layout.clone(),
                 status: ConstructionStatus::Placed,
                 admitted_feature: None,
             },
         );
         let item = Production::Wonder {
-            kind: "panama_canal".into(),
+            kind: WonderKind::PanamaCanal,
             plot,
             layout,
         };

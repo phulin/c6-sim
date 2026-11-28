@@ -45,13 +45,13 @@ pub(crate) fn pillaged_wonder_plots(
 }
 
 pub(crate) fn pillage_wonder(rules: &Ruleset, game: &mut Game, kind: WonderKind) {
-    let Some(city) = game.world.operational_wonder(&kind) else {
+    let Some(city) = game.world.operational_wonder(kind) else {
         return;
     };
     let owner = game.cities.get(city).unwrap().owner;
     let slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
-    crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, owner, &kind);
-    let changes_power = crate::environment::wonder_changes_free_power(rules, &kind);
+    crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, owner, kind);
+    let changes_power = crate::environment::wonder_changes_free_power(rules, kind);
     game.world.pillaged_wonders.insert(kind);
     crate::government::slots_changed(rules, game, owner, slots, false);
     if changes_power {
@@ -63,22 +63,26 @@ pub(crate) fn repair_wonder(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     let kind = game
         .board
         .get(plot)
-        .and_then(|tile| tile.wonder.clone())
+        .and_then(|tile| tile.wonder)
         .expect("validated repair Wonder");
     let city = game.world.wonders[&kind];
     let owner = game.cities.get(city).unwrap().owner;
     let slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
-    crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, owner, &kind);
+    crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, owner, kind);
     game.world.pillaged_wonders.remove(&kind);
     crate::government::slots_changed(rules, game, owner, slots, false);
-    if crate::environment::wonder_changes_free_power(rules, &kind) {
+    if crate::environment::wonder_changes_free_power(rules, kind) {
         crate::environment::refresh_owner_free_power(rules, game, owner);
     }
 }
 
 /// Retention belongs to the installed definition, including custom content.
 /// Floodplains and other non-clearable features remain independently of vegetation.
-pub fn wonder_preserves_feature(rules: &Ruleset, kind: &str, feature: Option<Feature>) -> bool {
+pub fn wonder_preserves_feature(
+    rules: &Ruleset,
+    kind: WonderKind,
+    feature: Option<Feature>,
+) -> bool {
     preserves_feature(rules.wonders.get(kind), feature)
 }
 
@@ -105,7 +109,7 @@ pub(crate) fn place_wonder(
     let admitted_feature = game.board.get(plot).expect("validated wonder plot").feature;
     let site = WonderSite {
         city,
-        kind: kind.clone(),
+        kind: *kind,
         layout: layout.clone(),
         status: ConstructionStatus::Placed,
         admitted_feature,
@@ -151,7 +155,7 @@ pub(crate) fn complete_wonder_site(
 ) {
     if !game.world.wonder_sites.contains_key(&plot) {
         let feature = game.board.get(plot).expect("validated wonder plot").feature;
-        let preserve_feature = wonder_preserves_feature(rules, kind, feature);
+        let preserve_feature = wonder_preserves_feature(rules, *kind, feature);
         place_wonder(rules, game, city, kind, plot, layout, preserve_feature);
     }
     let site = game.world.wonder_sites.get_mut(&plot).unwrap();
@@ -159,9 +163,8 @@ pub(crate) fn complete_wonder_site(
         site.city == city && site.kind == *kind && site.layout == *layout,
         "validated wonder completion site"
     );
-    site.kind = kind.clone();
     site.status = ConstructionStatus::Complete;
-    game.board.get_mut(plot).unwrap().wonder = Some(kind.clone());
+    game.board.get_mut(plot).unwrap().wonder = Some(*kind);
     crate::resources::note_luxury_plot_change(game, plot);
 }
 
@@ -169,20 +172,18 @@ pub(crate) fn complete_wonder_site(
 /// completed-wonder grant claims live elsewhere and are deliberately preserved.
 pub fn wonder_site_removed(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     let completed = match game.world.wonder_sites.get(&plot) {
-        Some(site) if site.status == ConstructionStatus::Complete => {
-            Some((site.kind.clone(), site.city))
-        }
+        Some(site) if site.status == ConstructionStatus::Complete => Some((site.kind, site.city)),
         None => game.board.get(plot).and_then(|tile| {
             let kind = tile.wonder.as_ref()?;
-            Some((kind.clone(), *game.world.wonders.get(kind)?))
+            Some((*kind, *game.world.wonders.get(kind)?))
         }),
         _ => None,
     };
     if let Some((kind, city)) = &completed
-        && game.world.operational_wonder(kind).is_some()
+        && game.world.operational_wonder(*kind).is_some()
         && let Some(city) = game.cities.get(*city)
     {
-        crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, city.owner, kind);
+        crate::ordinary_content::detach_wonder_policy_slot_grants(rules, game, city.owner, *kind);
     }
     remove_wonder_site(game, plot);
     if let Some((kind, city)) = completed {
@@ -216,7 +217,7 @@ fn remove_wonder_site(game: &mut Game, plot: PlotId) {
         return;
     };
     let item = Production::Wonder {
-        kind: site.kind.clone(),
+        kind: site.kind,
         plot,
         layout: site.layout.clone(),
     };
@@ -260,7 +261,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
     // their typed physical connection; terrain and completion alone are insufficient.
     for (index, tile) in game.board.plots.iter().enumerate() {
         if let Some(kind) = &tile.wonder
-            && rules.wonders.get(kind.as_str()).is_some_and(|definition| {
+            && rules.wonders.get(*kind).is_some_and(|definition| {
                 definition
                     .effects
                     .contains(&crate::ordinary_content::WonderEffect::Canals)
@@ -285,7 +286,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
             .get(site.city)
             .ok_or("wonder site city missing")?;
         let tile = game.board.get(plot).ok_or("wonder site plot missing")?;
-        if !rules.wonders.contains_key(site.kind.as_str())
+        if !rules.wonders.contains_key(site.kind)
             || !c.territory.contains(&plot)
             || tile.owner != Some(c.owner)
             || tile.city.is_some()
@@ -295,7 +296,7 @@ pub(crate) fn validate_wonder_sites(rules: &Ruleset, game: &Game) -> Result<(), 
             return Err("invalid physical wonder site".into());
         }
         let target = Production::Wonder {
-            kind: site.kind.clone(),
+            kind: site.kind,
             plot,
             layout: site.layout.clone(),
         };
@@ -380,7 +381,7 @@ mod tests {
             .technologies
             .insert("masonry".into());
         let target = Production::Wonder {
-            kind: "pyramids".into(),
+            kind: crate::model::WonderKind::Pyramids,
             plot: site_plot,
             layout: WonderLayout::SinglePlot,
         };

@@ -1,4 +1,4 @@
-use c6_sim::model::DistrictKind;
+use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 use c6_sim::{
@@ -673,7 +673,7 @@ fn wonder_era_history_is_not_inferred_from_current_owner() {
     let (r, mut g, a, city) = fixture();
     boosts::record(&mut g, a, Event::WonderCompleted { era: Era::Ancient });
     assert!(!has(&r, &g, a, "drama_and_poetry", true));
-    g.world.wonders.insert("pyramids".into(), city);
+    g.world.wonders.insert(WonderKind::Pyramids, city);
     assert!(has(&r, &g, a, "drama_and_poetry", true));
     assert!(!has(&r, &g, a, "buttress", false));
     boosts::record(
@@ -1260,7 +1260,7 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
             .unwrap()
             .reveal_technology = Some("combustion".into());
         if prior_fortification {
-            for wonder in ["alhambra", "mont_st_michel"] {
+            for wonder in [WonderKind::Alhambra, WonderKind::MontStMichel] {
                 assert!(matches!(
                     prior_rules.wonders.get_mut(wonder).unwrap().effects.pop(),
                     Some(WonderEffect::GrantFortification(2))
@@ -1561,7 +1561,7 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
             6_000,
         ),
         (ResearchKind::Technology, "machinery", "archer", 6_000),
-        (ResearchKind::Technology, "flight", "eiffel_tower", 6_000),
+        (ResearchKind::Technology, "flight", "", 6_000),
         (
             ResearchKind::Civic,
             "state_workforce",
@@ -1690,7 +1690,7 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                     sim.game.players.get_mut(actor).unwrap().units.push(id);
                 }
                 Production::Unit(asset.into())
-            } else if asset == "eiffel_tower" {
+            } else if key == "flight" {
                 player.technologies.extend([
                     "steel".into(),
                     "industrialization".into(),
@@ -1714,7 +1714,7 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                 tile.resource = None;
                 tile.improvement = None;
                 Production::Wonder {
-                    kind: asset.into(),
+                    kind: WonderKind::EiffelTower,
                     plot,
                     layout: WonderLayout::SinglePlot,
                 }
@@ -1755,9 +1755,9 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
                 format!("Completed {asset}"),
                 format!("Completed civic {key}"),
             )
-        } else if asset == "eiffel_tower" {
+        } else if key == "flight" {
             (
-                format!("Completed wonder {asset}"),
+                format!("Completed wonder {}", WonderKind::EiffelTower),
                 format!("Researched {key}"),
             )
         } else {
@@ -1767,11 +1767,11 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
             )
         };
         let mut expected = vec![produced];
-        if asset == "eiffel_tower" {
+        if key == "flight" {
             expected.push("Research boost: drama_and_poetry".into());
         }
         expected.push(format!("Research boost: {key}"));
-        if asset == "eiffel_tower" {
+        if key == "flight" {
             expected.push("Research boost: buttress".into());
         }
         expected.push(researched);
@@ -1787,7 +1787,7 @@ fn stock_production_boosts_complete_research_before_the_next_city() {
             .collect();
         assert_eq!(observed, expected, "{:?}", report.events);
 
-        if asset == "eiffel_tower" {
+        if key == "flight" {
             sim.game.world.victory_conditions = VictoryConditions::from_enabled([]);
             c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, first, rival).unwrap();
             assert!(has(&sim.rules, &sim.game, rival, "drama_and_poetry", true));
