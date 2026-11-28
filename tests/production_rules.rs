@@ -3,6 +3,7 @@ use super::owner_activation::next_activation;
 use c6_sim::model::ProjectKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::religion::BeliefId;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::{CityId, PlotId},
@@ -742,7 +743,7 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     use c6_sim::{
         modifier::{CityItemProductionModifier, RecipientCondition},
         ordinary_content::CityCondition,
-        religion::{self, BeliefId},
+        religion,
         systems::SystemCommand,
     };
 
