@@ -150,6 +150,7 @@ fn full_city_center_skips_only_its_assault_opponent_at_distance_five() {
             rally_plot: CENTER,
             odds: 1.0,
             score_q8: 256,
+            capture_value_q8: 256,
         }
     ));
     assert_eq!(f.facts([close; 3]), ThreatFacts::default());

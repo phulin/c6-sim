@@ -3,6 +3,7 @@ mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
 pub(crate) mod city_state_assault;
+pub(crate) mod city_state_assault_activation;
 pub(crate) mod city_state_assault_approach;
 pub(crate) mod city_state_assault_approach_orders;
 #[allow(dead_code, reason = "Attack City input producers and controller integration are pending")]

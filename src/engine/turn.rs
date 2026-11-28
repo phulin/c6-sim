@@ -370,6 +370,12 @@ fn begin_activation(
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> bool {
+    use crate::npc::{
+        city_state_assault_activation as assault, city_state_assault_knowledge as knowledge,
+        city_state_assault_trade as trade, city_state_assault_war_score as war_score,
+        city_state_defense as defense,
+    };
+
     if finish_after_pending_stock_victory(game) {
         return true;
     }
@@ -417,8 +423,9 @@ fn begin_activation(
         BTreeSet::new()
     };
     settle_owner_economy(rules, game, actor, events, compiled);
-    // The City-State freezes combat values after owner research and Production,
-    // before the next semantic settlement runs its Targets scan.
+    // Military and CityBuild read the earlier Targets knowledge after owner
+    // Production has delivered its completion notifications.
+    let assault_candidate = assault::freeze_candidate(rules, game, actor);
     crate::npc::opening_combat::freeze_city_build(rules, game, actor);
     crate::government::restore_finished_countdown(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
@@ -441,11 +448,7 @@ fn begin_activation(
             compiled.map(|(research, _)| research),
         );
         if game.world.winner.is_none() {
-            use crate::npc::{
-                city_state_assault_knowledge as knowledge, city_state_assault_trade as trade,
-                city_state_defense as defense,
-            };
-
+            war_score::decay_at_targets_activation(rules, game, actor);
             if stock && game.players.get(actor).unwrap().kind == PlayerKind::CityState {
                 crate::visibility::refresh_visibility_for_owners(
                     rules,
@@ -457,7 +460,6 @@ fn begin_activation(
                 knowledge::sweep_activation(rules, game, actor);
                 crate::npc::opening_combat::scan_for_city_build(rules, game);
 
-                // Military off-turn evaluation belongs here, before AI Trade publishes new paths.
                 let known_cities: Vec<_> = game
                     .systems
                     .npc
@@ -469,6 +471,7 @@ fn begin_activation(
 
             settle_city_state_improvements(rules, game, actor, events, compiled);
             defense::start_from_city_build(rules, game, actor);
+            assault::start_from_candidate(game, actor, assault_candidate);
             if defense::has_active_operation(game, actor) {
                 let mut publication = super::events::PublicationState::default();
                 defense::run_behavior(rules, game, actor, |game, command| {

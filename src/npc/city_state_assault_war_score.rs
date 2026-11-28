@@ -3,13 +3,14 @@ use crate::{
     content::STOCK_RULESET_ID,
     fortifications::{self, FortifiedSite},
     ids::{CityId, PlayerId, UnitId},
-    model::{Game, Unit},
+    model::{Game, PlayerKind, Unit},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const ONE_POINT_Q8: i64 = 256;
+const NO_PLAYER: PlayerId = PlayerId(u32::MAX);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -61,7 +62,7 @@ pub(crate) fn on_war_declared(game: &mut Game, actor: PlayerId, target: PlayerId
 
 /// Called once during a qualifying Targets activation for the acting player.
 pub(crate) fn decay_at_targets_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if rules.id != STOCK_RULESET_ID {
+    if rules.id != STOCK_RULESET_ID || !game.players.get(actor).is_some_and(|player| player.alive) {
         return;
     }
     let Some(mut scores) = game
@@ -74,7 +75,7 @@ pub(crate) fn decay_at_targets_activation(rules: &Ruleset, game: &mut Game, acto
         return;
     };
     scores.retain(|&opponent, score| {
-        if !crate::systems::is_at_war(game, actor, opponent) {
+        if opponent != NO_PLAYER && !is_at_war_in_relations(game, actor, opponent) {
             let magnitude = score.unsigned_abs();
             let points = if magnitude > (1000 * ONE_POINT_Q8) as u64 {
                 100
@@ -93,6 +94,33 @@ pub(crate) fn decay_at_targets_activation(rules: &Ruleset, game: &mut Game, acto
             .0
             .insert(actor, scores);
     }
+}
+
+pub(crate) fn is_at_war_in_relations(game: &Game, actor: PlayerId, opponent: PlayerId) -> bool {
+    use PlayerKind::{Barbarian, CityState, FreeCities, Major};
+
+    let kind = |id| {
+        game.players
+            .get(id)
+            .filter(|player| player.alive)
+            .map(|player| player.kind)
+    };
+    let (Some(actor_kind), Some(opponent_kind)) = (kind(actor), kind(opponent)) else {
+        return false;
+    };
+    // Stock initializes these pairings in the relation table even though the
+    // simulator supplies their hostility implicitly. The other special pairs
+    // can be tactically hostile without a war entry in that table.
+    matches!(
+        (actor_kind, opponent_kind),
+        (Barbarian, Major | CityState)
+            | (Major | CityState, Barbarian)
+            | (FreeCities, Major)
+            | (Major, FreeCities)
+    ) || game
+        .diplomacy
+        .relation(actor, opponent)
+        .is_some_and(|relation| relation.at_war)
 }
 
 #[derive(Clone, Copy)]
@@ -171,7 +199,7 @@ mod tests {
         fortifications::{DistrictFortification, FortifiedSiteId},
         hex::Board,
         ids::{DistrictId, PlotId},
-        model::{City, District, Player, PlayerKind, Plot, Terrain},
+        model::{City, District, Player, Plot, Terrain},
         npc::city_state_assault_knowledge::on_plot_revealed,
         rules::AttackMode,
         setup::{GameConfig, new_game},
@@ -269,7 +297,10 @@ mod tests {
     fn targets_activation_decays_only_peaceful_scores_for_its_actor() {
         let (rules, mut game) = fixture();
         let neutral = game.players.insert(Player::default());
-        let war = game.players.insert(Player::default());
+        let war = game.players.insert(Player {
+            alive: true,
+            ..Player::default()
+        });
         let small = game.players.insert(Player::default());
         game.diplomacy.relation_mut(MAJOR, war).at_war = true;
         let saved = serde_json::to_string(&game).unwrap();
@@ -292,6 +323,51 @@ mod tests {
         assert_eq!(scores(&game, MAJOR, small), [0, 0]);
         decay_at_targets_activation(&rules, &mut game, OTHER_MAJOR);
         assert_eq!(scores(&game, MAJOR, OTHER_MAJOR), [253_440, -253_440]);
+    }
+
+    #[test]
+    fn targets_decay_uses_native_special_player_relations() {
+        let (rules, mut game) = fixture();
+        let mut player = |kind, alive| {
+            game.players.insert(Player {
+                kind,
+                alive,
+                ..Player::default()
+            })
+        };
+        let city_state = player(PlayerKind::CityState, true);
+        let free = player(PlayerKind::FreeCities, true);
+        let barbarian = player(PlayerKind::Barbarian, true);
+        let defeated = player(PlayerKind::Barbarian, false);
+        let unresolved = PlayerId(999);
+        for (actor, opponent) in [
+            (city_state, free),
+            (free, city_state),
+            (city_state, barbarian),
+            (free, barbarian),
+            (free, MAJOR),
+            (MAJOR, free),
+            (city_state, defeated),
+            (defeated, city_state),
+            (city_state, unresolved),
+            (city_state, NO_PLAYER),
+        ] {
+            game.systems
+                .npc
+                .city_state_assault_war_score
+                .add(actor, opponent, 5120);
+        }
+
+        for actor in [city_state, free, MAJOR, defeated] {
+            decay_at_targets_activation(&rules, &mut game, actor);
+        }
+        assert_eq!(scores(&game, city_state, free), [2560, 2560]);
+        assert_eq!(scores(&game, city_state, barbarian), [5120, 0]);
+        assert_eq!(scores(&game, free, barbarian), [2560, 0]);
+        assert_eq!(scores(&game, MAJOR, free), [5120, 5120]);
+        assert_eq!(scores(&game, city_state, defeated), [2560, 5120]);
+        assert_eq!(scores(&game, city_state, unresolved), [2560, 0]);
+        assert_eq!(scores(&game, city_state, NO_PLAYER), [5120, 0]);
     }
 
     #[test]

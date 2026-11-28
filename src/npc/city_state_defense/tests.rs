@@ -316,6 +316,7 @@ fn defense_recruits_only_units_without_an_assault_assignment() {
         rally_plot: fixture.center,
         odds: 0.5,
         score_q8: 256,
+        capture_value_q8: 256,
     };
     assert!(register(game, CITY_STATE, candidate));
     let naval = game

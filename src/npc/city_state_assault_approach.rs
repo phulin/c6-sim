@@ -389,6 +389,7 @@ mod tests {
             rally_plot: RALLY,
             odds: 0.5,
             score_q8: 256,
+            capture_value_q8: 256,
         };
         assert!(register(&mut game, owner, candidate));
         assert!(set_stage(&mut game, owner, AssaultStage::Approach));

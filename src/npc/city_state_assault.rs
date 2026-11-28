@@ -20,6 +20,9 @@ pub(crate) struct CityAssault {
     pub(crate) target: AssaultSite,
     pub(crate) rally: AssaultSite,
     pub(crate) stage: AssaultStage,
+    /// Whole capture value recorded when Military starts the operation.
+    #[serde(default)]
+    pub(crate) trigger_value: i32,
     /// Stock uses the absolute turn and treats zero as uninitialized.
     #[serde(default)]
     approach_started_turn: u32,
@@ -142,6 +145,7 @@ pub(crate) fn register(game: &mut Game, owner: PlayerId, candidate: AssaultCandi
             target,
             rally,
             stage: AssaultStage::Preparing,
+            trigger_value: candidate.capture_value_q8 >> 8,
             approach_started_turn: 0,
             approach_holds: BTreeMap::new(),
             land_members: Vec::new(),
@@ -386,6 +390,7 @@ mod tests {
             rally_plot: rally.plot,
             odds: 0.5,
             score_q8: 256,
+            capture_value_q8: 320,
         }
     }
 
@@ -461,12 +466,25 @@ mod tests {
 
         let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
         let mut legacy_operation = legacy.clone();
-        legacy_operation["game"]["systems"]["npc"]["city_state_assaults"][owner.0.to_string()]
-            .as_object_mut()
-            .unwrap()
-            .remove("approach_started_turn");
+        let fields = legacy_operation["game"]["systems"]["npc"]["city_state_assaults"]
+            [owner.0.to_string()]
+        .as_object_mut()
+        .unwrap();
+        fields.remove("approach_started_turn");
+        fields.remove("trigger_value");
         let mut restored =
             Simulator::from_snapshot_json(rules.clone(), &legacy_operation.to_string()).unwrap();
+        assert_eq!(
+            restored
+                .game
+                .systems
+                .npc
+                .city_state_assaults
+                .active(owner)
+                .unwrap()
+                .trigger_value,
+            0
+        );
         let restored_turn = restored.game.turn;
         assert_eq!(
             begin_approach_evaluation(&mut restored.game, owner),
@@ -556,6 +574,7 @@ mod tests {
         let active = game.systems.npc.city_state_assaults.active(owner).unwrap();
         assert_eq!(active.stage, AssaultStage::Approach);
         assert_eq!(active.target, backup);
+        assert_eq!(active.trigger_value, candidate.capture_value_q8 >> 8);
         assert_eq!(
             active.approach_holds[&AssaultTeam::Land].target,
             old_target.plot

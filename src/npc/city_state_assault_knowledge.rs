@@ -3,9 +3,9 @@ use crate::{
     capital,
     content::STOCK_RULESET_ID,
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{Game, Player, PlayerKind, WonderKind},
+    model::{Game, Player, PlayerKind, ResourceKind, WonderKind},
     query,
-    rules::Ruleset,
+    rules::{ResourceClass, Ruleset},
     tactics::{CombatStrength, sample_district_defense},
 };
 use serde::{Deserialize, Serialize};
@@ -34,8 +34,74 @@ pub(crate) struct KnownCity {
     pub(crate) wonders: BTreeSet<WonderKind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) defensive_districts: Vec<KnownDefensiveDistrict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) capture_assets: Option<KnownCaptureAssets>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sampled_this_activation: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KnownCaptureAssets {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) great_works: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) luxuries: BTreeSet<ResourceKind>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) strategics: BTreeSet<ResourceKind>,
+}
+
+impl KnownCaptureAssets {
+    fn read(rules: &Ruleset, game: &Game, city: CityId) -> Option<Self> {
+        let live = game.cities.get(city)?;
+        let culture = &game.systems.culture;
+        let mut assets = Self {
+            great_works: culture
+                .works
+                .iter()
+                .enumerate()
+                .filter_map(|(index, work)| {
+                    let id = u32::try_from(index).ok()?;
+                    (work.location.city() == Some(city) && !culture.destroyed_works.contains(&id))
+                        .then_some(id)
+                })
+                .collect(),
+            ..Self::default()
+        };
+        for &plot in &live.territory {
+            if game
+                .board
+                .distance(live.plot, plot)
+                .is_none_or(|distance| distance > 3)
+            {
+                continue;
+            }
+            let Some(tile) = game.board.get(plot).filter(|tile| {
+                tile.owner == Some(live.owner)
+                    && tile
+                        .improvement
+                        .as_ref()
+                        .is_some_and(|improvement| !improvement.pillaged)
+            }) else {
+                continue;
+            };
+            let Some(resource) = &tile.resource else {
+                continue;
+            };
+            if !crate::resources::resource_revealed(rules, game, live.owner, resource.as_str()) {
+                continue;
+            }
+            match rules.resources[resource.as_str()].class {
+                ResourceClass::Luxury => {
+                    assets.luxuries.insert(resource.clone());
+                }
+                ResourceClass::Strategic => {
+                    assets.strategics.insert(resource.clone());
+                }
+                ResourceClass::Bonus => {}
+            }
+        }
+        Some(assets)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,7 +195,14 @@ impl CityStateAssaultKnowledge {
 }
 
 impl ObserverKnowledge {
-    fn observe_plot(&mut self, rules: &Ruleset, game: &Game, plot: PlotId, check_wonder: bool) {
+    fn observe_plot(
+        &mut self,
+        rules: &Ruleset,
+        game: &Game,
+        plot: PlotId,
+        check_wonder: bool,
+        sampled_assets: Option<&mut BTreeSet<CityId>>,
+    ) {
         let Some(tile) = game.board.get(plot) else {
             return;
         };
@@ -137,9 +210,13 @@ impl ObserverKnowledge {
             let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
                 return;
             };
-            if let Some(known) = self.observe_city(rules, game, district.city)
-                && let Some(defense) = sample_district_defense(rules, game, id)
-            {
+            if let Some(known) = self.observe_city(rules, game, district.city) {
+                if sampled_assets.is_none_or(|sampled| sampled.insert(district.city)) {
+                    known.capture_assets = KnownCaptureAssets::read(rules, game, district.city);
+                }
+                let Some(defense) = sample_district_defense(rules, game, id) else {
+                    return;
+                };
                 let observation = KnownDefensiveDistrict {
                     district: id,
                     plot,
@@ -201,12 +278,14 @@ impl ObserverKnowledge {
             culture: facts.stock_culture_q8.div_euclid(256),
             wonders: BTreeSet::new(),
             defensive_districts: Vec::new(),
+            capture_assets: None,
             sampled_this_activation: true,
         };
         if let Some(index) = index {
             let known = &mut self.0[index];
             snapshot.wonders = std::mem::take(&mut known.wonders);
             snapshot.defensive_districts = std::mem::take(&mut known.defensive_districts);
+            snapshot.capture_assets = known.capture_assets.take();
             *known = snapshot;
             Some(known)
         } else {
@@ -232,7 +311,7 @@ pub(crate) fn on_plot_revealed(rules: &Ruleset, game: &mut Game, actor: PlayerId
         return;
     }
     let mut knowledge = take_knowledge(game, actor);
-    knowledge.observe_plot(rules, game, plot, false);
+    knowledge.observe_plot(rules, game, plot, false, None);
     store_knowledge(game, actor, knowledge);
 }
 
@@ -256,8 +335,15 @@ fn sweep_revealed(rules: &Ruleset, game: &mut Game, actor: PlayerId, new_activat
         }
     }
     let player = game.players.get(actor).expect("City-State observer");
+    let mut sampled_assets = BTreeSet::new();
     for &plot in player.discovered.union(&player.visible) {
-        knowledge.observe_plot(rules, game, plot, player.visible.contains(&plot));
+        knowledge.observe_plot(
+            rules,
+            game,
+            plot,
+            player.visible.contains(&plot),
+            Some(&mut sampled_assets),
+        );
     }
     store_knowledge(game, actor, knowledge);
 }
@@ -297,11 +383,12 @@ pub(crate) fn forget_city(game: &mut Game, city: CityId) {
 mod tests {
     use super::*;
     use crate::{
+        culture::{Slot, Work, WorkKind, WorkLocation},
         engine::{Command, Simulator, initialize_first_activation},
         fortifications::{self, FortifiedSiteId},
         hex::Board,
         lifecycle::{self, CityTransfer},
-        model::{City, District, Plot, Unit, WonderLayout, WonderSite},
+        model::{City, District, Era, Improvement, Plot, Unit, WonderLayout, WonderSite},
         npc::city_state_assault_trade::has_connection,
         production::ConstructionStatus,
         setup::{GameConfig, StartEra, new_game},
@@ -314,6 +401,107 @@ mod tests {
         rules: Ruleset,
         game: Game,
         observer: PlayerId,
+    }
+
+    #[test]
+    fn capture_assets_are_replaced_by_district_observations_and_kept_by_wonder_observations() {
+        let mut f = Fixture::new();
+        let city = f.city(MAJOR, 4);
+        let other = f.city(OTHER_MAJOR, 11);
+        let site = |city, index| {
+            WorkLocation::Slotted(Slot {
+                city,
+                building: "palace".into(),
+                index,
+            })
+        };
+        for location in [
+            site(city, 0),
+            site(city, 0),
+            site(other, 0),
+            WorkLocation::Reserve { owner: MAJOR },
+        ] {
+            f.game.systems.culture.works.push(Work {
+                name: "Test Work".into(),
+                creator: "Test Writer".into(),
+                kind: WorkKind::Writing,
+                era: Era::Ancient,
+                origin: MAJOR,
+                location,
+            });
+        }
+        f.game.systems.culture.destroyed_works.insert(1);
+        for (plot, kind, pillaged, assigned) in [
+            (1, "diamonds", false, true),
+            (2, "diamonds", false, true),
+            (3, "coffee", true, true),
+            (5, "iron", false, true),
+            (6, "salt", false, false),
+            (7, "wheat", false, true),
+            (8, "spices", false, true),
+        ] {
+            let plot = PlotId(plot);
+            let tile = f.game.board.get_mut(plot).unwrap();
+            tile.owner = Some(MAJOR);
+            tile.resource = Some(kind.into());
+            tile.improvement = Some(Improvement {
+                kind: "farm".into(),
+                pillaged,
+            });
+            if assigned {
+                f.game.cities.get_mut(city).unwrap().territory.insert(plot);
+            }
+        }
+        f.game
+            .players
+            .get_mut(f.observer)
+            .unwrap()
+            .technologies
+            .insert("bronze_working".into());
+        f.reveal(4, false);
+        let remembered = KnownCaptureAssets {
+            great_works: vec![0],
+            luxuries: ["diamonds".into()].into(),
+            strategics: BTreeSet::new(),
+        };
+        assert_eq!(f.records()[0].capture_assets.as_ref(), Some(&remembered));
+
+        let mut legacy = serde_json::to_value(&f.records()[0]).unwrap();
+        legacy.as_object_mut().unwrap().remove("capture_assets");
+        let legacy: KnownCity = serde_json::from_value(legacy).unwrap();
+        assert_eq!(legacy.capture_assets, None);
+
+        f.game
+            .players
+            .get_mut(MAJOR)
+            .unwrap()
+            .technologies
+            .insert("bronze_working".into());
+        f.game.systems.culture.works[0].location = WorkLocation::Reserve { owner: MAJOR };
+        f.game.world.wonders.insert("pyramids".into(), city);
+        f.game.board.get_mut(PlotId(9)).unwrap().wonder = Some("pyramids".into());
+        let player = f.game.players.get_mut(f.observer).unwrap();
+        player.discovered.remove(&PlotId(4));
+        player.visible.insert(PlotId(9));
+        f.sweep();
+        assert_eq!(f.records()[0].capture_assets.as_ref(), Some(&remembered));
+        assert!(f.records()[0].wonders.contains("pyramids"));
+        let population = f.records()[0].population;
+
+        f.game.cities.get_mut(city).unwrap().population += 1;
+        f.game.board.get_mut(PlotId(1)).unwrap().improvement = None;
+        f.game.board.get_mut(PlotId(2)).unwrap().improvement = None;
+        f.reveal(4, false);
+        let refreshed = KnownCaptureAssets {
+            great_works: Vec::new(),
+            luxuries: BTreeSet::new(),
+            strategics: ["iron".into()].into(),
+        };
+        assert_eq!(f.records()[0].population, population);
+        assert_eq!(f.records()[0].capture_assets.as_ref(), Some(&refreshed));
+        let saved = serde_json::to_string(&f.game).unwrap();
+        f.game = serde_json::from_str(&saved).unwrap();
+        assert_eq!(f.records()[0].capture_assets.as_ref(), Some(&refreshed));
     }
 
     impl Fixture {
@@ -832,6 +1020,7 @@ mod tests {
             culture: 1,
             wonders: BTreeSet::from(["pyramids".into(), "oracle".into()]),
             defensive_districts: Vec::new(),
+            capture_assets: None,
             sampled_this_activation: true,
         };
         assert_eq!(known.neutral_city_value(), 952);

@@ -85,6 +85,7 @@ impl Fixture {
                 rally_plot: RALLY,
                 odds: 0.5,
                 score_q8: 256,
+                capture_value_q8: 256,
             },
         ));
         assert!(set_stage(&mut game, owner, AssaultStage::Approach));
@@ -445,6 +446,7 @@ fn snapshot_resume_preserves_approach_orders_and_checked_movement() {
             rally_plot,
             odds: 0.5,
             score_q8: 256,
+            capture_value_q8: 256,
         }
     ));
     let naval = game
