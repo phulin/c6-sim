@@ -27,6 +27,8 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
         owner,
         founder: owner,
         plot,
+        // Every City Center in this arena is inland.
+        naval_access: Some(false),
         population: 6,
         hp: 200,
         loyalty: 100,

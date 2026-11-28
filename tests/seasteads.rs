@@ -1,6 +1,6 @@
 //! Public-reference, approximate Seastead behavior; no original-engine comparison.
 use c6_sim::{
-    MovementPoints, Simulator, city_economy, culture,
+    MovementPoints, Simulator, canals, city_economy, culture,
     engine::Command,
     hex::Board,
     ids::*,
@@ -74,6 +74,10 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         tile.feature = None;
         tile.original_vegetation = c6_sim::model::OriginalVegetation::Absent;
     }
+    // Rebuild the founding value for the coastline added by this fixture.
+    sim.game.cities.get_mut(city).unwrap().naval_access = None;
+    let access = canals::naval_access(&sim.rules, &sim.game, center);
+    sim.game.cities.get_mut(city).unwrap().naval_access = Some(access);
     let builder = sim.game.units.insert(Unit {
         owner: actor,
         kind: "builder".into(),
