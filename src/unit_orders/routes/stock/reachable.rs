@@ -3,9 +3,9 @@ use crate::{
     MovementPoints,
     content::STOCK_RULESET_ID,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Game, PlayerKind},
+    model::{Game, PlayerKind, Plot},
     query::{
-        self, Landing, OccupancyLayer,
+        self, Landing,
         movement::{self, observed::Facts},
     },
     rules::{Domain, Ruleset},
@@ -110,6 +110,43 @@ impl Arrival {
     }
 }
 
+/// Plots with hostile combat in the mover's stock location layer and whether it is visible.
+fn hostile_combat_by_plot(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    mover: UnitId,
+) -> BTreeMap<PlotId, bool> {
+    let Some(layer) = facts
+        .owned_unit(mover)
+        .and_then(|unit| rules.stock_unit_location_layer(&unit.kind))
+    else {
+        return BTreeMap::new();
+    };
+    let mut combat = BTreeMap::new();
+    for (id, unit) in facts.game.units.iter() {
+        if unit.hp > 0
+            && facts.at_war(unit.owner)
+            && rules.stock_unit_location_layer(&unit.kind) == Some(layer)
+            && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+                definition.melee > 0 || definition.ranged > 0 || definition.bombard > 0
+            })
+        {
+            let visible = combat.entry(unit.plot).or_insert(false);
+            *visible =
+                *visible || crate::visibility::unit_visible(rules, facts.game, facts.actor(), id);
+        }
+    }
+    combat
+}
+
+fn hostile_district(rules: &Ruleset, facts: Facts<'_>, tile: &Plot) -> bool {
+    // City Center and Encampment have positive definition HitPoints. The
+    // operation also pays for an Encampment that is pillaged or under construction.
+    tile.owner.is_some_and(|owner| facts.at_war(owner))
+        && (tile.city.is_some()
+            || movement::defensible_district_on_tile(rules, facts.game, tile).is_some())
+}
+
 fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
     let operation = matches!(search.goal, Goal::OperationReachability);
     let facts = search.facts;
@@ -157,6 +194,9 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
     if operation {
         insertion_order.push(origin.plot);
     }
+    // Operation reachability uses live combat for arrival cost and visible
+    // combat for stopping expansion. Free City Wander uses disclosed landings.
+    let hostile_combat = operation.then(|| hostile_combat_by_plot(rules, facts, id));
     let mut labels = BTreeMap::from([(start.plot, start)]);
     let mut open = StockOpen(VecDeque::from([(start.priority(), start.plot)]));
     while let Some((_, plot)) = open.pop() {
@@ -169,23 +209,33 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
             }
         }
         let parent_revealed = facts.player.discovered.contains(&plot);
-        if parent.terminal || (plot != origin.plot && !parent_revealed) {
+        if parent.terminal
+            || (plot != origin.plot && !parent_revealed)
+            || hostile_combat
+                .as_ref()
+                .and_then(|combat| combat.get(&plot))
+                .copied()
+                .unwrap_or(false)
+        {
             continue;
         }
         search.set_position(super::Position {
             plot,
             embarked: parent.embarked,
         });
-        let controlled = !operation
-            && plot != origin.plot
-            && movement::stock_route_controlled(
-                rules,
-                facts,
-                false,
-                &search.members,
-                (plot, None),
-                None,
-            );
+        let controlled = plot != origin.plot
+            && if operation {
+                movement::stock_operation_route_controlled(rules, game, &search.members, plot)
+            } else {
+                movement::stock_route_controlled(
+                    rules,
+                    facts,
+                    false,
+                    &search.members,
+                    (plot, None),
+                    None,
+                )
+            };
         let mut surrounding = [PlotId(0); 6];
         let adjacent = stock_adjacent(geometry, plot, &mut surrounding);
         for edge in route_edges(adjacent, &[]) {
@@ -197,21 +247,18 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
                 continue;
             };
             let child = position.plot;
-            let hostile = landing == Landing::StopOnly
-                || search.occupants[&child].iter().any(|unit| {
-                    facts.at_war(unit.owner)
-                        && (!operation
-                            || search.members.iter().enumerate().any(|(i, (_, mover))| {
-                                let layer = OccupancyLayer::for_unit(
-                                    rules,
-                                    &mover.kind,
-                                    position.embarked & (1 << i) != 0,
-                                );
-                                layer.is_some_and(OccupancyLayer::is_surface_combat)
-                                    && layer
-                                        == OccupancyLayer::for_unit(rules, unit.kind, unit.embarked)
-                            }))
-                });
+            let tile = game
+                .board
+                .get(child)
+                .expect("reachable child is on the board");
+            let hostile = if let Some(combat) = &hostile_combat {
+                hostile_district(rules, facts, tile) || combat.contains_key(&child)
+            } else {
+                landing == Landing::StopOnly
+                    || search.occupants[&child]
+                        .iter()
+                        .any(|unit| facts.at_war(unit.owner))
+            };
             if controlled && !hostile {
                 continue;
             }
@@ -223,21 +270,11 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
             } else {
                 MovementPoints::ONE
             };
-            let slowed = operation
-                && !hostile
-                && movement::stock_route_controlled(
-                    rules,
-                    facts,
-                    false,
-                    &search.members,
-                    (child, None),
-                    None,
-                );
             let (mut travel, mut charged) = parent.travel.step(
                 price,
                 parent.travel.remaining.is_empty().then_some(full),
                 None,
-                slowed,
+                false,
                 plot == origin.plot,
             );
             if travel.turn > REACHABLE_TURNS {
@@ -248,10 +285,6 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
                     MovementPoints::from_quarters(charged.quarters() + travel.remaining.quarters());
                 travel.remaining = MovementPoints::ZERO;
             }
-            let tile = game
-                .board
-                .get(child)
-                .expect("reachable child is on the board");
             let adjustment = (if operation && revealed { 2 } else { 3 })
                 + if travel.remaining.is_empty() {
                     let outside = revealed && tile.owner != Some(facts.actor());
@@ -272,7 +305,7 @@ fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
                     .score
                     .plus(StockScore::movement(charged))
                     .plus(StockScore::points(adjustment)),
-                terminal: hostile,
+                terminal: !operation && hostile,
             };
             match labels.entry(child) {
                 Entry::Vacant(entry) => {
@@ -305,7 +338,8 @@ mod tests {
     use super::*;
     use crate::{
         hex::Board,
-        model::{City, Plot, Unit},
+        model::{City, District, Terrain, Unit},
+        production::ConstructionStatus,
         setup::{GameConfig, new_game},
     };
 
@@ -328,6 +362,7 @@ mod tests {
         game.board = board;
         game.units = Default::default();
         game.cities = Default::default();
+        game.districts = Default::default();
         game.systems.geography = Default::default();
         game.systems.entity_knowledge = Default::default();
         for (_, player) in game.players.iter_mut() {
@@ -418,6 +453,272 @@ mod tests {
             },
             id,
         )
+    }
+
+    fn defense_fixture(board: Board, origin: PlotId) -> (Ruleset, Game, UnitId) {
+        let (rules, mut game, mover) = fixture(board, origin);
+        game.players.get_mut(FREE_CITIES).unwrap().kind = PlayerKind::CityState;
+        game.diplomacy.relation_mut(FREE_CITIES, RIVAL).at_war = true;
+        (rules, game, mover)
+    }
+
+    fn enemy_district(
+        game: &mut Game,
+        kind: &str,
+        plot: PlotId,
+        center: PlotId,
+        construction: ConstructionStatus,
+        pillaged: bool,
+    ) -> CityId {
+        let city = crate::lifecycle::insert_city(
+            game,
+            City {
+                owner: RIVAL,
+                plot: center,
+                hp: 200,
+                territory: [center, plot].into_iter().collect(),
+                ..Default::default()
+            },
+        );
+        let center_tile = game.board.get_mut(center).unwrap();
+        center_tile.city = Some(city);
+        center_tile.owner = Some(RIVAL);
+        let id = game.insert_district(District {
+            city,
+            kind: kind.into(),
+            plot,
+            construction,
+            pillaged,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(id);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(RIVAL);
+        tile.district = Some(id);
+        game.players
+            .get_mut(FREE_CITIES)
+            .unwrap()
+            .known_plots
+            .insert(plot, tile.clone());
+        city
+    }
+
+    fn operation_arrivals(rules: &Ruleset, game: &Game, id: UnitId) -> BTreeMap<PlotId, Arrival> {
+        let facts = Facts {
+            game,
+            actor: FREE_CITIES,
+            player: game.players.get(FREE_CITIES).unwrap(),
+        };
+        let mut search =
+            RouteSearch::new(rules, facts, false, id, Goal::OperationReachability, true).unwrap();
+        reachable(&mut search, id)
+            .into_iter()
+            .map(|arrival| (arrival.plot, arrival))
+            .collect()
+    }
+
+    #[test]
+    fn operation_can_continue_from_empty_hostile_district_on_the_next_turn() {
+        let [a, b, c, wall, rival_city] = [0, 1, 2, 3, 4].map(PlotId);
+        for (kind, center, construction, pillaged, visible) in [
+            ("city_center", b, ConstructionStatus::Complete, false, true),
+            (
+                "encampment",
+                rival_city,
+                ConstructionStatus::Complete,
+                false,
+                true,
+            ),
+            (
+                "encampment",
+                rival_city,
+                ConstructionStatus::Complete,
+                true,
+                true,
+            ),
+            (
+                "encampment",
+                rival_city,
+                ConstructionStatus::Placed,
+                false,
+                true,
+            ),
+            (
+                "encampment",
+                rival_city,
+                ConstructionStatus::Complete,
+                false,
+                false,
+            ),
+        ] {
+            let mut board = Board::new(5, 1, false, Plot::default());
+            board.get_mut(wall).unwrap().terrain = Terrain::Mountain;
+            let (rules, mut game, mover) = defense_fixture(board, a);
+            enemy_district(&mut game, kind, b, center, construction, pillaged);
+            if !visible {
+                let player = game.players.get_mut(FREE_CITIES).unwrap();
+                player.visible.remove(&b);
+                let remembered = player.known_plots.get_mut(&b).unwrap();
+                remembered.owner = None;
+                remembered.district = None;
+            }
+            let arrivals = operation_arrivals(&rules, &game, mover);
+            assert_eq!(arrivals[&b].travel.turn, 1);
+            assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ZERO);
+            assert_eq!(arrivals[&b].score.0 / 256, 2009);
+            assert_eq!(arrivals[&c].travel.turn, 2);
+        }
+    }
+
+    #[test]
+    fn operation_spends_movement_on_hidden_hostile_combat_but_stops_at_visible_combat() {
+        let [a, b, c] = [0, 1, 2].map(PlotId);
+        let (rules, mut game, mover) = defense_fixture(Board::new(3, 1, false, Plot::default()), a);
+        add_warrior(&mut game, RIVAL, b);
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ZERO);
+        assert!(!arrivals.contains_key(&c));
+
+        game.players
+            .get_mut(FREE_CITIES)
+            .unwrap()
+            .visible
+            .remove(&b);
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ZERO);
+        assert_eq!(arrivals[&c].travel.turn, 2);
+    }
+
+    #[test]
+    fn operation_does_not_spend_extra_movement_on_an_enemy_builder() {
+        let [a, b, c] = [0, 1, 2].map(PlotId);
+        let (rules, mut game, mover) = defense_fixture(Board::new(3, 1, false, Plot::default()), a);
+        crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: RIVAL,
+                kind: "builder".into(),
+                plot: b,
+                hp: 100,
+                ..Default::default()
+            },
+        );
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ONE);
+        assert_eq!(arrivals[&c].travel.turn, 1);
+    }
+
+    #[test]
+    fn operation_stops_at_visible_aircraft_in_the_same_stock_layer() {
+        let [a, b, c] = [0, 1, 2].map(PlotId);
+        let (rules, mut game, mover) = defense_fixture(Board::new(3, 1, false, Plot::default()), a);
+        let city = enemy_district(
+            &mut game,
+            "city_center",
+            b,
+            b,
+            ConstructionStatus::Complete,
+            false,
+        );
+        let aircraft = crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: RIVAL,
+                kind: "fighter".into(),
+                plot: b,
+                hp: 100,
+                ..Default::default()
+            },
+        );
+        game.systems.air.pair_aircraft(
+            &rules,
+            aircraft,
+            crate::air::Aircraft {
+                base: crate::air::Base::City(city),
+                patrol: None,
+            },
+        );
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ZERO);
+        assert!(!arrivals.contains_key(&c));
+    }
+
+    fn controlled_corridor(a: PlotId, b: PlotId, c: PlotId) -> (Board, PlotId) {
+        let mut board = Board::new(
+            5,
+            3,
+            false,
+            Plot {
+                terrain: Terrain::Mountain,
+                ..Default::default()
+            },
+        );
+        let source = *board
+            .neighbors(b)
+            .iter()
+            .find(|&&plot| {
+                board.distance(a, plot).is_some_and(|distance| distance > 1)
+                    && board.distance(c, plot).is_some_and(|distance| distance > 1)
+            })
+            .unwrap();
+        for plot in [a, b, c, source] {
+            board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+        }
+        (board, source)
+    }
+
+    #[test]
+    fn operation_keeps_movement_on_entering_control_and_only_expands_toward_hostiles() {
+        let [a, b, c] = [6, 7, 13].map(PlotId);
+        let (board, source) = controlled_corridor(a, b, c);
+        let (rules, mut game, mover) = defense_fixture(board, a);
+        add_warrior(&mut game, RIVAL, source);
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ONE);
+        assert_eq!(arrivals[&source].travel.remaining, MovementPoints::ZERO);
+        assert!(!arrivals.contains_key(&c));
+
+        game.board.get_mut(b).unwrap().hills = true;
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ZERO);
+        assert_eq!(arrivals[&source].travel.turn, 2);
+        assert!(!arrivals.contains_key(&c));
+
+        enemy_district(
+            &mut game,
+            "encampment",
+            c,
+            PlotId(14),
+            ConstructionStatus::Placed,
+            false,
+        );
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&c].travel.turn, 2);
+        assert_eq!(arrivals[&c].travel.remaining, MovementPoints::ZERO);
+    }
+
+    #[test]
+    fn operation_applies_control_from_an_adjacent_fogged_defensive_district() {
+        let [a, b, c, rival_city] = [6, 7, 13, 14].map(PlotId);
+        let (board, source) = controlled_corridor(a, b, c);
+        let (rules, mut game, mover) = defense_fixture(board, a);
+        enemy_district(
+            &mut game,
+            "encampment",
+            source,
+            rival_city,
+            ConstructionStatus::Complete,
+            false,
+        );
+        game.players
+            .get_mut(FREE_CITIES)
+            .unwrap()
+            .visible
+            .remove(&source);
+        let arrivals = operation_arrivals(&rules, &game, mover);
+        assert_eq!(arrivals[&b].travel.remaining, MovementPoints::ONE);
+        assert_eq!(arrivals[&source].travel.remaining, MovementPoints::ZERO);
+        assert!(!arrivals.contains_key(&c));
     }
 
     #[test]

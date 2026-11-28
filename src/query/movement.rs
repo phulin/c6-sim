@@ -2504,24 +2504,47 @@ pub(crate) fn stock_route_controlled(
     target: (PlotId, Option<PlotId>),
     arrival: Option<u8>,
 ) -> bool {
+    stock_route_controller(rules, facts.game, members, arrival).is_some_and(
+        |(id, mover, domain)| {
+            stock_fact_zone_of_control(rules, facts, published, (id, mover), target, domain)
+        },
+    )
+}
+
+/// Operation reachability uses live defensive districts and visible combat projectors.
+pub(crate) fn stock_operation_route_controlled(
+    rules: &Ruleset,
+    game: &Game,
+    members: &[(UnitId, Unit)],
+    plot: PlotId,
+) -> bool {
+    stock_route_controller(rules, game, members, None).is_some_and(|(id, mover, domain)| {
+        stock_truth_zone_of_control(rules, game, (id, mover), (plot, None), domain, |source| {
+            crate::visibility::unit_visible(rules, game, mover.owner, source)
+        })
+    })
+}
+
+fn stock_route_controller<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    members: &'a [(UnitId, Unit)],
+    arrival: Option<u8>,
+) -> Option<(UnitId, &'a Unit, Domain)> {
     let id = members[0].0;
-    if formation_ignores_zone_of_control(rules, facts.game, id) {
-        return false;
+    if formation_ignores_zone_of_control(rules, game, id) {
+        return None;
     }
-    let first = control_member(facts.game, id);
-    let Some((_, mover)) = members.iter().find(|(id, _)| *id == first) else {
-        return false;
-    };
-    stock_control_domain(
+    let first = control_member(game, id);
+    let (_, mover) = members.iter().find(|(id, _)| *id == first)?;
+    let domain = stock_control_domain(
         rules,
         members.iter().enumerate().map(|(index, (_, unit))| {
             let embarked = arrival.map_or(unit.embarked, |bits| bits & (1 << index) != 0);
             (unit, embarked)
         }),
-    )
-    .is_some_and(|domain| {
-        stock_fact_zone_of_control(rules, facts, published, (first, mover), target, domain)
-    })
+    )?;
+    Some((first, mover, domain))
 }
 
 fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
