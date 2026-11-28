@@ -677,10 +677,10 @@ fn ready_unit(game: &Game, actor: PlayerId, id: UnitId) -> Option<ReadyUnit<'_>>
         return None;
     }
     let unit = game.units.unplaced(id)?;
-    let progress = unit.upgrade.as_ref()?;
+    let progress = unit.promotion_progress()?;
     let movement = unit.readiness?.movement;
     if unit.owner != actor
-        || progress.hp <= 0
+        || unit.hp() <= 0
         || movement.is_empty()
         || !(progress.promotion_ready
             || progress.experience >= experience_threshold(game, progress.promotion_level))
@@ -690,7 +690,7 @@ fn ready_unit(game: &Game, actor: PlayerId, id: UnitId) -> Option<ReadyUnit<'_>>
     Some(ReadyUnit {
         kind: &unit.kind,
         selected: &progress.promotions,
-        hp: progress.hp,
+        hp: unit.hp(),
         movement,
         level: progress.promotion_level,
         remaining_placed_credits: None,
@@ -806,11 +806,13 @@ impl Plan {
             u.movement = self.movement;
         } else {
             let unit = game.units.unplaced_mut(self.unit).unwrap();
-            let progress = unit.upgrade.as_mut().unwrap();
+            let progress = unit.promotion_progress_mut().unwrap();
             progress.promotion_level = self.next_level;
             progress.promotion_ready = false;
             progress.promotions.insert_id(self.promotion);
-            progress.hp = self.hp;
+            if let Some(upgrade) = &mut unit.upgrade {
+                upgrade.hp = self.hp;
+            }
             unit.readiness.as_mut().unwrap().movement = self.movement;
         }
         crate::research_boosts::record(

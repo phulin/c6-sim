@@ -745,6 +745,9 @@ fn purchased_and_upgraded_unit_strength_outlives_the_unit_and_snapshot() {
         .unwrap()
         .technologies
         .insert("military_tactics".into());
+    finish_stock_round(&mut sim);
+    finish_activation(&mut sim);
+    assert_eq!(sim.game.active_player, owner);
     let spearman = upgrade_replacement::upgrade(&mut sim, owner, spearman);
     let strength = sim.rules.units["pikeman"].melee + 10;
     assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);

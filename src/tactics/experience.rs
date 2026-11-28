@@ -98,20 +98,61 @@ pub(crate) fn award_experience_to_next_promotion(rules: &Ruleset, game: &mut Gam
     }
 }
 
+/// Both sources fill the same promotion interval for a unit trained by a city.
+pub(crate) fn award_stock_city_training_experience(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    owner: PlayerId,
+    id: UnitId,
+) {
+    if crate::diplomacy::trained_unit_experience(game, city) == 0
+        && !crate::diplomacy::alliance_free_promotion(game, owner)
+    {
+        return;
+    }
+    if let Some(unit) = game.units.unplaced(id) {
+        if experience_unit_definition_for(rules, game, unit.owner, &unit.kind).is_some() {
+            let experience = experience_threshold(game, 0);
+            game.units
+                .unplaced_mut(id)
+                .unwrap()
+                .training
+                .promotion_progress = Some(UnplacedPromotionProgress {
+                experience,
+                ..Default::default()
+            });
+        }
+    } else {
+        award_experience_to_next_promotion(rules, game, id);
+    }
+}
+
 fn experience_unit_definition<'a>(
     rules: &'a Ruleset,
     game: &Game,
     unit: &Unit,
 ) -> Option<&'a UnitDef> {
-    if unit.hp <= 0
-        || game
-            .players
-            .get(unit.owner)
-            .is_none_or(|player| player.kind == PlayerKind::Barbarian)
+    if unit.hp <= 0 {
+        return None;
+    }
+    experience_unit_definition_for(rules, game, unit.owner, &unit.kind)
+}
+
+fn experience_unit_definition_for<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    kind: &UnitKind,
+) -> Option<&'a UnitDef> {
+    if game
+        .players
+        .get(owner)
+        .is_none_or(|player| player.kind == PlayerKind::Barbarian)
     {
         return None;
     }
-    rules.units.get_kind(&unit.kind).filter(|definition| {
+    rules.units.get_kind(kind).filter(|definition| {
         !matches!(
             definition.class,
             UnitClass::Civilian
@@ -378,19 +419,51 @@ pub(crate) fn record_training_experience(
     id: UnitId,
 ) {
     let kind = game.units.get(id).unwrap().kind.as_str();
-    let sources = crate::modifier::building_training_experience_sources(rules, game, city, kind);
+    let training = training_experience_instruction(rules, game, city, kind);
     let unit = game.units.get_mut(id).unwrap();
+    unit.permanent_abilities
+        .extend(training.permanent_abilities);
+    unit.training_experience_percent = unit
+        .training_experience_percent
+        .saturating_add(training.experience_percent);
+}
+
+fn training_experience_instruction(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+) -> UnitTraining {
+    let sources = crate::modifier::building_training_experience_sources(rules, game, city, kind);
+    let mut training = UnitTraining::default();
     let mut total = 0;
     let mut named_total = 0;
     for source in sources {
         total += source.total;
         if let Some((ability, amount)) = source.ability {
-            unit.permanent_abilities.insert(ability, amount);
+            training.permanent_abilities.insert(ability, amount);
             named_total += i64::from(amount);
         }
     }
-    let residual = total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) - named_total;
-    unit.training_experience_percent = unit.training_experience_percent.saturating_add(residual);
+    training.experience_percent =
+        total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) - named_total;
+    training
+}
+
+pub(crate) fn completed_unit_training(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+) -> UnitTraining {
+    let mut training = training_experience_instruction(rules, game, city, kind);
+    let (movement, ability) = training_movement_instruction(rules, game, city, kind);
+    training.movement_bonus = movement;
+    if let Some((ability, amount)) = ability {
+        training.permanent_abilities.insert(ability, amount);
+        training.movement_bonus -= amount;
+    }
+    training
 }
 
 /// Experience modifiers retained by an individual unit.

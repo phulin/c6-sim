@@ -1364,10 +1364,32 @@ pub(crate) struct UnplacedUnit {
     pub(crate) religion: Option<ReligionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) upgrade: Option<UnitUpgradeProgress>,
+    #[serde(default, skip_serializing_if = "UnitTraining::is_empty")]
+    pub(crate) training: UnitTraining,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) readiness: Option<UnplacedUnitReadiness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) original_owner: Option<PlayerId>,
+}
+
+/// Instruction granted by a city when a unit finishes training.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct UnitTraining {
+    pub(crate) experience_percent: i64,
+    pub(crate) movement_bonus: i32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) permanent_abilities: BTreeMap<PermanentUnitAbility, i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) promotion_progress: Option<UnplacedPromotionProgress>,
+}
+
+impl UnitTraining {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.experience_percent == 0
+            && self.movement_bonus == 0
+            && self.permanent_abilities.is_empty()
+            && self.promotion_progress.is_none()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -1381,6 +1403,20 @@ impl UnplacedUnit {
         self.upgrade.as_ref().map_or(100, |progress| progress.hp)
     }
 
+    pub(crate) fn promotion_progress(&self) -> Option<&UnplacedPromotionProgress> {
+        match &self.upgrade {
+            Some(upgrade) => Some(&upgrade.promotion_progress),
+            None => self.training.promotion_progress.as_ref(),
+        }
+    }
+
+    pub(crate) fn promotion_progress_mut(&mut self) -> Option<&mut UnplacedPromotionProgress> {
+        match &mut self.upgrade {
+            Some(upgrade) => Some(&mut upgrade.promotion_progress),
+            None => self.training.promotion_progress.as_mut(),
+        }
+    }
+
     pub(crate) fn reset_readiness(&mut self, readiness: UnplacedUnitReadiness) {
         self.readiness = Some(readiness);
         if let Some(progress) = &mut self.upgrade {
@@ -1389,27 +1425,38 @@ impl UnplacedUnit {
     }
 
     pub(crate) fn training_movement_bonus(&self) -> i32 {
-        self.upgrade.as_ref().map_or(0, |progress| {
-            permanent_ability_total(
-                &progress.permanent_abilities,
-                PermanentAbilityEffect::TrainingMovement,
-                0,
-            )
-        })
+        let (abilities, base) = self.upgrade.as_ref().map_or(
+            (
+                &self.training.permanent_abilities,
+                self.training.movement_bonus,
+            ),
+            |progress| (&progress.permanent_abilities, 0),
+        );
+        permanent_ability_total(
+            abilities,
+            PermanentAbilityEffect::TrainingMovement,
+            i64::from(base),
+        )
     }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct UnplacedPromotionProgress {
+    pub(crate) experience: u32,
+    pub(crate) promotions: crate::tactics::PromotionSet,
+    pub(crate) promotion_level: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) promotion_ready: bool,
 }
 
 /// Progress retained by an upgrade even if its successor cannot enter the map.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct UnitUpgradeProgress {
     pub(crate) hp: i32,
-    pub(crate) experience: u32,
+    #[serde(flatten)]
+    pub(crate) promotion_progress: UnplacedPromotionProgress,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub(crate) upgrade_experience_modifier_q8: u64,
-    pub(crate) promotions: crate::tactics::PromotionSet,
-    pub(crate) promotion_level: u32,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) promotion_ready: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     permanent_abilities: BTreeMap<PermanentUnitAbility, i32>,
     upgrade_finished_moves: bool,
@@ -1424,11 +1471,13 @@ impl UnitUpgradeProgress {
     ) -> Self {
         Self {
             hp: unit.hp,
-            experience: unit.experience,
+            promotion_progress: UnplacedPromotionProgress {
+                experience: unit.experience,
+                promotions: unit.promotions.clone(),
+                promotion_level,
+                promotion_ready: unit.promotion_ready,
+            },
             upgrade_experience_modifier_q8: 0,
-            promotions: unit.promotions.clone(),
-            promotion_level,
-            promotion_ready: unit.promotion_ready,
             permanent_abilities: unit
                 .permanent_abilities
                 .iter()
@@ -1444,10 +1493,10 @@ impl UnitUpgradeProgress {
 
     pub(crate) fn apply_to(self, unit: &mut Unit) {
         unit.hp = self.hp;
-        unit.experience = self.experience;
+        unit.experience = self.promotion_progress.experience;
         unit.upgrade_experience_modifier_q8 = self.upgrade_experience_modifier_q8;
-        unit.promotions = self.promotions;
-        unit.promotion_ready |= self.promotion_ready;
+        unit.promotions = self.promotion_progress.promotions;
+        unit.promotion_ready |= self.promotion_progress.promotion_ready;
         for (ability, amount) in self.permanent_abilities {
             unit.permanent_abilities.entry(ability).or_insert(amount);
         }
@@ -1858,7 +1907,7 @@ impl UnitStore {
             ..Unit::default()
         };
         let progress = registration.upgrade.expect("unplaced upgrade progress");
-        let level = progress.promotion_level;
+        let level = progress.promotion_progress.promotion_level;
         progress.apply_to(&mut unit);
         let plot_entry = Some(self.next_plot_entry(plot));
         self.store.fill_reserved(

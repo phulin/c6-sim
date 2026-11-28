@@ -2042,7 +2042,9 @@ pub(crate) fn unplaced_movement_allowance(
             _ => None,
         })
         .sum::<i32>();
-    let promotions = unit.upgrade.as_ref().map(|progress| &progress.promotions);
+    let promotions = unit
+        .promotion_progress()
+        .map(|progress| &progress.promotions);
     let movement = definition.movement
         + modifier_movement
         + unit.training_movement_bonus()

@@ -262,7 +262,12 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
             // readiness adds to the initial budget, not permanent Ordu stats.
             let start_bonus = i32::from(kind == "heavy_chariot");
             let initial = movement(&sim, id).with_whole_bonus(start_bonus);
-            assert_eq!(u.movement, initial, "{kind} purchase={purchased}");
+            let remaining = if purchased {
+                c6_sim::MovementPoints::ZERO
+            } else {
+                initial
+            };
+            assert_eq!(u.movement, remaining, "{kind} purchase={purchased}");
             assert_eq!(u.movement_start, Some(initial));
         }
     }

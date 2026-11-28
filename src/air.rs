@@ -861,7 +861,8 @@ fn settle_plotless_stock_rebase(
         movement: crate::query::unplaced_movement_allowance(rules, game, id, unit),
         attacks_remaining: crate::tactics::attacks_per_turn_with_promotions(
             game,
-            unit.upgrade.as_ref().map(|progress| &progress.promotions),
+            unit.promotion_progress()
+                .map(|progress| &progress.promotions),
         ),
     });
     if rebase::unplaced_landing(rules, game, unit, plot) {

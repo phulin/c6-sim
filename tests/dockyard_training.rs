@@ -209,6 +209,231 @@ fn ships_train_from_production_and_purchase_including_carriers_not_land() {
         }
     }
 }
+
+fn dockyard_with_promotion_sources() -> (Simulator, CityId, DistrictId) {
+    use c6_sim::diplomacy::{self, Alliance, AllianceKind, GovernorKind};
+
+    let (mut sim, city, dockyard) = fixture();
+    let actor = sim.game.active_player;
+    let ally = PlayerId(1);
+    sim.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(actor, ally),
+        Alliance {
+            a: actor,
+            b: ally,
+            kind: AllianceKind::Military,
+            experience: 24_000,
+            until: sim.game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: GovernorKind::Victor.into(),
+            city: Some(city),
+            promotions: ["garrison_commander".into(), "embrasure".into()]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        });
+    sim.game.cities.get_mut(city).unwrap().governor = Some("victor".into());
+    assert!(diplomacy::alliance_free_promotion(&sim.game, actor));
+    assert_eq!(diplomacy::trained_unit_experience(&sim.game, city), 15);
+    (sim, city, dockyard)
+}
+
+#[test]
+fn stock_ship_keeps_dockyard_training_when_production_cannot_place_it() {
+    let (mut sim, city, dockyard) = dockyard_with_promotion_sources();
+    let actor = sim.game.active_player;
+    let site = sim.game.districts.get(dockyard).unwrap().plot;
+    let first = train(&mut sim, city, "galley", false);
+    let base_movement = sim.rules.units["galley"].movement;
+    let first_ship = sim.game.units.get(first).unwrap();
+    assert_eq!(first_ship.experience, 15);
+    assert_eq!(first_ship.training_movement_bonus(), 1);
+    let placed_initial_movement = first_ship.movement;
+    assert_eq!(tactics::free_promotion_count(&sim.game, first), 0);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .overflow = 0.into();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.remove("shipbuilding");
+    let harbor = sim.game.districts.get_mut(dockyard).unwrap();
+    for building in ["lighthouse", "shipyard", "seaport"] {
+        harbor.buildings.install(building.into());
+    }
+    let item = Production::Unit("galley".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    let next = Production::Building("monument".into());
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: production::QueueEdit::Append { item: next.clone() },
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost + 100).unwrap();
+    // Keep the Dockyard as the factory's selected site, then make it impassable.
+    let city_center = sim.game.cities.get(city).unwrap().plot;
+    sim.game.units.get_mut(first).unwrap().plot = city_center;
+    sim.game.board.get_mut(site).unwrap().feature = Some(Feature::Ice);
+    let mut events = Vec::new();
+    assert!(engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut events,
+    ));
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("completed galley"))
+    );
+    let home = sim.game.cities.get(city).unwrap();
+    assert_eq!(home.production.as_ref(), Some(&next));
+    assert!(home.production_bank.investment(&item).is_none());
+    assert_eq!(home.production_bank.overflow, 100);
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(player.boosted_techs.contains("shipbuilding"));
+
+    let view = sim.player_view().unwrap();
+    let (id, registration) = view.owned_unplaced_units().next().unwrap();
+    assert_eq!(registration.kind, "galley");
+    assert_eq!(
+        registration.movement,
+        Some(c6_sim::MovementPoints::from_whole(base_movement))
+    );
+    assert_eq!(registration.attacks_remaining, Some(1));
+    assert_eq!(view.owned_unplaced_units().count(), 1);
+    assert!(view.owned_unit(id).is_none());
+    sim.game.board.get_mut(site).unwrap().feature = None;
+    let saved: serde_json::Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let unit = &saved["game"]["units"]["unplaced"][id.0.to_string()];
+    assert!(unit.get("plot").is_none());
+    assert_eq!(unit["training"]["promotion_progress"]["experience"], 15);
+    assert_eq!(unit["training"]["promotion_progress"]["promotion_level"], 0);
+    assert_eq!(
+        unit["training"]["permanent_abilities"],
+        serde_json::json!({
+            "LighthouseExperience": 25,
+            "ShipyardExperience": 25,
+            "SeaportExperience": 25,
+            "RoyalNavyDockyardMovement": 1,
+        }),
+    );
+    let mut restored =
+        Simulator::from_snapshot_json(sim.rules.clone(), &saved.to_string()).unwrap();
+    let promote = Command::System(SystemCommand::Tactics(tactics::Command::Promote {
+        unit: id,
+        promotion: "helmsman".into(),
+    }));
+    let view = restored.player_view().unwrap();
+    assert!(view.allows(&promote).unwrap());
+    assert!(view.action_space().unwrap().contains(&promote));
+    restored.execute(actor, promote).unwrap();
+    let view = restored.player_view().unwrap();
+    assert_eq!(
+        view.owned_unplaced_unit(id).unwrap().movement,
+        Some(c6_sim::MovementPoints::ZERO)
+    );
+    assert_eq!(view.promotion_options(id).count(), 0);
+    restored.game.districts.get_mut(dockyard).unwrap().pillaged = true;
+    next_activation(&mut restored, actor);
+    let view = restored.player_view().unwrap();
+    assert_eq!(
+        view.owned_unplaced_unit(id).unwrap().movement,
+        Some(c6_sim::MovementPoints::from_whole(base_movement + 2))
+    );
+    assert_eq!(view.promotion_options(id).count(), 0);
+    assert_eq!(
+        placed_initial_movement,
+        c6_sim::MovementPoints::from_whole(base_movement)
+    );
+    assert_eq!(
+        restored.game.units.get(first).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(base_movement + 1)
+    );
+}
+
+#[test]
+fn stock_ship_keeps_dockyard_training_when_purchase_cannot_place_it() {
+    let (mut sim, city, dockyard) = dockyard_with_promotion_sources();
+    let actor = sim.game.active_player;
+    let placed = train(&mut sim, city, "galley", true);
+    let unit = sim.game.units.get(placed).unwrap();
+    assert_eq!(unit.experience, 15);
+    assert_eq!(unit.movement, c6_sim::MovementPoints::ZERO);
+    assert_eq!(unit.attacks_remaining, 1);
+
+    let site = sim.game.districts.get(dockyard).unwrap().plot;
+    let city_center = sim.game.cities.get(city).unwrap().plot;
+    sim.game.units.get_mut(placed).unwrap().plot = city_center;
+    sim.game.board.get_mut(site).unwrap().feature = Some(Feature::Ice);
+    let district = sim.game.districts.get_mut(dockyard).unwrap();
+    district.buildings.install("lighthouse".into());
+    let item = Production::Unit("galley".into());
+    let gold = sim.game.players.get(actor).unwrap().gold.cents();
+    let cost = query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, false).unwrap();
+    sim.execute(
+        actor,
+        Command::Purchase {
+            city,
+            item,
+            currency: Currency::Gold,
+        },
+    )
+    .unwrap();
+    sim.game.board.get_mut(site).unwrap().feature = None;
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().gold.cents(),
+        gold - cost
+    );
+
+    let view = sim.player_view().unwrap();
+    let (id, unit) = view.owned_unplaced_units().next().unwrap();
+    assert_eq!(unit.kind, "galley");
+    assert_eq!(unit.movement, Some(c6_sim::MovementPoints::ZERO));
+    assert_eq!(unit.attacks_remaining, Some(1));
+    let saved = serde_json::to_value(&sim.game).unwrap();
+    assert_eq!(
+        saved["units"]["unplaced"][id.0.to_string()]["training"]["permanent_abilities"]["LighthouseExperience"],
+        25
+    );
+    let promote = Command::System(SystemCommand::Tactics(tactics::Command::Promote {
+        unit: id,
+        promotion: "helmsman".into(),
+    }));
+    assert!(!view.allows(&promote).unwrap());
+    assert!(sim.validate(actor, &promote).is_err());
+    next_activation(&mut sim, actor);
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.owned_unplaced_unit(id).unwrap().movement,
+        Some(c6_sim::MovementPoints::from_whole(
+            sim.rules.units["galley"].movement + 1
+        ))
+    );
+    assert!(view.allows(&promote).unwrap());
+    sim.execute(actor, promote).unwrap();
+}
+
 #[test]
 fn operation_conversion_and_custom_definition_control_future_training() {
     let (mut sim, city, district) = fixture();

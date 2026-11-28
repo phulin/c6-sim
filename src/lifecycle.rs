@@ -27,6 +27,31 @@ pub(crate) fn insert_unplaced_unit(game: &mut Game, owner: PlayerId, order: &Uni
     insert_unplaced(game, owner, order, None, None)
 }
 
+pub(crate) fn create_trained_unplaced_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    order: &UnitOrder,
+    training: UnitTraining,
+) -> UnitId {
+    let id = insert_unplaced_unit(game, owner, order);
+    crate::research_boosts::unit_registered(rules, game, owner, order.as_str());
+    // The factory initializes movement before the city's training bonuses apply.
+    let readiness = UnplacedUnitReadiness {
+        movement: crate::query::unplaced_movement_allowance(
+            rules,
+            game,
+            id,
+            game.units.unplaced(id).unwrap(),
+        ),
+        attacks_remaining: 1,
+    };
+    let unit = game.units.unplaced_mut(id).unwrap();
+    unit.reset_readiness(readiness);
+    unit.training = training;
+    id
+}
+
 pub(crate) fn insert_unplaced_religious_unit(
     game: &mut Game,
     owner: PlayerId,

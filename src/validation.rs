@@ -87,6 +87,13 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     };
                     require(valid, "invalid unplaced unit registration")?;
                     require(
+                        unit.training.is_empty()
+                            || (unit.upgrade.is_none()
+                                && unit.religion.is_none()
+                                && crate::formation_production::eligible(&rules.units[kind])),
+                        "invalid unplaced unit training",
+                    )?;
+                    require(
                         unit.upgrade.as_ref().is_none_or(|progress| {
                             unit.religion.is_none()
                                 && (air_upgrade
@@ -96,15 +103,20 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                                             Domain::Land | Domain::Sea
                                         )))
                                 && (1..=100).contains(&progress.hp)
-                                && crate::tactics::promotion_level_valid(
-                                    rules,
-                                    &unit.kind,
-                                    &progress.promotions,
-                                    unit.formation.size(),
-                                    progress.promotion_level,
-                                )
                         }),
                         "invalid unplaced upgrade progress",
+                    )?;
+                    require(
+                        unit.promotion_progress().is_none_or(|progress| {
+                            crate::tactics::promotion_level_valid(
+                                rules,
+                                &unit.kind,
+                                &progress.promotions,
+                                unit.formation.size(),
+                                progress.promotion_level,
+                            )
+                        }),
+                        "invalid unplaced promotion progress",
                     )?;
                 }
                 OwnerRosterUnit::Placed(_, None) => {}

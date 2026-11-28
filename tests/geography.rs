@@ -1,3 +1,5 @@
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use c6_sim::{
@@ -540,6 +542,7 @@ fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
         .unwrap();
     assert_eq!(unit.plot, deployment);
     assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
+    owner_activation::next_activation(&mut sim, actor);
     sim.execute(
         actor,
         Command::MoveUnit {

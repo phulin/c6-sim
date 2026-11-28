@@ -331,9 +331,6 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
             .find(|id| s.game.units.get(*id).unwrap().kind == "viking_longship")
             .unwrap();
         assert_eq!(s.game.units.get(id).unwrap().plot, PlotId(0));
-        assert_eq!(budget(&s, id), Mp::from_whole(3));
-        step(&mut s, id, PlotId(1));
-        assert_eq!(budget(&s, id), Mp::from_whole(2));
         production::select(
             &s.rules,
             &mut s.game,
@@ -341,6 +338,14 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
             Production::Unit("warrior".into()),
         )
         .unwrap();
+        if purchase {
+            assert_eq!(budget(&s, id), Mp::ZERO);
+            no_step(&mut s, id, PlotId(1));
+            activate(&mut s);
+        }
+        assert_eq!(budget(&s, id), Mp::from_whole(3));
+        step(&mut s, id, PlotId(1));
+        assert_eq!(budget(&s, id), Mp::from_whole(2));
         activate(&mut s);
         assert_eq!(budget(&s, id), Mp::from_whole(4));
     }

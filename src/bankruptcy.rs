@@ -111,8 +111,7 @@ fn disband_stock_units(
                     unit.promotions.len() + usize::from(spy_promotions)
                 }
                 crate::model::OwnerRosterUnit::Unplaced(unit, _) => unit
-                    .upgrade
-                    .as_ref()
+                    .promotion_progress()
                     .map_or(0, |progress| progress.promotions.len()),
             };
             // Each running minimum can independently change the choice.

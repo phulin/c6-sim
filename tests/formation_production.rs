@@ -1490,6 +1490,7 @@ fn spanish_naval_and_shaka_land_formations_use_their_early_civics() {
     for plot in s.game.board.neighbors(center) {
         s.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
+    s.game.cities.get_mut(city).unwrap().naval_access = Some(true);
     s.game.districts.get_mut(district).unwrap().pillaged = true;
     let fleet = order("galley", UnitFormation::CorpsOrFleet);
     let army = order("galley", UnitFormation::ArmyOrArmada);
@@ -1626,7 +1627,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         75
     );
     assert!(s.game.cities.get(city).unwrap().production.is_none());
-    // A separate command-driven purchase can immediately use the ordinary upgrade pipeline.
+    // The purchased corps can upgrade after movement refreshes.
     let (mut s, city, _) = fixture();
     let a = s.game.active_player;
     let old: Vec<_> = s.game.units.ids().collect();
@@ -1641,6 +1642,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
     .unwrap();
     let id = s.game.units.ids().find(|id| !old.contains(id)).unwrap();
     let experience = s.game.units.get(id).unwrap().training_experience_bonus();
+    next_activation(&mut s, a);
     s.game
         .players
         .get_mut(a)
@@ -1690,6 +1692,7 @@ fn purchased_corps_merges_with_single_into_army() {
                 .is_some_and(|u| u.owner == a && u.kind == "warrior")
         })
         .unwrap();
+    next_activation(&mut s, a);
     let center = s.game.units.get(corps).unwrap().plot;
     s.game.units.get_mut(single).unwrap().plot = s.game.board.neighbors(center)[1];
     s.execute(

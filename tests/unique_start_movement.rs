@@ -1000,7 +1000,7 @@ fn ownership_transfer_exhausts_without_fresh_bonus_and_next_activation_reevaluat
 }
 
 #[test]
-fn fresh_production_and_purchase_assign_the_same_initial_readiness() {
+fn fresh_production_and_purchase_record_the_same_initial_movement_allowance() {
     use c6_sim::{engine::Currency, model::Production, production};
     for purchase in [false, true] {
         let mut s = fixture();
@@ -1058,7 +1058,12 @@ fn fresh_production_and_purchase_assign_the_same_initial_readiness() {
             .copied()
             .find(|id| s.game.units.get(*id).unwrap().kind == "maryannu_chariot_archer")
             .unwrap();
-        assert_eq!(budget(&s, id), Mp::from_whole(5));
+        let initial_movement = if purchase {
+            Mp::ZERO
+        } else {
+            Mp::from_whole(5)
+        };
+        assert_eq!(budget(&s, id), initial_movement);
         assert_eq!(
             s.game.units.get(id).unwrap().movement_start,
             Some(Mp::from_whole(5))

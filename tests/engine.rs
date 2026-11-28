@@ -499,9 +499,11 @@ fn movement_modifiers_apply_on_spawn_and_next_activation_without_refunding_spent
     )
     .unwrap();
     let purchased = s.game.units.ids().find(|id| !old.contains(id)).unwrap();
+    let new_unit = s.game.units.get(purchased).unwrap();
+    assert_eq!(new_unit.movement, c6_sim::MovementPoints::ZERO);
     assert_eq!(
-        s.game.units.get(purchased).unwrap().movement,
-        c6_sim::MovementPoints::from_whole(base + 1)
+        new_unit.movement_start,
+        Some(c6_sim::MovementPoints::from_whole(base + 1))
     );
     s.game.units.get_mut(purchased).unwrap().hp = 80;
     s.execute(

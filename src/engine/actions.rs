@@ -2010,7 +2010,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         progress.upgrade_experience_modifier_q8 =
             crate::tactics::stock_upgrade_experience_modifier(rules, game, old_id, &old);
     }
-    let level = progress.promotion_level;
+    let level = progress.promotion_progress.promotion_level;
     let levy_positions: Vec<_> = game
         .systems
         .diplomacy
@@ -2221,6 +2221,11 @@ pub(super) fn spawn_unit_with_origin(
         .map_or((0, None), |city| {
             crate::tactics::training_movement_instruction(rules, game, city, key)
         });
+    let dockyard_after_readiness = movement_ability.filter(|(ability, _)| {
+        rules.id == STOCK_RULESET_ID
+            && source == UnitAcquisitionSource::Production
+            && *ability == crate::model::PermanentUnitAbility::RoyalNavyDockyardMovement
+    });
     let unit = Unit {
         owner: actor,
         kind: game.units.kind_for_key(key),
@@ -2230,7 +2235,10 @@ pub(super) fn spawn_unit_with_origin(
         attacks_remaining: 1,
         training_movement_bonus: training_movement
             - movement_ability.map_or(0, |(_, amount)| amount),
-        permanent_abilities: movement_ability.into_iter().collect(),
+        permanent_abilities: movement_ability
+            .filter(|_| dockyard_after_readiness.is_none())
+            .into_iter()
+            .collect(),
         charges: d
             .charges
             .saturating_add(civilization::unit_charge_bonus(
@@ -2258,7 +2266,11 @@ pub(super) fn spawn_unit_with_origin(
         game.units.get_mut(id).unwrap().charges = capacity;
     }
     let allowance = crate::readiness::movement_allowance(rules, game, id);
-    game.units.get_mut(id).unwrap().reset_movement(allowance);
+    let unit = game.units.get_mut(id).unwrap();
+    unit.reset_movement(allowance);
+    if let Some((ability, amount)) = dockyard_after_readiness {
+        unit.permanent_abilities.insert(ability, amount);
+    }
     if key == "spy" {
         crate::espionage::initialize(rules, game, id, actor);
     }
@@ -2289,13 +2301,17 @@ pub(super) fn spawn_unit_with_origin(
         && source.is_trained()
     {
         crate::tactics::record_training_experience(rules, game, city, id);
-        let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
-            + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
-        if credits > 0
-            && !crate::tactics::promotion_choices(rules, game.units.get(id).unwrap()).is_empty()
-        {
-            crate::tactics::grant_free_promotion(rules, game, id, credits)
-                .expect("promotion eligibility checked");
+        if rules.id == STOCK_RULESET_ID && crate::formation_production::eligible(d) {
+            crate::tactics::award_stock_city_training_experience(rules, game, city, actor, id);
+        } else {
+            let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
+                + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
+            if credits > 0
+                && !crate::tactics::promotion_choices(rules, game.units.get(id).unwrap()).is_empty()
+            {
+                crate::tactics::grant_free_promotion(rules, game, id, credits)
+                    .expect("promotion eligibility checked");
+            }
         }
         if d.domain == crate::rules::Domain::Sea && d.melee > 0 {
             crate::geography::grant_lysefjord_training_promotions(rules, game, id, city);
@@ -3227,10 +3243,15 @@ pub(super) fn complete_production(
             else {
                 unreachable!("unit completion requires a prepared deployment");
             };
+            let definition = &rules.units[k.as_str()];
+            let stock_trained_military = rules.id == STOCK_RULESET_ID
+                && matches!(
+                    source,
+                    ProductionSource::Production | ProductionSource::Purchase
+                )
+                && crate::formation_production::eligible(definition);
             crate::formation_production::pricing::record_city_unit(rules, game, actor, k.as_str());
-            if rules.units[k.as_str()].can_found
-                && crate::diplomacy::settler_consumes_population(game, city)
-            {
+            if definition.can_found && crate::diplomacy::settler_consumes_population(game, city) {
                 let c = game.cities.get_mut(city).unwrap();
                 let previous = c.population;
                 c.population = previous.saturating_sub(1).max(1);
@@ -3276,13 +3297,39 @@ pub(super) fn complete_production(
                     "City {} completed {k} without a legal deployment slot",
                     city.0
                 ));
-                crate::lifecycle::insert_unplaced_unit(game, actor, &k)
+                if stock_trained_military {
+                    let training =
+                        crate::tactics::completed_unit_training(rules, game, city, k.as_str());
+                    let id = crate::lifecycle::create_trained_unplaced_unit(
+                        rules, game, actor, &k, training,
+                    );
+                    crate::tactics::award_stock_city_training_experience(
+                        rules, game, city, actor, id,
+                    );
+                    id
+                } else {
+                    crate::lifecycle::insert_unplaced_unit(game, actor, &k)
+                }
             };
             if matches!(
                 source,
                 ProductionSource::Production | ProductionSource::Purchase
             ) {
                 crate::tactics::on_unit_created(rules, game, unit);
+            }
+            if stock_trained_military && source == ProductionSource::Purchase {
+                if let Some(unit) = game.units.get_mut(unit) {
+                    unit.movement = crate::MovementPoints::ZERO;
+                } else {
+                    let readiness = game
+                        .units
+                        .unplaced_mut(unit)
+                        .unwrap()
+                        .readiness
+                        .as_mut()
+                        .unwrap();
+                    readiness.movement = crate::MovementPoints::ZERO;
+                }
             }
         }
         Production::Building(k) => {
