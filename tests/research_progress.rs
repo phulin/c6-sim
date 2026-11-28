@@ -1262,6 +1262,31 @@ fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
 }
 
 #[test]
+fn authored_and_no_row_boosts_still_require_prerequisites_to_complete() {
+    for (key, authored_rules) in [("irrigation", true), ("scenario_research", false)] {
+        let mut sim = simulator();
+        let actor = sim.game.active_player;
+        let rules = Arc::make_mut(&mut sim.rules);
+        if authored_rules {
+            rules.id = "authored-boost-completion".into();
+            sim.game.ruleset_id = rules.id.clone();
+        } else {
+            let definition = rules.technologies["irrigation"].clone();
+            rules.technologies.insert(key.into(), definition);
+        }
+        let price = research::full_cost(&sim.rules, &sim.game, Technology, key).unwrap();
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.research.investments.insert(key.into(), price - 100);
+
+        assert!(research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap());
+        let player = sim.game.players.get(actor).unwrap();
+        assert!(Technology.boosted(player, key));
+        assert!(!Technology.completed(player, key));
+        assert_eq!(player.research.invested(key), price);
+    }
+}
+
+#[test]
 fn a_deferred_free_civic_preserves_banked_culture() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
@@ -1672,6 +1697,70 @@ fn food_harvest_dispatches_population_inspirations_in_stock_order() {
             assert_eq!(Civic.boosted(player, key), expected.contains(&key));
         }
     }
+}
+
+#[test]
+fn population_inspiration_completes_unselected_early_empire_without_foreign_trade() {
+    let mut sim = simulator();
+    let (actor, command) = opening_foundation(&sim);
+    sim.execute(actor, command).unwrap();
+    let key = "early_empire";
+    let price = research::full_cost(&sim.rules, &sim.game, Civic, key).unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let city = player.cities[0];
+    player.civic_research.selected = Some("code_of_laws".into());
+    player.civic_research.overflow = 13.into();
+    player
+        .civic_research
+        .investments
+        .insert("code_of_laws".into(), 125);
+    let expected_research = player.civic_research.clone();
+    // Seed a saved balance to test the completion rule with a missing prerequisite.
+    player
+        .civic_research
+        .investments
+        .insert(key.into(), price - 1000);
+    let saved = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+
+    let choose = Command::ChooseCivic { civic: key.into() };
+    assert_eq!(
+        sim.validate(actor, &choose),
+        Err(Error::Invalid("civic unavailable".into()))
+    );
+    sim.game.cities.get_mut(city).unwrap().population = 5;
+    let harvest = harvest_for_growth(&mut sim, actor, city);
+    let culture = sim
+        .game
+        .systems
+        .culture
+        .lifetime_culture
+        .get(&actor)
+        .copied()
+        .unwrap_or_default();
+    let report = sim.decision_session().execute(actor, harvest).unwrap();
+
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(Civic.boosted(player, key));
+    assert!(Civic.completed(player, key));
+    assert!(!Civic.completed(player, "foreign_trade"));
+    assert_eq!(player.civic_research, expected_research);
+    assert_eq!(
+        sim.game.systems.culture.lifetime_culture[&actor].hundredths(),
+        culture.hundredths() + 1000
+    );
+    let expected_events = [
+        "Research boost: early_empire",
+        "Completed civic early_empire",
+    ];
+    assert!(
+        report
+            .events
+            .iter()
+            .map(String::as_str)
+            .filter(|event| expected_events.contains(event))
+            .eq(expected_events)
+    );
 }
 
 #[test]

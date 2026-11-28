@@ -972,8 +972,15 @@ fn grant_boost_at_price(
     }
     let civic = kind.is_civic();
     let remaining = remaining_work_at_price(player, kind, key, price);
-    let available =
-        matches!(source, BoostSource::Team(..)) || kind.available(rules, game, player, key);
+    // Stock Boost rows can finish an active item before its prerequisites are complete.
+    // The price lookup already established that the item is in the current tree.
+    let can_complete = match source {
+        BoostSource::Team(..) => true,
+        BoostSource::Explicit {
+            percent: Some(_), ..
+        } if rules.id == crate::content::STOCK_RULESET_ID => true,
+        BoostSource::Explicit { .. } => kind.available(rules, game, player, key),
+    };
     let babylon = !civic
         && crate::civilization::traits::has(
             rules,
@@ -1017,7 +1024,7 @@ fn grant_boost_at_price(
         }
     }
     crate::environment::research_boosted(game, actor, key, civic);
-    if babylon || (available && credit == remaining) {
+    if babylon || (can_complete && credit == remaining) {
         let compiled = match source {
             BoostSource::Explicit { .. } => None,
             BoostSource::Team(_, compiled) => compiled,

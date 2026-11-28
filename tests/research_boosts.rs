@@ -701,8 +701,18 @@ fn wonder_era_history_is_not_inferred_from_current_owner() {
 
 #[test]
 fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
+    check_resource_farm_eureka(true);
+}
+
+#[test]
+fn resource_farm_eureka_completes_unselected_irrigation_without_pottery() {
+    check_resource_farm_eureka(false);
+}
+
+fn check_resource_farm_eureka(selected_irrigation: bool) {
     use c6_sim::{
-        engine::{Command, Simulator},
+        engine::{Command, Error, Simulator},
+        research::{self, ResearchKind::Technology},
         setup::new_game,
     };
     use std::sync::Arc;
@@ -756,15 +766,34 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
         charges: 1,
         ..Unit::default()
     });
+    let key = "irrigation";
+    let price = research::full_cost(&sim.rules, &sim.game, Technology, key).unwrap();
     let p = sim.game.players.get_mut(actor).unwrap();
     p.units.push(builder);
     p.known_plots.get_mut(&plot).unwrap().resource = Some("wheat".into());
-    p.technologies.insert("pottery".into());
-    p.research.selected = Some("irrigation".into());
-    p.research.investments.insert(
-        "irrigation".into(),
-        sim.rules.technologies["irrigation"].cost - 1850,
-    );
+    if selected_irrigation {
+        p.technologies.insert("pottery".into());
+        p.research.selected = Some(key.into());
+    } else {
+        p.research.selected = Some("mining".into());
+        p.research.investments.insert("mining".into(), 125);
+        p.research.overflow = 13.into();
+    }
+    let mut expected_research = p.research.clone();
+    if selected_irrigation {
+        expected_research.selected = None;
+    }
+    // Seed a saved balance for the completion rule, including when Pottery is missing.
+    p.research.investments.insert(key.into(), price - 1850);
+    if !selected_irrigation {
+        let choose = Command::ChooseResearch {
+            technology: key.into(),
+        };
+        assert_eq!(
+            sim.validate(actor, &choose),
+            Err(Error::Invalid("technology unavailable".into()))
+        );
+    }
     let report = sim
         .execute(
             actor,
@@ -776,15 +805,18 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
         )
         .unwrap();
     let p = sim.game.players.get(actor).unwrap();
-    assert!(p.boosted_techs.contains("irrigation"));
-    assert!(p.technologies.contains("irrigation"));
-    assert!(p.research.selected.is_none());
-    assert_eq!(p.research.overflow, 0);
+    assert!(p.boosted_techs.contains(key));
+    assert!(p.technologies.contains(key));
+    assert_eq!(p.technologies.contains("pottery"), selected_irrigation);
+    assert_eq!(p.research, expected_research);
+    let expected_events = ["Research boost: irrigation", "Researched irrigation"];
     assert!(
         report
             .events
             .iter()
-            .any(|s| s == "Research boost: irrigation")
+            .map(String::as_str)
+            .filter(|event| expected_events.contains(event))
+            .eq(expected_events)
     );
     assert!(!sim.game.units.contains(builder));
     assert_eq!(
