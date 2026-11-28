@@ -4361,6 +4361,7 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
     let first = sim.game.players.get(actor).unwrap().units[0];
     assert_eq!(sim.game.units.get(first).unwrap().plot, plot);
     assert_eq!(sim.game.systems.air.aircraft[&first].base, base);
+    assert!(!sim.game.units.get(first).unwrap().movement.is_empty());
 
     let append = Core::EditProductionQueue {
         city: home,
@@ -4375,6 +4376,10 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
         sim.execute(actor, purchase.clone()).unwrap();
         let newest = *sim.game.players.get(actor).unwrap().units.last().unwrap();
         assert_eq!(sim.game.systems.air.aircraft[&newest].base, base);
+        let aircraft = sim.game.units.get(newest).unwrap();
+        assert_eq!(aircraft.movement, c6_sim::MovementPoints::ZERO);
+        assert_eq!(aircraft.attacks_remaining, 1);
+        assert_eq!(aircraft.activity, UnitActivity::Idle);
     }
     assert!(air::can_deploy(&sim.rules, &sim.game, actor, PlotId(0)));
     assert!(air::can_deploy(&sim.rules, &sim.game, actor, airstrip));

@@ -5,7 +5,7 @@ use c6_sim::{
     culture, diplomacy,
     engine::{Currency, MovementResult},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Plot, Production, Terrain, Unit},
+    model::{Feature, Plot, Production, StandingOrder, Terrain, Unit, UnitActivity},
     production,
     query::{self, movement::Affordability},
     religion,
@@ -203,11 +203,55 @@ fn builder_purchase_uses_the_city_center_beside_support() {
     let builder = buy("builder");
     assert!(sim.player_view().unwrap().allows(&builder).unwrap());
     sim.execute(ACTOR, builder).unwrap();
-    assert!(
-        sim.game.units.iter().any(|(_, unit)| {
-            unit.owner == ACTOR && unit.kind == "builder" && unit.plot == FROM
-        })
-    );
+    let (builder, unit) = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == ACTOR && unit.kind == "builder")
+        .unwrap();
+    assert_eq!(unit.plot, FROM);
+    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert!(unit.movement_start.is_some_and(|moves| !moves.is_empty()));
+    assert_eq!(unit.attacks_remaining, 1);
+    assert_eq!(unit.activity, UnitActivity::Idle);
+    assert_eq!(unit.standing_order, StandingOrder::None);
+
+    sim.game.board.get_mut(TO).unwrap().terrain = Terrain::Grassland;
+    sim.game.board.get_mut(TO).unwrap().owner = Some(ACTOR);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let step = command(builder);
+    assert!(!sim.player_view().unwrap().allows(&step).unwrap());
+    assert!(sim.validate(ACTOR, &step).is_err());
+    owner_activation::next_activation(&mut sim, ACTOR);
+    assert!(sim.player_view().unwrap().allows(&step).unwrap());
+    sim.execute(ACTOR, step).unwrap();
+}
+
+#[test]
+fn stock_builder_purchase_finishes_movement_when_placement_fails() {
+    let (mut sim, city) = city_with_only_center_deployment();
+    sim.game.board.get_mut(FROM).unwrap().feature = Some(Feature::Ice);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let buy = Command::Purchase {
+        city,
+        item: Production::Unit("builder".into()),
+        currency: Currency::Gold,
+    };
+    assert!(sim.player_view().unwrap().allows(&buy).unwrap());
+    sim.execute(ACTOR, buy).unwrap();
+    sim.game.board.get_mut(FROM).unwrap().feature = None;
+
+    let view = sim.player_view().unwrap();
+    let (builder, unit) = view.owned_unplaced_units().next().unwrap();
+    assert_eq!(unit.kind, "builder");
+    assert_eq!(unit.movement, Some(MovementPoints::ZERO));
+    assert_eq!(unit.attacks_remaining, Some(1));
+
+    owner_activation::next_activation(&mut sim, ACTOR);
+    let view = sim.player_view().unwrap();
+    let unit = view.owned_unplaced_unit(builder).unwrap();
+    assert!(unit.movement.is_some_and(|moves| !moves.is_empty()));
+    assert_eq!(unit.attacks_remaining, Some(1));
 }
 
 #[test]

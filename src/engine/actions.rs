@@ -3340,7 +3340,7 @@ pub(super) fn complete_production(
             ) {
                 crate::tactics::on_unit_created(rules, game, unit);
             }
-            if stock_trained_military && source == ProductionSource::Purchase {
+            if rules.id == STOCK_RULESET_ID && source == ProductionSource::Purchase {
                 if let Some(unit) = game.units.get_mut(unit) {
                     unit.movement = crate::MovementPoints::ZERO;
                 } else {
@@ -3349,8 +3349,10 @@ pub(super) fn complete_production(
                         .unplaced_mut(unit)
                         .unwrap()
                         .readiness
-                        .as_mut()
-                        .unwrap();
+                        .get_or_insert(crate::model::UnplacedUnitReadiness {
+                            movement: crate::MovementPoints::ZERO,
+                            attacks_remaining: 1,
+                        });
                     readiness.movement = crate::MovementPoints::ZERO;
                 }
             }

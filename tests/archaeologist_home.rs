@@ -222,6 +222,7 @@ fn production_credit_rechecks_active_home_and_preserves_work_for_replacement() {
 fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
     let (mut sim, city, actor) = fixture(2);
     purchase(&mut sim, city, actor).unwrap();
+    next_activation(&mut sim, actor);
     let id = unit(&sim);
     let plot = sim.game.units.get(id).unwrap().plot;
     sim.game
@@ -400,6 +401,7 @@ fn pillaged_museum_preserves_home_until_city_ownership_changes() {
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
     purchase(&mut sim, city, actor).unwrap();
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
+    next_activation(&mut sim, actor);
     let id = unit(&sim);
     assert!(c6_sim::engine::transfer_unit(&sim.rules, &mut sim.game, id, PlayerId(1)).is_err());
     assert_eq!(sim.game.units.get(id).unwrap().owner, actor);
@@ -571,6 +573,7 @@ fn multiple_pending_digs_follow_the_live_owner_slot_order() {
         .last()
         .unwrap();
     assert!(second < first);
+    next_activation(&mut sim, actor);
 
     let order = |command| Command::System(c6_sim::systems::SystemCommand::Culture(command));
     let mut expected_rng = sim.game.rng.clone();
@@ -642,6 +645,7 @@ fn multiple_pending_digs_follow_the_live_owner_slot_order() {
 fn losing_an_archaeologist_expires_the_choice_and_preserves_catalog_identity() {
     let (mut sim, city, actor) = fixture(0);
     purchase(&mut sim, city, actor).unwrap();
+    next_activation(&mut sim, actor);
     let unit = unit(&sim);
     let site = sim.game.units.get(unit).unwrap().plot;
     sim.game.systems.culture.sites.insert(
@@ -688,6 +692,7 @@ fn losing_an_archaeologist_expires_the_choice_and_preserves_catalog_identity() {
 fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
     let (mut sim, city, actor) = fixture(0);
     purchase(&mut sim, city, actor).unwrap();
+    next_activation(&mut sim, actor);
     let id = unit(&sim);
     let (other, _) = other_museum(&mut sim, actor);
     let (foreign, _) = other_museum(&mut sim, PlayerId(1));

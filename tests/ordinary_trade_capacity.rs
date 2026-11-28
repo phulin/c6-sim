@@ -82,6 +82,7 @@ fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
         population: 1,
         hp: 200,
         loyalty: 100,
+        naval_access: Some(false),
         territory: [plot].into(),
         ..Default::default()
     });
@@ -629,6 +630,26 @@ fn current_owned_trader_orders_reserve_capacity_in_other_cities() {
             game: sim.game.clone(),
         };
         purchased.execute(actor, purchase(a, currency)).unwrap();
+        let (id, unit) = purchased
+            .game
+            .units
+            .iter()
+            .find(|(id, unit)| unit.owner == actor && !sim.game.units.contains(*id))
+            .unwrap();
+        assert_eq!(unit.kind, "trader");
+        assert_eq!(unit.movement, c6_sim::MovementPoints::ZERO);
+        assert_eq!(unit.attacks_remaining, 1);
+        assert_eq!(unit.activity, UnitActivity::Idle);
+        let establish =
+            EngineCommand::System(c6_sim::systems::SystemCommand::Trade(Command::Establish {
+                trader: id,
+                destination: b,
+            }));
+        assert!(!purchased.player_view().unwrap().allows(&establish).unwrap());
+        assert!(matches!(
+            purchased.validate(actor, &establish),
+            Err(engine::Error::Invalid(reason)) if reason == "Trader must be owned, idle and have movement"
+        ));
         assert_eq!(
             purchased.game.cities.get(a).unwrap().production.as_ref(),
             Some(&trader)
