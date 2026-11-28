@@ -508,6 +508,7 @@ impl<'r> PublicationState<'r> {
         match command {
             MoveUnit { .. } => unreachable!(),
             MoveTo { .. }
+            | WanderNearCamp { .. }
             | AutomateExploration { .. }
             | SkipUnit { .. }
             | SleepUnit { .. }

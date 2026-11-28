@@ -1119,6 +1119,16 @@ fn free_city_wander_uses_native_plot_order_and_one_gameplay_draw() {
     let mut policy = NpcPolicy::new(19);
     let policy_rng = policy.rng.clone();
     let mut session = sim.decision_session();
+    session
+        .execute(
+            actor,
+            Command::SetCitizenFocus {
+                city: home,
+                focus: crate::model::CitizenFocus::Food,
+            },
+        )
+        .unwrap();
+    let (scoped_before, full_before) = session.publication_counts();
     let view = session.player_view().unwrap();
     let command = policy.choose_view(&view).unwrap().unwrap();
     assert_eq!(command, Command::WanderNearCamp { unit });
@@ -1127,6 +1137,11 @@ fn free_city_wander_uses_native_plot_order_and_one_gameplay_draw() {
 
     session.execute(actor, command.clone()).unwrap();
     assert_eq!(session.game().rng.gameplay, expected);
+    if std::env::var_os("C6_FULL_PUBLICATION").is_none_or(|value| value != "1") {
+        let (scoped, full) = session.publication_counts();
+        assert!(scoped > scoped_before);
+        assert_eq!(full, full_before);
+    }
     let state = session.game().units.get(unit).unwrap();
     assert_eq!(state.plot, chosen);
     assert!(state.movement.is_empty());
