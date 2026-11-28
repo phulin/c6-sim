@@ -1,8 +1,12 @@
 use super::{
-    BuildingKind, BuildingStatus, CityId, DistrictId, Game, Id, PlotId, Ruleset, UnitId, UnitStore,
-    shared::Shared,
+    BuildingKind, BuildingStatus, CityId, DistrictId, DistrictKind, Game, Id, PlayerId, PlotId,
+    Ruleset, UnitId, UnitStore, shared::Shared,
 };
-use crate::{civilization::is_building, production::district_operational, store::StoreRevision};
+use crate::{
+    civilization::is_building,
+    production::{district_completed, district_operational},
+    store::StoreRevision,
+};
 use std::{
     collections::BTreeMap,
     marker::PhantomData,
@@ -168,9 +172,145 @@ impl BuildingMasks {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DistrictMembership {
+    /// All live district records, including sites under construction.
+    Placed,
+    Completed,
+    Operating,
+}
+
+#[derive(Clone, Debug, Default)]
+struct DistrictPlots {
+    placed: Vec<PlotId>,
+    completed: Vec<PlotId>,
+    operating: Vec<PlotId>,
+}
+
+impl DistrictPlots {
+    fn insert(&mut self, plot: PlotId, completed: bool, operating: bool) {
+        self.placed.push(plot);
+        if completed {
+            self.completed.push(plot);
+        }
+        if operating {
+            self.operating.push(plot);
+        }
+    }
+
+    fn sort(&mut self) {
+        for sites in [&mut self.placed, &mut self.completed, &mut self.operating] {
+            sites.sort_unstable();
+            sites.dedup();
+        }
+    }
+
+    fn get(&self, membership: DistrictMembership) -> &[PlotId] {
+        match membership {
+            DistrictMembership::Placed => &self.placed,
+            DistrictMembership::Completed => &self.completed,
+            DistrictMembership::Operating => &self.operating,
+        }
+    }
+}
+
+type DistrictsByKind = BTreeMap<DistrictKind, DistrictPlots>;
+
+#[derive(Debug)]
+struct DistrictIndex {
+    // Kind membership uses the DistrictStore. Plot::district provides the
+    // direct occupancy lookup, and City::districts keeps city append order.
+    by_kind: DistrictsByKind,
+    by_owner: BTreeMap<PlayerId, DistrictsByKind>,
+    city_owners: BTreeMap<CityId, Option<PlayerId>>,
+}
+
+impl DistrictIndex {
+    fn new(game: &Game) -> Self {
+        let mut by_kind = DistrictsByKind::new();
+        let mut by_owner = BTreeMap::<_, DistrictsByKind>::new();
+        let mut city_owners = BTreeMap::new();
+        for (_, district) in game.districts.iter() {
+            let completed = district_completed(district);
+            let operating = district_operational(district);
+            by_kind
+                .entry(district.kind)
+                .or_default()
+                .insert(district.plot, completed, operating);
+            let owner = city_owners
+                .entry(district.city)
+                .or_insert_with(|| game.cities.get(district.city).map(|city| city.owner));
+            if let Some(owner) = *owner {
+                by_owner
+                    .entry(owner)
+                    .or_default()
+                    .entry(district.kind)
+                    .or_default()
+                    .insert(district.plot, completed, operating);
+            }
+        }
+        for plots in by_kind
+            .values_mut()
+            .chain(by_owner.values_mut().flat_map(BTreeMap::values_mut))
+        {
+            plots.sort();
+        }
+        Self {
+            by_kind,
+            by_owner,
+            city_owners,
+        }
+    }
+
+    fn kinds(&self, owner: Option<PlayerId>) -> Option<&DistrictsByKind> {
+        match owner {
+            Some(owner) => self.by_owner.get(&owner),
+            None => Some(&self.by_kind),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct DistrictIndexCache {
+    districts: StoreRevision,
+    cities: StoreRevision,
+    index: Shared<DistrictIndex>,
+}
+
+impl DistrictIndexCache {
+    fn new(game: &Game, districts: StoreRevision, cities: StoreRevision) -> Self {
+        Self {
+            districts,
+            cities,
+            index: DistrictIndex::new(game).into(),
+        }
+    }
+
+    fn refresh(&mut self, game: &Game, districts: StoreRevision, cities: Option<StoreRevision>) {
+        // Routine city yields and stock updates leave its owner unchanged.
+        if self.districts != districts
+            || (cities.is_some_and(|cities| self.cities != cities)
+                && self
+                    .index
+                    .city_owners
+                    .iter()
+                    .any(|(&id, &owner)| owner != game.cities.get(id).map(|city| city.owner)))
+        {
+            *self = Self::new(
+                game,
+                districts,
+                cities.unwrap_or_else(|| game.cities.revision()),
+            );
+        } else if let Some(cities) = cities {
+            self.cities = cities;
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct GameBookkeeping {
     buildings: RwLock<Option<Shared<BuildingMasks>>>,
+    districts: RwLock<Option<DistrictIndexCache>>,
     pub(crate) observed_plots: PlotBitmap,
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
     pub(crate) sight_coverage: crate::visibility::SightCoverage,
@@ -180,6 +320,7 @@ impl Clone for GameBookkeeping {
     fn clone(&self) -> Self {
         Self {
             buildings: RwLock::new(self.buildings.read().unwrap().clone()),
+            districts: RwLock::new(self.districts.read().unwrap().clone()),
             observed_plots: PlotBitmap::default(),
             short_sight: None,
             sight_coverage: Default::default(),
@@ -191,6 +332,11 @@ impl GameBookkeeping {
     pub(super) fn rebuild(game: &mut Game) {
         let buildings = BuildingMasks::new(game, BuildingMasks::inputs(game));
         *game.bookkeeping.buildings.get_mut().unwrap() = Some(buildings.into());
+        *game.bookkeeping.districts.get_mut().unwrap() = Some(DistrictIndexCache::new(
+            game,
+            game.districts.revision(),
+            game.cities.revision(),
+        ));
         game.bookkeeping
             .observed_plots
             .resize(game.board.plots.len());
@@ -219,6 +365,68 @@ impl GameBookkeeping {
             *buildings = BuildingMasks::new(game, inputs).into();
         }
         buildings.contains(rules, city, kind, membership)
+    }
+
+    fn with_districts<T>(
+        &self,
+        game: &Game,
+        owner: Option<PlayerId>,
+        query: impl FnOnce(Option<&DistrictsByKind>) -> T,
+    ) -> T {
+        let districts = game.districts.revision();
+        let cities = owner.map(|_| game.cities.revision());
+        let current = self.districts.read().unwrap();
+        if let Some(cache) = current.as_ref().filter(|cache| {
+            cache.districts == districts && cities.is_none_or(|revision| cache.cities == revision)
+        }) {
+            return query(cache.index.kinds(owner));
+        }
+        drop(current);
+        let mut current = self.districts.write().unwrap();
+        let cache = current.get_or_insert_with(|| {
+            DistrictIndexCache::new(
+                game,
+                districts,
+                cities.unwrap_or_else(|| game.cities.revision()),
+            )
+        });
+        cache.refresh(game, districts, cities);
+        query(cache.index.kinds(owner))
+    }
+
+    pub(crate) fn any_district_plot(
+        &self,
+        game: &Game,
+        owner: Option<PlayerId>,
+        kind: DistrictKind,
+        membership: DistrictMembership,
+        matches: impl FnMut(PlotId) -> bool,
+    ) -> bool {
+        self.with_districts(game, owner, |kinds| {
+            kinds
+                .and_then(|kinds| kinds.get(&kind))
+                .is_some_and(|plots| plots.get(membership).iter().copied().any(matches))
+        })
+    }
+
+    pub(crate) fn any_matching_district_plot(
+        &self,
+        game: &Game,
+        owner: Option<PlayerId>,
+        membership: DistrictMembership,
+        mut kind_matches: impl FnMut(DistrictKind) -> bool,
+        mut plot_matches: impl FnMut(PlotId) -> bool,
+    ) -> bool {
+        self.with_districts(game, owner, |kinds| {
+            kinds.is_some_and(|kinds| {
+                kinds.iter().any(|(&kind, plots)| {
+                    let plots = plots.get(membership);
+                    !plots.is_empty()
+                        && kind_matches(kind)
+                        && plots.iter().copied().any(&mut plot_matches)
+                })
+            })
+        })
     }
 }
 
@@ -401,6 +609,129 @@ mod tests {
             city,
             BuildingKind::Sukiennice
         ));
+    }
+
+    #[test]
+    fn district_plot_membership_tracks_construction_damage_capture_and_load() {
+        use DistrictKind::{HolySite, Lavra};
+        use DistrictMembership::{Completed, Operating, Placed};
+
+        let mut game = new_game(&Ruleset::stock(), GameConfig::default()).unwrap();
+        let a = PlayerId(0);
+        let b = PlayerId(1);
+        let city = game.cities.insert(City {
+            owner: a,
+            ..Default::default()
+        });
+        let first_plot = PlotId(10);
+        let second_plot = PlotId(20);
+        let placed = game.insert_district(District {
+            city,
+            kind: Lavra,
+            plot: second_plot,
+            construction: ConstructionStatus::Placed,
+            ..Default::default()
+        });
+        let completed = game.insert_district(District {
+            city,
+            kind: Lavra,
+            plot: first_plot,
+            pillaged: true,
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts = vec![placed, completed];
+        game.board.get_mut(first_plot).unwrap().district = Some(completed);
+        game.board.get_mut(second_plot).unwrap().district = Some(placed);
+
+        let plots = |game: &Game, owner, kind, membership| {
+            let mut sites = Vec::new();
+            assert!(
+                !game
+                    .bookkeeping
+                    .any_district_plot(game, owner, kind, membership, |plot| {
+                        sites.push(plot);
+                        false
+                    })
+            );
+            sites
+        };
+        assert_eq!(
+            plots(&game, Some(a), Lavra, Placed),
+            [first_plot, second_plot]
+        );
+        assert_eq!(plots(&game, None, Lavra, Completed), [first_plot]);
+        assert!(plots(&game, Some(a), Lavra, Operating).is_empty());
+        assert!(plots(&game, None, HolySite, Placed).is_empty());
+
+        let mut branch = game.clone();
+        branch.districts.get_mut(placed).unwrap().construction = ConstructionStatus::Complete;
+        branch
+            .districts
+            .get_mut(completed)
+            .unwrap()
+            .set_pillaged(false);
+        assert_eq!(
+            plots(&branch, Some(a), Lavra, Operating),
+            [first_plot, second_plot]
+        );
+        assert!(plots(&game, Some(a), Lavra, Operating).is_empty());
+
+        let before = branch
+            .bookkeeping
+            .districts
+            .read()
+            .unwrap()
+            .clone()
+            .unwrap();
+        branch.cities.get_mut(city).unwrap().hp = 100;
+        assert_eq!(
+            plots(&branch, Some(a), Lavra, Operating),
+            [first_plot, second_plot]
+        );
+        let after = branch
+            .bookkeeping
+            .districts
+            .read()
+            .unwrap()
+            .clone()
+            .unwrap();
+        assert!(std::ptr::eq(&*before.index, &*after.index));
+
+        let sites = branch.release_city_district_slots(city);
+        branch.cities.get_mut(city).unwrap().owner = b;
+        branch.restore_city_district_slots(city, sites);
+        assert_eq!(
+            plots(&branch, None, Lavra, Operating),
+            [first_plot, second_plot]
+        );
+        assert!(plots(&branch, Some(a), Lavra, Placed).is_empty());
+        assert_eq!(
+            plots(&branch, Some(b), Lavra, Operating),
+            [first_plot, second_plot]
+        );
+        branch.districts.get_mut(completed).unwrap().kind = HolySite;
+        assert_eq!(plots(&branch, None, HolySite, Operating), [first_plot]);
+        assert_eq!(plots(&branch, Some(b), Lavra, Operating), [second_plot]);
+        branch.remove_district(placed).unwrap();
+        branch
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .retain(|&id| id != placed);
+        branch.board.get_mut(second_plot).unwrap().district = None;
+        assert!(plots(&branch, Some(b), Lavra, Placed).is_empty());
+
+        let saved = serde_json::to_string(&branch).unwrap();
+        assert!(!saved.contains("\"bookkeeping\""));
+        let mut restored: Game = serde_json::from_str(&saved).unwrap();
+        assert_eq!(serde_json::to_string(&restored).unwrap(), saved);
+        assert_eq!(plots(&restored, Some(b), HolySite, Operating), [first_plot]);
+        restored.cities.remove(city).unwrap();
+        assert!(plots(&restored, Some(b), HolySite, Operating).is_empty());
+        assert_eq!(plots(&restored, None, HolySite, Operating), [first_plot]);
+        restored.districts = Default::default();
+        assert!(plots(&restored, None, HolySite, Placed).is_empty());
     }
 
     #[test]

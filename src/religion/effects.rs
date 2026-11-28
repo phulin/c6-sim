@@ -245,9 +245,13 @@ pub(crate) fn ordinary_round_healing_bonus(
 
 pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: &Unit) {
     if beliefs::pantheon(game, winner.owner, BeliefId::GodOfWar)
-        && game.districts.iter().any(|(_, d)| {
-            district_is(rules, d.kind, DistrictKind::HolySite) && near(game, d.plot, loser.plot, 8)
-        })
+        && game.bookkeeping.any_matching_district_plot(
+            game,
+            None,
+            crate::model::bookkeeping::DistrictMembership::Placed,
+            |kind| district_is(rules, kind, DistrictKind::HolySite),
+            |plot| near(game, plot, loser.plot, 8),
+        )
     {
         let strength = rules
             .units

@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::DistrictKind;
+use crate::model::{DistrictKind, bookkeeping::DistrictMembership};
 use crate::{culture::Class, research::ResearchKind, standard_rules::definition_order};
 
 enum Candidates {
@@ -205,13 +205,13 @@ fn can_request_district(
         && (!matches!(
             key,
             DistrictKind::GovernmentPlaza | DistrictKind::DiplomaticQuarter
-        ) || !game.districts.iter().any(|(_, district)| {
-            district.kind == key
-                && game
-                    .cities
-                    .get(district.city)
-                    .is_some_and(|city| city.owner == major)
-        }))
+        ) || !game.bookkeeping.any_district_plot(
+            game,
+            Some(major),
+            key,
+            DistrictMembership::Placed,
+            |_| true,
+        ))
 }
 
 fn boosts<'a>(

@@ -18,6 +18,7 @@ use crate::{
     civilization::{self, ContentKind},
     environment::{HistoricMoment, historic_moment},
     ids::*,
+    model::bookkeeping::DistrictMembership,
     model::*,
     rules::Ruleset,
     systems::is_at_war,
@@ -1170,11 +1171,13 @@ fn owns_completed_district(
     actor: PlayerId,
     kind: DistrictKind,
 ) -> bool {
-    game.districts.iter().any(|(_, d)| {
-        crate::production::district_completed(d)
-            && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-            && civilization::infrastructure::same_district_family(rules, d.kind, kind)
-    })
+    game.bookkeeping.any_matching_district_plot(
+        game,
+        Some(actor),
+        DistrictMembership::Completed,
+        |actual| civilization::infrastructure::same_district_family(rules, actual, kind),
+        |_| true,
+    )
 }
 fn has_active_route_to(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
     game.trade_routes.iter().any(|(_, r)| {

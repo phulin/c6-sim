@@ -1,6 +1,6 @@
 //! Attacker modifiers, hidden city security and mission clocks.
 use super::*;
-use crate::model::DistrictKind;
+use crate::model::{DistrictKind, bookkeeping::DistrictMembership};
 
 fn home_agent(s: &Spy) -> bool {
     matches!(s.status, MissionState::Home)
@@ -141,11 +141,14 @@ pub(super) fn actual_defense(rules: &Ruleset, game: &Game, actor: PlayerId, op: 
         spy.owner == owner && spy.promotions.contains(&Promotion::Polygraph) && home_agent(spy)
     });
     let plot = target_plot(game, city, district);
-    let quarter = game.districts.iter().any(|(_, d)| {
-        d.kind == DistrictKind::DiplomaticQuarter
-            && crate::production::district_operational(d)
-            && game.cities.get(d.city).is_some_and(|c| c.owner == owner)
-            && plot.is_some_and(|p| game.board.distance(p, d.plot).is_some_and(|n| n <= 1))
+    let quarter = plot.is_some_and(|plot| {
+        game.bookkeeping.any_district_plot(
+            game,
+            Some(owner),
+            DistrictKind::DiplomaticQuarter,
+            DistrictMembership::Operating,
+            |site| game.board.distance(plot, site).is_some_and(|n| n <= 1),
+        )
     });
     i32::from(polygraph)
         + 2 * i32::from(quarter)
