@@ -6,6 +6,7 @@ use crate::{
     model::*,
     rules::{Domain, Ruleset, UnitClass},
 };
+pub(crate) use path::city_state_has_path;
 pub use path::{find_itinerary, find_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -488,6 +489,14 @@ pub fn city_owner_changed(game: &mut Game, city: CityId) {
     cancel_city_routes(game, city);
 }
 fn cancel_city_routes(game: &mut Game, city: CityId) {
+    let stock = game.ruleset_id == crate::content::STOCK_RULESET_ID;
+    if stock {
+        // Capture replaces the stock city registration even when the simulator keeps its CityId.
+        game.systems
+            .npc
+            .city_state_trade_connections
+            .forget_city(city);
+    }
     let ids: Vec<_> = game
         .trade_routes
         .iter()
@@ -496,9 +505,7 @@ fn cancel_city_routes(game: &mut Game, city: CityId) {
     for id in ids {
         cancel_except(game, id, Some(city));
     }
-    if game.ruleset_id == crate::content::STOCK_RULESET_ID
-        && let Some(state) = game.cities.get(city)
-    {
+    if stock && let Some(state) = game.cities.get(city) {
         let owner = state.owner;
         for trader in game.units.ids_at_plot_in_entry_order(state.plot) {
             let unit = game.units.get(trader).unwrap();

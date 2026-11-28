@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
 #[path = "stock_path.rs"]
 mod stock_path;
+pub(crate) use stock_path::city_state_has_path;
 
 fn water(game: &Game, plot: PlotId) -> bool {
     game.board
@@ -82,6 +83,13 @@ enum StepAccess {
     Open,
     Destination(CityId),
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathUse {
+    ActiveRoute,
+    TraderSearch,
+    CityStateSearch,
+}
 impl StepAccess {
     fn allows(&self, to: CityId) -> bool {
         match *self {
@@ -109,8 +117,16 @@ pub(super) fn step_allowed(
     {
         return false;
     }
-    step_access(rules, game, actor, from, current, next, false)
-        .is_some_and(|access| access.allows(to))
+    step_access(
+        rules,
+        game,
+        actor,
+        from,
+        current,
+        next,
+        PathUse::ActiveRoute,
+    )
+    .is_some_and(|access| access.allows(to))
 }
 fn step_access(
     rules: &Ruleset,
@@ -119,7 +135,7 @@ fn step_access(
     from: CityId,
     (current, current_sea): (PlotId, bool),
     (next, sea): (PlotId, bool),
-    disclosed: bool,
+    path_use: PathUse,
 ) -> Option<StepAccess> {
     if !modes(rules, game, current).contains(&current_sea)
         || !modes(rules, game, next).contains(&sea)
@@ -149,7 +165,7 @@ fn step_access(
     let player = game.players.get(actor)?;
     if tile.terrain == Terrain::Mountain
         && (!crate::movement::portals::legacy_tunnel_plot(tile)
-            || disclosed
+            || path_use != PathUse::ActiveRoute
                 && rules.id == crate::content::STOCK_RULESET_ID
                 && !crate::movement::portals::is_qhapaq_nan(tile))
     {
@@ -201,7 +217,7 @@ fn step_access(
         }
 
         if rules.id == crate::content::STOCK_RULESET_ID {
-            let observer = disclosed.then_some(player);
+            let observer = (path_use == PathUse::TraderSearch).then_some(player);
             stock_trade_embark_city(game, current, observer)
                 .or_else(|| stock_trade_embark_city(game, next, observer))?;
         } else {
@@ -354,7 +370,7 @@ pub fn find_itinerary(
                     from,
                     (plot, sea),
                     (next, next_sea),
-                    true,
+                    PathUse::TraderSearch,
                 )
                 .is_some_and(|access| access.allows(to))
                 {
@@ -477,7 +493,7 @@ pub(super) fn reachable_destinations(
                     from,
                     (plot, sea),
                     (next, next_sea),
-                    true,
+                    PathUse::TraderSearch,
                 ) else {
                     continue;
                 };

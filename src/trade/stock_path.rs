@@ -69,13 +69,20 @@ struct Search<'a> {
     actor: PlayerId,
     player: &'a Player,
     origin: CityId,
+    path_use: PathUse,
     capacities: [u8; 2],
     labels: Vec<Option<Label>>,
     pending: OpenList,
 }
 
 impl<'a> Search<'a> {
-    fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId, origin: CityId) -> Option<Self> {
+    fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        origin: CityId,
+        path_use: PathUse,
+    ) -> Option<Self> {
         let player = game.players.get(actor)?;
         let start = game.cities.get(origin)?.plot;
         game.board.get(start)?;
@@ -86,6 +93,7 @@ impl<'a> Search<'a> {
             actor,
             player,
             origin,
+            path_use,
             capacities,
             labels: vec![None; game.board.plots.len()],
             pending: OpenList::default(),
@@ -101,7 +109,8 @@ impl<'a> Search<'a> {
     }
 
     fn departure(&self, plot: PlotId) -> Departure {
-        let Some(city) = stock_trade_embark_city(self.game, plot, Some(self.player)) else {
+        let observer = (self.path_use == PathUse::TraderSearch).then_some(self.player);
+        let Some(city) = stock_trade_embark_city(self.game, plot, observer) else {
             return Departure::Ordinary;
         };
         if city == self.origin
@@ -148,7 +157,8 @@ impl<'a> Search<'a> {
             .get(plot)
             .and_then(|tile| tile.city)
             .is_some_and(|city| {
-                self.player.visible.contains(&plot)
+                self.path_use == PathUse::CityStateSearch
+                    || self.player.visible.contains(&plot)
                     || self.player.cities.contains(&city)
                     || is_charted_destination(self.player, city, plot)
             });
@@ -159,7 +169,9 @@ impl<'a> Search<'a> {
                 .neighbors_into(plot, &mut [PlotId(0); 6])
                 .iter()
                 .any(|&neighbor| {
-                    if self.player.visible.contains(&neighbor) {
+                    if self.path_use == PathUse::CityStateSearch
+                        || self.player.visible.contains(&neighbor)
+                    {
                         water(self.game, neighbor)
                     } else {
                         self.player
@@ -187,27 +199,35 @@ impl<'a> Search<'a> {
         if portal
             && (label.sea
                 || [current, next].into_iter().any(|plot| {
-                    self.player.visible.contains(&plot)
+                    (self.path_use == PathUse::CityStateSearch
+                        || self.player.visible.contains(&plot))
                         && !crate::geography::passable(self.game, plot)
                 }))
         {
             return None;
         }
         let tile = self.game.board.get(next)?;
+        if self.path_use == PathUse::CityStateSearch
+            && let Some(city) = tile.city.and_then(|id| self.game.cities.get(id))
+            && crate::systems::is_at_war(self.game, self.actor, city.owner)
+        {
+            return None;
+        }
         let modes = modes(self.rules, self.game, next);
         // For a plot that supports both domains, preserve the incoming travel mode
         // when the edge admits it. The persisted itinerary needs one mode per plot.
         let sea = [label.sea, !label.sea].into_iter().find(|&sea| {
             (!portal || !sea)
                 && modes.contains(&sea)
-                && !cliff_blocked(
-                    self.rules,
-                    self.game,
-                    self.actor,
-                    (current, label.sea),
-                    (next, sea),
-                    true,
-                )
+                && (self.path_use == PathUse::CityStateSearch
+                    || !cliff_blocked(
+                        self.rules,
+                        self.game,
+                        self.actor,
+                        (current, label.sea),
+                        (next, sea),
+                        true,
+                    ))
                 && matches!(
                     step_access(
                         self.rules,
@@ -216,7 +236,7 @@ impl<'a> Search<'a> {
                         self.origin,
                         (current, label.sea),
                         (next, sea),
-                        true,
+                        self.path_use,
                     ),
                     Some(StepAccess::Open)
                 )
@@ -284,19 +304,23 @@ impl<'a> Search<'a> {
                 ports.insert(city);
             }
             if let Some(hex) = geometry.hex(plot) {
-                let portals = crate::movement::portals::known_exits(
-                    self.rules,
-                    self.game,
-                    self.actor,
-                    plot,
-                    |id| {
-                        if self.player.visible.contains(&id) {
-                            self.game.board.get(id)
-                        } else {
-                            self.player.known_plots.get(&id)
-                        }
-                    },
-                );
+                let portals = if self.path_use == PathUse::CityStateSearch {
+                    crate::movement::portals::truth_exits(self.rules, self.game, plot)
+                } else {
+                    crate::movement::portals::known_exits(
+                        self.rules,
+                        self.game,
+                        self.actor,
+                        plot,
+                        |id| {
+                            if self.player.visible.contains(&id) {
+                                self.game.board.get(id)
+                            } else {
+                                self.player.known_plots.get(&id)
+                            }
+                        },
+                    )
+                };
                 let adjacent = NEIGHBOR_ORDER
                     .into_iter()
                     .filter_map(|direction| geometry.id_at(hex.neighbor(direction)))
@@ -307,14 +331,16 @@ impl<'a> Search<'a> {
                     .filter(|&next| geometry.distance(plot, next) != Some(1))
                     .map(|next| (next, true));
                 for (next, portal) in adjacent.chain(jumps) {
-                    let discovered = self.player.discovered.contains(&next) || Some(next) == target;
-                    if !discovered && !undiscovered_goals.contains(&next) {
+                    let traversable = self.path_use == PathUse::CityStateSearch
+                        || self.player.discovered.contains(&next)
+                        || Some(next) == target;
+                    if !traversable && !undiscovered_goals.contains(&next) {
                         continue;
                     }
                     if let Some(candidate) =
                         self.step(plot, label, departure, destination, next, portal)
                     {
-                        if discovered {
+                        if traversable {
                             self.relax(next, candidate);
                         } else {
                             // The city can enter its own search as a goal.
@@ -361,9 +387,49 @@ pub(super) fn find_itinerary(
     to: CityId,
 ) -> Option<Itinerary> {
     let target = game.cities.get(to)?.plot;
-    let mut search = Search::new(rules, game, actor, from)?;
-    search.run(Some((to, target)), &BTreeSet::new());
+    let search = search_to(
+        rules,
+        game,
+        actor,
+        from,
+        (to, target),
+        PathUse::TraderSearch,
+    )?;
     search.itinerary(target)
+}
+
+pub(crate) fn city_state_has_path(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    from: CityId,
+    to: CityId,
+) -> bool {
+    let Some(target) = game.cities.get(to).map(|city| city.plot) else {
+        return false;
+    };
+    search_to(
+        rules,
+        game,
+        actor,
+        from,
+        (to, target),
+        PathUse::CityStateSearch,
+    )
+    .is_some_and(|search| search.label(target).is_some())
+}
+
+fn search_to<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    from: CityId,
+    goal: (CityId, PlotId),
+    path_use: PathUse,
+) -> Option<Search<'a>> {
+    let mut search = Search::new(rules, game, actor, from, path_use)?;
+    search.run(Some(goal), &BTreeSet::new());
+    Some(search)
 }
 
 pub(super) fn reachable_destinations(
@@ -373,7 +439,7 @@ pub(super) fn reachable_destinations(
     from: CityId,
     destinations: &[CityId],
 ) -> BTreeSet<CityId> {
-    let Some(mut search) = Search::new(rules, game, actor, from) else {
+    let Some(mut search) = Search::new(rules, game, actor, from, PathUse::TraderSearch) else {
         return BTreeSet::new();
     };
     let goals: BTreeMap<_, _> = destinations
