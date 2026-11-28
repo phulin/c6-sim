@@ -2491,29 +2491,163 @@ fn city_center_fallout_checks_active_progress_and_build_charges() {
 }
 
 #[test]
-fn stock_naval_purchase_falls_back_from_harbor_only_to_an_open_sea_center() {
-    use c6_sim::{Command, Simulator, engine::Currency};
+fn stock_naval_city_center_access_applies_to_training_and_purchases() {
+    use c6_sim::{Command, Simulator, engine, engine::Currency, production};
 
-    for open_sea in [false, true] {
+    for (access, coastal, can_train) in [
+        (Some(true), false, true),
+        (Some(false), true, false),
+        (None, true, true),
+        (None, false, false),
+    ] {
         let (rules, mut game, actor, city) = construction_fixture();
         let center = game.cities.get(city).unwrap().plot;
-        let harbor = game
-            .board
-            .ids()
-            .find(|&plot| game.board.distance(center, plot) == Some(2))
-            .unwrap();
-        let shore = game.board.neighbors(center)[0];
-        if open_sea {
-            for (index, tile) in game.board.plots.iter_mut().enumerate() {
-                if index != center.0 as usize {
-                    tile.terrain = Terrain::Coast;
-                }
-            }
-        } else {
+        game.cities.get_mut(city).unwrap().naval_access = access;
+        if coastal {
+            let shore = game.board.neighbors(center)[0];
             game.board.get_mut(shore).unwrap().terrain = Terrain::Coast;
         }
-        game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
+        reveal_construction_fixture(&mut game, actor);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        let item = Production::Unit("aircraft_carrier".into());
+        let selection = Command::SetProduction {
+            city,
+            production: item.clone(),
+        };
+        let purchase = Command::Purchase {
+            city,
+            item: item.clone(),
+            currency: Currency::Gold,
+        };
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.allows(&selection).unwrap(), can_train, "{access:?}");
+        assert_eq!(view.allows(&purchase).unwrap(), can_train, "{access:?}");
+        assert_eq!(view.purchase_deployment_blocked(city, &item), !can_train);
+        assert_eq!(sim.validate(actor, &purchase).is_ok(), can_train);
+        assert_eq!(sim.execute(actor, selection).is_ok(), can_train);
+        if can_train {
+            let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+            production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+            assert!(engine::complete_city_production(
+                &sim.rules,
+                &mut sim.game,
+                city,
+                &mut Vec::new()
+            ));
+            assert_eq!(sim.game.units.iter().next().unwrap().1.plot, center);
+        }
+    }
+}
+
+#[test]
+fn stock_naval_training_legacy_access_quotes_do_not_reveal_hidden_water() {
+    use c6_sim::{Command, Simulator, action_space::Availability};
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let shore = game.board.neighbors(center)[0];
+    {
+        let player = game.players.get_mut(actor).unwrap();
+        player.visible.remove(&shore);
+        player.discovered.remove(&shore);
+        player.known_plots.remove(&shore);
+    }
+    let item = Production::Unit("aircraft_carrier".into());
+    let command = Command::SetProduction {
+        city,
+        production: item.clone(),
+    };
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    for terrain in [Terrain::Grassland, Terrain::Coast] {
+        sim.game.board.get_mut(shore).unwrap().terrain = terrain;
+        let view = sim.player_view().unwrap();
+        assert!(!view.purchase_deployment_blocked(city, &item));
+        assert!(matches!(
+            view.action_space().unwrap().availability(&command),
+            Some(Availability::Conditional { reason })
+                if reason == "naval unit requires coastal city or Harbor"
+        ));
+        assert_eq!(
+            sim.validate(actor, &command).is_ok(),
+            terrain == Terrain::Coast
+        );
+    }
+}
+
+#[test]
+fn stock_naval_training_checks_a_pillaged_harbor_against_stored_center_access() {
+    use c6_sim::{Command, Simulator, production, production::QueueEdit};
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let harbor_plot = game.board.neighbors(center)[0];
+    game.board.get_mut(harbor_plot).unwrap().terrain = Terrain::Coast;
+    let harbor = add_deployment_district(&mut game, city, harbor_plot, "harbor");
+    game.districts.get_mut(harbor).unwrap().pillaged = true;
+    game.cities.get_mut(city).unwrap().naval_access = Some(true);
+    reveal_construction_fixture(&mut game, actor);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let item = Production::Unit("aircraft_carrier".into());
+    let builder = Production::Unit("builder".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: builder.clone(),
+            },
+        },
+    )
+    .unwrap();
+    sim.game.cities.get_mut(city).unwrap().naval_access = Some(false);
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.production.as_ref(), Some(&builder));
+    assert_eq!(state.production_bank.invested(&builder), 0);
+    assert!(sim.game.players.get(actor).unwrap().units.is_empty());
+}
+
+#[test]
+fn stock_naval_training_factory_chooses_center_geometrically_before_validation() {
+    use c6_sim::{engine, production};
+    use std::collections::BTreeSet;
+
+    for (water_size, expect_at_harbor) in [(9, true), (10, false)] {
+        let (rules, mut game, actor, city) = construction_fixture();
+        let center = game.cities.get(city).unwrap().plot;
+        let harbor = game.board.neighbors(center)[0];
+        let mut water = BTreeSet::from([harbor]);
+        while water.len() < water_size {
+            let next = water
+                .iter()
+                .flat_map(|&plot| game.board.neighbors(plot))
+                .find(|plot| *plot != center && !water.contains(plot))
+                .unwrap();
+            water.insert(next);
+        }
+        for plot in water {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
         add_deployment_district(&mut game, city, harbor, "harbor");
+        game.cities.get_mut(city).unwrap().naval_access = Some(false);
         let resident = game.units.insert(Unit {
             owner: actor,
             kind: "galley".into(),
@@ -2522,23 +2656,133 @@ fn stock_naval_purchase_falls_back_from_harbor_only_to_an_open_sea_center() {
             ..Default::default()
         });
         game.players.get_mut(actor).unwrap().units.push(resident);
-        assert_eq!(c6_sim::geography::is_lake(&game, shore), !open_sea);
+        let item = Production::Unit("aircraft_carrier".into());
+        let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
+        production::select(&rules, &mut game, city, item.clone()).unwrap();
+        production::add(&rules, &mut game, city, cost + 17).unwrap();
+        assert!(engine::complete_city_production(
+            &rules,
+            &mut game,
+            city,
+            &mut Vec::new()
+        ));
+        let owner = game.players.get(actor).unwrap();
+        assert_eq!(owner.units.len(), 2);
+        assert_eq!(
+            game.units.get(owner.units[1]).map(|unit| unit.plot),
+            expect_at_harbor.then_some(harbor)
+        );
+        let bank = &game.cities.get(city).unwrap().production_bank;
+        assert_eq!(bank.invested(&item), 0);
+        assert_eq!(bank.overflow, 17);
+    }
+}
+
+#[test]
+fn city_state_training_factory_skips_an_enemy_occupied_encampment() {
+    use c6_sim::{engine, production};
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let enemy = game.players.ids().find(|&id| id != actor).unwrap();
+    game.players.get_mut(actor).unwrap().kind = PlayerKind::CityState;
+    game.diplomacy.relation_mut(actor, enemy).at_war = true;
+    let center = game.cities.get(city).unwrap().plot;
+    let encampment = game.board.neighbors(center)[0];
+    add_deployment_district(&mut game, city, encampment, "encampment");
+    let resident = game.units.insert(Unit {
+        owner: actor,
+        kind: "warrior".into(),
+        plot: center,
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(resident);
+    let occupier = game.units.insert(Unit {
+        owner: enemy,
+        kind: "warrior".into(),
+        plot: encampment,
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(enemy).unwrap().units.push(occupier);
+
+    let item = Production::Unit("spec_ops".into());
+    let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
+    production::select(&rules, &mut game, city, item).unwrap();
+    production::add(&rules, &mut game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        city,
+        &mut Vec::new()
+    ));
+    let recruited = game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.kind == "spec_ops")
+        .unwrap()
+        .1;
+    assert_eq!(recruited.plot, center);
+}
+
+#[test]
+fn stock_naval_purchase_falls_back_from_harbor_only_to_an_open_sea_center() {
+    use c6_sim::{Command, Simulator, engine::Currency};
+
+    for (open_sea, center_access) in [(false, false), (true, true), (true, false)] {
+        let (rules, mut game, actor, city) = construction_fixture();
+        let center = game.cities.get(city).unwrap().plot;
+        let harbor = game
+            .board
+            .ids()
+            .find(|&plot| game.board.distance(center, plot) == Some(2))
+            .unwrap();
+        if open_sea {
+            for (index, tile) in game.board.plots.iter_mut().enumerate() {
+                if index != center.0 as usize {
+                    tile.terrain = Terrain::Coast;
+                }
+            }
+        }
+        game.board.get_mut(harbor).unwrap().terrain = Terrain::Coast;
+        add_deployment_district(&mut game, city, harbor, "harbor");
+        game.cities.get_mut(city).unwrap().naval_access = Some(center_access);
+        let resident = game.units.insert(Unit {
+            owner: actor,
+            kind: "galley".into(),
+            plot: harbor,
+            hp: 100,
+            ..Default::default()
+        });
+        game.players.get_mut(actor).unwrap().units.push(resident);
+        assert_eq!(c6_sim::geography::is_lake(&game, harbor), !open_sea);
         reveal_construction_fixture(&mut game, actor);
         let mut sim = Simulator {
             rules: rules.into(),
             game,
         };
+        let item = Production::Unit("aircraft_carrier".into());
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .purchase_deployment_blocked(city, &item)
+        );
         sim.execute(
             actor,
             Command::Purchase {
                 city,
-                item: Production::Unit("aircraft_carrier".into()),
+                item,
                 currency: Currency::Gold,
             },
         )
         .unwrap();
-        let ship = sim.game.units.get(UnitId(resident.0 + 1)).unwrap();
-        assert_eq!(ship.plot, if open_sea { center } else { harbor });
+        let ship = sim.game.units.get(UnitId(resident.0 + 1));
+        let expected = if open_sea {
+            center_access.then_some(center)
+        } else {
+            Some(harbor)
+        };
+        assert_eq!(ship.map(|unit| unit.plot), expected);
     }
 }
 

@@ -655,20 +655,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             game,
             self.city,
             unit,
-            || {
-                let center = self.city.plot;
-                let map = self.map();
-                let check = if definition.domain == Domain::Sea {
-                    map.any(map.geometry.neighbors(center), |plot| {
-                        map.check(plot, |tile| stock_naval_water(game, plot, tile))
-                    })
-                } else {
-                    map.check(center, |tile| {
-                        land_deployment_terrain(tile) && crate::geography::passable(game, center)
-                    })
-                };
-                check != Check::No
-            },
+            || stock_naval_city_access(rules, self.city, self.map()) != Check::No,
             |plot| {
                 stock_recruitment_slot_free_with(
                     rules,
