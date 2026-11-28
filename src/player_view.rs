@@ -358,9 +358,8 @@ impl<'g> PlayerView<'g> {
                 && self.can_offer_unit_orders()
                 && self.worker_orders().allows(*builder, command)),
             Command::FoundCity { settler, name } => Ok(self.can_offer_founding()
-                && self.owned_unit(*settler).is_some_and(|unit| {
-                    self.founder_available(*settler, unit) && city_name_constraint().contains(name)
-                })),
+                && self.founder_available(*settler)
+                && city_name_constraint().contains(name)),
             Command::MoveUnit { unit, to } => Ok(self
                 .navigation(*unit)
                 .is_some_and(|navigation| navigation.accepts_step(*to))),
@@ -1032,7 +1031,7 @@ impl<'g> PlayerView<'g> {
         if self.can_offer_founding() {
             founders.extend(
                 self.owned_units()
-                    .filter_map(|(id, unit)| self.founder_available(id, unit).then_some(id)),
+                    .filter_map(|(id, _)| self.founder_available(id).then_some(id)),
             );
             founders.sort_unstable();
         }
@@ -1057,12 +1056,9 @@ impl<'g> PlayerView<'g> {
             && self.can_offer_unit_orders()
     }
 
-    fn founder_available(&self, settler: UnitId, unit: &Unit) -> bool {
-        unit.hp > 0
-            && !unit.movement.is_empty()
-            && crate::unit_orders::has_route_domain(self.rules, unit)
-            && crate::founding::assess(self.rules, self.game, self.actor, settler)
-                .is_some_and(|fact| fact.allowed_at(unit.plot))
+    fn founder_available(&self, settler: UnitId) -> bool {
+        crate::founding::assess(self.rules, self.game, self.actor, settler)
+            .is_some_and(|assessment| assessment.blocker.is_none())
     }
 }
 

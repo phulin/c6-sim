@@ -73,17 +73,13 @@ pub(crate) fn assess(
 ) -> Option<Assessment> {
     let p = game.players.get(actor)?;
     let u = game.units.get(unit).filter(|u| {
-        u.owner == actor
-            && rules
-                .units
-                .get(u.kind.as_str())
-                .is_some_and(|d| d.can_found)
+        u.owner == actor && rules.units.get_kind(&u.kind).is_some_and(|d| d.can_found)
     })?;
     let blocker = if crate::ordinary_content::no_settlers(rules, game, actor) {
         Some(Blocker::Policy)
     } else if !player_can_found(rules, game, p) {
         Some(Blocker::PlayerKind)
-    } else if crate::trade::is_active_trader(game, unit) {
+    } else if u.hp <= 0 || crate::trade::is_active_trader(game, unit) {
         Some(Blocker::UnitUnavailable)
     } else if u.movement.is_empty() {
         Some(Blocker::NoMovement)

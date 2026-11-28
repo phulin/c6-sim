@@ -132,6 +132,74 @@ fn reject_atomic(sim: &mut Simulator, unit: UnitId) {
     assert!(sim.execute(ACTOR, command(unit)).is_err());
     assert_eq!(before, sim.snapshot_json().unwrap());
 }
+
+fn authored_trader_fixture() -> (Simulator, UnitId) {
+    let mut rules = stock_ruleset();
+    rules.id = "trader-founding-test".into();
+    rules.units.get_mut("trader").unwrap().can_found = true;
+    let (mut sim, unit) = fixture_with_rules(rules, None);
+    let trader = sim.game.units.get_mut(unit).unwrap();
+    trader.kind = "trader".into();
+    trader.movement = MovementPoints::from_quarters(1);
+    (sim, unit)
+}
+
+#[test]
+fn explicitly_authored_trader_founder_is_offered_and_can_found() {
+    let (sim, unit) = authored_trader_fixture();
+    let founding = command(unit);
+    sim.validate(ACTOR, &founding).unwrap();
+
+    let mut sim = Simulator::new(sim.rules, sim.game).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(founding_offered(&sim, unit));
+    assert!(view.allows(&founding).unwrap());
+    assert!(view.action_space().unwrap().contains(&founding));
+    sim.execute(ACTOR, founding).unwrap();
+    assert!(sim.game.units.get(unit).is_none());
+    assert!(sim.game.board.get(SITE).unwrap().city.is_some());
+}
+
+#[test]
+fn active_trader_with_founding_permission_is_unavailable() {
+    let (mut sim, trader) = authored_trader_fixture();
+    let path: Vec<_> = (1..=9)
+        .map(|q| sim.game.board.id_at(Hex { q, r: 5 }).unwrap())
+        .collect();
+    sim.game.units.get_mut(trader).unwrap().plot = path[4];
+    let (origin, trader) = add_donor(&mut sim, trader, path[0]);
+    let (destination, trader) = add_donor(&mut sim, trader, path[8]);
+    sim.validate(ACTOR, &command(trader)).unwrap();
+
+    sim.game.trade_routes.insert(c6_sim::trade::TradeRoute {
+        owner: ACTOR,
+        origin,
+        destination,
+        trader,
+        path,
+        path_domains: Vec::new(),
+        path_index: 4,
+        returning: false,
+        elapsed_turns: 4,
+        started_turn: None,
+    });
+    let mut sim = Simulator::new(sim.rules, sim.game).unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(!view.action_space().unwrap().contains(&command(trader)));
+    assert_founding_blocker(&sim, trader, "unit is not owned");
+    reject_atomic(&mut sim, trader);
+}
+
+#[test]
+fn stock_nonfounder_is_absent_from_discovery_and_rejected() {
+    let (mut sim, unit) = fixture();
+    sim.game.units.get_mut(unit).unwrap().kind = "warrior".into();
+    let view = sim.player_view().unwrap();
+    assert!(!view.action_space().unwrap().contains(&command(unit)));
+    assert_founding_blocker(&sim, unit, "unit cannot found a city");
+    reject_atomic(&mut sim, unit);
+}
+
 #[test]
 fn hidden_spacing_changes_only_bounded_permission_without_revealing_city() {
     let (clear, unit) = hidden_city_fixture();
@@ -234,6 +302,11 @@ fn local_restrictions_and_readiness_match_admission() {
     let (mut sim, unit) = fixture();
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     assert_founding_blocker(&sim, unit, "unit cannot found a city without movement");
+    reject_atomic(&mut sim, unit);
+
+    let (mut sim, unit) = fixture();
+    sim.game.units.get_mut(unit).unwrap().hp = 0;
+    assert_founding_blocker(&sim, unit, "unit cannot found a city");
     reject_atomic(&mut sim, unit);
 }
 #[test]

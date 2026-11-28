@@ -162,7 +162,7 @@ fn add_primitives(
 
 fn add_navigation(view: &PlayerView<'_>, units: &[(UnitId, &Unit)], out: &mut ActionSpace) {
     let can_found = view.can_offer_founding();
-    for &(id, unit) in units {
+    for &(id, _) in units {
         if let Some(navigation) = view.navigation(id) {
             let suggestions = navigation.move_to_suggestions();
             if !suggestions.is_empty() {
@@ -191,7 +191,7 @@ fn add_navigation(view: &PlayerView<'_>, units: &[(UnitId, &Unit)], out: &mut Ac
                 );
             }
         }
-        if can_found && view.founder_available(id, unit) {
+        if can_found && view.founder_available(id) {
             out.push(
                 ActionFamily::FoundCity(view.founding_option(id)),
                 Availability::Known,
