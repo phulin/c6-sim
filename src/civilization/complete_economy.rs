@@ -861,7 +861,7 @@ pub(crate) fn district_adjacency_with_sources(
                     .filter(|id| g.board.get(**id).is_some_and(|t| t.district.is_some()))
                     .count() as i32
             },
-            |s| (s.districts * 100).saturating_sub(s.district_amount),
+            |s| (s.districts_for_major_bonus * 100).saturating_sub(s.district_amount),
         ));
     }
     if kind == "oppidum" {

@@ -4,7 +4,7 @@ use crate::{
     ids::PlotId,
     model::{District, Feature, Game, Plot, Terrain},
     modifier::DistrictAdjacencyYieldModifier,
-    production::district_operational,
+    production::{district_completed, district_operational},
     rules::{DistrictAdjacencySource, DistrictDef, ResourceAcquisition, ResourceClass, Ruleset},
     yields::Yields,
 };
@@ -14,7 +14,8 @@ use crate::{
 pub(crate) struct OrdinaryAdjacency {
     pub amount: i32,
     pub contribution: i32,
-    pub districts: i32,
+    /// Eligible neighbors for Meiji Restoration and Lithuanian Union.
+    pub districts_for_major_bonus: i32,
     pub district_amount: i32,
     pub rainforests: i32,
     pub rainforest_amount: i32,
@@ -29,6 +30,11 @@ struct Neighbor<'a> {
 impl Neighbor<'_> {
     fn has_feature(&self, feature: Feature) -> bool {
         self.natural_wonder.is_none() && self.plot.feature == Some(feature)
+    }
+
+    fn operating_district(&self) -> Option<&District> {
+        self.district
+            .filter(|district| district_operational(district))
     }
 }
 
@@ -50,33 +56,42 @@ pub(super) fn ordinary_adjacency<'a>(
         };
         *neighbor = Some(Neighbor {
             plot: tile,
-            district: tile
-                .district
-                .and_then(|id| game.districts.get(id))
-                .filter(|d| district_operational(d)),
+            district: tile.district.and_then(|id| game.districts.get(id)),
             natural_wonder: geography::natural_wonder_at(game, id).map(|(_, kind)| kind),
         });
     }
     let neighbors = || resolved[..adjacent.len()].iter().flatten();
+    let owner = game.board.get(plot).and_then(|tile| tile.owner);
+    let (ordinary_districts, districts_for_major_bonus) =
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            let owner = district
+                .and_then(|district| game.cities.get(district.city))
+                .map(|city| city.owner)
+                .or(owner);
+            neighbors()
+                .filter_map(|neighbor| neighbor.district)
+                .filter(|neighbor| {
+                    district_completed(neighbor)
+                        && game
+                            .cities
+                            .get(neighbor.city)
+                            .is_some_and(|city| Some(city.owner) == owner)
+                })
+                .fold((0, 0), |(operating, complete), district| {
+                    (operating + i32::from(!district.pillaged), complete + 1)
+                })
+        } else {
+            let districts = neighbors()
+                .filter(|n| n.operating_district().is_some())
+                .count() as i32;
+            (districts, districts)
+        };
     let mut out = OrdinaryAdjacency {
-        districts: neighbors().filter(|n| n.district.is_some()).count() as i32,
+        districts_for_major_bonus,
         rainforests: neighbors()
             .filter(|n| n.has_feature(crate::model::Feature::Rainforest))
             .count() as i32,
         ..OrdinaryAdjacency::default()
-    };
-    let owner = game.board.get(plot).and_then(|tile| tile.owner);
-    let ordinary_districts = if rules.id == crate::content::STOCK_RULESET_ID {
-        let owner = district
-            .and_then(|district| game.cities.get(district.city))
-            .map(|city| city.owner)
-            .or(owner);
-        neighbors()
-            .filter_map(|neighbor| game.cities.get(neighbor.district?.city))
-            .filter(|city| Some(city.owner) == owner)
-            .count() as i32
-    } else {
-        out.districts
     };
     for rule in &definition.adjacency_rules {
         let matches = match &rule.source {
@@ -94,7 +109,7 @@ pub(super) fn ordinary_adjacency<'a>(
                     NaturalWonder => n.natural_wonder.is_some(),
                     NaturalWonderKind(kind) => n.natural_wonder == Some(*kind),
                     WorldWonder => n.plot.wonder.is_some(),
-                    DistrictFamily(family) => n.district.is_some_and(|d| {
+                    DistrictFamily(family) => n.operating_district().is_some_and(|d| {
                         civilization::is_kind(rules, ContentKind::District, &d.kind, family)
                     }),
                     Improvement(kind) => n
@@ -137,7 +152,7 @@ pub(super) fn ordinary_adjacency<'a>(
     }
     // A source such as the Government Plaza contributes in addition to its usual district count.
     out.contribution = neighbors()
-        .filter_map(|n| rules.districts.get(n.district?.kind.as_str()))
+        .filter_map(|n| rules.districts.get(n.operating_district()?.kind.as_str()))
         .map(|d| d.adjacency_contribution_percent)
         .fold(0, i32::saturating_add);
     let pantheon_yields = pantheon_modifiers

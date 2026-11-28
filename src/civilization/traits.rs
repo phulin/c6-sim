@@ -381,11 +381,22 @@ pub(crate) fn district_adjacency_with_sources(
     let districts = neighbors.iter().filter(|p| p.district.is_some()).count() as i32;
     let contribution = sources.map_or(0, |s| s.contribution);
     let mut out = base;
-    if has(Trait::MeijiRestoration) {
+    if has(Trait::MeijiRestoration)
+        && (r.id != crate::content::STOCK_RULESET_ID
+            || matches!(
+                fam,
+                "campus"
+                    | "holy_site"
+                    | "harbor"
+                    | "commercial_hub"
+                    | "theater_square"
+                    | "industrial_zone"
+            ))
+    {
         out += def
             .adjacency
             .scale_percent(sources.map_or(districts * 50, |s| {
-                (s.districts * 100).saturating_sub(s.district_amount)
+                (s.districts_for_major_bonus * 100).saturating_sub(s.district_amount)
             }));
     }
     if has(Trait::GroteRivieren)

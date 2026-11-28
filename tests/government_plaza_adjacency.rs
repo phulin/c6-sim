@@ -227,6 +227,56 @@ fn stock_industrial_zone_counts_typed_infrastructure_across_borders() {
 }
 
 #[test]
+fn stock_major_district_adjacency_counts_owned_completed_districts_even_if_pillaged() {
+    let (rules, mut game, city, neighbor_city, receiver, neighbor) =
+        fixture_with_campus_center(Hex { q: 2, r: 5 });
+    add_district(&mut game, neighbor_city, neighbor, "commercial_hub");
+    let encampment = claim(&mut game, city, Hex { q: 4, r: 4 });
+    let encampment = add_district(&mut game, city, encampment, "encampment");
+    let target = add_district(&mut game, city, receiver, "campus");
+
+    for (civilization, leader, kind, expected) in [
+        (
+            "japan",
+            "hojo_tokimune",
+            "campus",
+            Yields {
+                science: 100,
+                ..Yields::ZERO
+            },
+        ),
+        (
+            "poland",
+            "jadwiga",
+            "holy_site",
+            Yields {
+                faith: 100,
+                ..Yields::ZERO
+            },
+        ),
+    ] {
+        let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
+        player.civilization = civilization.into();
+        player.leader = leader.into();
+        game.districts.get_mut(target).unwrap().kind = kind.into();
+        for (construction, pillaged, count) in [
+            (ConstructionStatus::Placed, false, 1),
+            (ConstructionStatus::Complete, true, 2),
+            (ConstructionStatus::Complete, false, 2),
+        ] {
+            let district = game.districts.get_mut(encampment).unwrap();
+            district.construction = construction;
+            district.pillaged = pillaged;
+            assert_eq!(
+                query::district_adjacency(&rules, &game, receiver, kind),
+                expected.scale_percent(100 * count),
+                "{civilization}: {construction:?}, pillaged = {pillaged}"
+            );
+        }
+    }
+}
+
+#[test]
 fn seowon_and_observatory_keep_their_own_adjacency_formulas() {
     let (rules, mut game, campus_city, plaza_city, campus, plaza) = fixture();
     let campus_id = add_district(&mut game, campus_city, campus, "seowon");
