@@ -642,7 +642,7 @@ fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
     for promotion in ["battlecry", "commando", "zweihander", "elite_guard"] {
         source.promotions.insert(promotion.into());
     }
-    sim.game.systems.tactics.promotion_levels.insert(warrior, 5);
+    sim.game.systems.tactics.promotion_levels.insert(warrior, 4);
     let origin = prevent_upgrade_landing(&mut sim, actor, warrior);
     let terrain = sim.game.board.get(origin).unwrap().terrain;
     let player = sim.game.players.get_mut(actor).unwrap();
