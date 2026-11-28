@@ -189,6 +189,40 @@ impl Fixture {
         }
     }
 
+    fn add_west_coast(&mut self) {
+        self.add_water(10);
+        let slinger_plot = self.plot(1, -1);
+        self.sim.game.units.relocate(self.slinger, slinger_plot);
+        for (q, r, terrain) in [
+            (0, 1, Terrain::Grassland),
+            (-1, 0, Terrain::Coast),
+            (-1, 1, Terrain::Coast),
+        ] {
+            let plot = self.plot(q, r);
+            self.sim.game.board.get_mut(plot).unwrap().terrain = terrain;
+        }
+    }
+
+    fn submerge_lowland(&mut self, plot: PlotId) {
+        assert!(!query::is_water(self.sim.game.board.get(plot).unwrap()));
+        self.sim
+            .game
+            .systems
+            .environment
+            .hazards
+            .entry(plot)
+            .or_default()
+            .lowland = Some(1);
+        let phase = crate::environment::submerge_phase(1);
+        crate::environment::settle_round_random_events(
+            &self.sim.rules,
+            &mut self.sim.game,
+            Some(phase),
+        );
+        assert!(self.sim.game.systems.environment.hazards[&plot].submerged);
+        assert!(query::is_water(self.sim.game.board.get(plot).unwrap()));
+    }
+
     fn add_ship(&mut self, kind: &str, q: i32, r: i32) -> UnitId {
         let plot = self.plot(q, r);
         add_unit(&mut self.sim.game, CITY_STATE, kind, plot)
@@ -586,5 +620,103 @@ fn subsequent_naval_recruits_rank_by_the_saved_water_rally() {
             .player_view()
             .unwrap()
             .npc_assigned_city_defender(northern)
+    );
+}
+
+#[test]
+fn first_naval_recruits_rank_by_the_city_center_before_the_rally_moves() {
+    let mut fixture = Fixture::new();
+    fixture.add_water(10);
+    let north_plot = fixture.plot(1, -1);
+    fixture.sim.game.board.get_mut(north_plot).unwrap().terrain = Terrain::Coast;
+    let southern = fixture.add_ship("battleship", 0, 2);
+    let northern = fixture.add_ship("battleship", 1, -1);
+
+    fixture.activate();
+    assert_eq!(fixture.naval().members, BTreeSet::from([northern]));
+    assert!(
+        !fixture
+            .sim
+            .game
+            .systems
+            .npc
+            .city_state_defenses
+            .contains_member(southern)
+    );
+    assert_eq!(fixture.naval().rally, Some(fixture.plot(0, 1)));
+}
+
+#[test]
+fn owner_activation_refreshes_naval_rally_after_the_earlier_lowland_submerges() {
+    let mut fixture = Fixture::new();
+    fixture.add_west_coast();
+    let ship = fixture.add_ship("galley", -1, 2);
+    let west = fixture.plot(-1, 0);
+    let lowland = fixture.plot(0, 1);
+
+    fixture.activate();
+    assert_eq!(fixture.naval().rally, Some(west));
+    fixture.activate();
+    assert_eq!(fixture.naval().rally, Some(west));
+
+    fixture.submerge_lowland(lowland);
+    fixture.activate();
+    assert_eq!(fixture.naval().members, BTreeSet::from([ship]));
+    assert_eq!(fixture.naval().rally, Some(lowland));
+}
+
+#[test]
+fn roster_growth_refreshes_naval_rally_after_the_new_ship_projects_to_the_center() {
+    let mut fixture = Fixture::new();
+    fixture.add_west_coast();
+    let first = fixture.add_ship("galley", -2, 2);
+    let west = fixture.plot(-1, 0);
+    let lowland = fixture.plot(0, 1);
+
+    fixture.activate();
+    assert_eq!(fixture.naval().rally, Some(west));
+    fixture.submerge_lowland(lowland);
+    fixture.activate();
+    assert_eq!(fixture.naval().members, BTreeSet::from([first]));
+    assert_eq!(fixture.naval().rally, Some(west));
+
+    let second = fixture.add_ship("galley", -1, 2);
+    fixture.activate();
+    assert_eq!(fixture.naval().members, BTreeSet::from([first, second]));
+    assert_eq!(fixture.naval().rally, Some(lowland));
+}
+
+#[test]
+fn rally_projection_delta_wraps_offset_and_axial_columns_with_strict_half_width_ties() {
+    let board = Board::new(12, 4, true, Plot::default());
+    let plot = |column, row| PlotId(row * board.width + column);
+    assert_eq!(
+        plot_delta(&board, plot(5, 1), plot(5, 2)),
+        Hex { q: 1, r: -1 }
+    );
+    assert_eq!(
+        plot_delta(&board, plot(5, 2), plot(5, 3)),
+        Hex { q: 0, r: -1 }
+    );
+    assert_eq!(
+        plot_delta(&board, plot(11, 1), plot(0, 2)),
+        Hex { q: 0, r: -1 }
+    );
+    assert_eq!(
+        plot_delta(&board, plot(0, 2), plot(6, 1)),
+        Hex { q: 5, r: 1 }
+    );
+    assert_eq!(
+        plot_delta(&board, plot(0, 1), plot(6, 1)),
+        Hex { q: -6, r: 0 }
+    );
+    assert_eq!(
+        plot_delta(&board, plot(6, 1), plot(0, 1)),
+        Hex { q: 6, r: 0 }
+    );
+    let unwrapped = Board::new(12, 4, false, Plot::default());
+    assert_eq!(
+        plot_delta(&unwrapped, plot(0, 2), plot(6, 1)),
+        Hex { q: -7, r: 1 }
     );
 }

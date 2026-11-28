@@ -3,9 +3,9 @@ use crate::{
     action_space::{ActionFamily, Availability},
     content::STOCK_RULESET_ID,
     engine::{AttackTarget, Command},
-    hex::visit_plot_rings,
+    hex::{Board, Hex, visit_plot_rings},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Game, PlayerKind, Unit, UnitActivity},
+    model::{Feature, Game, PlayerKind, Unit, UnitActivity},
     player_view::PlayerView,
     query,
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
@@ -35,7 +35,7 @@ struct CityDefense {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct NavalDefense {
     members: BTreeSet<UnitId>,
-    // The City Center is the initial rally until the operation recruits a ship.
+    // An unset rally uses the City Center.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rally: Option<PlotId>,
 }
@@ -218,6 +218,7 @@ pub(crate) fn run_behavior(
             owner,
             center,
         };
+        refresh_naval_rally(rules, game, site);
         let threats = known_wartime_strength(rules, game, owner, center);
         let trained = game
             .systems
@@ -274,8 +275,40 @@ fn recruit_naval(
         rally.unwrap_or(site.center),
         goal,
     );
-    if rally.is_none() && team.len() > prior_count {
-        let adjusted = first_water_rally(game, site.center);
+    let members = game.systems.npc.city_state_defenses.0[&site.city].roster(DefenseTeam::Naval);
+    if members.len() != prior_count {
+        refresh_naval_rally(rules, game, site);
+    }
+    Some(team)
+}
+
+fn refresh_naval_rally(rules: &Ruleset, game: &mut Game, site: DefenseSite) {
+    let Some(naval) = game.systems.npc.city_state_defenses.0[&site.city]
+        .naval
+        .as_ref()
+    else {
+        return;
+    };
+    let rally = naval.rally.unwrap_or(site.center);
+    let Some(proposed) = projected_naval_rally(rules, game, site, naval, rally) else {
+        return;
+    };
+    let Some(tile) = game.board.get(proposed) else {
+        return;
+    };
+    let accepted = (tile.owner.is_none_or(|owner| owner == site.owner)
+        && (query::is_water(tile) || query::is_passable_land(tile))
+        && tile.feature != Some(Feature::Ice)
+        && crate::geography::passable(game, proposed))
+    .then_some(proposed);
+    // Live ships can send a land proposal to the first physical water even
+    // when the proposed land or the first water cannot serve as a destination.
+    let adjusted = if query::is_water(tile) {
+        accepted
+    } else {
+        first_water_rally(game, site.center).or(accepted)
+    };
+    if let Some(adjusted) = adjusted.filter(|&adjusted| adjusted != rally) {
         game.systems
             .npc
             .city_state_defenses
@@ -285,9 +318,80 @@ fn recruit_naval(
             .naval
             .as_mut()
             .unwrap()
-            .rally = adjusted;
+            .rally = (adjusted != site.center).then_some(adjusted);
     }
-    Some(team)
+}
+
+fn projected_naval_rally(
+    rules: &Ruleset,
+    game: &Game,
+    site: DefenseSite,
+    naval: &NavalDefense,
+    rally: PlotId,
+) -> Option<PlotId> {
+    let board = &game.board;
+    let direction = plot_delta(board, site.center, rally);
+    let mut best_dot = 0.0;
+    let mut live_ship = false;
+    for unit in naval.members.iter().filter_map(|&id| {
+        controlled(game, site.owner, id).filter(|unit| {
+            rules
+                .units
+                .get_kind(&unit.kind)
+                .is_some_and(|def| def.domain == Domain::Sea)
+        })
+    }) {
+        live_ship = true;
+        let rally_dot = axial_dot(plot_delta(board, rally, unit.plot), direction);
+        if rally_dot < best_dot {
+            let target_dot = axial_dot(plot_delta(board, site.center, unit.plot), direction);
+            if rally_dot * target_dot <= 0.0 {
+                best_dot = rally_dot;
+            }
+        }
+    }
+    if !live_ship {
+        return None;
+    }
+    if best_dot == 0.0 {
+        return Some(rally);
+    }
+    let origin = board.hex(rally)?;
+    let length_squared = f64::from(axial_dot(direction, direction));
+    let project = |component| (f64::from(component) * f64::from(best_dot) / length_squared) as i32;
+    board.id_at(Hex {
+        q: origin.q - project(direction.q),
+        r: origin.r - project(direction.r),
+    })
+}
+
+fn plot_delta(board: &Board, a: PlotId, b: PlotId) -> Hex {
+    let width = board.width as i32;
+    let wrap = |delta| {
+        if board.wrap_x && delta > width / 2 {
+            delta - width
+        } else if board.wrap_x && delta < -(width / 2) {
+            delta + width
+        } else {
+            delta
+        }
+    };
+    let row_a = (a.0 / board.width) as i32;
+    let row_b = (b.0 / board.width) as i32;
+    let column_a = (a.0 % board.width) as i32;
+    let column_b = (b.0 % board.width) as i32;
+    // The column wraps in offset coordinates and again after axial conversion.
+    let offset = wrap(column_b - column_a);
+    Hex {
+        q: wrap(-offset - row_a / 2 + row_b / 2),
+        r: row_a - row_b,
+    }
+}
+
+fn axial_dot(a: Hex, b: Hex) -> f32 {
+    let (aq, ar) = (a.q as f32, a.r as f32);
+    let (bq, br) = (b.q as f32, b.r as f32);
+    3.0 * (aq + ar / 2.0) * (bq + br / 2.0) + 2.25 * ar * br
 }
 
 fn first_water_rally(game: &Game, center: PlotId) -> Option<PlotId> {
