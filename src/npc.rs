@@ -48,6 +48,7 @@ pub(crate) use camps::{
 };
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use city_state_assault::CityStateAssaults;
+pub use city_state_assault_luxury::CityStateAssaultEconomic;
 pub use city_state_assault_trade::CityStateTradeConnections;
 pub use city_state_assault_knowledge::CityStateAssaultKnowledge;
 pub use city_state_assault_strategics::StrategicSnapshots;
@@ -210,6 +211,9 @@ pub struct State {
     pub city_state_defenses: CityStateDefenses,
     #[serde(default, skip_serializing_if = "CityStateAssaults::is_empty")]
     pub city_state_assaults: CityStateAssaults,
+    /// Economic Gold bonus available to the next Military activation.
+    #[serde(default, skip_serializing_if = "CityStateAssaultEconomic::is_empty")]
+    pub city_state_assault_economic: CityStateAssaultEconomic,
     #[serde(default, skip_serializing_if = "CityStateTradeConnections::is_empty")]
     pub city_state_trade_connections: CityStateTradeConnections,
     #[serde(default, skip_serializing_if = "CityStateAssaultKnowledge::is_empty")]

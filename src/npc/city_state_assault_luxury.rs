@@ -13,8 +13,7 @@ use crate::{
 const ONE: i64 = 256;
 const LUXURY_VALUE_LIMIT: i64 = 200 * ONE;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CityBuildLuxuryYields(BTreeMap<CityId, CityBuildBaseYields>);
 
 impl CityBuildLuxuryYields {
@@ -44,12 +43,35 @@ impl PriorEconomicGoldBonus {
     }
 }
 
-pub(crate) fn luxury_capture_value_q8(
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CityStateAssaultEconomic(BTreeMap<PlayerId, PriorEconomicGoldBonus>);
+
+impl CityStateAssaultEconomic {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn gold_bonus(&self, owner: PlayerId) -> PriorEconomicGoldBonus {
+        self.0.get(&owner).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn publish_gold_income_q8(&mut self, owner: PlayerId, income_q8: i32) {
+        let bonus = PriorEconomicGoldBonus::from_last_income_q8(income_q8);
+        if bonus == PriorEconomicGoldBonus::default() {
+            self.0.remove(&owner);
+        } else {
+            self.0.insert(owner, bonus);
+        }
+    }
+}
+
+pub(crate) fn luxury_capture_value_q8<'a>(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
     resource: &str,
-    snapshot: &CityBuildLuxuryYields,
+    snapshot: impl FnOnce() -> &'a CityBuildLuxuryYields,
     prior_gold_bonus: PriorEconomicGoldBonus,
 ) -> i32 {
     let Some(definition) = rules.resources.get(resource) else {
@@ -61,6 +83,7 @@ pub(crate) fn luxury_capture_value_q8(
         return 0;
     }
 
+    let snapshot = snapshot();
     let mut cities: Vec<_> = query::ordered_luxury_cities(game, owner)
         .map(|(id, _)| (id, query::amenities(rules, game, id)))
         .collect();
@@ -265,7 +288,7 @@ mod tests {
                 game,
                 owner,
                 "diamonds",
-                &snapshot,
+                || &snapshot,
                 Default::default(),
             )
         };
@@ -279,7 +302,14 @@ mod tests {
         let (rules, mut game, owner) = fixture();
         let snapshot = CityBuildLuxuryYields::default();
         let value = |game: &Game, resource| {
-            luxury_capture_value_q8(&rules, game, owner, resource, &snapshot, Default::default())
+            luxury_capture_value_q8(
+                &rules,
+                game,
+                owner,
+                resource,
+                || &snapshot,
+                Default::default(),
+            )
         };
         assert_eq!(value(&game, "diamonds"), 15_867);
         game.players

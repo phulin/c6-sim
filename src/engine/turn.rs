@@ -423,11 +423,19 @@ fn begin_activation(
     } else {
         BTreeSet::new()
     };
-    settle_owner_economy(rules, game, actor, events, compiled);
+    let stock_treasury_income = settle_owner_economy(rules, game, actor, events, compiled);
+    crate::npc::city_state_assault_strategics::sample_research(rules, game, actor);
     // Military and CityBuild read the earlier Targets knowledge after owner
     // Production has delivered its completion notifications.
     let assault_candidate = assault::freeze_candidate(rules, game, actor);
     crate::npc::opening_combat::freeze_city_build(rules, game, actor);
+    // Economic publishes its Gold bonus after Military has read the previous one.
+    if let Some(StockTreasuryIncomeQ8(income_q8)) = stock_treasury_income {
+        game.systems
+            .npc
+            .city_state_assault_economic
+            .publish_gold_income_q8(actor, income_q8);
+    }
     crate::government::restore_finished_countdown(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
     if stock {
@@ -749,10 +757,11 @@ fn settle_owner_economy(
     actor: PlayerId,
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
-) {
+) -> Option<StockTreasuryIncomeQ8> {
     let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let speed = crate::space_race::expedition_speed(rules, game, actor);
-    let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
+    let (mut opening_cities, stock_treasury_income) =
+        settle_owner_income(rules, game, actor, events, compiled);
     let owner = game.players.get(actor).unwrap();
     // The military snapshot uses embarkation strength from before this era check.
     let pre_check_era = owner.era;
@@ -821,6 +830,7 @@ fn settle_owner_economy(
     events.extend(crate::systems::settle_post_city_economy(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::government::finish_settlement(game, actor);
+    stock_treasury_income
 }
 
 fn city_yields_depend_on_stock(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
@@ -857,6 +867,8 @@ struct CitySettlements<'r> {
     opening: Vec<CitySettlement>,
     queries: query::CitySettlementQueries<'r>,
 }
+
+struct StockTreasuryIncomeQ8(i32);
 
 struct OwnerIncome<'r> {
     city_gold: i32,
@@ -953,16 +965,17 @@ impl<'r> OwnerIncome<'r> {
         true
     }
 
-    fn settle_treasury(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    fn settle_treasury(
+        &self,
+        rules: &Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+    ) -> Option<StockTreasuryIncomeQ8> {
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        let uses_budget = game
-            .players
-            .get(actor)
-            .unwrap()
-            .kind
-            .uses_gold_budget_in(&rules.id);
+        let kind = game.players.get(actor).unwrap().kind;
+        let uses_budget = kind.uses_gold_budget_in(&rules.id);
         if stock && !uses_budget {
-            return;
+            return None;
         }
         let siphon_losses = self.cities.opening.iter().fold(0i64, |losses, city| {
             let whole_gold = if stock {
@@ -990,7 +1003,7 @@ impl<'r> OwnerIncome<'r> {
                 .unwrap()
                 .gold
                 .add_stock_q8(i64::from(delta));
-            return;
+            return (kind == PlayerKind::CityState).then_some(StockTreasuryIncomeQ8(delta));
         }
         let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
         let domestic_income = i64::from(self.city_gold).saturating_add(i64::from(self.policy.gold));
@@ -1010,6 +1023,7 @@ impl<'r> OwnerIncome<'r> {
         if p.kind == PlayerKind::Major {
             crate::religion::credit_founder_gold(p, self.founder.yields.gold, percent);
         }
+        None
     }
 
     fn settle_faith(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
@@ -1055,7 +1069,7 @@ fn settle_owner_income<'r>(
     actor: PlayerId,
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'r, 'r>>,
-) -> CitySettlements<'r> {
+) -> (CitySettlements<'r>, Option<StockTreasuryIncomeQ8>) {
     // Credits and payments alone leave the income sources intact. A completed
     // Technology or Civic can change those sources before the next stage.
     let (research, improvements) = compiled.unzip();
@@ -1075,7 +1089,7 @@ fn settle_owner_income<'r>(
         income = OwnerIncome::read(rules, game, actor, improvements);
     }
     let old_penalty = crate::bankruptcy::amenity_penalty(game, actor);
-    income.settle_treasury(rules, game, actor);
+    let stock_treasury_income = income.settle_treasury(rules, game, actor);
     let bankruptcy = crate::bankruptcy::settle(rules, game, actor);
     let mut refresh =
         !bankruptcy.is_empty() || old_penalty != crate::bankruptcy::amenity_penalty(game, actor);
@@ -1086,10 +1100,13 @@ fn settle_owner_income<'r>(
         refresh |= crate::resources::reconcile_luxury_amenities(rules, game);
     }
     if !game.players.get(actor).unwrap().alive {
-        return CitySettlements {
-            opening: Vec::new(),
-            queries: query::CitySettlementQueries::new(actor, improvements),
-        };
+        return (
+            CitySettlements {
+                opening: Vec::new(),
+                queries: query::CitySettlementQueries::new(actor, improvements),
+            },
+            None,
+        );
     }
     refresh |= crate::government::expire_stock_anarchy(rules, game, actor);
     if refresh {
@@ -1103,8 +1120,7 @@ fn settle_owner_income<'r>(
     }
     crate::culture::settle_stock_tourism(rules, game, actor);
     income.settle_faith(rules, game, actor);
-    crate::npc::city_state_assault_strategics::sample_research(rules, game, actor);
-    income.cities
+    (income.cities, stock_treasury_income)
 }
 
 fn settle_cities(

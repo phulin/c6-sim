@@ -1,5 +1,7 @@
 //! Sequential City-State Military selection and its later operation start.
 
+use std::cell::OnceCell;
+
 use super::{
     city_state_assault::{self, AssaultSite},
     city_state_assault_evaluation::{
@@ -8,6 +10,9 @@ use super::{
     },
     city_state_assault_geography::{capture_geography, rally_geography},
     city_state_assault_knowledge::KnownCity,
+    city_state_assault_luxury::{
+        CityBuildLuxuryYields, PriorEconomicGoldBonus, luxury_capture_value_q8,
+    },
     city_state_assault_power::local_unit_power,
     city_state_assault_trade::has_connection,
     city_state_assault_valuation::{CaptureContext, KnownCaptureCity, capture_value_q8},
@@ -31,6 +36,8 @@ struct CityStateIntel<'a> {
     land_strength: u32,
     cities: &'a [KnownCity],
     rallies: Vec<(AssaultSite, i64)>,
+    luxury_yields: OnceCell<CityBuildLuxuryYields>,
+    prior_gold_bonus: PriorEconomicGoldBonus,
 }
 
 struct EvaluatedTarget<'a> {
@@ -65,13 +72,12 @@ struct EvaluatedEnemy<'a> {
 pub(crate) enum CaptureAssetsUnavailable {
     MissingDistrictObservation,
     GreatWorks,
-    Resources,
+    Strategics,
 }
 
-/// An empty observed collection needs no buyer-side valuations. Additional
-/// Great Work, Luxury and Strategic contributions are required when remembered.
-pub(crate) fn additional_capture_value_q8(
+fn additional_capture_value_q8(
     city: &KnownCity,
+    mut luxury_value_q8: impl FnMut(&str) -> i32,
 ) -> Result<i32, CaptureAssetsUnavailable> {
     let assets = city
         .capture_assets
@@ -80,10 +86,12 @@ pub(crate) fn additional_capture_value_q8(
     if !assets.great_works.is_empty() {
         return Err(CaptureAssetsUnavailable::GreatWorks);
     }
-    if !assets.luxuries.is_empty() || !assets.strategics.is_empty() {
-        return Err(CaptureAssetsUnavailable::Resources);
+    if !assets.strategics.is_empty() {
+        return Err(CaptureAssetsUnavailable::Strategics);
     }
-    Ok(0)
+    Ok(assets.luxuries.iter().fold(0i32, |total, resource| {
+        total.saturating_add(luxury_value_q8(resource.as_str()))
+    }))
 }
 
 fn strongest_trained_melee(game: &Game, player: PlayerId) -> u32 {
@@ -143,7 +151,21 @@ impl<'a> CityStateIntel<'a> {
         enemy_land_strength: u32,
         war_score_q8: i32,
     ) -> Option<EvaluatedTarget<'a>> {
-        let additional_value_q8 = additional_capture_value_q8(known).ok()?;
+        let additional_value_q8 = additional_capture_value_q8(known, |resource| {
+            luxury_capture_value_q8(
+                self.rules,
+                self.game,
+                self.owner,
+                resource,
+                || {
+                    self.luxury_yields.get_or_init(|| {
+                        CityBuildLuxuryYields::capture(self.rules, self.game, self.owner)
+                    })
+                },
+                self.prior_gold_bonus,
+            )
+        })
+        .ok()?;
         let geography = capture_geography(self.game, self.owner, known)?;
         let projected_loyalty_q8 = crate::diplomacy::hypothetical_capture_loyalty_q8(
             self.rules, self.game, self.owner, known.city,
@@ -309,6 +331,12 @@ pub(crate) fn freeze_candidate(
         land_strength: land_military_strength(game, owner),
         cities,
         rallies,
+        luxury_yields: OnceCell::new(),
+        prior_gold_bonus: game
+            .systems
+            .npc
+            .city_state_assault_economic
+            .gold_bonus(owner),
     };
     let evaluated: Vec<_> = opponents
         .map(|(enemy, known_targets)| intel.evaluate_enemy(enemy, known_targets))
@@ -388,12 +416,17 @@ mod tests {
     use super::*;
     use crate::{
         Command, Simulator,
+        congress::{Enactment, Resolution, Side, Target as CongressTarget},
+        culture::{Slot, Work, WorkKind},
         geography::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
         hex::Board,
         ids::CityId,
-        model::{City, District, Improvement, Plot, Production, Terrain, Unit, UnitStore},
+        model::{City, District, Era, Improvement, Plot, Production, Terrain, Unit, UnitStore},
+        modifier::{Condition, Effect, Modifier, Target},
         policy::{Policy, RandomPolicy},
+        query,
         setup::{GameConfig, GameDifficulty, StartEra, new_game},
+        yields::Yields,
     };
     use std::sync::Arc;
 
@@ -544,21 +577,29 @@ mod tests {
             self.sim.game.systems.npc.city_state_assaults.active(OWNER)
         }
 
-        fn add_luxury(&mut self) {
+        fn add_resource(&mut self, plot: PlotId, kind: &str) {
             self.sim
                 .game
                 .cities
                 .get_mut(self.target)
                 .unwrap()
                 .territory
-                .insert(RESOURCE);
-            let tile = self.sim.game.board.get_mut(RESOURCE).unwrap();
+                .insert(plot);
+            let tile = self.sim.game.board.get_mut(plot).unwrap();
             tile.owner = Some(ENEMY);
             tile.improvement = Some(Improvement {
                 kind: "farm".into(),
                 pillaged: false,
             });
-            tile.resource = Some("diamonds".into());
+            tile.resource = Some(kind.into());
+        }
+
+        fn with_snapshot(&self, saved: &str) -> Self {
+            Self {
+                sim: Simulator::from_snapshot_json(Arc::clone(&self.sim.rules), saved).unwrap(),
+                origin: self.origin,
+                target: self.target,
+            }
         }
 
         fn reload(&mut self) {
@@ -615,7 +656,7 @@ mod tests {
         f.activate_city_state();
         assert!(f.active().is_none());
         assert_eq!(
-            additional_capture_value_q8(f.known_target().unwrap()),
+            additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
             Ok(0)
         );
         assert!(has_connection(&f.sim.game, f.origin, f.target));
@@ -646,37 +687,242 @@ mod tests {
         assert!(has_connection(&f.sim.game, f.origin, f.target));
         f.end_turn();
         f.declare_war();
-        f.add_luxury();
+        let prior_capture_value = f.candidate().unwrap().capture_value_q8;
+        f.add_resource(RESOURCE, "diamonds");
         assert_eq!(
-            additional_capture_value_q8(f.known_target().unwrap()),
+            additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
             Ok(0)
         );
-        assert!(f.candidate().is_some());
+        assert_eq!(f.candidate().unwrap().capture_value_q8, prior_capture_value);
 
         f.activate_city_state();
-        assert_eq!(
-            additional_capture_value_q8(f.known_target().unwrap()),
-            Err(CaptureAssetsUnavailable::Resources)
+        assert!(
+            f.known_target()
+                .unwrap()
+                .capture_assets
+                .as_ref()
+                .unwrap()
+                .luxuries
+                .iter()
+                .any(|kind| kind.as_str() == "diamonds")
         );
-        assert_eq!(f.active().unwrap().target.city, f.target);
+        let active = f.active().unwrap();
+        assert_eq!(active.target.city, f.target);
+        assert_eq!(active.trigger_value, prior_capture_value >> 8);
     }
 
     #[test]
-    fn remembered_assets_with_unavailable_value_prevent_automatic_start() {
+    fn remembered_luxuries_add_distinct_q8_values_with_current_congress_bans() {
         let mut f = Fixture::new(3);
-        f.add_luxury();
+        f.add_resource(RESOURCE, "diamonds");
+        f.add_resource(PlotId(38), "diamonds");
+        f.add_resource(PlotId(50), "silk");
         f.discover_target();
         f.activate_city_state();
+        f.declare_war();
+
+        let known = f.known_target().unwrap();
+        assert_eq!(
+            additional_capture_value_q8(known, |resource| match resource {
+                "diamonds" => 257,
+                "silk" => 259,
+                _ => unreachable!(),
+            }),
+            Ok(516)
+        );
+        let both = f.candidate().unwrap().capture_value_q8;
+        for (resource, difference) in [("diamonds", 15_867), ("silk", 2 * 15_867)] {
+            f.sim.game.systems.congress.active.push(Enactment {
+                resolution: Resolution::LuxuryPolicy,
+                side: Side::B,
+                target: CongressTarget::Resource(resource.into()),
+                expires: f.sim.game.turn + 10,
+            });
+            assert_eq!(both - f.candidate().unwrap().capture_value_q8, difference);
+        }
+        f.activate_city_state();
+        assert_eq!(f.active().unwrap().trigger_value, (both - 2 * 15_867) >> 8);
+    }
+
+    #[test]
+    fn remembered_strategics_and_great_works_prevent_automatic_start() {
+        for unavailable in [
+            CaptureAssetsUnavailable::Strategics,
+            CaptureAssetsUnavailable::GreatWorks,
+        ] {
+            let mut f = Fixture::new(3);
+            f.add_resource(PlotId(50), "silk");
+            match unavailable {
+                CaptureAssetsUnavailable::Strategics => {
+                    f.add_resource(RESOURCE, "iron");
+                    f.sim
+                        .game
+                        .players
+                        .get_mut(ENEMY)
+                        .unwrap()
+                        .technologies
+                        .insert("bronze_working".into());
+                }
+                CaptureAssetsUnavailable::GreatWorks => {
+                    let game = &mut f.sim.game;
+                    let plot = PlotId(51);
+                    let mut theater = District {
+                        city: f.target,
+                        kind: "theater_square".into(),
+                        plot,
+                        ..District::default()
+                    };
+                    theater.buildings.install("amphitheater".into());
+                    let district = game.insert_district(theater);
+                    let city = game.cities.get_mut(f.target).unwrap();
+                    city.districts.push(district);
+                    city.territory.insert(plot);
+                    let tile = game.board.get_mut(plot).unwrap();
+                    tile.owner = Some(ENEMY);
+                    tile.district = Some(district);
+                    game.systems.culture.works.push(Work {
+                        name: "Fixture Writing".into(),
+                        creator: String::new(),
+                        kind: WorkKind::Writing,
+                        era: Era::Ancient,
+                        origin: ENEMY,
+                        location: Slot {
+                            city: f.target,
+                            building: "amphitheater".into(),
+                            index: 0,
+                        }
+                        .into(),
+                    });
+                }
+                CaptureAssetsUnavailable::MissingDistrictObservation => unreachable!(),
+            }
+            f.discover_target();
+            f.activate_city_state();
+            assert!(has_connection(&f.sim.game, f.origin, f.target));
+            f.declare_war();
+            assert_eq!(
+                additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
+                Err(unavailable)
+            );
+            assert!(f.candidate().is_none());
+            f.activate_city_state();
+            assert!(f.active().is_none());
+        }
+    }
+
+    #[test]
+    fn restored_military_uses_prior_gold_and_current_building_yields_for_luxuries() {
+        let mut f = Fixture::new(3);
+        f.add_resource(RESOURCE, "diamonds");
+        f.discover_target();
+        let rules = Arc::make_mut(&mut f.sim.rules);
+        rules.buildings.get_mut("granary").unwrap().maintenance = 900;
+        rules.buildings.get_mut("monument").unwrap().yields = Yields {
+            gold: 3200,
+            ..Yields::ZERO
+        };
+        let center = f.sim.game.cities.get(f.origin).unwrap().districts[0];
+        f.sim
+            .game
+            .districts
+            .get_mut(center)
+            .unwrap()
+            .buildings
+            .install("granary".into());
+        f.sim.game.players.get_mut(OWNER).unwrap().gold.set_cents(0);
+        assert!(
+            f.sim
+                .game
+                .systems
+                .npc
+                .city_state_assault_economic
+                .is_empty()
+        );
+        f.activate_city_state();
+
+        // Treasury settles -2.5 Gold. Bankruptcy puts the stock back at zero.
+        assert_eq!(f.sim.game.players.get(OWNER).unwrap().gold.cents(), 0);
+        let prior = PriorEconomicGoldBonus::from_last_income_q8(-640);
+        assert_eq!(
+            f.sim
+                .game
+                .systems
+                .npc
+                .city_state_assault_economic
+                .gold_bonus(OWNER),
+            prior
+        );
         assert!(has_connection(&f.sim.game, f.origin, f.target));
         f.declare_war();
-        assert_eq!(
-            additional_capture_value_q8(f.known_target().unwrap()),
-            Err(CaptureAssetsUnavailable::Resources)
-        );
-        assert!(f.candidate().is_none());
+        let balance = query::amenities(&f.sim.rules, &f.sim.game, f.origin);
+        let city = f.sim.game.cities.get_mut(f.origin).unwrap();
+        // The next, profitable Treasury activation removes the bankruptcy Amenity penalty.
+        city.amenities_bonus -= balance + 2;
+        city.modifiers.push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                gold: 1200,
+                ..Yields::ZERO
+            }),
+        });
+        let monument = Production::Building("monument".into());
+        f.sim
+            .execute(
+                OWNER,
+                Command::SetProduction {
+                    city: f.origin,
+                    production: monument.clone(),
+                },
+            )
+            .unwrap();
+        let bank = &mut f.sim.game.cities.get_mut(f.origin).unwrap().production_bank;
+        let unfinished_bank = bank.clone();
+        bank.credit(Some(&monument), 6000).unwrap();
 
+        let saved = f.sim.snapshot_json().unwrap();
+        let mut before_completion = f.with_snapshot(&saved);
+        let mut legacy = serde_json::from_str::<serde_json::Value>(&saved).unwrap();
+        assert!(
+            legacy["game"]["systems"]["npc"]
+                .as_object_mut()
+                .unwrap()
+                .remove("city_state_assault_economic")
+                .is_some()
+        );
+        let mut without_prior_gold = f.with_snapshot(&legacy.to_string());
+        f.reload();
+
+        before_completion
+            .sim
+            .game
+            .cities
+            .get_mut(f.origin)
+            .unwrap()
+            .production_bank = unfinished_bank;
+        before_completion.activate_city_state();
+        without_prior_gold.activate_city_state();
         f.activate_city_state();
-        assert!(f.active().is_none());
+
+        for branch in [&f, &before_completion, &without_prior_gold] {
+            assert_eq!(
+                query::amenities(&branch.sim.rules, &branch.sim.game, branch.origin),
+                -1
+            );
+            assert!(
+                branch
+                    .sim
+                    .game
+                    .systems
+                    .npc
+                    .city_state_assault_economic
+                    .is_empty()
+            );
+            assert_eq!(branch.active().unwrap().target.city, branch.target);
+        }
+        let trigger = f.active().unwrap().trigger_value;
+        assert!(trigger > before_completion.active().unwrap().trigger_value);
+        assert!(trigger > without_prior_gold.active().unwrap().trigger_value);
     }
 
     #[test]
