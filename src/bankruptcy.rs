@@ -252,8 +252,8 @@ mod tests {
         let progress =
             UnitUpgradeProgress::from_unit(&source, 2, "man_at_arms", &rules.units["man_at_arms"]);
         let order = UnitOrder::from("man_at_arms");
-        let unplaced =
-            crate::lifecycle::insert_unplaced_upgraded_unit(&mut game, actor, &order, progress);
+        let unplaced = crate::lifecycle::insert_unplaced_unit(&mut game, actor, &order);
+        game.units.unplaced_mut(unplaced).unwrap().upgrade = Some(progress);
 
         game.players.get_mut(actor).unwrap().gold.set_cents(-1_000);
         assert_eq!(

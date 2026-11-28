@@ -1493,6 +1493,10 @@ impl UnitUpgradeProgress {
 
     pub(crate) fn apply_to(self, unit: &mut Unit) {
         unit.hp = self.hp;
+        self.apply_after_damage(unit);
+    }
+
+    pub(crate) fn apply_after_damage(self, unit: &mut Unit) {
         unit.experience = self.promotion_progress.experience;
         unit.upgrade_experience_modifier_q8 = self.upgrade_experience_modifier_q8;
         unit.promotions = self.promotion_progress.promotions;

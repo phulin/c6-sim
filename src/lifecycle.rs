@@ -24,7 +24,7 @@ pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
 
 /// Preserve the owner-local allocation when a newly recruited unit has no valid plot.
 pub(crate) fn insert_unplaced_unit(game: &mut Game, owner: PlayerId, order: &UnitOrder) -> UnitId {
-    insert_unplaced(game, owner, order, None, None)
+    insert_unplaced(game, owner, order, None)
 }
 
 pub(crate) fn create_trained_unplaced_unit(
@@ -58,16 +58,7 @@ pub(crate) fn insert_unplaced_religious_unit(
     key: &str,
     religion: ReligionId,
 ) -> UnitId {
-    insert_unplaced(game, owner, &key.into(), Some(religion), None)
-}
-
-pub(crate) fn insert_unplaced_upgraded_unit(
-    game: &mut Game,
-    owner: PlayerId,
-    order: &UnitOrder,
-    progress: UnitUpgradeProgress,
-) -> UnitId {
-    insert_unplaced(game, owner, order, None, Some(progress))
+    insert_unplaced(game, owner, &key.into(), Some(religion))
 }
 
 fn insert_unplaced(
@@ -75,7 +66,6 @@ fn insert_unplaced(
     owner: PlayerId,
     order: &UnitOrder,
     religion: Option<ReligionId>,
-    upgrade: Option<UnitUpgradeProgress>,
 ) -> UnitId {
     let kind = game.units.kind_for_key(order.as_str());
     let id = game.units.insert_unplaced(UnplacedUnit {
@@ -83,7 +73,6 @@ fn insert_unplaced(
         kind: kind.clone(),
         formation: order.formation,
         religion,
-        upgrade,
         ..Default::default()
     });
     unit_created(game, owner, kind);
@@ -1442,8 +1431,8 @@ mod tests {
         };
         let progress =
             UnitUpgradeProgress::from_unit(&source, 0, "man_at_arms", &rules.units["man_at_arms"]);
-        let unplaced =
-            insert_unplaced_upgraded_unit(&mut game, owner, &"man_at_arms".into(), progress);
+        let unplaced = insert_unplaced_unit(&mut game, owner, &"man_at_arms".into());
+        game.units.unplaced_mut(unplaced).unwrap().upgrade = Some(progress);
         game.units.restore_original_owner(unplaced, original_owner);
         assert_eq!(game.units.original_owner(unplaced), Some(original_owner));
         let saved = serde_json::to_string(&game.units).unwrap();

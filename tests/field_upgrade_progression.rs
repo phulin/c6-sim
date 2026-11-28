@@ -14,7 +14,8 @@ use c6_sim::{
     ids::{PlayerId, PlotId, UnitId},
     model::{
         Era, OriginalVegetation, PermanentUnitAbility, PlayerKind, StandingOrder, Terrain, Unit,
-        UnitActivity, VictoryConditions, VictoryKind, WaitingActivity, WaitingOperation,
+        UnitActivity, UnitFormation, VictoryConditions, VictoryKind, WaitingActivity,
+        WaitingOperation,
     },
     rules::Ruleset,
     setup::new_game_with_roster,
@@ -1042,6 +1043,141 @@ fn stock_strategic_payment_uses_governing_city_territory() {
         c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
         footprint
     );
+}
+
+#[test]
+fn stock_corps_upgrade_settles_fuel_after_its_formation_boost() {
+    use c6_sim::research::{self, ResearchKind};
+
+    let (mut sim, actor, old) = fixture();
+    sim.game.units.get_mut(old).unwrap().kind = "slinger".into();
+    unlock(&mut sim, actor, &["archer"]);
+    let rules = Arc::make_mut(&mut sim.rules);
+    let mut fuel = rules.units["swordsman"].resource_cost.clone().unwrap();
+    fuel.resource = "oil".into();
+    rules.units.get_mut("archer").unwrap().resource_cost = Some(fuel);
+    // The fixture ties the replacement policy to the Inspiration from the third Corps.
+    rules
+        .policies
+        .get_mut("force_modernization")
+        .unwrap()
+        .requirements
+        .civic = Some("mobilization".into());
+    let price =
+        research::full_cost(&sim.rules, &sim.game, ResearchKind::Civic, "mobilization").unwrap();
+    let prerequisites =
+        research::layout::resolve(&sim.rules, &sim.game, ResearchKind::Civic, "mobilization")
+            .unwrap()
+            .prerequisites
+            .to_vec();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.extend(prerequisites);
+    player.civics.insert("mercenaries".into());
+    player
+        .civic_research
+        .investments
+        .insert("mobilization".into(), price - 100);
+    let city = sim.game.cities.get(player.cities[0]).unwrap();
+    let places: Vec<_> = sim
+        .game
+        .board
+        .neighbors(city.plot)
+        .into_iter()
+        .filter(|&plot| c6_sim::query::is_passable_land(sim.game.board.get(plot).unwrap()))
+        .take(2)
+        .collect();
+    assert_eq!(places.len(), 2);
+    let blocked = city
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| plot != city.plot && !places.contains(&plot))
+        .unwrap();
+    for plot in places {
+        let corps = place_unit(&mut sim, actor, "archer", plot);
+        tactics::grant_formation(
+            &sim.rules,
+            &mut sim.game,
+            corps,
+            tactics::Formation::CorpsOrFleet,
+        )
+        .unwrap();
+    }
+    sim.game
+        .systems
+        .tactics
+        .units
+        .entry(old)
+        .or_default()
+        .formation = 2;
+    sim.game.units.get_mut(old).unwrap().hp = 63;
+    let full_amount = plan(&sim, actor, old).unwrap().1.resource.unwrap().amount;
+    configuration_fixture::select(&mut sim, actor, &["retinues"]);
+    let (_, quote) = plan(&sim, actor, old).unwrap();
+    let payment = quote.resource.unwrap();
+    assert_eq!(payment.resource, "oil");
+    assert!(payment.amount < full_amount);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.gold.set_cents(quote.gold);
+    player.resources.insert("oil".into(), full_amount);
+    for on_map in [true, false] {
+        let mut sim = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        if !on_map {
+            let tile = sim.game.board.get_mut(blocked).unwrap();
+            tile.terrain = Terrain::Mountain;
+            tile.hills = false;
+            tile.feature = None;
+            tile.original_vegetation = OriginalVegetation::Absent;
+            sim.game.units.get_mut(old).unwrap().plot = blocked;
+            refresh_visibility(&sim.rules, &mut sim.game);
+        }
+        let report = sim
+            .execute(actor, Command::UpgradeUnit { unit: old })
+            .unwrap();
+        let id = reported_replacement(&report.events, old);
+        assert!(
+            report
+                .events
+                .iter()
+                .filter_map(|event| event.strip_prefix("Research boost: "))
+                .eq(["machinery", "mobilization"]),
+            "{:?}",
+            report.events
+        );
+
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!(player.gold.cents(), 0);
+        assert!(player.boosted_civics.contains("mobilization"));
+        assert!(player.civics.contains("mobilization"));
+        assert_eq!(
+            player.resources["oil"],
+            if on_map { 0 } else { full_amount }
+        );
+        let emissions = &sim.game.systems.environment.emissions;
+        assert_eq!(
+            emissions.get(&actor).copied().unwrap_or_default(),
+            if on_map { full_amount * 980 } else { 0 }
+        );
+        assert_eq!(
+            sim.game.systems.tactics.strongest_melee[&actor],
+            sim.rules.units["archer"].melee + 10
+        );
+        if on_map {
+            let unit = sim.game.units.get(id).unwrap();
+            assert_eq!((unit.hp, unit.movement), (63, MovementPoints::ZERO));
+            assert_eq!(tactics::formation(&sim.game, id), 2);
+        } else {
+            let view = sim.player_view().unwrap();
+            let successor = view.owned_unplaced_unit(id).unwrap();
+            assert_eq!(
+                (successor.hp, successor.formation),
+                (63, UnitFormation::CorpsOrFleet)
+            );
+        }
+    }
 }
 
 #[test]

@@ -5,7 +5,7 @@ use crate::{
     content::STOCK_RULESET_ID,
     culture::{CombatResultDamage, record_stock_combat},
     hex::Hex,
-    model::{MainPlotOccupant, Player, UnitFormation, UnitOrder, UnitUpgradeProgress},
+    model::{MainPlotOccupant, Player, UnitFormation, UnitUpgradeProgress},
     modifier::UnitAcquisitionSource,
     query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
@@ -1521,42 +1521,7 @@ pub(super) fn apply(
             crate::production::advance_queue(rules, game, city);
         }
         PreparedAction::Upgrade { unit, plan } => {
-            let (stock_replacement, payment) = if rules.id == STOCK_RULESET_ID {
-                use crate::unit_economy::adapter::{stock_upgrade_materials, upgrade_facts};
-                let source = &rules.units[game.units.get(unit).unwrap().kind.as_str()];
-                let facts = upgrade_facts(game, unit);
-                let replacement = replace_upgraded_unit(rules, game, unit, plan.target);
-                game.players
-                    .get_mut(actor)
-                    .unwrap()
-                    .gold
-                    .spend_cents(plan.quote.gold);
-                let payment = stock_upgrade_materials(rules, game, replacement, source, facts);
-                if let Some(payment) = &payment {
-                    game.players
-                        .get_mut(actor)
-                        .unwrap()
-                        .resources
-                        .deduct_clamped(&payment.resource, payment.amount);
-                }
-                (Some(replacement), payment)
-            } else {
-                let player = game.players.get_mut(actor).unwrap();
-                crate::unit_economy::pay_upgrade(player, &plan.quote)
-                    .expect("upgrade quote is still funded");
-                (None, plan.quote.resource)
-            };
-            if payment.is_some() {
-                crate::resources::note_resource_owner_change(game, actor);
-            }
-            crate::environment::record_carbon_payment(
-                game,
-                actor,
-                payment.as_ref(),
-                crate::environment::CarbonUsage::Unit,
-            );
-            let replacement = stock_replacement
-                .unwrap_or_else(|| replace_upgraded_unit(rules, game, unit, plan.target));
+            let replacement = apply_field_upgrade(rules, game, unit, plan);
             events.push(format!(
                 "Unit {} upgraded to unit {}",
                 unit.0, replacement.0
@@ -1992,12 +1957,28 @@ pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
         remove_unit(rules, game, id);
     }
 }
-fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, target: &str) -> UnitId {
+fn apply_field_upgrade(
+    rules: &Ruleset,
+    game: &mut Game,
+    old_id: UnitId,
+    plan: crate::unit_economy::UpgradePlan<'_>,
+) -> UnitId {
+    use crate::unit_economy::adapter::{stock_upgrade_materials, upgrade_facts};
+
+    let stock = rules.id == STOCK_RULESET_ID;
     let old = game.units.get(old_id).unwrap().clone();
+    if !stock {
+        let player = game.players.get_mut(old.owner).unwrap();
+        crate::unit_economy::pay_upgrade(player, &plan.quote)
+            .expect("upgrade quote is still funded");
+        record_upgrade_materials(game, old.owner, plan.quote.resource.as_ref());
+    }
+    let stock_facts = stock.then(|| upgrade_facts(game, old_id));
     let original_owner = game
         .units
         .original_owner(old_id)
         .filter(|&owner| owner != old.owner);
+    let target = plan.target;
     let definition = &rules.units[target];
     let rank = crate::tactics::formation(game, old_id);
     let mut progress = UnitUpgradeProgress::from_unit(
@@ -2006,7 +1987,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         target,
         definition,
     );
-    if rules.id == STOCK_RULESET_ID {
+    if stock {
         progress.upgrade_experience_modifier_q8 =
             crate::tactics::stock_upgrade_experience_modifier(rules, game, old_id, &old);
     }
@@ -2030,7 +2011,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
     let fjord_visits = game.systems.geography.fjord_visits.remove(&old_id);
     // The stock loss callback can defeat the owner before the successor is registered.
     crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, old_id);
-    let landing = if rules.id == STOCK_RULESET_ID
+    let landing = if stock
         && (definition.domain == Domain::Air || crate::tactics::military_kind(rules, target))
     {
         let successor = Unit {
@@ -2047,8 +2028,8 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         Some((old.plot, old.embarked && definition.domain == Domain::Land))
     };
 
-    let id = if let Some((plot, embarked)) = landing {
-        let id = spawn_unit_with_origin(
+    let id = if let Some((plot, _)) = landing {
+        spawn_unit_with_origin(
             rules,
             game,
             old.owner,
@@ -2056,37 +2037,30 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
             plot,
             None,
             UnitAcquisitionSource::Grant,
-        );
-        let unit = game.units.get_mut(id).unwrap();
-        if rules.id == STOCK_RULESET_ID {
-            unit.standing_order = old.upgrade_waiting_order();
-        } else {
-            unit.activity = old.activity;
-        }
-        // Creation without a training city can grant credits, but has no selected promotions.
-        progress.apply_to(unit);
-        unit.embarked = embarked;
-        unit.movement = crate::MovementPoints::ZERO;
-        id
+        )
     } else {
-        let formation = match rank {
-            2 => UnitFormation::CorpsOrFleet,
-            3 => UnitFormation::ArmyOrArmada,
-            _ => UnitFormation::Single,
-        };
-        let order = UnitOrder::new(game.units.kind_for_key(target), formation);
-        crate::lifecycle::insert_unplaced_upgraded_unit(game, old.owner, &order, progress)
+        let id = crate::lifecycle::insert_unplaced_unit(game, old.owner, &target.into());
+        research_boosts::unit_registered(rules, game, old.owner, target);
+        id
     };
-    if rules.id == STOCK_RULESET_ID
-        && let Some(owner) = original_owner
-    {
-        game.units.restore_original_owner(id, owner);
+    // Gold settles after registration and before restoring rank, which can trigger a boost.
+    if stock {
+        game.players
+            .get_mut(old.owner)
+            .unwrap()
+            .gold
+            .spend_cents(plan.quote.gold);
     }
-    if landing.is_some() {
-        game.systems.tactics.promotion_levels.insert(id, level);
+    if let Some((_, embarked)) = landing {
+        let unit = game.units.get_mut(id).unwrap();
+        unit.embarked = embarked;
+        unit.hp = progress.hp;
         if rank > 1 {
             crate::tactics::set_formation(rules, game, id, rank);
         }
+        game.systems.tactics.promotion_levels.insert(id, level);
+        // Creation without a training city can grant credits, but has no selected promotions.
+        progress.apply_after_damage(game.units.get_mut(id).unwrap());
         if let Some(state) = civilization {
             game.systems.civilization.units.insert(id, state);
         }
@@ -2096,18 +2070,64 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         if let Some(visits) = fjord_visits {
             game.systems.geography.fjord_visits.insert(id, visits);
         }
+    } else {
+        game.units.unplaced_mut(id).unwrap().formation = match rank {
+            2 => UnitFormation::CorpsOrFleet,
+            3 => UnitFormation::ArmyOrArmada,
+            _ => UnitFormation::Single,
+        };
+        research_boosts::formation_changed(rules, game, old.owner, rank);
+        game.units.unplaced_mut(id).unwrap().upgrade = Some(progress);
     }
     for (levy, position) in levy_positions {
         let units = &mut game.systems.diplomacy.levies[levy].units;
         units.insert(position.min(units.len()), id);
+    }
+    if stock && let Some(owner) = original_owner {
+        game.units.restore_original_owner(id, owner);
     }
     if let Some(aircraft) = aircraft
         && definition.domain == Domain::Air
     {
         game.systems.air.pair_aircraft(rules, id, aircraft);
     }
+    if let Some(unit) = game.units.get_mut(id) {
+        if stock {
+            unit.standing_order = old.upgrade_waiting_order();
+        } else {
+            unit.activity = old.activity;
+        }
+        unit.movement = crate::MovementPoints::ZERO;
+    }
+    if let Some(facts) = stock_facts
+        && let Some(payment) =
+            stock_upgrade_materials(rules, game, id, &rules.units[old.kind.as_str()], facts)
+    {
+        game.players
+            .get_mut(old.owner)
+            .unwrap()
+            .resources
+            .deduct_clamped(&payment.resource, payment.amount);
+        record_upgrade_materials(game, old.owner, Some(&payment));
+    }
     crate::tactics::on_unit_created(rules, game, id);
     id
+}
+
+fn record_upgrade_materials(
+    game: &mut Game,
+    owner: PlayerId,
+    payment: Option<&crate::unit_economy::ResourcePayment>,
+) {
+    if payment.is_some() {
+        crate::resources::note_resource_owner_change(game, owner);
+        crate::environment::record_carbon_payment(
+            game,
+            owner,
+            payment,
+            crate::environment::CarbonUsage::Unit,
+        );
+    }
 }
 
 /// Replace a captured civilian using the recipient's ordinary unit initialization.
@@ -3286,7 +3306,10 @@ pub(super) fn complete_production(
                     crate::npc::opening_combat::observe_trained_unit(rules, game, actor, unit);
                 }
                 if k.as_str() == "builder"
-                    && matches!(source, ProductionSource::Production | ProductionSource::Purchase)
+                    && matches!(
+                        source,
+                        ProductionSource::Production | ProductionSource::Purchase
+                    )
                 {
                     crate::npc::city_state_improvements::builder_created(game, city, actor, unit);
                 }
