@@ -24,7 +24,7 @@ const MAX_EXPANDED_STATES: usize = 4_096;
 const MAX_TUNNEL_TILE_READS: usize = 16_384;
 
 mod stock;
-pub(crate) use stock::stock_free_city_wander_destinations;
+pub(crate) use stock::{stock_free_city_wander_destinations, stock_operation_reachable_plots};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Position {
@@ -102,6 +102,7 @@ enum Goal {
     Destination(PlotId),
     Frontier,
     ReachableLand,
+    OperationReachability,
 }
 
 pub(crate) fn validate_move_to_endpoint(
@@ -312,7 +313,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
                     passing_through,
                     match goal {
                         Goal::Destination(destination) => Some(*destination),
-                        Goal::Frontier | Goal::ReachableLand => None,
+                        Goal::Frontier | Goal::ReachableLand | Goal::OperationReachability => None,
                     },
                 ),
                 budget,
@@ -345,10 +346,10 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         } = self;
         let (rules, facts, published) = (*rules, *facts, *published);
         let to = edge.to;
-        let actual_terrain = matches!(goal, Goal::ReachableLand);
+        let actual_terrain = matches!(goal, Goal::ReachableLand | Goal::OperationReachability);
         let tile = if actual_terrain {
             let tile = facts.game.board.get(to)?;
-            if crate::query::is_water(tile)
+            if matches!(goal, Goal::ReachableLand) && crate::query::is_water(tile)
                 || crate::geography::natural_wonder_at(facts.game, to)
                     .is_some_and(|(_, wonder)| !crate::geography::definition(wonder).passable)
             {
@@ -513,7 +514,9 @@ fn plan_route(
                     }
                     uncharted.is_some()
                 }
-                Goal::ReachableLand => unreachable!("stock reachability uses its own search"),
+                Goal::ReachableLand | Goal::OperationReachability => {
+                    unreachable!("stock reachability uses its own search")
+                }
             };
         if reached_goal {
             let mut cursor = node;

@@ -235,6 +235,36 @@ impl Fixture {
     fn naval(&self) -> &NavalDefense {
         self.operation().naval.as_ref().unwrap()
     }
+
+    fn capture_defense_move(&mut self, unit: UnitId) -> Option<PlotId> {
+        self.sim.game.active_player = CITY_STATE;
+        self.sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(2);
+        crate::visibility::refresh_visibility(&self.sim.rules, &mut self.sim.game);
+        let mut destination = None;
+        move_toward_center(
+            &self.sim.rules,
+            &mut self.sim.game,
+            DefenseSite {
+                city: self.city,
+                owner: CITY_STATE,
+                center: self.center,
+            },
+            &[unit],
+            &mut |_, command| {
+                let Command::MoveTo {
+                    unit: ordered_unit,
+                    destination: ordered_plot,
+                } = command
+                else {
+                    panic!("unexpected action {command:?}");
+                };
+                assert_eq!(ordered_unit, unit);
+                assert!(destination.replace(ordered_plot).is_none());
+                true
+            },
+        );
+        destination
+    }
 }
 
 fn reach_actor(sim: &mut Simulator, actor: PlayerId) {
@@ -446,6 +476,126 @@ fn pending_move_to_survives_snapshot_and_outlives_the_operation() {
 }
 
 #[test]
+fn radius_zero_orders_the_city_center_even_when_the_route_fails() {
+    let mut fixture = Fixture::new();
+    let distant = fixture.plot(-3, 0);
+    fixture.sim.game.units.relocate(fixture.warrior, distant);
+    for plot in fixture.sim.game.board.neighbors(fixture.center) {
+        fixture.sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+    }
+
+    assert_eq!(
+        fixture.capture_defense_move(fixture.warrior),
+        Some(fixture.center)
+    );
+    assert!(
+        route(
+            &fixture.sim.rules,
+            &fixture.sim.game,
+            fixture.warrior,
+            fixture.center,
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn blocked_city_center_can_keep_a_defender_on_its_legal_adjacent_tile() {
+    let mut fixture = Fixture::new();
+    fixture
+        .sim
+        .game
+        .units
+        .relocate(fixture.slinger, fixture.center);
+    let current = fixture.sim.game.units.get(fixture.warrior).unwrap().plot;
+    for plot in fixture.sim.game.board.neighbors(fixture.center) {
+        if plot != current {
+            fixture.sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+        }
+    }
+
+    assert_eq!(fixture.capture_defense_move(fixture.warrior), None);
+    let warrior = fixture.sim.game.units.get(fixture.warrior).unwrap();
+    assert_eq!(warrior.plot, current);
+    assert_eq!(warrior.movement, MovementPoints::from_whole(2));
+}
+
+#[test]
+fn fallback_prefers_the_center_region_even_without_a_route() {
+    use crate::geography::map_regions::{MapRegionId, Partition};
+
+    let mut fixture = Fixture::new();
+    let origin = fixture.plot(-3, 0);
+    let nearer = fixture.plot(-1, 0);
+    let farther = fixture.plot(1, 0);
+    fixture.sim.game.units.relocate(fixture.warrior, origin);
+    fixture
+        .sim
+        .game
+        .units
+        .relocate(fixture.slinger, fixture.center);
+    let game = &mut fixture.sim.game;
+    for plot in game.board.neighbors(origin) {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+    }
+    for plot in game.board.neighbors(fixture.center) {
+        if plot != nearer && plot != farther {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
+        }
+    }
+    game.systems.geography.map_regions = Some(Partition {
+        plot_regions: [
+            (fixture.center, MapRegionId(1)),
+            (nearer, MapRegionId(2)),
+            (farther, MapRegionId(1)),
+        ]
+        .into(),
+        ..Partition::default()
+    });
+
+    assert_eq!(fixture.capture_defense_move(fixture.warrior), Some(farther));
+    assert!(
+        route(
+            &fixture.sim.rules,
+            &fixture.sim.game,
+            fixture.warrior,
+            farther,
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn reachable_tile_in_a_different_region_recenters_the_fallback_scan() {
+    use crate::geography::map_regions::{MapRegionId, Partition};
+
+    let mut fixture = Fixture::new();
+    let origin = fixture.plot(-2, 0);
+    let reachable = fixture.plot(-1, 0);
+    fixture.sim.game.units.relocate(fixture.warrior, origin);
+    fixture
+        .sim
+        .game
+        .units
+        .relocate(fixture.slinger, fixture.center);
+    fixture.sim.game.systems.geography.map_regions = Some(Partition {
+        plot_regions: [
+            (fixture.center, MapRegionId(1)),
+            (origin, MapRegionId(2)),
+            (reachable, MapRegionId(2)),
+        ]
+        .into(),
+        ..Partition::default()
+    });
+
+    assert_eq!(fixture.capture_defense_move(fixture.warrior), None);
+    assert_eq!(
+        fixture.sim.game.units.get(fixture.warrior).unwrap().plot,
+        origin
+    );
+}
+
+#[test]
 fn lake_city_starts_land_defense_even_with_latched_naval_access() {
     let mut fixture = Fixture::new();
     fixture.add_water(9);
@@ -495,7 +645,7 @@ fn lake_city_starts_land_defense_even_with_latched_naval_access() {
 fn coastal_defense_keeps_independent_rosters_and_checks_city_center_access_for_move_to() {
     let mut fixture = Fixture::new();
     fixture.add_water(10);
-    let berth = fixture.plot(0, 2);
+    let adjacent_water = fixture.plot(0, 1);
     let galley = fixture.add_ship("galley", 0, 2);
     let quadrireme = fixture.add_ship("quadrireme", 1, 2);
     let spare = fixture.add_ship("galley", 2, 1);
@@ -522,7 +672,7 @@ fn coastal_defense_keeps_independent_rosters_and_checks_city_center_access_for_m
             .npc_assigned_city_defender(spare)
     );
     let galley_before = fixture.sim.game.units.get(galley).unwrap();
-    assert_eq!(galley_before.plot, berth);
+    assert_eq!(galley_before.plot, adjacent_water);
     assert_eq!(galley_before.standing_order, StandingOrder::None);
 
     let saved = fixture.sim.snapshot_json().unwrap();
@@ -531,7 +681,7 @@ fn coastal_defense_keeps_independent_rosters_and_checks_city_center_access_for_m
         fixture.naval().members,
         BTreeSet::from([galley, quadrireme])
     );
-    assert_eq!(fixture.naval().rally, Some(fixture.plot(0, 1)));
+    assert_eq!(fixture.naval().rally, Some(adjacent_water));
     assert!(
         fixture
             .sim
@@ -650,6 +800,7 @@ fn first_naval_recruits_rank_by_the_city_center_before_the_rally_moves() {
 fn owner_activation_refreshes_naval_rally_after_the_earlier_lowland_submerges() {
     let mut fixture = Fixture::new();
     fixture.add_west_coast();
+    let patrol = fixture.plot(-1, 2);
     let ship = fixture.add_ship("galley", -1, 2);
     let west = fixture.plot(-1, 0);
     let lowland = fixture.plot(0, 1);
@@ -659,6 +810,7 @@ fn owner_activation_refreshes_naval_rally_after_the_earlier_lowland_submerges() 
     fixture.activate();
     assert_eq!(fixture.naval().rally, Some(west));
 
+    fixture.sim.game.units.relocate(ship, patrol);
     fixture.submerge_lowland(lowland);
     fixture.activate();
     assert_eq!(fixture.naval().members, BTreeSet::from([ship]));

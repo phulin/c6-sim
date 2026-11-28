@@ -5,7 +5,7 @@ use crate::{
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind},
     query::{
-        self, Landing,
+        self, Landing, OccupancyLayer,
         movement::{self, observed::Facts},
     },
     rules::{Domain, Ruleset},
@@ -16,7 +16,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
 
-const WANDER_TURNS: u32 = 2;
+const REACHABLE_TURNS: u32 = 2;
 const WANDER_RANGE: u32 = 5;
 
 /// Ordered destinations for the ordinary land case of Free City Wander Near Camp.
@@ -48,7 +48,7 @@ pub(crate) fn stock_free_city_wander_destinations(
         return Vec::new();
     };
     let mut destinations = Vec::new();
-    for arrival in reachable_land(&mut search, id) {
+    for arrival in reachable(&mut search, id) {
         let plot = arrival.plot;
         if arrival.travel.turn != 1
             || plot == search.origin.plot
@@ -74,9 +74,28 @@ pub(crate) fn stock_free_city_wander_destinations(
     destinations
 }
 
+/// The Operation Move To planner considers the first eligible plot in cache
+/// insertion order, using two turns of projected full movement.
+pub(crate) fn stock_operation_reachable_plots(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    id: UnitId,
+) -> Vec<PlotId> {
+    let Some(mut search) =
+        RouteSearch::new(rules, facts, false, id, Goal::OperationReachability, true)
+    else {
+        return Vec::new();
+    };
+    reachable(&mut search, id)
+        .into_iter()
+        .map(|arrival| arrival.plot)
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 struct Arrival {
     plot: PlotId,
+    embarked: u8,
     travel: Travel,
     score: StockScore,
     terminal: bool,
@@ -91,18 +110,21 @@ impl Arrival {
     }
 }
 
-fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
+fn reachable(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> {
+    let operation = matches!(search.goal, Goal::OperationReachability);
     let facts = search.facts;
     let rules = search.rules;
     let game = facts.game;
     let origin = search.origin;
     let geometry = game.board.geometry();
-    if origin.embarked != 0
-        || game.board.get(origin.plot).is_none_or(query::is_water)
-        || search
-            .member_facts
-            .iter()
-            .any(|member| member.domain() != Domain::Land)
+    let land_formation = search
+        .member_facts
+        .iter()
+        .all(|member| member.domain() == Domain::Land);
+    if !operation
+        && (origin.embarked != 0
+            || game.board.get(origin.plot).is_none_or(query::is_water)
+            || !land_formation)
     {
         return Vec::new();
     }
@@ -113,7 +135,7 @@ fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> 
         return Vec::new();
     };
     let full = MovementPoints::from_quarters(formation.movement.quarters() / 4 * 4);
-    let radius = unit.movement.quarters() / 4 * u64::from(WANDER_TURNS);
+    let radius = unit.movement.quarters() / 4 * u64::from(REACHABLE_TURNS);
     let capacity = radius
         .saturating_mul(radius + 1)
         .saturating_mul(3)
@@ -121,6 +143,7 @@ fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> 
         .min(game.board.plots.len() as u64) as usize;
     let start = Arrival {
         plot: origin.plot,
+        embarked: origin.embarked,
         travel: Travel {
             turn: 1,
             remaining: full,
@@ -130,22 +153,31 @@ fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> 
         terminal: full.is_empty(),
     };
     let mut results = Vec::with_capacity(capacity);
+    let mut insertion_order = Vec::new();
+    if operation {
+        insertion_order.push(origin.plot);
+    }
     let mut labels = BTreeMap::from([(start.plot, start)]);
     let mut open = StockOpen(VecDeque::from([(start.priority(), start.plot)]));
     while let Some((_, plot)) = open.pop() {
         let parent = labels[&plot];
-        // An ordinary land plot has one label. Its positive edge scores settle
-        // that label before it is popped, so it occupies one stable result slot.
-        results.push(parent);
-        if results.len() == capacity {
-            break;
+        if !operation {
+            // Positive edge scores settle the plot's label before it is popped.
+            results.push(parent);
+            if results.len() == capacity {
+                break;
+            }
         }
         let parent_revealed = facts.player.discovered.contains(&plot);
         if parent.terminal || (plot != origin.plot && !parent_revealed) {
             continue;
         }
-        search.set_position(super::Position { plot, ..origin });
-        let controlled = plot != origin.plot
+        search.set_position(super::Position {
+            plot,
+            embarked: parent.embarked,
+        });
+        let controlled = !operation
+            && plot != origin.plot
             && movement::stock_route_controlled(
                 rules,
                 facts,
@@ -157,15 +189,29 @@ fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> 
         let mut surrounding = [PlotId(0); 6];
         let adjacent = stock_adjacent(geometry, plot, &mut surrounding);
         for edge in route_edges(adjacent, &[]) {
+            let revealed = facts.player.discovered.contains(&edge.to);
+            if operation && !revealed {
+                continue;
+            }
             let Some((position, landing, cost)) = search.quote(edge, true) else {
                 continue;
             };
             let child = position.plot;
-            let revealed = facts.player.discovered.contains(&child);
             let hostile = landing == Landing::StopOnly
-                || search.occupants[&child]
-                    .iter()
-                    .any(|unit| facts.at_war(unit.owner));
+                || search.occupants[&child].iter().any(|unit| {
+                    facts.at_war(unit.owner)
+                        && (!operation
+                            || search.members.iter().enumerate().any(|(i, (_, mover))| {
+                                let layer = OccupancyLayer::for_unit(
+                                    rules,
+                                    &mover.kind,
+                                    position.embarked & (1 << i) != 0,
+                                );
+                                layer.is_some_and(OccupancyLayer::is_surface_combat)
+                                    && layer
+                                        == OccupancyLayer::for_unit(rules, unit.kind, unit.embarked)
+                            }))
+                });
             if controlled && !hostile {
                 continue;
             }
@@ -177,28 +223,50 @@ fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> 
             } else {
                 MovementPoints::ONE
             };
-            let (travel, charged) = parent.travel.step(
+            let slowed = operation
+                && !hostile
+                && movement::stock_route_controlled(
+                    rules,
+                    facts,
+                    false,
+                    &search.members,
+                    (child, None),
+                    None,
+                );
+            let (mut travel, mut charged) = parent.travel.step(
                 price,
                 parent.travel.remaining.is_empty().then_some(full),
                 None,
-                false,
+                slowed,
                 plot == origin.plot,
             );
-            if travel.turn > WANDER_TURNS {
+            if travel.turn > REACHABLE_TURNS {
                 continue;
             }
-            let adjustment = 3 + if travel.remaining.is_empty() {
-                let outside = revealed
-                    && game
-                        .board
-                        .get(child)
-                        .is_some_and(|tile| tile.owner != Some(facts.actor()));
-                4 + 3 * u64::from(outside)
-            } else {
-                0
-            };
+            if operation && hostile {
+                charged =
+                    MovementPoints::from_quarters(charged.quarters() + travel.remaining.quarters());
+                travel.remaining = MovementPoints::ZERO;
+            }
+            let tile = game
+                .board
+                .get(child)
+                .expect("reachable child is on the board");
+            let adjustment = (if operation && revealed { 2 } else { 3 })
+                + if travel.remaining.is_empty() {
+                    let outside = revealed && tile.owner != Some(facts.actor());
+                    4 + 3 * u64::from(outside)
+                } else {
+                    0
+                }
+                + if operation && revealed && land_formation && query::is_water(tile) {
+                    1_000
+                } else {
+                    0
+                };
             let arrival = Arrival {
                 plot: child,
+                embarked: position.embarked,
                 travel,
                 score: parent
                     .score
@@ -209,7 +277,10 @@ fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> 
             match labels.entry(child) {
                 Entry::Vacant(entry) => {
                     entry.insert(arrival);
-                    open.insert(arrival.priority(), child);
+                    if operation {
+                        insertion_order.push(child);
+                    }
+                    open.insert_with_ties(arrival.priority(), child, operation);
                 }
                 Entry::Occupied(mut entry) if arrival.score < entry.get().score => {
                     entry.insert(arrival);
@@ -219,7 +290,14 @@ fn reachable_land(search: &mut RouteSearch<'_, '_>, id: UnitId) -> Vec<Arrival> 
             }
         }
     }
-    results
+    if operation {
+        insertion_order
+            .into_iter()
+            .map(|plot| labels[&plot])
+            .collect()
+    } else {
+        results
+    }
 }
 
 #[cfg(test)]
@@ -317,7 +395,7 @@ mod tests {
         };
         let mut search =
             RouteSearch::new(rules, facts, false, id, Goal::ReachableLand, true).unwrap();
-        reachable_land(&mut search, id)
+        reachable(&mut search, id)
             .into_iter()
             .map(|arrival| {
                 (
@@ -328,6 +406,43 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    fn operation_plots(rules: &Ruleset, game: &Game, id: UnitId) -> Vec<PlotId> {
+        stock_operation_reachable_plots(
+            rules,
+            Facts {
+                game,
+                actor: FREE_CITIES,
+                player: game.players.get(FREE_CITIES).unwrap(),
+            },
+            id,
+        )
+    }
+
+    #[test]
+    fn operation_reachability_uses_insertion_order() {
+        let (rules, game, mover) = fixture(Board::new(3, 3, false, Plot::default()), PlotId(4));
+        assert_eq!(
+            &operation_plots(&rules, &game, mover)[..7],
+            &[4, 8, 5, 2, 1, 3, 7].map(PlotId)
+        );
+    }
+
+    #[test]
+    fn operation_reachability_projects_two_full_turns_on_revealed_tiles() {
+        let (rules, mut game, mover) = fixture(Board::new(6, 1, false, Plot::default()), PlotId(0));
+        game.units.get_mut(mover).unwrap().movement = MovementPoints::ONE;
+        assert_eq!(
+            operation_plots(&rules, &game, mover),
+            [0, 1, 2, 3, 4].map(PlotId)
+        );
+
+        let player = game.players.get_mut(FREE_CITIES).unwrap();
+        player.discovered.remove(&PlotId(3));
+        player.known_plots.remove(&PlotId(3));
+        player.visible.remove(&PlotId(3));
+        assert_eq!(operation_plots(&rules, &game, mover), [0, 1, 2].map(PlotId));
     }
 
     #[test]

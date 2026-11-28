@@ -10,7 +10,7 @@ use crate::{
 use std::collections::{BTreeMap, VecDeque};
 
 mod reachable;
-pub(crate) use reachable::stock_free_city_wander_destinations;
+pub(crate) use reachable::{stock_free_city_wander_destinations, stock_operation_reachable_plots};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct StockScore(u64);
@@ -29,6 +29,10 @@ impl<N: Copy + PartialEq> StockOpen<N> {
     }
 
     fn insert(&mut self, priority: StockPriority, node: N) {
+        self.insert_with_ties(priority, node, false);
+    }
+
+    fn insert_with_ties(&mut self, priority: StockPriority, node: N, reachability: bool) {
         let Some((head, _)) = self.0.front() else {
             self.0.push_front((priority, node));
             return;
@@ -47,13 +51,15 @@ impl<N: Copy + PartialEq> StockOpen<N> {
         let from_head = (total - q8_as_float(head.total)).abs();
         let from_tail = (total - q8_as_float(tail.total)).abs();
         let index = if from_head <= from_tail {
-            self.0.iter().position(|&(key, _)| key >= priority).unwrap()
+            let index = self.0.iter().position(|&(key, _)| key >= priority).unwrap();
+            index + usize::from(reachability && self.0[index].0 == priority)
         } else {
-            self.0
+            let index = self
+                .0
                 .iter()
                 .rposition(|&(key, _)| key <= priority)
-                .unwrap()
-                + 1
+                .unwrap();
+            index + usize::from(!reachability || self.0[index].0 < priority)
         };
         self.0.insert(index, (priority, node));
     }

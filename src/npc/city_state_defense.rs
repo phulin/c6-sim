@@ -9,7 +9,7 @@ use crate::{
     player_view::PlayerView,
     query,
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
-    unit_orders::{PlannedRoute, plan_move_to_route},
+    unit_orders::{PlannedRoute, plan_move_to_route, stock_operation_reachable_plots},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,14 +138,6 @@ pub(super) fn valid(game: &Game) -> bool {
         })
 }
 
-fn inland(game: &Game, center: PlotId) -> bool {
-    !game
-        .board
-        .neighbors(center)
-        .into_iter()
-        .any(|plot| game.board.get(plot).is_some_and(query::is_water))
-}
-
 pub(crate) fn start_from_city_build(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     if rules.id != STOCK_RULESET_ID {
         return;
@@ -246,12 +238,8 @@ pub(crate) fn run_behavior(
         for team in teams {
             attack_nearby(rules, game, team, &mut execute);
         }
-        // Preserve the old adjacent fallback for an inland land team while
-        // the ordinary route planner requires a legal destination.
-        let inland_fallback = naval.is_none() && inland(game, center);
-        move_toward_center(rules, game, site, &land, inland_fallback, &mut execute);
-        if let Some(naval) = naval {
-            move_toward_center(rules, game, site, &naval, false, &mut execute);
+        for team in std::iter::once(&land).chain(naval.as_ref()) {
+            move_toward_center(rules, game, site, team, &mut execute);
         }
     }
 }
@@ -703,29 +691,31 @@ fn move_toward_center(
     game: &mut Game,
     site: DefenseSite,
     team: &[UnitId],
-    inland_fallback: bool,
     execute: &mut impl FnMut(&mut Game, Command) -> bool,
 ) {
     let DefenseSite { owner, center, .. } = site;
     // The Move node clears any previous movement order before issuing its own.
+    let mut movers = Vec::with_capacity(team.len());
     for &id in team {
         if let Some(unit) = game.units.get_mut(id)
             && unit.owner == owner
-            && unit.standing_order.automates_movement()
         {
-            unit.resume_attention();
+            if unit.standing_order.automates_movement() {
+                unit.resume_attention();
+            }
+            if let Some(distance) = game.board.distance(unit.plot, center) {
+                movers.push((distance, id));
+            }
         }
     }
-    for &id in team {
-        let Some(unit) = movable(rules, game, owner, id).filter(|unit| unit.plot != center) else {
+    movers.sort_by_key(|&(distance, _)| distance);
+    for (_, id) in movers {
+        let Some(unit) = movable(rules, game, owner, id) else {
             continue;
         };
-        let destination = if inland_fallback {
-            inland_destination(rules, game, id, unit.plot, center)
-        } else {
-            route(rules, game, id, center).map(|_| center)
-        };
-        if let Some(destination) = destination {
+        if let Some(destination) = operation_move_destination(rules, game, id, unit, center)
+            .filter(|&destination| destination != unit.plot)
+        {
             execute(
                 game,
                 Command::MoveTo {
@@ -737,28 +727,103 @@ fn move_toward_center(
     }
 }
 
-fn inland_destination(
+fn operation_move_destination(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
-    from: PlotId,
+    unit: &Unit,
     center: PlotId,
 ) -> Option<PlotId> {
-    let distance = game.board.distance(from, center)?;
-    [center]
-        .into_iter()
-        .chain(game.board.neighbors(center))
-        .filter_map(|plot| {
-            let remaining = game.board.distance(plot, center)?;
-            if remaining >= distance {
-                return None;
-            }
-            let landing = route(rules, game, id, plot)?.first_turn_end()?;
-            let advance = game.board.distance(landing, center)?;
-            (advance < distance).then_some((remaining, advance, plot))
+    if unit.plot == center {
+        return Some(center);
+    }
+    let facts = PlayerView::new(rules, game).ok()?.movement_facts();
+    let formation = rules.units.get_kind(&unit.kind)?.formation_class();
+    let capabilities = query::movement_capabilities(rules, game, id)?;
+    let placement_valid = |plot| {
+        game.board.get(plot).is_some_and(|tile| {
+            let naval_access = capabilities.domain == Domain::Sea
+                && !query::is_water(tile)
+                && crate::canals::naval_access(rules, game, plot);
+            crate::geography::passable(game, plot)
+                && query::terrain_entry_allowed_with_naval_access(
+                    rules,
+                    &capabilities,
+                    tile,
+                    naval_access,
+                )
         })
-        .min()
-        .map(|(_, _, plot)| plot)
+    };
+    let friendly_compatible = |plot| {
+        plot == unit.plot
+            || !facts.units_at_with_publication(rules, plot, false, |other| {
+                other.hp > 0
+                    && other.id != id
+                    && other.owner == unit.owner
+                    && rules
+                        .units
+                        .get_kind(other.kind)
+                        .is_some_and(|def| def.formation_class() == formation)
+            })
+    };
+    let enemy_visible = facts.units_at_with_publication(rules, center, false, |other| {
+        other.hp > 0 && facts.at_war(other.owner)
+    });
+    // Range zero keeps the requested destination for ordinary Move To.
+    if placement_valid(center) && !enemy_visible && friendly_compatible(center) {
+        return Some(center);
+    }
+    let board = &game.board;
+    let region = |plot| {
+        game.systems
+            .geography
+            .map_regions
+            .as_ref()?
+            .plot_regions
+            .get(&plot)
+            .copied()
+    };
+    let mut scan_center = center;
+    if let Some(reachable) = stock_operation_reachable_plots(rules, facts, id)
+        .into_iter()
+        .find(|&plot| {
+            board.distance(center, plot) == Some(1)
+                && friendly_compatible(plot)
+                && (plot != unit.plot || placement_valid(plot))
+        })
+    {
+        if region(center)
+            .zip(region(reachable))
+            .is_none_or(|(a, b)| a == b)
+        {
+            return Some(reachable);
+        }
+        scan_center = reachable;
+    }
+
+    // The fallback ranks legal placements by region and distance. Move To
+    // resolves the path to the chosen plot separately.
+    let scan_region = region(scan_center);
+    let mut best = None;
+    visit_plot_rings(board.hex(scan_center)?, 1, |hex| {
+        let Some(plot) = board.geometry().id_at(hex) else {
+            return;
+        };
+        if !friendly_compatible(plot) || !placement_valid(plot) {
+            return;
+        }
+        let Some(distance) = board.distance(unit.plot, plot) else {
+            return;
+        };
+        let key = (
+            scan_region.is_some_and(|id| region(plot) != Some(id)),
+            distance,
+        );
+        if best.is_none_or(|(previous, _)| key < previous) {
+            best = Some((key, plot));
+        }
+    });
+    Some(best.map_or(center, |(_, plot)| plot))
 }
 
 #[cfg(test)]
