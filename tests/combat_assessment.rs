@@ -3,7 +3,7 @@ use c6_sim::{
     MovementPoints as Mp,
     action_space::{ActionFamily, Availability},
     air,
-    engine::{AttackMode, AttackTarget, Command, Simulator},
+    engine::{AttackMode, AttackTarget, Command, Error, Simulator},
     ids::*,
     model::*,
     rules::{Ruleset, UnitClass},
@@ -1357,15 +1357,18 @@ fn stock_melee_charges_escorts_when_a_fortified_site_holds() {
     }
 }
 
-#[test]
-fn robot_bridge_assault_uses_any_passable_land_bank() {
-    let (mut s, a, b) = arena("giant_death_robot", 1);
+fn bridge_assault_arena(
+    kind: &str,
+    approach: usize,
+) -> (Simulator, UnitId, UnitId, PlotId, PlotId) {
+    let (mut s, a, b) = arena(kind, 1);
     let center = PlotId(s.game.board.width * 3 + 3);
-    let from = s
-        .game
-        .board
-        .id_at(s.game.board.hex(center).unwrap().neighbor(1))
-        .unwrap();
+    let hex = s.game.board.hex(center).unwrap();
+    let from = s.game.board.id_at(hex.neighbor(approach)).unwrap();
+    for direction in [2, 5] {
+        let water = s.game.board.id_at(hex.neighbor(direction)).unwrap();
+        s.game.board.get_mut(water).unwrap().terrain = Terrain::Coast;
+    }
     s.game.units.get_mut(a).unwrap().plot = from;
     s.game.units.get_mut(b).unwrap().plot = center;
     let city = s.game.cities.insert(City {
@@ -1399,6 +1402,12 @@ fn robot_bridge_assault_uses_any_passable_land_bank() {
             .insert(center, s.game.board.get(center).unwrap().clone());
     }
     visibility::refresh_visibility(&s.rules, &mut s.game);
+    (s, a, b, from, center)
+}
+
+#[test]
+fn robot_bridge_assault_uses_any_passable_land_bank() {
+    let (mut s, a, b, from, center) = bridge_assault_arena("giant_death_robot", 1);
     assert!(c6_sim::bridges::deck(&s.rules, &s.game, center));
     assert!(c6_sim::bridges::land_edge(&s.rules, &s.game, from, center));
     let c = command(a, b, AttackMode::Melee);
@@ -1421,6 +1430,33 @@ fn robot_bridge_assault_uses_any_passable_land_bank() {
     }));
     s.validate(PlayerId(0), &c).unwrap();
     s.execute(PlayerId(0), c).unwrap();
+}
+
+#[test]
+fn stock_naval_melee_at_golden_gate_requires_a_water_surface_defender() {
+    let (mut sim, attacker, defender, _, bridge) = bridge_assault_arena("galley", 2);
+    let actor = PlayerId(0);
+    let attack = melee_plot(attacker, bridge);
+    let typed = command(attacker, defender, AttackMode::Melee);
+
+    assert!(!attacks(&sim).iter().any(|(_, offered)| offered == &attack));
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    for command in [&attack, &typed] {
+        assert!(!sim.player_view().unwrap().allows(command).unwrap());
+        assert_eq!(
+            sim.execute(actor, command.clone()).unwrap_err(),
+            Error::Invalid("melee target is on the other bridge surface".into())
+        );
+    }
+    assert_eq!(before, serde_json::to_vec(&sim.game).unwrap());
+
+    sim.game.units.get_mut(defender).unwrap().kind = "galley".into();
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_scoped_attacks_match_action_space(&sim, attacker);
+    assert!(attacks(&sim).iter().any(|(_, offered)| offered == &attack));
+    assert!(sim.player_view().unwrap().allows(&typed).unwrap());
+    sim.validate(actor, &typed).unwrap();
+    sim.execute(actor, attack).unwrap();
 }
 
 #[test]

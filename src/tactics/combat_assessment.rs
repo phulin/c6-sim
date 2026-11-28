@@ -315,7 +315,6 @@ struct Protection {
 struct Approach<'a> {
     sight: Sight,
     cliff: bool,
-    target_deck: bool,
     bridge: crate::bridges::Step,
     naval_edge: bool,
     naval_passage: bool,
@@ -1212,7 +1211,23 @@ impl<'a> ModeAssessment<'_, 'a> {
     }
 
     fn approach(&self, target: Target<'_>) -> Result<Sight, &'static str> {
-        self.approach_for(target, self.attacker.id)
+        if self.stock_plot_melee() {
+            // Placement already checked the approach for every formation member.
+            require_melee_bridge_surface(self.attacker.definition.domain, &target, || {
+                self.target_deck(target.plot)
+            })?;
+            Ok(Sight::Clear)
+        } else {
+            self.approach_for(target, self.attacker.id)
+        }
+    }
+
+    fn target_deck(&self, plot: PlotId) -> bool {
+        let a = self.attacker;
+        match a.knowledge {
+            Knowledge::Actor { game, .. } => crate::bridges::deck(a.rules, game, plot),
+            Knowledge::Borrowed(disclosed) => disclosed.deck(a.rules, plot),
+        }
     }
 
     fn approach_for(&self, target: Target<'_>, id: UnitId) -> Result<Sight, &'static str> {
@@ -1250,7 +1265,6 @@ impl<'a> ModeAssessment<'_, 'a> {
                     Sight::Clear
                 },
                 cliff: !ranged && crate::cliffs::blocked(a.rules, game, id, plot),
-                target_deck: !ranged && crate::bridges::deck(a.rules, game, plot),
                 bridge: if ranged {
                     Default::default()
                 } else {
@@ -1281,7 +1295,6 @@ impl<'a> ModeAssessment<'_, 'a> {
                         Sight::Clear
                     },
                     cliff,
-                    target_deck: !ranged && disclosed.deck(a.rules, plot),
                     bridge: if ranged {
                         Default::default()
                     } else {
@@ -1293,8 +1306,30 @@ impl<'a> ModeAssessment<'_, 'a> {
                 }
             }
         };
-        admit_path(unit, definition, self.mode, &target, &approach, id == a.id)
+        admit_path(
+            unit,
+            definition,
+            self.mode,
+            &target,
+            &approach,
+            id == a.id,
+            || self.target_deck(plot),
+        )
     }
+}
+
+fn require_melee_bridge_surface(
+    attacker: Domain,
+    target: &Target<'_>,
+    deck: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    let different_surface = target.definition.is_some_and(|defender| {
+        (attacker == Domain::Land) != (defender.domain == Domain::Land && !target.embarked)
+    });
+    require(
+        !different_surface || !deck(),
+        "melee target is on the other bridge surface",
+    )
 }
 
 /// Pure final path admission; reached only after ready mode, cheap target and protection stages.
@@ -1305,6 +1340,7 @@ fn admit_path(
     target: &Target<'_>,
     path: &Approach<'_>,
     lead: bool,
+    deck: impl FnOnce() -> bool,
 ) -> Result<Sight, &'static str> {
     require(
         !matches!(path.sight, Sight::Blocked),
@@ -1320,14 +1356,7 @@ fn admit_path(
             !lead || !embarked_after,
             "land melee cannot attack onto water",
         )?;
-        if path.target_deck
-            && let Some(d) = target.definition
-        {
-            require(
-                land == (d.domain == Domain::Land && !target.embarked),
-                "melee target is on the other bridge surface",
-            )?;
-        }
+        require_melee_bridge_surface(definition.domain, target, deck)?;
         let traversal = &path.traversal;
         require(
             traversal
