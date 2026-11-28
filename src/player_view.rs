@@ -16,7 +16,9 @@ mod tactics;
 mod trade;
 use crate::{
     MovementPoints,
-    action_space::{Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions},
+    action_space::{
+        Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions, TermsBudget,
+    },
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
         AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations_with_rules,
@@ -88,9 +90,15 @@ pub struct PlayerView<'g> {
     obligations: OnceLock<Vec<Obligation>>,
     unit_orders_allowed: OnceLock<bool>,
     local_npc_sightings: OnceLock<PlayerEntityKnowledge>,
+    terms_budget: TermsBudgetCache<'g>,
     research: Option<&'g Compiled>,
     published_sightings: bool,
     decision_rules: Option<&'g crate::rules::DecisionRules<'g>>,
+}
+
+enum TermsBudgetCache<'g> {
+    Local(OnceLock<TermsBudget>),
+    Shared(&'g OnceLock<TermsBudget>),
 }
 
 impl<'g> PlayerView<'g> {
@@ -111,6 +119,7 @@ impl<'g> PlayerView<'g> {
             obligations: OnceLock::new(),
             unit_orders_allowed: OnceLock::new(),
             local_npc_sightings: OnceLock::new(),
+            terms_budget: TermsBudgetCache::Local(OnceLock::new()),
             research: None,
             published_sightings: false,
             decision_rules: None,
@@ -119,6 +128,11 @@ impl<'g> PlayerView<'g> {
 
     pub(crate) fn with_research(mut self, research: &'g Compiled) -> Self {
         self.research = Some(research);
+        self
+    }
+
+    pub(crate) fn with_terms_budget(mut self, budget: &'g OnceLock<TermsBudget>) -> Self {
+        self.terms_budget = TermsBudgetCache::Shared(budget);
         self
     }
 

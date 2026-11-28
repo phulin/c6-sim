@@ -1,6 +1,7 @@
 //! Queries over participant-owned records and the actor's known contacts.
 
 use super::*;
+use std::sync::OnceLock;
 
 /// One source of optional diplomatic decisions for the acting player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub(crate) struct BorrowedDiplomacy<'a> {
     actor: PlayerId,
     player: &'a Player,
     published_sightings: bool,
+    terms_budget: &'a OnceLock<TermsBudget>,
 }
 
 impl<'a> BorrowedDiplomacy<'a> {
@@ -33,6 +35,7 @@ impl<'a> BorrowedDiplomacy<'a> {
         actor: PlayerId,
         player: &'a Player,
         published_sightings: bool,
+        terms_budget: &'a OnceLock<TermsBudget>,
     ) -> Option<Self> {
         (diplomatic_player(player) && game.phase != Phase::Finished).then_some(Self {
             rules,
@@ -40,6 +43,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             actor,
             player,
             published_sightings,
+            terms_budget,
         })
     }
 
@@ -505,9 +509,19 @@ impl<'a> BorrowedDiplomacy<'a> {
         facts: &PeerFacts<'_>,
         baskets: Option<(&Terms, &Terms)>,
     ) -> DealOptions {
-        let budget = if baskets.is_none_or(|(give, _)| give.gold_per_turn != 0) {
-            super::super::treaties::project_terms_budget(self.rules, self.game, self.actor)
-                .map_or(Knowledge::Unknown, Knowledge::Known)
+        let budget = if baskets
+            .is_none_or(|(give, _)| give.gold_per_turn != 0 && facts.kind != PlayerKind::CityState)
+        {
+            Knowledge::Known(
+                self.terms_budget
+                    .get_or_init(|| {
+                        super::super::treaties::project_terms_budget(
+                            self.rules, self.game, self.actor,
+                        )
+                        .expect("the active player exists")
+                    })
+                    .clone(),
+            )
         } else {
             Knowledge::Unknown
         };

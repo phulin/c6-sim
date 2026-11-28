@@ -28,7 +28,7 @@ use crate::{
 };
 pub use commands::*;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 type ActivationRules<'a, 'r> = (
     &'a Compiled,
@@ -52,6 +52,7 @@ pub struct DecisionSession<'a> {
     publication: events::PublicationState<'a>,
     verify: bool,
     research: Compiled,
+    terms_budget: OnceLock<crate::action_space::TermsBudget>,
 }
 
 impl DecisionSession<'_> {
@@ -64,6 +65,7 @@ impl DecisionSession<'_> {
         Ok(crate::player_view::PlayerView::new(self.rules, self.game)?
             .with_research(&self.research)
             .with_decision_rules(&self.compiled_rules)
+            .with_terms_budget(&self.terms_budget)
             .with_published_sightings(self.publication.counts() != (0, 0)))
     }
 
@@ -72,6 +74,8 @@ impl DecisionSession<'_> {
     }
 
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
+        // Any command can affect the treasury projection, including through publication.
+        self.terms_budget.take();
         let catalog = ConstructionCatalog::new(&self.compiled_rules);
         let compiled = Some((&self.research, &catalog));
         if !self.verify {
@@ -772,6 +776,7 @@ impl Simulator {
                 .with_resource_reveals(resource_reveals),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
             research,
+            terms_budget: OnceLock::new(),
         }
     }
 

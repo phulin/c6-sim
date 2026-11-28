@@ -1,4 +1,4 @@
-use super::PlayerView;
+use super::{PlayerView, TermsBudgetCache};
 use crate::{
     action_space::{Availability, Family, TermsBudget},
     diplomacy::{
@@ -12,6 +12,7 @@ use crate::{
     ids::{CityId, PlayerId},
     model::{Diplomacy, Governor, PlayerKind},
 };
+use std::sync::OnceLock;
 
 impl<'g> PlayerView<'g> {
     /// Historical and Hidden Agendas currently disclosed for one major leader.
@@ -143,8 +144,19 @@ impl<'g> PlayerView<'g> {
 
     /// The active player's projected treasury, recurring income, and installments.
     pub fn diplomatic_terms_budget(&self) -> TermsBudget {
-        diplomacy::project_terms_budget(self.rules, self.game, self.actor)
-            .expect("the active player exists")
+        self.terms_budget_cache()
+            .get_or_init(|| {
+                diplomacy::project_terms_budget(self.rules, self.game, self.actor)
+                    .expect("the active player exists")
+            })
+            .clone()
+    }
+
+    fn terms_budget_cache(&self) -> &OnceLock<TermsBudget> {
+        match &self.terms_budget {
+            TermsBudgetCache::Local(cache) => cache,
+            TermsBudgetCache::Shared(cache) => cache,
+        }
     }
 
     /// One appointed Governor's assignment, promotions, and known establishment history.
@@ -317,6 +329,7 @@ impl<'g> PlayerView<'g> {
             self.actor,
             self.player,
             self.has_published_sightings(),
+            self.terms_budget_cache(),
         )
     }
 
@@ -378,5 +391,100 @@ impl<'g> PlayerView<'g> {
 
     pub(super) fn allows_diplomacy(&self, order: &Command) -> bool {
         self.diplomacy().is_some_and(|view| view.admits(order))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        action_space::{ActionFamily, Knowledge},
+        diplomacy::Terms,
+        engine::{Command as EngineCommand, Simulator},
+        rules::Ruleset,
+        setup::{GameConfig, new_game},
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn terms_budget_is_lazy_and_shared_until_the_next_command() {
+        let rules = Arc::new(Ruleset::stock());
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let peers = [PlayerId(1), PlayerId(2)];
+        let gold_gift = Terms {
+            gold: 100,
+            ..Default::default()
+        };
+        for peer in peers {
+            game.players.get_mut(actor).unwrap().met.insert(peer);
+            let player = game.players.get_mut(peer).unwrap();
+            player.met.insert(actor);
+            player.gold.set_cents(1_000);
+        }
+        game.systems.diplomacy.offers.push(Offer {
+            proposer: peers[0],
+            target: actor,
+            give: gold_gift.clone(),
+            receive: Terms::default(),
+            alliance_renewal: None,
+            duration: 30,
+            expires: game.turn + 10,
+            resolved: false,
+            outcome: None,
+        });
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        let mut session = sim.decision_session();
+
+        let before = {
+            let view = session.player_view().unwrap();
+            let immediate_gold = Command::Propose {
+                target: peers[1],
+                give: Terms::default(),
+                receive: gold_gift,
+                duration: 30,
+            };
+            assert!(view.diplomatic_availability(&immediate_gold).is_some());
+            assert!(view.terms_budget_cache().get().is_none());
+            let deal_budget = |view: &PlayerView<'_>, peer| {
+                view.diplomatic_peer_options(peer)
+                    .into_iter()
+                    .find_map(|family| match family.choices {
+                        ActionFamily::NegotiatedDeal(deal) => Some(deal.give.budget),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let first_budget = deal_budget(&view, peers[0]);
+            let cached = view.terms_budget_cache().get().unwrap();
+            let next_view = session.player_view().unwrap();
+            assert!(std::ptr::eq(
+                cached,
+                next_view.terms_budget_cache().get().unwrap()
+            ));
+            assert_eq!(first_budget, Knowledge::Known(cached.clone()));
+            assert_eq!(deal_budget(&next_view, peers[1]), first_budget);
+            assert_eq!(next_view.diplomatic_terms_budget(), *cached);
+            cached.clone()
+        };
+
+        session
+            .execute(
+                actor,
+                EngineCommand::System(SystemCommand::Diplomacy(Command::Respond {
+                    offer: 0,
+                    accept: true,
+                })),
+            )
+            .unwrap();
+        let after = session.player_view().unwrap();
+        assert!(after.terms_budget_cache().get().is_none());
+        let actual = after.diplomatic_terms_budget();
+        assert_eq!(actual.treasury, before.treasury + 100);
+        assert_eq!(
+            Some(actual),
+            diplomacy::project_terms_budget(&rules, session.game(), actor)
+        );
     }
 }
