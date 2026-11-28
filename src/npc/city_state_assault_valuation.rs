@@ -22,7 +22,7 @@ pub(crate) struct CaptureContext<'a> {
     pub(crate) own_land_army_strength: u32,
     pub(crate) enemy_land_army_strength: u32,
     /// Remembered enemy army strength within radius three, including district strikes.
-    pub(crate) enemy_local_army_strength: u32,
+    pub(crate) enemy_local_army_strength: i64,
     /// Wrapped distance. A City Assault requires an own city as its origin.
     pub(crate) nearest_own_city_distance: u32,
     /// Positive game-speed-scaled distance of 25 plots.
@@ -53,13 +53,13 @@ pub(crate) fn capture_value_q8(city: Option<KnownCaptureCity>, context: CaptureC
     let own_melee = i64::from(context.own_strongest_melee);
     let enemy_melee = i64::from(context.enemy_strongest_melee);
     let enemy_army = i64::from(context.enemy_land_army_strength);
-    let local_force = enemy_melee + i64::from(context.enemy_local_army_strength);
-    let local_force_q8 = local_force * Q8_SCALE;
+    let local_force = enemy_melee + context.enemy_local_army_strength;
+    let mut local_force_q8 = local_force * Q8_SCALE;
     if enemy_army > 2 * (local_force_q8 >> 8) {
         let twice_distance = 2 * i64::from(context.nearest_own_city_distance);
         let distance_factor_q8 =
             (twice_distance * Q8_SCALE / i64::from(context.distance_scale)).min(Q8_SCALE);
-        value_q8 += enemy_army * distance_factor_q8;
+        local_force_q8 += enemy_army * distance_factor_q8;
     }
 
     if own_melee > 0 {
@@ -156,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn enemy_power_bonus_requires_strict_superiority_and_uses_q8_distance() {
+    fn enemy_force_adjustment_requires_strict_superiority_and_uses_q8_distance() {
         for (enemy_land_army_strength, nearest_own_city_distance, distance_scale, bonus_q8) in [
             (40, 2, 25, 0),
             (41, 2, 25, 41 * 40),
@@ -167,6 +167,8 @@ mod tests {
                 capture_value_q8(
                     Some(known_city()),
                     CaptureContext {
+                        own_strongest_melee: 20,
+                        own_land_army_strength: 50,
                         enemy_local_army_strength: 10,
                         enemy_land_army_strength,
                         nearest_own_city_distance,
@@ -174,9 +176,24 @@ mod tests {
                         ..context()
                     },
                 ),
-                450 * 256 + bonus_q8
+                450 * 256 - 80 * ((20 * 256 + bonus_q8) / 20)
             );
         }
+    }
+
+    #[test]
+    fn negative_local_power_reduces_the_capture_penalty() {
+        let capture = |enemy_local_army_strength| {
+            capture_value_q8(
+                Some(known_city()),
+                CaptureContext {
+                    own_strongest_melee: 20,
+                    enemy_local_army_strength,
+                    ..context()
+                },
+            )
+        };
+        assert_eq!(capture(-5) - capture(0), 80 * 64);
     }
 
     #[test]
@@ -222,6 +239,9 @@ mod tests {
             (40, 10, 31, base_q8),
             (39, 10, 30, base_q8 - 80 * 196),
             (39, 10, 31, base_q8 / 4 - 80 * 196),
+            (39, 10, 60, base_q8 / 4 - 80 * 196),
+            (39, 10, 61, base_q8 / 4 - 80 * 259),
+            (40, 10, 61, base_q8),
             (25, 40, 30, base_q8 - 80 * 614),
             (24, 40, 30, 0),
         ] {

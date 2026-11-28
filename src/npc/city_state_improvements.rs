@@ -771,14 +771,6 @@ pub(crate) fn debit_unit_savings(
         .spend_on_unit(price_q8, threatened);
 }
 
-pub(crate) fn refresh_city_build_targets(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
-    if !stock_city_states(rules, game, owner) || game.players.get(owner).unwrap().cities.is_empty()
-    {
-        return;
-    }
-    super::opening_combat::scan_for_city_build(rules, game);
-}
-
 pub(crate) fn publish_city_build_threats(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     if !stock_city_states(rules, game, owner) {
         return;

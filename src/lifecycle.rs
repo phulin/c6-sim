@@ -9,6 +9,7 @@ pub(crate) fn create_unit(rules: &Ruleset, game: &mut Game, unit: Unit) -> UnitI
     let id = insert_unit(game, unit);
     crate::tactics::award_stock_unit_creation_experience(rules, game, id);
     crate::research_boosts::unit_registered(rules, game, owner, &kind);
+    crate::npc::opening_combat::observe_created_unit(rules, game, owner, id);
     id
 }
 

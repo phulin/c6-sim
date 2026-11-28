@@ -53,8 +53,8 @@ pub(crate) struct AssaultRally {
     pub(crate) plot: PlotId,
     pub(crate) distance: u32,
     pub(crate) geography: AssaultGeography,
-    pub(crate) friendly_power: u32,
-    pub(crate) enemy_power: u32,
+    pub(crate) friendly_power: i64,
+    pub(crate) enemy_power: i64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,11 +178,11 @@ fn assault_odds(own_melee: u32, enemy_melee: u32, rally: AssaultRally) -> f32 {
     let enemy_melee = i64::from(enemy_melee.max(1));
     let melee_advantage = own_melee - enemy_melee;
     let enemy_power = if melee_advantage > 30 {
-        i64::from(rally.enemy_power)
+        rally.enemy_power
     } else {
         0
     };
-    let power_advantage = i64::from(rally.friendly_power) - enemy_power;
+    let power_advantage = rally.friendly_power - enemy_power;
     let initial_odds =
         (0.5 * (1.0 + power_advantage as f32 / own_melee.min(enemy_melee) as f32)).min(0.9);
     let distance_penalty = i64::from(rally.distance) * 3 / 4;
@@ -200,7 +200,7 @@ fn assault_odds(own_melee: u32, enemy_melee: u32, rally: AssaultRally) -> f32 {
 mod tests {
     use super::*;
 
-    fn rally(id: u32, friendly_power: u32) -> AssaultRally {
+    fn rally(id: u32, friendly_power: i64) -> AssaultRally {
         AssaultRally {
             city: CityId(id),
             plot: PlotId(10 + id),

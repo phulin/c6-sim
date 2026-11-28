@@ -457,6 +457,10 @@ fn previous_city_build_result_survives_a_game_save_until_publication() {
     use crate::npc::opening_combat;
 
     let mut f = Fixture::new();
+    f.game.world.difficulty = Some(crate::setup::DifficultySettings {
+        level: crate::setup::GameDifficulty::Prince,
+        human_player: MAJOR,
+    });
     f.war(MAJOR);
     f.game.systems.tactics.strongest_melee.insert(f.owner, 20);
     f.game.active_player = f.owner;
@@ -471,7 +475,7 @@ fn previous_city_build_result_survives_a_game_save_until_publication() {
         crate::visibility::refresh_visibility(&f.rules, &mut f.game);
         opening_combat::begin_activation(&f.rules, &mut f.game, f.owner);
         opening_combat::freeze_city_build(&f.rules, &mut f.game, f.owner);
-        opening_combat::scan(&f.rules, &mut f.game);
+        opening_combat::scan_for_city_build(&f.rules, &mut f.game);
     };
     scan(&mut f);
     assert!(
@@ -520,6 +524,10 @@ fn late_targets_publication_refreshes_sightings_without_aging_twice() {
     use crate::npc::opening_combat;
 
     let mut f = Fixture::new();
+    f.game.world.difficulty = Some(crate::setup::DifficultySettings {
+        level: crate::setup::GameDifficulty::Prince,
+        human_player: MAJOR,
+    });
     f.game.active_player = f.owner;
     f.game.systems.npc.opening_combat = Some(Default::default());
     let owner = f.game.players.get_mut(f.owner).unwrap();
@@ -534,10 +542,19 @@ fn late_targets_publication_refreshes_sightings_without_aging_twice() {
         opening_combat::freeze_city_build(&f.rules, &mut f.game, f.owner);
     };
     begin(&mut f);
-    opening_combat::scan(&f.rules, &mut f.game);
+    opening_combat::scan_for_city_build(&f.rules, &mut f.game);
     f.game.units.get_mut(lost).unwrap().plot = PlotId(6);
     f.game.turn += 1;
     begin(&mut f);
+    opening_combat::scan(&f.rules, &mut f.game);
+    assert!(opening_combat::targets_sightings(&f.game, f.owner).is_none());
+    assert_eq!(
+        opening_combat::assault_sightings(&f.game, f.owner)
+            .find(|seen| seen.owner == MAJOR)
+            .unwrap()
+            .age,
+        0
+    );
     opening_combat::scan_for_city_build(&f.rules, &mut f.game);
 
     let ages = |f: &Fixture| {
@@ -552,4 +569,8 @@ fn late_targets_publication_refreshes_sightings_without_aging_twice() {
     crate::visibility::refresh_visibility(&f.rules, &mut f.game);
     opening_combat::scan(&f.rules, &mut f.game);
     assert_eq!(ages(&f), BTreeMap::from([(MAJOR, 1), (OTHER_MAJOR, 0)]));
+    assert!(
+        opening_combat::assault_sightings(&f.game, f.owner)
+            .all(|sighting| sighting.owner != OTHER_MAJOR)
+    );
 }

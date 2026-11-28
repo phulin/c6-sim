@@ -2,7 +2,7 @@ use super::city_state_threat::TargetsUnitSighting;
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, PlayerKind, Unit, UnitKind},
-    rules::Ruleset,
+    rules::{Ruleset, StockUnitLocationLayer},
     setup::GameDifficulty,
 };
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,30 @@ struct UnitSighting {
     // Earlier snapshots retained enough for unit profits without these details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_seen: Option<LastSeen>,
+    #[serde(default, skip_serializing_if = "SightingSource::is_opening_only")]
+    source: SightingSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opening_override: Option<OpeningSighting>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum SightingSource {
+    #[default]
+    OpeningOnly,
+    TargetsOnly,
+    Both,
+}
+
+impl SightingSource {
+    fn is_opening_only(&self) -> bool {
+        *self == Self::OpeningOnly
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct OpeningSighting {
+    missed_scans: u8,
+    last_seen: LastSeen,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,6 +74,43 @@ struct LastSeen {
     plot: PlotId,
     hp: i32,
     formation: u8,
+}
+
+impl UnitSighting {
+    fn opening_age(&self) -> Option<u8> {
+        if let Some(opening) = &self.opening_override {
+            return Some(opening.missed_scans);
+        }
+        (self.source != SightingSource::TargetsOnly && self.missed_scans < SCANS_BEFORE_FORGETTING)
+            .then_some(self.missed_scans)
+    }
+
+    fn opening_details(&self) -> Option<(&LastSeen, u8)> {
+        let age = self.opening_age()?;
+        let details = match &self.opening_override {
+            Some(opening) => &opening.last_seen,
+            None => self.last_seen.as_ref()?,
+        };
+        Some((details, age))
+    }
+
+    fn targets_details(&self) -> Option<(&LastSeen, u8)> {
+        if self.source == SightingSource::OpeningOnly {
+            return None;
+        }
+        Some((self.last_seen.as_ref()?, self.missed_scans))
+    }
+
+    fn fields<'s>(&'s self, (last_seen, age): (&LastSeen, u8)) -> TargetsUnitSighting<'s> {
+        TargetsUnitSighting {
+            owner: self.owner,
+            kind: &self.kind,
+            plot: last_seen.plot,
+            hp: last_seen.hp,
+            formation: last_seen.formation,
+            age,
+        }
+    }
 }
 
 impl UnitSightings {
@@ -60,7 +121,18 @@ impl UnitSightings {
             .iter_mut()
             .find(|seen| seen.owner == sighting.owner && seen.kind == sighting.kind)
         {
-            *seen = sighting;
+            if sighting.source == SightingSource::OpeningOnly
+                && seen.source != SightingSource::OpeningOnly
+            {
+                // Combat notifications feed the opening valuation even when the
+                // attacker's final placement cannot be observed by Targets.
+                seen.opening_override = sighting.last_seen.map(|last_seen| OpeningSighting {
+                    missed_scans: 0,
+                    last_seen,
+                });
+            } else {
+                *seen = sighting;
+            }
         } else {
             unit.push(sighting);
         }
@@ -70,7 +142,13 @@ impl UnitSightings {
         self.0.retain(|_, sightings| {
             sightings.retain_mut(|seen| {
                 seen.missed_scans = seen.missed_scans.saturating_add(1);
-                seen.missed_scans < SCANS_BEFORE_FORGETTING
+                if let Some(opening) = &mut seen.opening_override {
+                    opening.missed_scans = opening.missed_scans.saturating_add(1);
+                    if opening.missed_scans >= SCANS_BEFORE_FORGETTING {
+                        seen.opening_override = None;
+                    }
+                }
+                seen.missed_scans < SCANS_BEFORE_FORGETTING || seen.opening_override.is_some()
             });
             !sightings.is_empty()
         });
@@ -83,6 +161,8 @@ struct Activation {
     turn: u32,
     warrior_count: Option<u32>,
     scan_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    wait_for_activation_scan: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     late_scan_pending: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -101,47 +181,65 @@ pub(crate) struct CityStateBuildCombat {
     pub(crate) has_foreign_combat: bool,
 }
 
-pub(crate) fn initialize(rules: &Ruleset, game: &mut Game) {
-    if rules.id == crate::content::STOCK_RULESET_ID
-        && game.world.start_era.is_ancient()
+fn uses_opening_city_build(game: &Game) -> bool {
+    game.world.start_era.is_ancient()
         && game
             .world
             .difficulty
             .is_some_and(|settings| settings.level == GameDifficulty::Prince)
+}
+
+pub(crate) fn initialize(rules: &Ruleset, game: &mut Game) {
+    if rules.id == crate::content::STOCK_RULESET_ID
+        && uses_opening_city_build(game)
         && game
             .players
             .iter()
             .any(|(_, player)| player.kind == PlayerKind::CityState)
     {
-        game.systems.npc.opening_combat = Some(OpeningCombatKnowledge::default());
+        game.systems
+            .npc
+            .opening_combat
+            .get_or_insert_with(Default::default);
     }
 }
 
 pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return;
+    }
     let tracks_actor = tracks_city_state(game, actor);
+    if !tracks_actor {
+        if let Some(knowledge) = &mut game.systems.npc.opening_combat {
+            knowledge.active = None;
+            knowledge.observers.remove(&actor);
+        }
+        return;
+    }
+    if active_knowledge(game, actor).is_some() {
+        return;
+    }
     let unseated = game
         .players
         .get(actor)
         .is_some_and(|player| player.capital.is_none() && player.capital_identity.is_none());
-    let warrior_count = (tracks_actor && unseated)
+    game.systems
+        .npc
+        .opening_combat
+        .get_or_insert_with(Default::default);
+    let opening_city_build = uses_opening_city_build(game);
+    let warrior_count = (opening_city_build && unseated)
         .then(|| remembered_warriors(rules, game, actor))
         .flatten()
         .map(|(total, _)| total);
-    let Some(knowledge) = &mut game.systems.npc.opening_combat else {
-        return;
-    };
-    knowledge.active = None;
-    if !tracks_actor {
-        knowledge.observers.remove(&actor);
-        return;
-    }
-
+    let knowledge = game.systems.npc.opening_combat.as_mut().unwrap();
     knowledge.observers.entry(actor).or_default();
     knowledge.active = Some(Activation {
         actor,
         turn: game.turn,
         warrior_count,
         scan_pending: true,
+        wait_for_activation_scan: !opening_city_build || !unseated,
         late_scan_pending: false,
         awaiting_city_settlement: !unseated,
         city_build: None,
@@ -159,6 +257,7 @@ fn remembered_warriors(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
         .into_iter()
         .flat_map(|records| records.0.values())
         .flatten()
+        .filter(|unit| unit.opening_age().is_some())
         .filter(|unit| {
             game.players
                 .get(unit.owner)
@@ -182,26 +281,28 @@ fn remembered_warriors(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
 }
 
 pub(crate) fn freeze_city_build(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if !active_knowledge(game, actor).is_some_and(|activation| activation.awaiting_city_settlement)
-    {
+    if !active_knowledge(game, actor).is_some_and(|active| active.awaiting_city_settlement) {
         return;
     }
-    let city_build = game
-        .players
-        .get(actor)
-        .filter(|player| player.alive)
-        .and_then(|player| player.capital)
-        .and_then(|city| game.cities.get(city))
-        .filter(|city| city.owner == actor && city.founder == actor)
-        .and_then(|_| remembered_warriors(rules, game, actor))
-        .map(|(total, own_warriors)| CityStateBuildCombat {
-            own_warriors,
-            warrior_q8: WARRIOR_PROFIT_Q8,
-            slinger_q8: slinger_profit_q8(total),
-            scout_q8: 0,
-            has_combat: total > 0,
-            has_foreign_combat: total > own_warriors,
-        });
+    let city_build = uses_opening_city_build(game)
+        .then(|| {
+            game.players
+                .get(actor)
+                .filter(|player| player.alive)
+                .and_then(|player| player.capital)
+                .and_then(|city| game.cities.get(city))
+                .filter(|city| city.owner == actor && city.founder == actor)
+                .and_then(|_| remembered_warriors(rules, game, actor))
+                .map(|(total, own_warriors)| CityStateBuildCombat {
+                    own_warriors,
+                    warrior_q8: WARRIOR_PROFIT_Q8,
+                    slinger_q8: slinger_profit_q8(total),
+                    scout_q8: 0,
+                    has_combat: total > 0,
+                    has_foreign_combat: total > own_warriors,
+                })
+        })
+        .flatten();
     let active = game
         .systems
         .npc
@@ -219,7 +320,7 @@ pub(crate) fn scan(rules: &Ruleset, game: &mut Game) {
     refresh_targets(rules, game, false);
 }
 
-pub(super) fn scan_for_city_build(rules: &Ruleset, game: &mut Game) {
+pub(crate) fn scan_for_city_build(rules: &Ruleset, game: &mut Game) {
     refresh_targets(rules, game, true);
 }
 
@@ -234,6 +335,11 @@ fn refresh_targets(rules: &Ruleset, game: &mut Game, before_city_build: bool) {
         return;
     };
     let age = active.scan_pending;
+    // Army evaluation reads the previous Targets sweep before the explicit
+    // activation scan. Unseated opening CityBuild also has a semantic scan.
+    if age && active.wait_for_activation_scan && !before_city_build {
+        return;
+    }
     if !(age || !before_city_build && active.late_scan_pending)
         || active.awaiting_city_settlement
         || (active.actor, active.turn) != (game.active_player, game.turn)
@@ -241,11 +347,12 @@ fn refresh_targets(rules: &Ruleset, game: &mut Game, before_city_build: bool) {
         return;
     }
     let actor = active.actor;
-    let observations = visible_units(rules, game, actor);
+    let observations = visible_units(rules, game, actor, !age);
+    let late_scan_pending = before_city_build && uses_opening_city_build(game);
     let knowledge = game.systems.npc.opening_combat.as_mut().unwrap();
     let active = knowledge.active.as_mut().unwrap();
     active.scan_pending = false;
-    active.late_scan_pending = before_city_build;
+    active.late_scan_pending = late_scan_pending;
     let records = knowledge.observers.entry(actor).or_default();
     if age {
         records.age();
@@ -256,10 +363,18 @@ fn refresh_targets(rules: &Ruleset, game: &mut Game, before_city_build: bool) {
 }
 
 pub(crate) fn end_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if game.systems.npc.opening_combat.is_none() || !tracks_city_state(game, actor) {
+    if rules.id != crate::content::STOCK_RULESET_ID
+        || !tracks_city_state(game, actor)
+        || !game
+            .systems
+            .npc
+            .opening_combat
+            .as_ref()
+            .is_some_and(|knowledge| knowledge.observers.contains_key(&actor))
+    {
         return;
     }
-    let observations = visible_units(rules, game, actor);
+    let observations = visible_units(rules, game, actor, false);
     let records = game
         .systems
         .npc
@@ -280,7 +395,22 @@ pub(crate) fn observe_trained_unit(
     owner: PlayerId,
     unit: UnitId,
 ) {
-    observe_placed_unit(rules, game, owner, unit);
+    observe_own_unit(rules, game, owner, unit, uses_opening_city_build(game));
+}
+
+pub(crate) fn observe_created_unit(rules: &Ruleset, game: &mut Game, owner: PlayerId, id: UnitId) {
+    observe_own_unit(rules, game, owner, id, false);
+}
+
+fn observe_own_unit(rules: &Ruleset, game: &mut Game, owner: PlayerId, id: UnitId, opening: bool) {
+    if rules.id != crate::content::STOCK_RULESET_ID || !tracks_city_state(game, owner) {
+        return;
+    }
+    let Some(unit) = game.units.get(id).filter(|unit| unit.owner == owner) else {
+        return;
+    };
+    let source = sighting_source(rules, unit, opening);
+    remember_placed_unit(game, owner, id, source);
 }
 
 pub(crate) fn observe_attacker(
@@ -291,13 +421,29 @@ pub(crate) fn observe_attacker(
 ) {
     // The defending owner is captured before defeat, and the sighting uses the
     // surviving attacker's final placement.
-    observe_placed_unit(rules, game, observer, attacker);
-}
-
-fn observe_placed_unit(rules: &Ruleset, game: &mut Game, observer: PlayerId, id: UnitId) {
-    if game.systems.npc.opening_combat.is_none() || !tracks_city_state(game, observer) {
+    if rules.id != crate::content::STOCK_RULESET_ID
+        || !uses_opening_city_build(game)
+        || !tracks_city_state(game, observer)
+    {
         return;
     }
+    let source = game
+        .units
+        .get(attacker)
+        .filter(|unit| has_attack(rules, unit))
+        .map(|_| SightingSource::OpeningOnly);
+    remember_placed_unit(game, observer, attacker, source);
+}
+
+fn remember_placed_unit(
+    game: &mut Game,
+    observer: PlayerId,
+    id: UnitId,
+    source: Option<SightingSource>,
+) {
+    let Some(source) = source else {
+        return;
+    };
     let Some(unit) = game
         .units
         .get(id)
@@ -305,17 +451,19 @@ fn observe_placed_unit(rules: &Ruleset, game: &mut Game, observer: PlayerId, id:
     else {
         return;
     };
-    if let Some(observation) = placed_unit_observation(rules, game, id, unit) {
-        let sighting_id = UnitSightingId::read(game, id);
-        game.systems
-            .npc
-            .opening_combat
-            .as_mut()
-            .unwrap()
+    let observation = placed_unit_observation(game, id, unit, source);
+    let sighting_id = UnitSightingId::read(game, id);
+    let Some(knowledge) = &mut game.systems.npc.opening_combat else {
+        return;
+    };
+    if source == SightingSource::OpeningOnly {
+        knowledge
             .observers
             .entry(observer)
             .or_default()
             .remember(sighting_id, observation);
+    } else if let Some(records) = knowledge.observers.get_mut(&observer) {
+        records.remember(sighting_id, observation);
     }
 }
 
@@ -329,73 +477,70 @@ fn visible_units(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
+    opening_only: bool,
 ) -> Vec<(UnitSightingId, UnitSighting)> {
     let player = game.players.get(actor).expect("active observer exists");
-    let foreign = game
-        .systems
-        .entity_knowledge
-        .for_player(actor)
-        .into_iter()
-        .flat_map(|sight| sight.units.current_entries())
-        .filter(|(_, unit)| unit.hp > 0)
+    let opening = uses_opening_city_build(game);
+    game.units
+        .iter()
         .filter_map(|(id, unit)| {
-            combat_observation(
-                rules,
-                unit.owner,
-                &unit.kind,
-                LastSeen {
-                    plot: unit.plot,
-                    hp: unit.hp,
-                    formation: crate::tactics::formation(game, id),
-                },
-            )
-            .map(|seen| (UnitSightingId::read(game, id), seen))
-        });
-    let owned = player.units.iter().filter_map(|&id| {
-        let unit = game
-            .units
-            .get(id)
-            .filter(|unit| unit.hp > 0 && player.visible.contains(&unit.plot))
-            .filter(|unit| {
-                crate::visibility::detects_foreign_unit(rules, game, actor, (id, unit), None)
-            })?;
-        placed_unit_observation(rules, game, id, unit)
-            .map(|seen| (UnitSightingId::read(game, id), seen))
-    });
-    foreign.chain(owned).collect()
+            if unit.hp <= 0
+                || !player.visible.contains(&unit.plot)
+                || game.board.get(unit.plot).is_none()
+            {
+                return None;
+            }
+            let source = if opening_only {
+                has_attack(rules, unit).then_some(SightingSource::OpeningOnly)?
+            } else {
+                sighting_source(rules, unit, opening)?
+            };
+            if !crate::visibility::detects_foreign_unit(rules, game, actor, (id, unit), None) {
+                return None;
+            }
+            Some((
+                UnitSightingId::read(game, id),
+                placed_unit_observation(game, id, unit, source),
+            ))
+        })
+        .collect()
 }
 
 fn placed_unit_observation(
-    rules: &Ruleset,
     game: &Game,
     id: UnitId,
     unit: &Unit,
-) -> Option<UnitSighting> {
-    combat_observation(
-        rules,
-        unit.owner,
-        &unit.kind,
-        LastSeen {
+    source: SightingSource,
+) -> UnitSighting {
+    UnitSighting {
+        owner: unit.owner,
+        kind: unit.kind.clone(),
+        missed_scans: 0,
+        last_seen: Some(LastSeen {
             plot: unit.plot,
             hp: unit.hp,
             formation: crate::tactics::formation(game, id),
-        },
-    )
+        }),
+        source,
+        opening_override: None,
+    }
 }
 
-fn combat_observation(
-    rules: &Ruleset,
-    owner: PlayerId,
-    kind: &UnitKind,
-    last_seen: LastSeen,
-) -> Option<UnitSighting> {
-    let definition = rules.units.get(kind.as_str())?;
-    (!definition.attack_modes.is_empty()).then(|| UnitSighting {
-        owner,
-        kind: kind.clone(),
-        missed_scans: 0,
-        last_seen: Some(last_seen),
-    })
+fn has_attack(rules: &Ruleset, unit: &Unit) -> bool {
+    rules
+        .units
+        .get(unit.kind.as_str())
+        .is_some_and(|definition| !definition.attack_modes.is_empty())
+}
+
+fn sighting_source(rules: &Ruleset, unit: &Unit, opening: bool) -> Option<SightingSource> {
+    let main = rules.stock_unit_location_layer(&unit.kind) == Some(StockUnitLocationLayer::Main);
+    match (main, opening && has_attack(rules, unit)) {
+        (true, true) => Some(SightingSource::Both),
+        (true, false) => Some(SightingSource::TargetsOnly),
+        (false, true) => Some(SightingSource::OpeningOnly),
+        (false, false) => None,
+    }
 }
 
 fn active_knowledge(game: &Game, actor: PlayerId) -> Option<&Activation> {
@@ -408,7 +553,7 @@ pub(super) fn targets_sightings(
     actor: PlayerId,
 ) -> Option<impl Iterator<Item = TargetsUnitSighting<'_>>> {
     let activation = active_knowledge(game, actor)?;
-    if activation.scan_pending {
+    if activation.scan_pending || !uses_opening_city_build(game) {
         return None;
     }
     let records = game
@@ -418,17 +563,28 @@ pub(super) fn targets_sightings(
         .as_ref()?
         .observers
         .get(&actor)?;
-    Some(records.0.values().flatten().filter_map(|sighting| {
-        let last_seen = sighting.last_seen.as_ref()?;
-        Some(TargetsUnitSighting {
-            owner: sighting.owner,
-            kind: &sighting.kind,
-            plot: last_seen.plot,
-            hp: last_seen.hp,
-            formation: last_seen.formation,
-            age: sighting.missed_scans,
-        })
-    }))
+    Some(
+        records
+            .0
+            .values()
+            .flatten()
+            .filter_map(|sighting| Some(sighting.fields(sighting.opening_details()?))),
+    )
+}
+
+pub(super) fn assault_sightings(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = TargetsUnitSighting<'_>> {
+    game.systems
+        .npc
+        .opening_combat
+        .as_ref()
+        .and_then(|knowledge| knowledge.observers.get(&actor))
+        .into_iter()
+        .flat_map(|records| records.0.values())
+        .flatten()
+        .filter_map(|sighting| Some(sighting.fields(sighting.targets_details()?)))
 }
 
 pub(crate) fn opening_warrior_count(game: &Game, actor: PlayerId) -> Option<u32> {
@@ -584,14 +740,13 @@ mod tests {
             let observation = records
                 .get(&UnitSightingId::read(&sim.game, trained))
                 .and_then(|sightings| sightings.iter().find(|sighting| sighting.owner == actor));
-            assert_eq!(observation.is_some(), kind == "warrior");
-            if let Some(observation) = observation {
-                let seen = observation.last_seen.as_ref().unwrap();
-                assert_eq!(
-                    (seen.plot, seen.hp, seen.formation),
-                    (sim.game.units.get(trained).unwrap().plot, 100, 1)
-                );
-            }
+            let observation = observation.expect("Targets remembers the trained Main-layer unit");
+            assert_eq!(observation.opening_details().is_some(), kind == "warrior");
+            let (seen, _) = observation.targets_details().unwrap();
+            assert_eq!(
+                (seen.plot, seen.hp, seen.formation),
+                (sim.game.units.get(trained).unwrap().plot, 100, 1)
+            );
         }
     }
 

@@ -6,6 +6,7 @@ pub(crate) mod city_state_assault;
 pub(crate) mod city_state_assault_approach;
 pub(crate) mod city_state_assault_evaluation;
 pub(crate) mod city_state_assault_geography;
+pub(crate) mod city_state_assault_power;
 pub(crate) mod city_state_assault_recruitment;
 pub(crate) mod city_state_assault_roster;
 pub(crate) mod city_state_assault_team;
@@ -156,7 +157,7 @@ pub enum Role {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
-    /// Combat observations used to choose the first production order of a City-State.
+    /// City-State Targets observations and opening CityBuild snapshots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_combat: Option<OpeningCombatKnowledge>,
     pub units: BTreeMap<UnitId, CampUnit>,

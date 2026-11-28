@@ -2347,6 +2347,9 @@ fn spawn_unit_with_order(
         unit.permanent_abilities.insert(ability, amount);
     }
     crate::formation_production::restore_trained_rank(rules, game, id, rank);
+    if rank != UnitFormation::Single {
+        crate::npc::opening_combat::observe_created_unit(rules, game, actor, id);
+    }
     if key == "spy" {
         crate::espionage::initialize(rules, game, id, actor);
     }

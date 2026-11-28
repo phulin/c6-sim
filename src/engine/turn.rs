@@ -443,7 +443,7 @@ fn begin_activation(
         if game.world.winner.is_none() {
             use crate::npc::{
                 city_state_assault_knowledge as knowledge, city_state_assault_trade as trade,
-                city_state_defense as defense, city_state_improvements as improvements,
+                city_state_defense as defense,
             };
 
             if stock && game.players.get(actor).unwrap().kind == PlayerKind::CityState {
@@ -455,7 +455,7 @@ fn begin_activation(
                     &[],
                 );
                 knowledge::sweep_activation(rules, game, actor);
-                improvements::refresh_city_build_targets(rules, game, actor);
+                crate::npc::opening_combat::scan_for_city_build(rules, game);
 
                 // Military off-turn evaluation belongs here, before AI Trade publishes new paths.
                 let known_cities: Vec<_> = game
