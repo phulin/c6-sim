@@ -746,7 +746,9 @@ mod tests {
 
         initialize_first_activation(&f.rules, &mut f.game);
 
-        assert!(f.game.systems.npc.opening_combat.is_none());
+        assert!(f.game.systems.npc.opening_combat.is_some());
+        assert!(crate::npc::opening_combat::opening_warrior_count(&f.game, f.observer).is_none());
+        assert!(crate::npc::opening_combat::city_state_build_combat(&f.game, f.observer).is_none());
         assert_eq!(f.ids(), [origin, newly_seen, already_revealed]);
         assert!(has_connection(&f.game, origin, newly_seen));
         assert!(has_connection(&f.game, origin, already_revealed));

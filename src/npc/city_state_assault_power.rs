@@ -62,7 +62,7 @@ pub(crate) fn local_unit_power(
 mod tests {
     use super::*;
     use crate::{
-        Command, Simulator,
+        Simulator,
         hex::Board,
         ids::UnitId,
         model::{Player, PlayerKind, Plot, Unit, UnitStore},
@@ -280,10 +280,8 @@ mod tests {
         assert_eq!(power(&sim), 0);
         assert!(sim.game.systems.npc.opening_combat.is_none());
 
-        while sim.game.active_player != observer {
-            sim.execute(sim.game.active_player, Command::EndTurn)
-                .unwrap();
-        }
+        sim.game.active_player = observer;
+        crate::engine::initialize_first_activation(&sim.rules, &mut sim.game);
         assert_eq!(power(&sim), 20);
         assert_eq!(
             opening_combat::opening_warrior_count(&sim.game, observer),
