@@ -1458,10 +1458,14 @@ fn discovery_orders_are_pure_roundtrip_and_all_submit() {
             ..
         }
     )));
+    let origin = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
     for command in commands {
         let wire = serde_json::to_string(&command).unwrap();
         let decoded = serde_json::from_str(&wire).unwrap();
-        let mut candidate = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
+        let mut candidate = Simulator {
+            rules: origin.rules.clone(),
+            game: origin.game.clone(),
+        };
         candidate
             .execute(a, decoded)
             .unwrap_or_else(|e| panic!("offered {command:?}: {e:?}"));
@@ -2048,6 +2052,7 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
             matches!(s.execute(a, Command::Purchase { city, item: item.clone(), currency: Currency::Gold }), Err(c6_sim::engine::Error::Invalid(reason)) if reason == expected)
         );
         assert_eq!(before, s.snapshot_json().unwrap());
+        let origin = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
         for command in s
             .player_view()
             .unwrap()
@@ -2055,7 +2060,10 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
             .unwrap()
             .representative_commands()
         {
-            let mut candidate = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
+            let mut candidate = Simulator {
+                rules: origin.rules.clone(),
+                game: origin.game.clone(),
+            };
             match candidate.execute(a, command.clone()) {
                 Ok(_) => {}
                 Err(c6_sim::engine::Error::Invalid(reason))

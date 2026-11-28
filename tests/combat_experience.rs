@@ -424,7 +424,8 @@ fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
             u.movement = c6_sim::MovementPoints::from_whole(2);
         }
         assert!(
-            sim.player_view()
+            sim.decision_session()
+                .player_view()
                 .unwrap()
                 .action_space()
                 .unwrap()
