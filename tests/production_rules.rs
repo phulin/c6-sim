@@ -161,7 +161,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     let rate = production_rules::evaluate(&context, 103);
     assert_eq!((rate.percent, rate.amount), (50, 154));
     assert_eq!(rate.contributions.len(), 2);
-    assert_eq!(rate.contributions[0].rule, "policy:arbitrary_policy:0");
+    assert_eq!(rate.contributions[0].rule, "policy:survey:0");
     assert_eq!(rate.contributions[0].percent, 25);
     assert_eq!(rate.contributions[1].rule, "civilization");
     assert_eq!(rate.contributions[1].percent, 25);
