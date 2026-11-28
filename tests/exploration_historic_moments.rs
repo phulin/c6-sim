@@ -206,16 +206,30 @@ fn satellite_charting_does_not_award_circumnavigation_or_contact() {
     assert_eq!(player.discovered.len(), resumed.game.board.plots.len());
     assert_eq!(player.met, contacts);
     assert_eq!(moments(&resumed.game, actor), before);
+}
 
+#[test]
+fn space_launch_historic_moment_deduplicates_after_reload() {
+    let (rules, game) = new_match(2, 0);
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = sim.game.active_player;
+    crate::founding::found_first_city(&mut sim, actor);
+    let player = sim.game.players.get(actor).unwrap();
+    let city = player.cities[0];
+    let score = player.era_score;
     let project = SpaceProject::EarthSatellite.kind();
+    let moment = HistoricMoment::Project { city, key: project };
+    historic_moment(&mut sim.game, actor, moment.clone());
+    assert_eq!(sim.game.players.get(actor).unwrap().era_score, score + 4);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
     let state = &resumed.game.systems.environment;
     assert!(state.world_firsts.contains_project(project));
     assert!(state.historic_moments[&actor].contains_project(project));
-    let score = player.era_score;
-    historic_moment(
-        &mut resumed.game,
-        actor,
-        HistoricMoment::Project { city, key: project },
+    historic_moment(&mut resumed.game, actor, moment);
+    assert_eq!(
+        resumed.game.players.get(actor).unwrap().era_score,
+        score + 4
     );
-    assert_eq!(resumed.game.players.get(actor).unwrap().era_score, score);
 }
