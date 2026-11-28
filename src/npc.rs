@@ -10,6 +10,7 @@ pub(crate) mod city_state_assault_approach_orders;
 pub(crate) mod city_state_assault_attack_assignment;
 pub(crate) mod city_state_assault_evaluation;
 pub(crate) mod city_state_assault_geography;
+pub(crate) mod city_state_assault_luxury;
 pub(crate) mod city_state_assault_power;
 pub(crate) mod city_state_assault_recruitment;
 pub(crate) mod city_state_assault_roster;

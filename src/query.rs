@@ -625,6 +625,56 @@ pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Opti
     ))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CityBuildBaseYields {
+    pub(crate) production_q8: i64,
+    pub(crate) gold_q8: i32,
+    pub(crate) science_q8: i32,
+    pub(crate) culture_q8: i32,
+    pub(crate) faith_q8: i32,
+}
+
+/// Sample stock yield components before post-project and final trait conversions,
+/// with city-level percentages zeroed.
+pub(crate) fn city_build_base_yields(
+    rules: &Ruleset,
+    game: &Game,
+    id: CityId,
+) -> Option<CityBuildBaseYields> {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return None;
+    }
+    let city = game.cities.get(id)?;
+    let mut inputs = city_yield_inputs(
+        rules,
+        game,
+        id,
+        city,
+        CityYieldContext::default(),
+        CityYieldScope::All,
+    );
+    let mut yields = inputs.initial;
+    // Older saves can project their workforce from the current city conditions.
+    crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &mut yields, false);
+    inputs.percent = Yields::ZERO;
+    inputs.city_yield_percent = 100;
+    inputs.loyalty_percent = 100;
+    inputs.stock_loyalty_yield_percent = 0;
+    inputs.difficulty_production_percent = 0;
+    inputs.difficulty_research_faith_percent = 0;
+    inputs.happiness_yields = 0;
+    inputs.typed_production_percent = 0;
+    let (_, production, stock) =
+        inputs.before_projects(rules, game, id, yields, CityYieldScope::CityBuild);
+    Some(CityBuildBaseYields {
+        production_q8: production.category.raw_q8(),
+        gold_q8: stock.gold_q8,
+        science_q8: stock.science_q8,
+        culture_q8: stock.culture_q8,
+        faith_q8: stock.faith_q8,
+    })
+}
+
 /// Sample yields in the supplied city order from a single immutable game state.
 pub(crate) fn owner_city_yields<'a>(
     rules: &'a Ruleset,
@@ -935,6 +985,7 @@ struct StockCityYields {
 enum CityYieldScope {
     All,
     Food,
+    CityBuild,
 }
 
 pub(crate) struct CityYieldInputs<'a> {
@@ -1042,7 +1093,8 @@ impl<'a> CityYieldInputs<'a> {
             y += addition;
         }
         let stock = rules.id == crate::content::STOCK_RULESET_ID;
-        let include_stock_yields = stock && matches!(scope, CityYieldScope::All);
+        let include_stock_yields = stock && !matches!(scope, CityYieldScope::Food);
+        let city_build = matches!(scope, CityYieldScope::CityBuild);
         let unscaled_production = y.production;
         let unscaled_gold = y.gold;
         let unscaled_faith = y.faith;
@@ -1063,6 +1115,11 @@ impl<'a> CityYieldInputs<'a> {
         let envoy_production = diplomacy.envoy_production;
         let after_diplomacy = y.production;
         let stock_yields = if include_stock_yields {
+            let diplomacy_percent = if city_build {
+                Yields::ZERO
+            } else {
+                diplomacy.stock_research_percent
+            };
             let common_percent = i64::from(self.city_yield_percent) - 100
                 + i64::from(self.happiness_yields)
                 + i64::from(self.stock_loyalty_yield_percent);
@@ -1093,7 +1150,7 @@ impl<'a> CityYieldInputs<'a> {
                     self.science_base_q8,
                     self.percent
                         .science
-                        .saturating_add(diplomacy.stock_research_percent.science),
+                        .saturating_add(diplomacy_percent.science),
                     self.difficulty_research_faith_percent,
                 ),
                 culture_q8: calculate(
@@ -1102,7 +1159,7 @@ impl<'a> CityYieldInputs<'a> {
                     self.culture_base_q8,
                     self.percent
                         .culture
-                        .saturating_add(diplomacy.stock_research_percent.culture),
+                        .saturating_add(diplomacy_percent.culture),
                     self.difficulty_research_faith_percent,
                 ),
             }
@@ -5011,7 +5068,10 @@ fn luxury_awards(
     awards
 }
 
-fn ordered_luxury_cities(game: &Game, owner: PlayerId) -> impl Iterator<Item = (CityId, &City)> {
+pub(crate) fn ordered_luxury_cities(
+    game: &Game,
+    owner: PlayerId,
+) -> impl Iterator<Item = (CityId, &City)> {
     let listed = game
         .players
         .get(owner)
