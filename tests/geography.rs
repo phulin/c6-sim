@@ -102,6 +102,71 @@ fn unit(g: &mut Game, p: PlayerId, kind: UnitKind, coords: (i32, i32)) -> UnitId
 }
 
 #[test]
+fn natural_wonder_occupancy_tracks_raw_edits_and_snapshot_round_trips() {
+    let (_, mut game, _) = fixture();
+    let first_plot = PlotId(3);
+    let second_plot = PlotId(8);
+    let high_id = WonderId(u32::MAX);
+    let low_id = WonderId(2);
+    let high_kind = NaturalWonder::FountainOfYouth;
+    let low_kind = NaturalWonder::MountEverest;
+    let edited_kind = NaturalWonder::ChocolateHills;
+
+    assert_eq!(natural_wonder_at(&game, first_plot), None);
+    game.systems.geography.wonders.insert(
+        high_id,
+        WonderInstance {
+            kind: high_kind,
+            tiles: [first_plot].into(),
+        },
+    );
+    let before_lookup = serde_json::to_vec(&game).unwrap();
+    assert_eq!(
+        natural_wonder_at(&game, first_plot),
+        Some((high_id, high_kind))
+    );
+    assert_eq!(serde_json::to_vec(&game).unwrap(), before_lookup);
+    let snapshot = game.clone();
+
+    game.systems.geography.wonders.insert(
+        low_id,
+        WonderInstance {
+            kind: low_kind,
+            tiles: [first_plot].into(),
+        },
+    );
+    assert_eq!(
+        natural_wonder_at(&game, first_plot),
+        Some((low_id, low_kind))
+    );
+    assert_eq!(
+        natural_wonder_at(&snapshot, first_plot),
+        Some((high_id, high_kind))
+    );
+
+    let edited = game.systems.geography.wonders.get_mut(&low_id).unwrap();
+    edited.kind = edited_kind;
+    edited.tiles = [second_plot].into();
+    let bytes = serde_json::to_vec(&game).unwrap();
+    let loaded: Game = serde_json::from_slice(&bytes).unwrap();
+    for state in [&game, &loaded] {
+        assert_eq!(
+            natural_wonder_at(state, first_plot),
+            Some((high_id, high_kind))
+        );
+        assert_eq!(
+            natural_wonder_at(state, second_plot),
+            Some((low_id, edited_kind))
+        );
+        assert_eq!(serde_json::to_vec(state).unwrap(), bytes);
+    }
+
+    game.systems.geography.wonders.clear();
+    assert_eq!(natural_wonder_at(&game, first_plot), None);
+    assert_eq!(natural_wonder_at(&game, second_plot), None);
+}
+
+#[test]
 fn discover_instances_once_not_tiles_and_record_foreign_continents() {
     let (r, mut g, p) = fixture();
     let id = put(&mut g, NaturalWonder::ChocolateHills);

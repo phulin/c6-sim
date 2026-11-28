@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     civilization::is_building,
+    geography::{NaturalWonder, WonderId, WonderInstance},
     hex::{Board, HexGeometry},
     production::{district_completed, district_operational},
     query::construction::site::ObservedConstructionPlots,
@@ -23,6 +24,31 @@ pub(crate) struct Bitmap<I> {
 }
 
 pub(crate) type PlotBitmap = Bitmap<PlotId>;
+
+#[derive(Debug)]
+pub(crate) struct NaturalWonderOccupancy {
+    plots: Box<[(PlotId, (WonderId, NaturalWonder))]>,
+}
+
+impl NaturalWonderOccupancy {
+    pub(crate) fn new(wonders: &BTreeMap<WonderId, WonderInstance>) -> Self {
+        let mut plots = Vec::new();
+        for (&id, wonder) in wonders {
+            plots.extend(wonder.tiles.iter().map(|&plot| (plot, (id, wonder.kind))));
+        }
+        // Preserve the first matching WonderId when fixture sites overlap.
+        plots.sort_unstable_by_key(|&(plot, (id, _))| (plot, id));
+        plots.dedup_by_key(|(plot, _)| *plot);
+        Self {
+            plots: plots.into_boxed_slice(),
+        }
+    }
+
+    pub(crate) fn at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
+        let index = self.plots.binary_search_by_key(&plot, |site| site.0).ok()?;
+        Some(self.plots[index].1)
+    }
+}
 
 impl<I: Id> Bitmap<I> {
     pub(crate) fn new(len: usize) -> Self {

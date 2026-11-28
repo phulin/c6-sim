@@ -961,7 +961,7 @@ pub fn new_game_with_roster(
         bookkeeping: Default::default(),
     };
     if let Some(wonders) = generated_wonders {
-        game.systems.geography.wonders = wonders;
+        game.systems.geography.wonders = wonders.into();
     }
     game.systems.geography.map_regions = map_regions;
     for plot in stock_villages {

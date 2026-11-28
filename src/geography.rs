@@ -29,7 +29,11 @@ use crate::{
 };
 pub use catalog::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque, btree_map},
+    ops::{Deref, DerefMut},
+    sync::OnceLock,
+};
 pub use water::is_lake;
 pub(crate) use water::lake_from_water_knowledge;
 pub use water::{
@@ -47,6 +51,57 @@ pub struct WonderId(pub u32);
 pub struct WonderInstance {
     pub kind: NaturalWonder,
     pub tiles: BTreeSet<PlotId>,
+}
+
+/// Active Natural Wonders and their derived plot lookup.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NaturalWonderMap {
+    instances: BTreeMap<WonderId, WonderInstance>,
+    #[serde(skip)]
+    occupancy: OnceLock<Shared<bookkeeping::NaturalWonderOccupancy>>,
+}
+
+impl From<BTreeMap<WonderId, WonderInstance>> for NaturalWonderMap {
+    fn from(instances: BTreeMap<WonderId, WonderInstance>) -> Self {
+        Self {
+            instances,
+            occupancy: OnceLock::new(),
+        }
+    }
+}
+
+impl Deref for NaturalWonderMap {
+    type Target = BTreeMap<WonderId, WonderInstance>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.instances
+    }
+}
+
+impl DerefMut for NaturalWonderMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        // A mutable borrow can replace an instance or edit its footprint or kind.
+        self.occupancy.take();
+        &mut self.instances
+    }
+}
+
+impl<'a> IntoIterator for &'a NaturalWonderMap {
+    type Item = (&'a WonderId, &'a WonderInstance);
+    type IntoIter = btree_map::Iter<'a, WonderId, WonderInstance>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.instances.iter()
+    }
+}
+
+impl NaturalWonderMap {
+    fn at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
+        self.occupancy
+            .get_or_init(|| bookkeeping::NaturalWonderOccupancy::new(&self.instances).into())
+            .at(plot)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RetiredWonder {
@@ -155,7 +210,7 @@ pub struct State {
     /// The authoritative setup partition, when supplied by map analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_regions: Option<map_regions::Partition>,
-    pub wonders: BTreeMap<WonderId, WonderInstance>,
+    pub wonders: NaturalWonderMap,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retired_wonders: BTreeMap<WonderId, RetiredWonder>,
     pub knowledge: BTreeMap<PlayerId, Knowledge>,
@@ -170,7 +225,7 @@ pub struct State {
     pub fjord_visits: BTreeMap<UnitId, BTreeSet<FjordVisit>>,
 }
 pub fn natural_wonder_at(game: &Game, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
-    wonder_on_plot(&game.systems.geography.wonders, plot)
+    game.systems.geography.wonders.at(plot)
 }
 
 pub(crate) fn wonder_on_plot(
@@ -596,7 +651,7 @@ pub(crate) fn initialize_with_continent_stamps(
     }
 }
 pub fn passable(game: &Game, plot: PlotId) -> bool {
-    wonder_passable(&game.systems.geography.wonders, plot)
+    natural_wonder_at(game, plot).is_none_or(|(_, kind)| definition(kind).passable)
 }
 
 pub(crate) fn stock_coastal_land(game: &Game, center: PlotId) -> bool {
