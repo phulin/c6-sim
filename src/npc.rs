@@ -4,6 +4,7 @@ mod camps;
 pub(crate) mod captive_safety;
 pub(crate) mod city_state_assault;
 pub(crate) mod city_state_assault_approach;
+pub(crate) mod city_state_assault_approach_orders;
 pub(crate) mod city_state_assault_evaluation;
 pub(crate) mod city_state_assault_geography;
 pub(crate) mod city_state_assault_power;

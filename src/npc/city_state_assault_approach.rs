@@ -6,7 +6,7 @@ use super::city_state_assault::{
 use crate::{
     content::STOCK_RULESET_ID,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Game, Unit},
+    model::Game,
     query::movement::observed::Facts,
     rules::Ruleset,
     unit_orders::{hold_placement::shares_formation_type, stock_operation_reachable_arrivals},
@@ -268,21 +268,28 @@ fn predicted_arrival(
                 && !arrival.remaining.is_empty()
                 && game.board.distance(arrival.plot, target) == Some(APPROACH_RADIUS)
                 && (arrival.plot == mover.plot
-                    || !friendly_occupant(rules, facts, mover, arrival.plot))
+                    || !friendly_occupant(rules, facts, id, arrival.plot))
         })
         .map(|arrival| arrival.plot)
 }
 
-fn friendly_occupant(rules: &Ruleset, facts: Facts<'_>, mover: &Unit, plot: PlotId) -> bool {
+pub(super) fn friendly_occupant(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    mover: UnitId,
+    plot: PlotId,
+) -> bool {
     let game = facts.game;
-    let layer = rules.stock_unit_location_layer(&mover.kind);
-    let Some(definition) = rules.units.get_kind(&mover.kind) else {
+    let Some(layer) = facts
+        .owned_unit(mover)
+        .and_then(|unit| rules.stock_unit_location_layer(&unit.kind))
+    else {
         return false;
     };
     game.units.iter().any(|(id, other)| {
         other.plot == plot
             && other.hp > 0
-            && rules.stock_unit_location_layer(&other.kind) == layer
+            && rules.stock_unit_location_layer(&other.kind) == Some(layer)
             && other.kind != "spy"
             && !crate::trade::is_trader(&other.kind)
             && !game
@@ -291,9 +298,15 @@ fn friendly_occupant(rules: &Ruleset, facts: Facts<'_>, mover: &Unit, plot: Plot
                 .aircraft
                 .get(&id)
                 .is_some_and(|aircraft| matches!(aircraft.base, crate::air::Base::Carrier(_)))
-            && if other.owner == mover.owner {
+            && if other.owner == facts.actor() {
                 rules.units.get_kind(&other.kind).is_some_and(|other| {
-                    shares_formation_type(definition, other.domain, other.formation_class())
+                    crate::tactics::movement_participants(game, mover)
+                        .filter_map(|member| facts.owned_unit(member))
+                        .filter(|unit| unit.hp > 0)
+                        .filter_map(|unit| rules.units.get_kind(&unit.kind))
+                        .any(|definition| {
+                            shares_formation_type(definition, other.domain, other.formation_class())
+                        })
                 })
             } else {
                 !facts.at_war(other.owner)
@@ -307,7 +320,7 @@ mod tests {
     use crate::{
         MovementPoints,
         hex::Board,
-        model::{City, PlayerKind, Plot, Terrain},
+        model::{City, PlayerKind, Plot, Terrain, Unit},
         npc::{
             city_state_assault::{AssaultStage, register, replace_members, retire, set_stage},
             city_state_assault_evaluation::{AssaultCandidate, AssaultDefinition},

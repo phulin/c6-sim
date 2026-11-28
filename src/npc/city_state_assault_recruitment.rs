@@ -1,7 +1,7 @@
 //! Free recruitment and live team status for saved City-State City Assaults.
 
 use super::{
-    city_state_assault::{self, AssaultStage, CityAssault},
+    city_state_assault::{self, AssaultStage, AssaultTeam, CityAssault},
     city_state_assault_evaluation::AssaultDefinition,
     city_state_assault_roster::{AssaultRoster, AssaultUnit, MissingStockUnitId},
     city_state_assault_team::{
@@ -14,12 +14,6 @@ use crate::{
     rules::{Ruleset, UnitDef},
 };
 use std::collections::BTreeSet;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AssaultTeam {
-    Land,
-    Naval,
-}
 
 /// Current target and trained melee strength as supplied by the caller.
 #[derive(Clone, Copy, Debug)]
