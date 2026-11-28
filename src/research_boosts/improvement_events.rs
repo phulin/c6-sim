@@ -87,7 +87,7 @@ pub(crate) fn resource_revealed_under_improvement(
     if super::stock_boost_player(game, actor).is_none()
         || !rules
             .improvements
-            .get(improvement.kind.as_str())
+            .get(improvement.kind)
             .is_some_and(|definition| definition.valid_resources.iter().any(|key| key == resource))
     {
         return;

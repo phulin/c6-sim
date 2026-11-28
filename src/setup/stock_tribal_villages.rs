@@ -91,6 +91,7 @@ fn stencil_contains(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ImprovementKind;
     use crate::{
         geography::NaturalWonder,
         ids::CityId,
@@ -169,7 +170,7 @@ mod tests {
         let mut board = Board::new(8, 1, false, Plot::default());
         board.plots[0].city = Some(CityId(0));
         board.plots[1].improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
         board.plots[2].resource = Some("wheat".into());

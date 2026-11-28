@@ -839,7 +839,7 @@ impl<'r> OwnerIncome<'r> {
         rules: &Ruleset,
         game: &Game,
         actor: PlayerId,
-        improvements: Option<&'r crate::rules::compiled_improvements::CompiledImprovements<'r>>,
+        improvements: Option<&'r crate::rules::compiled_improvements::CompiledImprovements>,
     ) -> Self {
         let player = game.players.get(actor).unwrap();
 

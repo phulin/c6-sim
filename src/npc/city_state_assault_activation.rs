@@ -425,6 +425,7 @@ pub(crate) fn refreshed_enemy_team_strength(
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         Command, Simulator,
         geography::map_regions::{Area, AreaId, MapRegion, MapRegionId, Partition},
@@ -599,7 +600,7 @@ mod tests {
             let tile = self.sim.game.board.get_mut(plot).unwrap();
             tile.owner = Some(ENEMY);
             tile.improvement = Some(Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged: false,
             });
             tile.resource = Some(kind.into());

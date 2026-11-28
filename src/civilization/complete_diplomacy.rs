@@ -1,6 +1,7 @@
 //! Contextual civilization diplomacy rules.
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 
 /// Cyrus retains the Surprise declaration identity but pays Formal-war penalties.
 pub fn effective_war_penalties(
@@ -168,7 +169,7 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
                 g.board.get(**id).is_some_and(|t| {
                     t.improvement
                         .as_ref()
-                        .is_some_and(|i| i.kind == "plantation" && !i.pillaged)
+                        .is_some_and(|i| i.kind == ImprovementKind::Plantation && !i.pillaged)
                 })
             })
             .count() as i32;

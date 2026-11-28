@@ -1,5 +1,6 @@
 //! Approximate, public-documentation-inspired air operations. Decisions are external.
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 mod airlift;
 pub(crate) use airlift::{
     Plan as AirliftPlan, apply_prepared as apply_airlift, prepare as prepare_airlift,
@@ -1801,13 +1802,13 @@ pub(crate) fn clear_fallout(game: &mut Game, plot: PlotId) {
 pub(crate) fn intact_airstrip(tile: &Plot) -> bool {
     tile.improvement
         .as_ref()
-        .is_some_and(|i| i.kind == "airstrip" && !i.pillaged)
+        .is_some_and(|i| i.kind == ImprovementKind::Airstrip && !i.pillaged)
 }
 
 fn is_airstrip(tile: &Plot) -> bool {
     tile.improvement
         .as_ref()
-        .is_some_and(|i| i.kind == "airstrip")
+        .is_some_and(|i| i.kind == ImprovementKind::Airstrip)
 }
 
 pub(crate) fn known_airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
@@ -1907,7 +1908,7 @@ impl StockTransferAirBases {
         } = self;
         let ordered_parents: Vec<_> = improvements
             .iter()
-            .filter(|(_, improvement)| improvement.kind == "airstrip")
+            .filter(|(_, improvement)| improvement.kind == ImprovementKind::Airstrip)
             .map(|&(plot, _)| (Base::Airstrip(plot), plot))
             .chain(district_parents)
             .collect();

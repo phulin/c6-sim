@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -81,7 +82,7 @@ fn command(builder: UnitId, plot: PlotId) -> Command {
     Command::ImproveTile {
         builder,
         plot,
-        improvement: "ski_resort".into(),
+        improvement: ImprovementKind::SkiResort,
     }
 }
 fn reject_unchanged(sim: &mut Simulator, actor: PlayerId, builder: UnitId, target: PlotId) {
@@ -144,7 +145,7 @@ fn current_site_permission_checks_hidden_spacing_without_refreshing_map_memory()
         .find(|p| *p != sim.game.units.get(builder).unwrap().plot)
         .unwrap();
     sim.game.board.get_mut(neighbor).unwrap().improvement = Some(Improvement {
-        kind: "ski_resort".into(),
+        kind: ImprovementKind::SkiResort,
         pillaged: true,
     });
     reveal(&mut sim);
@@ -209,7 +210,7 @@ fn inca_cannot_work_resort_but_modified_definition_is_authoritative() {
     );
     Arc::make_mut(&mut sim.rules)
         .improvements
-        .get_mut("ski_resort")
+        .get_mut(ImprovementKind::SkiResort)
         .unwrap()
         .workable = true;
     assert!(query::workable_plots_with_rules(&sim.rules, &sim.game, city).contains(&target));
@@ -241,13 +242,13 @@ fn permanence_uses_definition_and_mountains_prevent_pillage() {
     assert_eq!(sim.snapshot_json().unwrap(), before);
     Arc::make_mut(&mut sim.rules)
         .improvements
-        .get_mut("ski_resort")
+        .get_mut(ImprovementKind::SkiResort)
         .unwrap()
         .can_remove = true;
     assert!(sim.validate(actor, &remove).is_ok());
     Arc::make_mut(&mut sim.rules)
         .improvements
-        .get_mut("ski_resort")
+        .get_mut(ImprovementKind::SkiResort)
         .unwrap()
         .can_remove = false;
     let enemy = PlayerId(if actor.0 == 0 { 1 } else { 0 });
@@ -271,7 +272,7 @@ fn permanence_uses_definition_and_mountains_prevent_pillage() {
     assert!(c6_sim::tactics::validate(&sim.rules, &sim.game, actor, &pillage).is_err());
     Arc::make_mut(&mut sim.rules)
         .improvements
-        .get_mut("ski_resort")
+        .get_mut(ImprovementKind::SkiResort)
         .unwrap()
         .can_pillage = true;
     assert!(c6_sim::tactics::validate(&sim.rules, &sim.game, actor, &pillage).is_err());

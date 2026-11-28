@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -1211,7 +1212,7 @@ fn charge_used_merchant_cannot_be_turned_into_a_corporation() {
     let tile = g.board.get_mut(PlotId(65)).unwrap();
     tile.resource = Some("tea".into());
     tile.improvement = Some(Improvement {
-        kind: "industry".into(),
+        kind: ImprovementKind::Industry,
         pillaged: false,
     });
     let p = person(&mut g, "marcus_licinius_crassus", PlotId(65));

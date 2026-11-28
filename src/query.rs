@@ -1,6 +1,7 @@
 //! Derived gameplay values. All queries are pure and consume no RNG.
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 pub mod construction;
 pub(crate) mod district_adjacency;
 pub mod housing;
@@ -28,7 +29,7 @@ use crate::modifier::{
 };
 use crate::production::{BuildProduction, ProductionWork};
 use crate::resources::ResourceBalances;
-use crate::rules::compiled_improvements::{self, CompiledImprovements};
+use crate::rules::compiled_improvements::CompiledImprovements;
 use crate::trade::CityTradeRouteIndex;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 
@@ -103,10 +104,12 @@ pub fn workable_plot_from_facts(owner: PlayerId, plot: &Plot, can_work_mountains
         && (can_work_mountains || plot.terrain != Terrain::Mountain)
         && plot.district.is_none()
         && plot.wonder.is_none()
-        && !plot
-            .improvement
-            .as_ref()
-            .is_some_and(|i| matches!(i.kind.as_str(), "nazca_line" | "ski_resort"))
+        && !plot.improvement.as_ref().is_some_and(|i| {
+            matches!(
+                i.kind,
+                ImprovementKind::NazcaLine | ImprovementKind::SkiResort
+            )
+        })
 }
 
 /// Rules-aware tile workability, including custom improvement permissions.
@@ -131,11 +134,8 @@ pub(crate) fn workable_plot_with_mountain_check(
         && plot.wonder.is_none()
         && (plot.terrain != Terrain::Mountain || can_work_mountains())
         && !plot.improvement.as_ref().is_some_and(|i| {
-            i.kind == "nazca_line"
-                || rules
-                    .improvements
-                    .get(i.kind.as_str())
-                    .is_some_and(|d| !d.workable)
+            i.kind == ImprovementKind::NazcaLine
+                || rules.improvements.get(i.kind).is_some_and(|d| !d.workable)
         })
 }
 
@@ -274,10 +274,7 @@ fn non_luxury_amenities_with_modifiers(
         if let Some(i) = game.board.get(*p).and_then(|p| p.improvement.as_ref())
             && !i.pillaged
         {
-            total += rules
-                .improvements
-                .get(i.kind.as_str())
-                .map_or(0, |d| d.amenities);
+            total += rules.improvements.get(i.kind).map_or(0, |d| d.amenities);
         }
     }
     for (kind, id) in game.world.operational_wonders() {
@@ -452,7 +449,7 @@ struct PlotYieldOwner<'a> {
 
 #[derive(Default)]
 struct PlotYieldContext<'a, 'g> {
-    improvements: Option<&'a CompiledImprovements<'g>>,
+    improvements: Option<&'a CompiledImprovements>,
     owner: Option<&'a PlotYieldOwner<'g>>,
     wonders: Option<&'a crate::geography::CityPlotWonders<'g>>,
 }
@@ -467,7 +464,7 @@ fn tile_yields_inner(
     plot: PlotId,
     actor: Option<PlayerId>,
     flight: bool,
-    improvements: Option<&CompiledImprovements<'_>>,
+    improvements: Option<&CompiledImprovements>,
 ) -> Yields {
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
@@ -549,7 +546,10 @@ fn tile_yields_after_hazards(
     }
     if let Some(i) = &p.improvement
         && !i.pillaged
-        && let Some(def) = compiled_improvements::definition(rules, context.improvements, &i.kind)
+        && let Some(def) = context
+            .improvements
+            .unwrap_or(&rules.improvements)
+            .get(i.kind)
     {
         y += def.yields;
         y += improvement_adjacency::effects_for(rules, game, plot, def).0;
@@ -679,14 +679,14 @@ pub(crate) fn owner_city_yields<'a>(
 
 /// Owner-wide inputs shared by opening income and sequential city settlement.
 pub(crate) struct CitySettlementQueries<'r> {
-    improvements: Option<&'r CompiledImprovements<'r>>,
+    improvements: Option<&'r CompiledImprovements>,
     owner: PlayerId,
     luxuries: OnceCell<LuxuryAllocation>,
     trade_routes: OnceCell<CityTradeRouteIndex>,
 }
 
 impl<'r> CitySettlementQueries<'r> {
-    pub(crate) fn new(owner: PlayerId, improvements: Option<&'r CompiledImprovements<'r>>) -> Self {
+    pub(crate) fn new(owner: PlayerId, improvements: Option<&'r CompiledImprovements>) -> Self {
         Self {
             owner,
             improvements,
@@ -783,7 +783,7 @@ impl<'r> CitySettlementQueries<'r> {
 
 #[derive(Default)]
 struct CityYieldContext<'a, 'g> {
-    improvements: Option<&'g CompiledImprovements<'g>>,
+    improvements: Option<&'g CompiledImprovements>,
     amenities: Option<&'a CityAmenities<'g>>,
     luxuries: Option<&'a OnceCell<LuxuryAllocation>>,
     trade_routes: Option<&'a CityTradeRouteIndex>,
@@ -949,7 +949,7 @@ enum CityYieldScope {
 }
 
 pub(crate) struct CityYieldInputs<'a> {
-    pub(crate) improvements: Option<&'a CompiledImprovements<'a>>,
+    pub(crate) improvements: Option<&'a CompiledImprovements>,
     pub(crate) initial: Yields,
     additions: CityYieldAdditions,
     percent: Yields,
@@ -3909,7 +3909,7 @@ pub(crate) fn worked_plot_yields_with(
     game: &Game,
     city: CityId,
     plot: PlotId,
-    improvements: Option<&CompiledImprovements<'_>>,
+    improvements: Option<&CompiledImprovements>,
 ) -> Yields {
     composed_plot_yields(
         rules,
@@ -3931,7 +3931,7 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
     game: &'a Game,
     id: CityId,
     city: &'a City,
-    improvements: Option<&'a CompiledImprovements<'a>>,
+    improvements: Option<&'a CompiledImprovements>,
 ) -> impl Fn(PlotId) -> Yields + 'a {
     let owner = game.players.get(city.owner).map(|player| {
         let abilities = civilization::ability_sources(rules, player);
@@ -5262,7 +5262,11 @@ mod tests {
         use std::sync::Arc;
 
         let mut rules = Ruleset::stock();
-        rules.improvements.get_mut("farm").unwrap().yields = Yields {
+        rules
+            .improvements
+            .get_mut(ImprovementKind::Farm)
+            .unwrap()
+            .yields = Yields {
             culture: 125,
             ..Yields::ZERO
         };
@@ -5330,11 +5334,11 @@ mod tests {
         worked.owner = Some(actor);
         worked.resource = Some("iron".into());
         worked.improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
         game.board.get_mut(line).unwrap().improvement = Some(Improvement {
-            kind: "nazca_line".into(),
+            kind: ImprovementKind::NazcaLine,
             pillaged: false,
         });
 

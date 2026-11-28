@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 mod stock_quests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SuzerainAbility {
@@ -1013,17 +1014,17 @@ pub fn citystate_faith_building_purchase(
         DistrictKind::CityCenter | DistrictKind::Encampment
     ) && has_suzerain_ability(game, actor, SuzerainAbility::Valletta)
 }
-pub fn citystate_improvement_unlocked(game: &Game, actor: PlayerId, kind: &str) -> bool {
+pub fn citystate_improvement_unlocked(game: &Game, actor: PlayerId, kind: ImprovementKind) -> bool {
     let ability = match kind {
-        "monastery" => SuzerainAbility::Armagh,
-        "batey" => SuzerainAbility::Caguana,
-        "cahokia_mounds" => SuzerainAbility::Cahokia,
-        "alcazar" => SuzerainAbility::Granada,
-        "colossal_head" => SuzerainAbility::LaVenta,
-        "mahavihara" => SuzerainAbility::Nalanda,
-        "nazca_line" => SuzerainAbility::Nazca,
-        "moai" => SuzerainAbility::RapaNui,
-        "trading_dome" => SuzerainAbility::Samarkand,
+        ImprovementKind::Monastery => SuzerainAbility::Armagh,
+        ImprovementKind::Batey => SuzerainAbility::Caguana,
+        ImprovementKind::CahokiaMounds => SuzerainAbility::Cahokia,
+        ImprovementKind::Alcazar => SuzerainAbility::Granada,
+        ImprovementKind::ColossalHead => SuzerainAbility::LaVenta,
+        ImprovementKind::Mahavihara => SuzerainAbility::Nalanda,
+        ImprovementKind::NazcaLine => SuzerainAbility::Nazca,
+        ImprovementKind::Moai => SuzerainAbility::RapaNui,
+        ImprovementKind::TradingDome => SuzerainAbility::Samarkand,
         _ => return false,
     };
     has_suzerain_ability(game, actor, ability)
@@ -1449,7 +1450,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
     use crate::rules::{FlightTourismSource, ImprovementDef, Requirements, UnitClass, UnitDef};
     for (key, name, yields, housing, amenities) in [
         (
-            "monastery",
+            ImprovementKind::Monastery,
             "Monastery",
             Yields {
                 faith: 200,
@@ -1459,7 +1460,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "batey",
+            ImprovementKind::Batey,
             "Batey",
             Yields {
                 culture: 100,
@@ -1469,7 +1470,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "cahokia_mounds",
+            ImprovementKind::CahokiaMounds,
             "Cahokia Mounds",
             Yields {
                 gold: 300,
@@ -1479,7 +1480,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "alcazar",
+            ImprovementKind::Alcazar,
             "Alcázar",
             Yields {
                 culture: 200,
@@ -1489,7 +1490,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "colossal_head",
+            ImprovementKind::ColossalHead,
             "Colossal Head",
             Yields {
                 faith: 200,
@@ -1499,7 +1500,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "mahavihara",
+            ImprovementKind::Mahavihara,
             "Mahavihara",
             Yields {
                 science: 200,
@@ -1508,9 +1509,9 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             1,
             0,
         ),
-        ("nazca_line", "Nazca Line", Yields::ZERO, 0, 0),
+        (ImprovementKind::NazcaLine, "Nazca Line", Yields::ZERO, 0, 0),
         (
-            "moai",
+            ImprovementKind::Moai,
             "Moai",
             Yields {
                 culture: 100,
@@ -1520,7 +1521,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "trading_dome",
+            ImprovementKind::TradingDome,
             "Trading Dome",
             Yields {
                 gold: 200,
@@ -1530,7 +1531,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "fishery",
+            ImprovementKind::Fishery,
             "Fishery",
             Yields {
                 food: 100,
@@ -1540,7 +1541,7 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
             0,
         ),
         (
-            "city_park",
+            ImprovementKind::CityPark,
             "City Park",
             Yields {
                 culture: 100,
@@ -1552,12 +1553,13 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
     ] {
         rules
             .improvements
-            .entry(key.into())
-            .or_insert(ImprovementDef {
-                automatic_fortification: key == "alcazar",
+            .get_or_insert_with(key, || ImprovementDef {
+                automatic_fortification: key == ImprovementKind::Alcazar,
                 flight_tourism_source: match key {
-                    "alcazar" | "batey" | "moai" => Some(FlightTourismSource::Culture),
-                    "colossal_head" => Some(FlightTourismSource::Faith),
+                    ImprovementKind::Alcazar | ImprovementKind::Batey | ImprovementKind::Moai => {
+                        Some(FlightTourismSource::Culture)
+                    }
+                    ImprovementKind::ColossalHead => Some(FlightTourismSource::Faith),
                     _ => None,
                 },
                 tourism: 0,
@@ -1570,9 +1572,13 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
                 workable: true,
                 name: name.into(),
                 yields,
-                housing_hundredths: if key == "fishery" { 50 } else { housing * 100 },
+                housing_hundredths: if key == ImprovementKind::Fishery {
+                    50
+                } else {
+                    housing * 100
+                },
                 amenities,
-                valid_terrains: if key == "fishery" {
+                valid_terrains: if key == ImprovementKind::Fishery {
                     vec![Terrain::Coast]
                 } else {
                     vec![
@@ -1736,7 +1742,7 @@ pub fn special_improvement_yields(
         .filter(|p| {
             p.improvement
                 .as_ref()
-                .is_some_and(|i| !i.pillaged && i.kind == "nazca_line")
+                .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::NazcaLine)
         })
         .count() as i32;
     if lines > 0 {
@@ -1755,11 +1761,11 @@ pub fn special_improvement_yields(
         return y;
     };
     let district_count = || neighbors().filter(|p| p.district.is_some()).count() as i32;
-    match i.kind.as_str() {
-        "monastery" => {
+    match i.kind {
+        ImprovementKind::Monastery => {
             y.faith += district_count() / 2 * 100;
         }
-        "fishery" => {
+        ImprovementKind::Fishery => {
             y.food += neighbors()
                 .filter(|p| p.terrain == Terrain::Coast && p.resource.is_some())
                 .count() as i32
@@ -1768,12 +1774,12 @@ pub fn special_improvement_yields(
                 y.production += 100;
             }
         }
-        "city_park" => {
+        ImprovementKind::CityPark => {
             if governor_has(game, city, GovernorKind::Liang, None) {
                 y.culture += 200;
             }
         }
-        "mahavihara" => {
+        ImprovementKind::Mahavihara => {
             for n in neighbors() {
                 if let Some(d) = n.district.and_then(|id| game.districts.get(id)) {
                     if matches!(
@@ -1792,14 +1798,14 @@ pub fn special_improvement_yields(
                 }
             }
         }
-        "cahokia_mounds" => {
+        ImprovementKind::CahokiaMounds => {
             if p.technologies.contains("replaceable_parts") {
                 y.food += district_count() * 100;
             } else if p.civics.contains("feudalism") {
                 y.food += district_count() / 2 * 100;
             }
         }
-        "batey" => {
+        ImprovementKind::Batey => {
             let count = neighbors()
                 .filter(|n| {
                     n.resource
@@ -1818,7 +1824,7 @@ pub fn special_improvement_yields(
                     100
                 };
         }
-        "colossal_head" => {
+        ImprovementKind::ColossalHead => {
             let count = neighbors()
                 .filter(|n| matches!(n.feature, Some(Feature::Woods | Feature::Rainforest)))
                 .count() as i32;
@@ -1828,10 +1834,10 @@ pub fn special_improvement_yields(
                 count / 2 * 100
             };
         }
-        "alcazar" => {
+        ImprovementKind::Alcazar => {
             y.science += i32::from(crate::geography::appeal(rules, game, plot).max(0)) * 50;
         }
-        "trading_dome" => {
+        ImprovementKind::TradingDome => {
             y.gold += neighbors()
                 .filter(|n| {
                     n.resource
@@ -1842,14 +1848,14 @@ pub fn special_improvement_yields(
                 .count() as i32
                 * 100;
         }
-        "moai" => {
+        ImprovementKind::Moai => {
             let mut count = 0;
             let mut coastal = false;
             for neighbor in neighbors() {
                 if neighbor
                     .improvement
                     .as_ref()
-                    .is_some_and(|i| !i.pillaged && i.kind == "moai")
+                    .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::Moai)
                 {
                     count += 1;
                 }
@@ -1889,22 +1895,22 @@ pub fn validate_special_improvement(
     actor: PlayerId,
     city: CityId,
     plot: PlotId,
-    kind: &str,
+    kind: ImprovementKind,
 ) -> Result<(), String> {
     let tile = game.board.get(plot).ok_or("unknown improvement plot")?;
     let special = matches!(
         kind,
-        "monastery"
-            | "batey"
-            | "cahokia_mounds"
-            | "alcazar"
-            | "colossal_head"
-            | "mahavihara"
-            | "nazca_line"
-            | "moai"
-            | "trading_dome"
-            | "fishery"
-            | "city_park"
+        ImprovementKind::Monastery
+            | ImprovementKind::Batey
+            | ImprovementKind::CahokiaMounds
+            | ImprovementKind::Alcazar
+            | ImprovementKind::ColossalHead
+            | ImprovementKind::Mahavihara
+            | ImprovementKind::NazcaLine
+            | ImprovementKind::Moai
+            | ImprovementKind::TradingDome
+            | ImprovementKind::Fishery
+            | ImprovementKind::CityPark
     );
     if !special {
         return Ok(());
@@ -1914,12 +1920,15 @@ pub fn validate_special_improvement(
     }
     if matches!(
         kind,
-        "batey" | "mahavihara" | "cahokia_mounds" | "nazca_line"
+        ImprovementKind::Batey
+            | ImprovementKind::Mahavihara
+            | ImprovementKind::CahokiaMounds
+            | ImprovementKind::NazcaLine
     ) && tile.hills
     {
         return Err("improvement requires flat terrain".into());
     }
-    if kind == "moai" {
+    if kind == ImprovementKind::Moai {
         if !matches!(tile.terrain, Terrain::Grassland | Terrain::Plains)
             && !game
                 .systems
@@ -1938,16 +1947,16 @@ pub fn validate_special_improvement(
             return Err("Moai cannot be adjacent to woods or rainforest".into());
         }
     }
-    if kind == "nazca_line" && tile.terrain != Terrain::Desert {
+    if kind == ImprovementKind::NazcaLine && tile.terrain != Terrain::Desert {
         return Err("Nazca Line requires desert".into());
     }
-    if kind == "fishery" && tile.terrain != Terrain::Coast {
+    if kind == ImprovementKind::Fishery && tile.terrain != Terrain::Coast {
         return Err("Fishery requires coast".into());
     }
-    if kind == "cahokia_mounds" && tile.terrain == Terrain::Snow {
+    if kind == ImprovementKind::CahokiaMounds && tile.terrain == Terrain::Snow {
         return Err("Cahokia Mounds cannot be built on snow".into());
     }
-    if kind != "fishery"
+    if kind != ImprovementKind::Fishery
         && matches!(
             tile.feature,
             Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
@@ -1955,18 +1964,18 @@ pub fn validate_special_improvement(
     {
         return Err("clear feature before this improvement".into());
     }
-    if kind != "cahokia_mounds" && tile.feature == Some(Feature::Floodplains) {
+    if kind != ImprovementKind::CahokiaMounds && tile.feature == Some(Feature::Floodplains) {
         return Err("this improvement cannot occupy floodplains".into());
     }
     if matches!(
         kind,
-        "monastery"
-            | "batey"
-            | "cahokia_mounds"
-            | "alcazar"
-            | "mahavihara"
-            | "city_park"
-            | "trading_dome"
+        ImprovementKind::Monastery
+            | ImprovementKind::Batey
+            | ImprovementKind::CahokiaMounds
+            | ImprovementKind::Alcazar
+            | ImprovementKind::Mahavihara
+            | ImprovementKind::CityPark
+            | ImprovementKind::TradingDome
     ) && game.board.neighbors(plot).iter().any(|&id| {
         game.board
             .get(id)
@@ -1980,7 +1989,7 @@ pub fn validate_special_improvement(
 fn special_improvement_housing_plots(
     game: &Game,
     city: CityId,
-) -> impl Iterator<Item = (PlotId, &str)> {
+) -> impl Iterator<Item = (PlotId, ImprovementKind)> {
     game.cities
         .get(city)
         .and_then(|city| Some((city, game.players.get(city.owner)?)))
@@ -1989,12 +1998,14 @@ fn special_improvement_housing_plots(
             city.territory.iter().filter_map(move |&id| {
                 let improvement = game.board.get(id)?.improvement.as_ref()?;
                 (!improvement.pillaged
-                    && match improvement.kind.as_str() {
-                        "cahokia_mounds" => player.civics.contains("cultural_heritage"),
-                        "monastery" => player.civics.contains("colonialism"),
+                    && match improvement.kind {
+                        ImprovementKind::CahokiaMounds => {
+                            player.civics.contains("cultural_heritage")
+                        }
+                        ImprovementKind::Monastery => player.civics.contains("colonialism"),
                         _ => false,
                     })
-                .then_some((id, improvement.kind.as_str()))
+                .then_some((id, improvement.kind))
             })
         })
 }
@@ -2013,7 +2024,7 @@ pub fn special_improvement_amenities(game: &Game, city: CityId) -> i32 {
             game.board
                 .get(id)
                 .and_then(|p| p.improvement.as_ref())
-                .is_some_and(|i| !i.pillaged && i.kind == "cahokia_mounds")
+                .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::CahokiaMounds)
         })
         .count();
     let cap = if game
@@ -2032,7 +2043,7 @@ pub fn special_improvement_amenities(game: &Game, city: CityId) -> i32 {
             game.board
                 .get(id)
                 .and_then(|p| p.improvement.as_ref())
-                .is_some_and(|i| !i.pillaged && i.kind == "city_park")
+                .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::CityPark)
                 && game
                     .board
                     .neighbors(id)
@@ -2080,7 +2091,7 @@ pub fn on_citystate_event(
             }
         }
 
-        GameEvent::ImprovementBuilt { actor, kind, .. } if kind == "mahavihara" => {
+        GameEvent::ImprovementBuilt { actor, kind, .. } if *kind == ImprovementKind::Mahavihara => {
             if game
                 .systems
                 .diplomacy
@@ -2225,7 +2236,7 @@ pub fn citystate_route_resource_yields(
             game.board
                 .get(id)
                 .and_then(|p| p.improvement.as_ref())
-                .is_some_and(|i| !i.pillaged && i.kind == "trading_dome")
+                .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::TradingDome)
         })
         .count() as i32
         * 100;
@@ -2975,7 +2986,7 @@ pub fn special_improvement_defense(game: &Game, plot: PlotId) -> i32 {
         .board
         .get(plot)
         .and_then(|p| p.improvement.as_ref())
-        .is_some_and(|i| !i.pillaged && i.kind == "alcazar")
+        .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::Alcazar)
     {
         4
     } else {

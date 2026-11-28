@@ -1,5 +1,6 @@
 //! Stock and legacy Governor establishment through normal command and activation paths.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -247,7 +248,7 @@ fn reyna_refreshes_free_power_on_establishment_and_same_turn_return() {
     tile.feature = None;
     tile.owner = Some(A);
     tile.improvement = Some(Improvement {
-        kind: "solar_farm".into(),
+        kind: ImprovementKind::SolarFarm,
         pillaged: false,
     });
     s.game.cities.get_mut(home).unwrap().territory.insert(plot);

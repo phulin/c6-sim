@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints, air,
     culture::{self, ArtifactType, Site, SiteHistory, SiteHistorySource, SiteKind},
@@ -346,7 +347,7 @@ fn historical_sites_fit_the_budget_and_respect_authored_and_exhausted_plots() {
     let depleted = PlotId(101);
     let developed = PlotId(102);
     sim.game.board.get_mut(developed).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     let state = &mut sim.game.systems.culture;

@@ -1,6 +1,7 @@
 //! Deterministic approximate setup. City-State selection and Future Era research
 //! use gameplay RNG before map generation uses the separate map stream.
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
@@ -621,9 +622,14 @@ pub fn new_game_with_roster(
     rules.units.get("warrior").ok_or("rules missing warrior")?;
     if config.monopolies_and_corporations {
         for (defined, name) in [
-            (rules.improvements.contains_key("industry"), "Industry"),
             (
-                rules.improvements.contains_key("corporation"),
+                rules.improvements.contains_key(ImprovementKind::Industry),
+                "Industry",
+            ),
+            (
+                rules
+                    .improvements
+                    .contains_key(ImprovementKind::Corporation),
                 "Corporation",
             ),
             (
@@ -949,7 +955,6 @@ pub fn new_game_with_roster(
         crate::npc::place_village(&mut game, plot)?;
     }
     crate::research::initialize_graphs(rules, &mut game);
-    game.bind_improvement_types(rules);
     // Preserve the existing Standard snapshot value (zero means 100%).
     if config.game_speed != GameSpeed::Standard {
         game.systems.environment.speed_percent = config.game_speed.percent();

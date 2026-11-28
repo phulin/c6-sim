@@ -1,4 +1,5 @@
 //! Semantic effects emitted once by authoritative transitions and resolved in a fixed order.
+use crate::model::ImprovementKind;
 use crate::{
     city_economy::CitizenChanges,
     ids::*,
@@ -125,7 +126,7 @@ pub enum GameEvent {
     ImprovementBuilt {
         actor: PlayerId,
         plot: PlotId,
-        kind: String,
+        kind: ImprovementKind,
     },
     WarDeclared {
         actor: PlayerId,
@@ -574,7 +575,7 @@ impl<'r> PublicationState<'r> {
                 changes.citizens.plot(plot);
                 if let Some(tile) = game.board.get(plot)
                     && let Some(improvement) = &tile.improvement
-                    && crate::environment::improvement_power(&improvement.kind).is_some()
+                    && crate::environment::improvement_power(improvement.kind).is_some()
                     && let Some(owner) = tile.owner
                 {
                     changes.citizens.player(owner);

@@ -1,6 +1,7 @@
 //! Contextual civilization history rules.
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 
 /// Research known before the first player decision, independent of city founding.
 pub fn starting_technologies(r: &Ruleset, player: &Player) -> &'static [&'static str] {
@@ -614,13 +615,13 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
         }
         Event::ImprovementBuilt { actor, plot, kind } => {
-            let bomb = kind == "pasture" && owns(r, g, actor, Trait::LandDownUnder)
-                || kind == "mine" && owns(r, g, actor, Trait::Hallstatt)
-                || kind == "fishing_boats" && owns(r, g, actor, Trait::Mana);
+            let bomb = kind == ImprovementKind::Pasture && owns(r, g, actor, Trait::LandDownUnder)
+                || kind == ImprovementKind::Mine && owns(r, g, actor, Trait::Hallstatt)
+                || kind == ImprovementKind::FishingBoats && owns(r, g, actor, Trait::Mana);
             if bomb {
                 log.extend(culture_bomb_with_reports(r, g, actor, plot, false));
             }
-            if kind == "fort" && owns(r, g, actor, Trait::GoldenLiberty) {
+            if kind == ImprovementKind::Fort && owns(r, g, actor, Trait::GoldenLiberty) {
                 log.extend(culture_bomb_with_reports(r, g, actor, plot, true));
             }
         }
@@ -821,7 +822,7 @@ pub(crate) fn culture_bomb_plots(
             };
             crate::city_economy::annex_plot(r, g, city, id, &mut events);
             if let Some(improvement) = improvement
-                && improvement_ownership::allowed_after_transfer(r, g, actor, &improvement.kind)
+                && improvement_ownership::allowed_after_transfer(r, g, actor, improvement.kind)
             {
                 improvement_ownership::recreate_transferred(
                     r,

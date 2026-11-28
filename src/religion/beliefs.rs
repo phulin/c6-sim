@@ -6,6 +6,7 @@ use crate::civilization::{
 use crate::culture::Class;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::modifier::{
     AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
     DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, DistrictYieldModifier,
@@ -30,34 +31,35 @@ fn stock_pantheon_plot_rule(id: BeliefId) -> Option<&'static Rule> {
             conditions,
             operations: yields.iter().copied().map(Operation::Add).collect(),
         };
-        let improvement_yields =
-            |kind: &str, yields: &[Value]| rule(vec![OperatingImprovement(kind.into())], yields);
+        let improvement_yields = |kind: ImprovementKind, yields: &[Value]| {
+            rule(vec![OperatingImprovement(kind)], yields)
+        };
         BTreeMap::from([
             (
                 BeliefId::GodOfTheSea,
-                improvement_yields("fishing_boats", &[Production(100)]),
+                improvement_yields(ImprovementKind::FishingBoats, &[Production(100)]),
             ),
             (
                 BeliefId::GodOfTheOpenSky,
-                improvement_yields("pasture", &[Culture(100)]),
+                improvement_yields(ImprovementKind::Pasture, &[Culture(100)]),
             ),
             (
                 BeliefId::GoddessOfTheHunt,
-                improvement_yields("camp", &[Food(100), Production(100)]),
+                improvement_yields(ImprovementKind::Camp, &[Food(100), Production(100)]),
             ),
             (
                 BeliefId::StoneCircles,
-                improvement_yields("quarry", &[Faith(200)]),
+                improvement_yields(ImprovementKind::Quarry, &[Faith(200)]),
             ),
             (
                 BeliefId::GoddessOfFestivals,
-                improvement_yields("plantation", &[Culture(100)]),
+                improvement_yields(ImprovementKind::Plantation, &[Culture(100)]),
             ),
             (
                 BeliefId::ReligiousIdols,
                 rule(
                     vec![
-                        OperatingImprovement("mine".into()),
+                        OperatingImprovement(ImprovementKind::Mine),
                         AnyOf(vec![
                             vec![ResourceClass(Bonus)],
                             vec![ResourceClass(Luxury)],
@@ -355,7 +357,7 @@ pub fn install_rules(rules: &mut Ruleset) {
                 .filter(|rule| {
                     rule.conditions.iter().all(|condition| match condition {
                         RecipientCondition::OperatingImprovement(kind) => {
-                            rules.improvements.contains_key(kind)
+                            rules.improvements.contains_key(*kind)
                         }
                         RecipientCondition::CityOperatingDistrictOnRiver(kind)
                         | RecipientCondition::TradeRouteDistrictFamily(kind)

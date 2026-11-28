@@ -349,10 +349,8 @@ pub(crate) struct WonderConstruction<'a, 'r> {
 }
 
 impl<'a, 'r> ConstructionCatalog<'a, 'r> {
-    pub(crate) fn improvements(
-        &self,
-    ) -> &'a super::compiled_improvements::CompiledImprovements<'r> {
-        &self.rules.improvements
+    pub(crate) fn improvements(&self) -> &'a super::compiled_improvements::CompiledImprovements {
+        self.rules.improvements
     }
 
     pub(crate) fn resources(&self) -> &'a CompiledResources<'r> {
@@ -665,7 +663,6 @@ mod tests {
             domains,
             Arc::clone(&resources),
             crate::rules::compiled_projects::ProjectNames::new(&rules),
-            &Default::default(),
         );
         let check = |player: &Player| {
             let content = ContentAccess::new(&rules, player);

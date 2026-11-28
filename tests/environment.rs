@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
@@ -430,7 +431,7 @@ fn disasters_damage_and_fertilize_and_rng_roundtrips() {
     let tile = g.board.get_mut(plot).unwrap();
     tile.road = c6_sim::RouteTier::Ancient;
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     resolve_disaster(&rules, &mut g, DisasterKind::Flood, plot, 2);
@@ -784,7 +785,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     tile.terrain = Terrain::Grassland;
     tile.road = c6_sim::RouteTier::Ancient;
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     vegetation_fixture::advance_climate_to(&rules, &mut g, 2);
@@ -1198,7 +1199,7 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
         g.cities.get_mut(c).unwrap().territory.insert(*plot);
         g.board.get_mut(*plot).unwrap().owner = Some(p);
         g.board.get_mut(*plot).unwrap().improvement = Some(Improvement {
-            kind: "solar_farm".into(),
+            kind: ImprovementKind::SolarFarm,
             pillaged: false,
         });
     }
@@ -1228,7 +1229,7 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     let tile = g.board.get_mut(center).unwrap();
     tile.owner = Some(p);
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     let count = g.systems.congress.opportunities.len();
@@ -1277,7 +1278,7 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     assert!(empty.systems.congress.opportunities.is_empty());
     assert_eq!(before, empty.rng);
     empty.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: true,
     });
     resolve_disaster(&rules, &mut empty, DisasterKind::Drought, PlotId(0), 1);

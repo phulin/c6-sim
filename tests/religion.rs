@@ -1,5 +1,6 @@
 use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,
@@ -195,7 +196,7 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
         terrain: Terrain::Coast,
         resource: Some("fish".into()),
         improvement: Some(Improvement {
-            kind: "fishing_boats".into(),
+            kind: ImprovementKind::FishingBoats,
             pillaged: false,
         }),
         ..Default::default()
@@ -238,7 +239,7 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
         .get_mut("god_of_the_open_sky")
         .unwrap()
         .modifier_rules[0];
-    rival_rule.conditions = vec![OperatingImprovement("fishing_boats".into())];
+    rival_rule.conditions = vec![OperatingImprovement(ImprovementKind::FishingBoats)];
     g.board.get_mut(plot).unwrap().owner = Some(rival);
     assert_eq!(religion::plot_yields(&r, &g, owner, plot), Yields::ZERO);
     assert_eq!(religion::plot_yields(&r, &g, rival, plot).culture, 100);
@@ -279,7 +280,7 @@ fn pantheon_plot_rules_distinguish_resource_classes_and_live_appeal() {
         terrain: Terrain::Grassland,
         hills: true,
         improvement: Some(Improvement {
-            kind: "mine".into(),
+            kind: ImprovementKind::Mine,
             pillaged: false,
         }),
         ..Default::default()

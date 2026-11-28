@@ -40,7 +40,7 @@ use std::sync::{Arc, OnceLock};
 
 type ActivationRules<'a, 'r> = (
     &'a Compiled,
-    &'a crate::rules::compiled_improvements::CompiledImprovements<'r>,
+    &'a crate::rules::compiled_improvements::CompiledImprovements,
 );
 pub(crate) use turn::{
     initialize_first_activation, preflight_end_turn, stock_rest_healing_estimate,
@@ -101,7 +101,6 @@ impl DecisionSession<'_> {
             game: self.game.clone(),
         };
         Compiled::unbind_membership(&mut oracle.game);
-        oracle.game.unbind_improvement_types();
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
@@ -649,7 +648,6 @@ impl Simulator {
         crate::research::restore_legacy_queues(&rules, &mut game);
         game.bind_unit_types(&rules);
         game.bind_resource_types(&rules);
-        game.bind_improvement_types(&rules);
         game.bind_policy_types(&rules);
         game.bind_government_types(&rules);
         game.bind_project_types(&rules);
@@ -739,7 +737,6 @@ impl Simulator {
         self.game.bind_civilization_and_leader_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.ensure_resource_types(&self.rules);
-        self.game.ensure_improvement_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
         self.game.bind_government_types(&self.rules);
         let project_names = self.game.ensure_project_types(&self.rules);
@@ -758,7 +755,6 @@ impl Simulator {
                 research.domains(),
                 resource_names,
                 project_names,
-                &self.game.systems,
             ),
             game: &mut self.game,
             publication: events::PublicationState::managed(!force_full)

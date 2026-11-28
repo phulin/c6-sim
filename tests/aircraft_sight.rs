@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     air::{self, Base},
@@ -84,7 +85,7 @@ fn city(sim: &mut Simulator, plot: PlotId) -> CityId {
 
 fn airstrip(sim: &mut Simulator, plot: PlotId) {
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     sim.game.systems.air.airstrip_owners.insert(plot, PLAYER);

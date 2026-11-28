@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{

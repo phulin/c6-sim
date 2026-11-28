@@ -2,6 +2,7 @@
 //! cargo run --release --example query_bench -- 200
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints,
     action_space::ActionFamily,
@@ -761,7 +762,11 @@ fn research_triggers_probe(
                         tile.district = Some(district);
                     } else {
                         tile.improvement = Some(Improvement {
-                            kind: ["mine", "farm", "lumber_mill"][n - 3].into(),
+                            kind: [
+                                ImprovementKind::Mine,
+                                ImprovementKind::Farm,
+                                ImprovementKind::LumberMill,
+                            ][n - 3],
                             pillaged: i % 5 == 0,
                         });
                     }

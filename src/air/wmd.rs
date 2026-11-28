@@ -5,6 +5,7 @@ use crate::diplomacy::{
 use crate::hex::{Board, Hex};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
 use crate::unit_economy::{self, ResourcePayment};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,7 +169,7 @@ fn origin(
                 p.owner == Some(actor)
                     && p.improvement
                         .as_ref()
-                        .is_some_and(|i| i.kind == "missile_silo" && !i.pillaged)
+                        .is_some_and(|i| i.kind == ImprovementKind::MissileSilo && !i.pillaged)
             }) {
                 return Err("launcher requires owned operational missile silo".into());
             }
@@ -791,11 +792,13 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
             ..Default::default()
         });
     }
-    for (key, tech) in [("airstrip", "flight"), ("missile_silo", "rocketry")] {
+    for (key, tech) in [
+        (ImprovementKind::Airstrip, "flight"),
+        (ImprovementKind::MissileSilo, "rocketry"),
+    ] {
         rules
             .improvements
-            .entry(key.into())
-            .or_insert(ImprovementDef {
+            .get_or_insert_with(key, || ImprovementDef {
                 tourism: 0,
                 adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
@@ -804,7 +807,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
                 can_pillage: true,
                 can_remove: true,
                 workable: true,
-                name: key.replace('_', " "),
+                name: key.as_str().replace('_', " "),
                 valid_terrains: vec![
                     Terrain::Grassland,
                     Terrain::Plains,

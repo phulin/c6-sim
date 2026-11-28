@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::ImprovementKind;
 use crate::{
     MovementPoints, culture,
     diplomacy::{
@@ -161,7 +162,7 @@ fn exploitative_uses_all_city_territory_and_counts_pillaged_improvements() {
         0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ] {
         game.board.plots[plot].improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: plot == 0,
         });
     }

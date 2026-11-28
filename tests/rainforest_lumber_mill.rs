@@ -1,4 +1,5 @@
 //! Public-documentation-based approximate charged worker operations.
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -76,7 +77,7 @@ fn command(unit: UnitId, plot: PlotId) -> Command {
     Command::ImproveTile {
         builder: unit,
         plot,
-        improvement: "lumber_mill".into(),
+        improvement: ImprovementKind::LumberMill,
     }
 }
 
@@ -120,7 +121,10 @@ fn final_charge_removes_builder_but_keeps_rainforest_and_mill() {
     assert!(!sim.game.players.get(actor).unwrap().units.contains(&unit));
     let tile = sim.game.board.get(plot).unwrap();
     assert_eq!(tile.feature, Some(Feature::Rainforest));
-    assert_eq!(tile.improvement.as_ref().unwrap().kind, "lumber_mill");
+    assert_eq!(
+        tile.improvement.as_ref().unwrap().kind,
+        ImprovementKind::LumberMill
+    );
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
 
@@ -132,7 +136,7 @@ fn rainforest_permission_does_not_override_ruleset_resource_or_feature_restricti
         sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Rainforest);
         let def = Arc::make_mut(&mut sim.rules)
             .improvements
-            .get_mut("lumber_mill")
+            .get_mut(ImprovementKind::LumberMill)
             .unwrap();
         if forbid_feature {
             def.forbidden_features.push(Feature::Rainforest);

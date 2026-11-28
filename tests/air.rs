@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -113,7 +114,7 @@ fn stock_silo(game: &mut Game) {
     let tile = game.board.get_mut(PlotId(0)).unwrap();
     tile.owner = Some(PlayerId(0));
     tile.improvement = Some(Improvement {
-        kind: "missile_silo".into(),
+        kind: ImprovementKind::MissileSilo,
         pillaged: false,
     });
     for project in [
@@ -162,7 +163,7 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
     let tile = sim.game.board.get_mut(strip).unwrap();
     tile.owner = Some(actor);
     tile.improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     sim.game
@@ -208,7 +209,7 @@ fn stock_aircraft_can_operate_from_a_removed_or_foreign_rebuilt_airstrip() {
         sim.game = removed.clone();
         if foreign_rebuilt {
             sim.game.board.get_mut(strip).unwrap().improvement = Some(Improvement {
-                kind: "airstrip".into(),
+                kind: ImprovementKind::Airstrip,
                 pillaged: false,
             });
             sim.game.systems.air.airstrip_owners.insert(strip, foreign);
@@ -376,7 +377,7 @@ fn stock_occupied_airstrip_evacuates_aircraft_after_a_failed_rebase_landing() {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.owner = Some(actor);
         tile.improvement = Some(Improvement {
-            kind: "airstrip".into(),
+            kind: ImprovementKind::Airstrip,
             pillaged: false,
         });
         sim.game
@@ -557,7 +558,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let mine = g.board.get_mut(PlotId(4)).unwrap();
     mine.road = c6_sim::RouteTier::Ancient;
     mine.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     let luxuries = |game: &Game| c6_sim::resources::connected_luxuries(&r, game, PlayerId(1));
@@ -578,7 +579,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let p = g.board.get_mut(PlotId(0)).unwrap();
     p.owner = Some(PlayerId(0));
     p.improvement = Some(Improvement {
-        kind: "missile_silo".into(),
+        kind: ImprovementKind::MissileSilo,
         pillaged: false,
     });
     let cmd = Command::Launch {
@@ -804,15 +805,15 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
     let mut center_hit = game.clone();
     let (water, mountain) = (PlotId(2), PlotId(3));
     for (plot, terrain, improvement) in [
-        (water, Terrain::Coast, "fishing_boats"),
-        (mountain, Terrain::Mountain, "ski_resort"),
+        (water, Terrain::Coast, ImprovementKind::FishingBoats),
+        (mountain, Terrain::Mountain, ImprovementKind::SkiResort),
     ] {
         let tile = game.board.get_mut(plot).unwrap();
         tile.terrain = terrain;
         tile.resource = Some("uranium".into());
         tile.road = c6_sim::RouteTier::Railroad;
         tile.improvement = Some(Improvement {
-            kind: improvement.into(),
+            kind: improvement,
             pillaged: false,
         });
     }
@@ -2312,7 +2313,7 @@ fn occupied_airstrip_evacuates_aircraft_in_attachment_order_after_rebase_and_rel
     let tile = sim.game.board.get_mut(strip).unwrap();
     tile.owner = Some(owner);
     tile.improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     let carrier_plot = PlotId(3);
@@ -2506,7 +2507,7 @@ fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free(
     let (item, select, purchase) = biplane_recruitment(home);
     let airstrip = sim.game.board.neighbors(PlotId(0))[0];
     sim.game.board.get_mut(airstrip).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     let blocker = unit(&mut sim.game, 1, "warrior", plot.0);
@@ -3067,7 +3068,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     let destination = airport(&mut g, 0, 8, 9);
     let foreign = airport(&mut g, 1, 14, 15);
     g.board.get_mut(PlotId(18)).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     g.board.get_mut(PlotId(18)).unwrap().owner = Some(actor);
@@ -3140,7 +3141,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
         .buildings
         .remove(BuildingKind::Airport);
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     rejected(&r, &g, &order);
@@ -3451,7 +3452,7 @@ fn clear_contamination_on_foreign_and_neutral_plots_settles_build_charges() {
     let neutral_plot = PlotId(2);
     game.board.get_mut(foreign_plot).unwrap().owner = Some(foreign);
     game.board.get_mut(foreign_plot).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: true,
     });
     let legion = unit(&mut game, actor.0, "legion", foreign_plot.0);

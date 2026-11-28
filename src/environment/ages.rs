@@ -2,6 +2,7 @@ use super::*;
 use crate::civilization::is_district;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::modifier::{
     DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient, Operation,
     RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteContext, Value,
@@ -821,13 +822,13 @@ fn record_historic_moment(
     if points == 0 && dedication_points == 0 {
         return;
     }
-    let first = game
+    let ledger = game
         .systems
         .environment
         .historic_moments
         .entry(actor)
-        .or_default()
-        .insert(key.clone());
+        .or_default();
+    let first = ledger.insert(key.clone());
     let recurring = matches!(
         moment,
         HistoricMoment::ReligionConversion {
@@ -983,11 +984,14 @@ pub(crate) fn improvement_created_moments(
     game: &mut Game,
     actor: PlayerId,
     plot: PlotId,
-    kind: &str,
+    kind: ImprovementKind,
 ) {
     if matches!(
         kind,
-        "wind_farm" | "solar_farm" | "offshore_wind_farm" | "geothermal_plant"
+        ImprovementKind::WindFarm
+            | ImprovementKind::SolarFarm
+            | ImprovementKind::OffshoreWindFarm
+            | ImprovementKind::GeothermalPlant
     ) {
         historic_moment(game, actor, HistoricMoment::GreenImprovement { plot });
     }
@@ -1000,19 +1004,19 @@ pub(crate) fn improvement_created_moments(
     {
         historic_moment(game, actor, HistoricMoment::ImprovedAfterDisaster { plot });
     }
-    if rules.unique_content.items.contains_key(kind) {
+    if rules.unique_content.improvements.contains_key(kind) {
         historic_moment(
             game,
             actor,
             HistoricMoment::UniqueInfrastructure {
-                key: InfrastructureKind::Improvement(kind.into()),
+                key: InfrastructureKind::Improvement(kind),
             },
         );
     }
-    if kind == "seaside_resort" {
+    if kind == ImprovementKind::SeasideResort {
         historic_moment(game, actor, HistoricMoment::SeasideResort { plot });
     }
-    if kind == "mountain_tunnel" {
+    if kind == ImprovementKind::MountainTunnel {
         historic_moment(game, actor, HistoricMoment::MountainTunnel { plot });
     }
 }
@@ -1279,7 +1283,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             }
         }
         E::ImprovementBuilt { actor, plot, kind } => {
-            improvement_created_moments(rules, game, *actor, *plot, kind);
+            improvement_created_moments(rules, game, *actor, *plot, *kind);
         }
         _ => (),
     }

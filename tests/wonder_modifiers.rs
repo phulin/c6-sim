@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::configuration_fixture;
@@ -509,15 +510,15 @@ fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
     let mine = plot(&game, 12, 4);
     let rival_camp = plot(&game, 9, 2);
     for (city, plot, kind) in [
-        (host, camp, "camp"),
-        (host, pasture, "pasture"),
-        (friendly, plantation, "plantation"),
-        (friendly, far, "camp"),
-        (friendly, mine, "mine"),
-        (rival, rival_camp, "camp"),
+        (host, camp, ImprovementKind::Camp),
+        (host, pasture, ImprovementKind::Pasture),
+        (friendly, plantation, ImprovementKind::Plantation),
+        (friendly, far, ImprovementKind::Camp),
+        (friendly, mine, ImprovementKind::Mine),
+        (rival, rival_camp, ImprovementKind::Camp),
     ] {
         claim(&mut game, city, plot).improvement = Some(Improvement {
-            kind: kind.into(),
+            kind,
             pillaged: false,
         });
     }
@@ -724,7 +725,8 @@ fn wonder_plot_amenity_rules_require_owned_plot_scope_and_flat_values() {
     missing_owner.conditions.remove(0);
     invalid.push(missing_owner);
     let mut unknown = valid;
-    unknown.conditions[1] = RecipientCondition::OperatingImprovement("unknown".into());
+    rules.improvements.remove(ImprovementKind::WindFarm);
+    unknown.conditions[1] = RecipientCondition::OperatingImprovement(ImprovementKind::WindFarm);
     invalid.push(unknown);
     for rule in invalid {
         rules.wonders.get_mut(key).unwrap().modifier_rules = vec![rule];
@@ -767,7 +769,7 @@ fn wonder_plot_amenities_compose_with_other_plot_conditions_and_yields() {
     );
 
     game.board.get_mut(marsh).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     assert_eq!(ordinary_content::amenities(&rules, &game, recipient), 0);
@@ -1062,16 +1064,13 @@ fn ruhr_valley_requires_an_operating_mine_or_quarry_in_its_city_context() {
         .effects
         .push(WonderEffect::MineQuarryProduction(100));
     for (kind, pillaged, amount) in [
-        ("mine", false, 100),
-        ("mine", true, 0),
-        ("quarry", false, 100),
-        ("quarry", true, 0),
-        ("farm", false, 0),
+        (ImprovementKind::Mine, false, 100),
+        (ImprovementKind::Mine, true, 0),
+        (ImprovementKind::Quarry, false, 100),
+        (ImprovementKind::Quarry, true, 0),
+        (ImprovementKind::Farm, false, 0),
     ] {
-        game.board.get_mut(tile).unwrap().improvement = Some(Improvement {
-            kind: kind.into(),
-            pillaged,
-        });
+        game.board.get_mut(tile).unwrap().improvement = Some(Improvement { kind, pillaged });
         assert_eq!(
             ordinary_content::plot_yields(&rules, &game, host, tile).production,
             amount
@@ -1091,7 +1090,7 @@ fn ruhr_valley_requires_an_operating_mine_or_quarry_in_its_city_context() {
         .improvement
         .as_mut()
         .unwrap()
-        .kind = "mine".into();
+        .kind = ImprovementKind::Mine;
     legacy
         .wonders
         .get_mut(WonderKind::RuhrValley)

@@ -88,7 +88,7 @@ pub enum Command {
     ImproveTile {
         builder: UnitId,
         plot: PlotId,
-        improvement: String,
+        improvement: crate::model::ImprovementKind,
     },
     RepairTile {
         builder: UnitId,

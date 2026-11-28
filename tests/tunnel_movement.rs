@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
@@ -49,13 +50,13 @@ fn fixture() -> (Simulator, UnitId, PlotId, PlotId, Vec<PlotId>) {
         game.board.get_mut(id).unwrap().terrain = Terrain::Mountain;
     }
     for (id, kind) in [
-        (mountains[0], "mountain_tunnel"),
-        (mountains[3], "qhapaq_nan"),
+        (mountains[0], ImprovementKind::MountainTunnel),
+        (mountains[3], ImprovementKind::QhapaqNan),
     ] {
         let plot = game.board.get_mut(id).unwrap();
         plot.owner = Some(RIVAL);
         plot.improvement = Some(Improvement {
-            kind: kind.into(),
+            kind,
             pillaged: false,
         });
     }
@@ -442,7 +443,7 @@ fn unknown_portals_are_not_exposed_and_sea_units_cannot_jump() {
 
 #[test]
 fn either_portal_type_crosses_a_single_mountain_and_preserves_cheap_roads() {
-    for kind in ["mountain_tunnel", "qhapaq_nan"] {
+    for kind in [ImprovementKind::MountainTunnel, ImprovementKind::QhapaqNan] {
         let (mut sim, id, from, _, mountains) = fixture();
         for &mountain in &mountains[1..] {
             *sim.game.board.get_mut(mountain).unwrap() = Default::default();
@@ -454,7 +455,7 @@ fn either_portal_type_crosses_a_single_mountain_and_preserves_cheap_roads() {
             .improvement
             .as_mut()
             .unwrap()
-            .kind = kind.into();
+            .kind = kind;
         let to = mountains[1];
         know(&mut sim);
         assert!(offered(&sim, id, to));
@@ -615,7 +616,7 @@ fn undiscovered_portals_do_not_discount_an_ordinary_adjacent_step() {
         .remove(&mountains[0]);
     let mut hidden = Simulator::new(clear.rules.clone(), clear.game.clone()).unwrap();
     hidden.game.board.get_mut(mountains[0]).unwrap().improvement = Some(Improvement {
-        kind: "mountain_tunnel".into(),
+        kind: ImprovementKind::MountainTunnel,
         pillaged: false,
     });
     let clear_view = clear.player_view().unwrap();
@@ -675,7 +676,7 @@ fn ordinary_neighbor_order_is_unchanged_and_tunnel_exits_append_in_order() {
 
 #[test]
 fn neither_portal_can_be_pillaged_by_a_normal_coastal_raid() {
-    for kind in ["mountain_tunnel", "qhapaq_nan"] {
+    for kind in [ImprovementKind::MountainTunnel, ImprovementKind::QhapaqNan] {
         let (mut sim, id, from, _, mountains) = fixture();
         sim.game.units.get_mut(id).unwrap().kind = "privateer".into();
         sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
@@ -686,7 +687,7 @@ fn neither_portal_can_be_pillaged_by_a_normal_coastal_raid() {
             .improvement
             .as_mut()
             .unwrap()
-            .kind = kind.into();
+            .kind = kind;
         sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
         know(&mut sim);
         let command = Command::System(c6_sim::systems::SystemCommand::Tactics(

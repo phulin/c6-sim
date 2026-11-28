@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::BuildingKind;
+use crate::model::ImprovementKind;
 use reactors::NUCLEAR_PLANT;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,7 +482,7 @@ pub(crate) fn plot_has_renewable_improvement(game: &Game, plot: PlotId) -> bool 
     game.board
         .get(plot)
         .and_then(|tile| tile.improvement.as_ref())
-        .is_some_and(|improvement| improvement_power(&improvement.kind).is_some())
+        .is_some_and(|improvement| improvement_power(improvement.kind).is_some())
 }
 
 pub(crate) fn refresh_owner_free_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
@@ -973,7 +974,7 @@ pub(crate) fn renewable_installations(
                 return None;
             }
             let i = p.improvement.as_ref().filter(|i| !i.pillaged)?;
-            let power = improvement_power(&i.kind)?;
+            let power = improvement_power(i.kind)?;
             Some((
                 power,
                 game.board.distance(c.plot, *id).is_some_and(|d| d <= 3),
@@ -992,10 +993,12 @@ pub(crate) fn renewable_installations(
     improvements.chain(hydro)
 }
 
-pub(crate) fn improvement_power(kind: &str) -> Option<u32> {
+pub(crate) fn improvement_power(kind: ImprovementKind) -> Option<u32> {
     match kind {
-        "solar_farm" | "wind_farm" | "offshore_wind_farm" => Some(2),
-        "geothermal_plant" => Some(4),
+        ImprovementKind::SolarFarm
+        | ImprovementKind::WindFarm
+        | ImprovementKind::OffshoreWindFarm => Some(2),
+        ImprovementKind::GeothermalPlant => Some(4),
         _ => None,
     }
 }

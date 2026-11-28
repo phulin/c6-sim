@@ -1,4 +1,5 @@
 use crate::air_fixture::{city_with_walls as city, empty_board, unit_with_charges as unit};
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Simulator,
@@ -162,7 +163,7 @@ fn stock_airstrip_rebase_occupation_uses_the_improvement_ordinal_plot() {
     let tile = g.board.get_mut(ordinal_plot).unwrap();
     tile.owner = Some(actor);
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     check(&g, false);
@@ -743,7 +744,7 @@ fn remembered_airstrip_permissions_hide_occupants_and_require_current_sight_for_
     assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_ok());
     // An airstrip absent from player memory is never advertised or admitted.
     g.board.get_mut(PlotId(6)).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     let p = g.players.get_mut(PlayerId(0)).unwrap();

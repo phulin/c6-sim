@@ -2,6 +2,7 @@
 mod founding;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
@@ -244,7 +245,7 @@ fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
         Command::ImproveTile {
             builder: unit,
             plot: sites[1],
-            improvement: "solar_farm".into(),
+            improvement: ImprovementKind::SolarFarm,
         },
     )
     .unwrap();
@@ -1359,13 +1360,13 @@ fn drought_food_protection_preserves_terrain_yields_but_does_not_prevent_damage(
         };
     }
     for (id, kind) in [
-        (farm, "farm"),
-        (mine, "mine"),
-        (stepwell, "stepwell"),
-        (woods, "camp"),
+        (farm, ImprovementKind::Farm),
+        (mine, ImprovementKind::Mine),
+        (stepwell, ImprovementKind::Stepwell),
+        (woods, ImprovementKind::Camp),
     ] {
         game.board.get_mut(id).unwrap().improvement = Some(Improvement {
-            kind: kind.into(),
+            kind,
             pillaged: false,
         });
     }
@@ -1466,7 +1467,7 @@ fn add_river(game: &mut Game, start: i32, row: i32, length: i32) -> Vec<PlotId> 
 
 fn farm(game: &mut Game, plot: PlotId) {
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
 }

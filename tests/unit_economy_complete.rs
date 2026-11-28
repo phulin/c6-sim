@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -490,7 +491,7 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
         tile.terrain = Terrain::Coast;
         tile.resource = Some("oil".into());
         tile.improvement = Some(Improvement {
-            kind: "offshore_oil_rig".into(),
+            kind: ImprovementKind::OffshoreOilRig,
             pillaged,
         });
     }
@@ -509,7 +510,7 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
     tile.terrain = Terrain::Coast;
     tile.resource = Some("oil".into());
     tile.improvement = Some(Improvement {
-        kind: "offshore_oil_rig".into(),
+        kind: ImprovementKind::OffshoreOilRig,
         pillaged: false,
     });
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
@@ -785,7 +786,7 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
     tile.terrain = Terrain::Plains;
     tile.resource = Some("oil".into());
     tile.improvement = Some(Improvement {
-        kind: "oil_well".into(),
+        kind: ImprovementKind::OilWell,
         pillaged: false,
     });
     let tanks: Vec<_> = sites

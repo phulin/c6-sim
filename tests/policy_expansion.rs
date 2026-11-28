@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     Simulator,
     content::stock_ruleset,
@@ -164,7 +165,7 @@ fn barbarian_pillages_before_moving_away_from_the_target() {
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.owner = Some(enemy);
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     sim.game.diplomacy.relation_mut(ACTOR, enemy).at_war = true;

@@ -1,6 +1,6 @@
 //! Public-reference approximate rules; these tests make no native-parity claim.
 use c6_sim::model::BuildingKind;
-use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::model::{DistrictKind, ImprovementKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -61,9 +61,9 @@ fn fixture() -> (Simulator, CityId, Vec<PlotId>) {
     s.game.active_player = a;
     (s, city, plots)
 }
-fn installation(s: &mut Simulator, id: PlotId, kind: &str) {
+fn installation(s: &mut Simulator, id: PlotId, kind: ImprovementKind) {
     s.game.board.get_mut(id).unwrap().improvement = Some(Improvement {
-        kind: kind.into(),
+        kind,
         pillaged: false,
     });
 }
@@ -97,7 +97,7 @@ fn tourism(s: &Simulator, city: CityId) -> u32 {
 fn live_operation_reyna_radius_and_ownership_share_generation() {
     let (mut s, c, p) = fixture();
     wonder(&mut s, c, p[5]);
-    installation(&mut s, p[0], "solar_farm");
+    installation(&mut s, p[0], ImprovementKind::SolarFarm);
     let c2 = s.game.cities.insert(City {
         owner: PlayerId(0),
         founder: PlayerId(0),
@@ -110,7 +110,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         s.game.cities.get_mut(c).unwrap().territory.remove(&id);
     }
     s.game.players.get_mut(PlayerId(0)).unwrap().cities.push(c2);
-    installation(&mut s, p[3], "geothermal_plant");
+    installation(&mut s, p[3], ImprovementKind::GeothermalPlant);
     district(
         &mut s,
         c,
@@ -213,7 +213,7 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .unwrap();
     s.game.cities.get_mut(c).unwrap().territory.insert(far);
     s.game.board.get_mut(far).unwrap().owner = Some(PlayerId(0));
-    installation(&mut s, far, "wind_farm");
+    installation(&mut s, far, ImprovementKind::WindFarm);
     assert_eq!(tourism(&s, c), 36);
     assert_eq!(environment::renewable_power(&s.rules, &s.game, c), 48);
     let founder = PlayerId(0);

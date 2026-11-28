@@ -5,7 +5,7 @@ use crate::{
     civilization::traits::Trait,
     diplomacy::{Promotion, SuzerainAbility},
     ids::*,
-    model::{City, District, DistrictKind, Game, Terrain, WonderKind},
+    model::{City, District, DistrictKind, Game, ImprovementKind, Terrain, WonderKind},
     modifier::{
         Context, Effect, Modifier, Recipient, Target, WonderChannel, wonder_modifiers_in_channel,
     },
@@ -28,10 +28,10 @@ pub enum HousingSource<'a> {
     Water(WaterHousing),
     CityBonus(CityId),
     Palace(CityId),
-    Improvement(PlotId, &'a str),
+    Improvement(PlotId, ImprovementKind),
     ImprovementRounding,
-    CityStateImprovement(PlotId, &'a str),
-    UniqueImprovement(PlotId, &'a str),
+    CityStateImprovement(PlotId, ImprovementKind),
+    UniqueImprovement(PlotId, ImprovementKind),
     District(DistrictId, DistrictKind),
     Building(DistrictId, BuildingKind),
     Wonder(WonderKind),
@@ -363,7 +363,7 @@ fn improvement_sources<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: &'a City,
-) -> impl Iterator<Item = (PlotId, &'a str, i32)> {
+) -> impl Iterator<Item = (PlotId, ImprovementKind, i32)> {
     // Preserve the legacy territory-only lookup for fixtures with no center plot.
     let has_center = game.board.get(city.plot).is_some();
     city.territory.iter().filter_map(move |&id| {
@@ -372,14 +372,11 @@ fn improvement_sources<'a>(
         if plot.owner != Some(city.owner) || improvement.pillaged {
             return None;
         }
-        let amount = rules
-            .improvements
-            .get(improvement.kind.as_str())?
-            .housing_hundredths;
+        let amount = rules.improvements.get(improvement.kind)?.housing_hundredths;
         if amount == 0 || has_center && game.board.distance(city.plot, id).is_none_or(|d| d > 3) {
             return None;
         }
-        Some((id, improvement.kind.as_str(), amount))
+        Some((id, improvement.kind, amount))
     })
 }
 

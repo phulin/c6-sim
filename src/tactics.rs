@@ -599,7 +599,7 @@ fn pillage_movement_cost(game: &Game, unit: UnitId) -> crate::MovementPoints {
 struct InfrastructurePillage {
     damage: InfrastructureDamage,
     /// The pillaged improvement's family; districts have no family bonus.
-    improvement: Option<Key>,
+    improvement: Option<ImprovementKind>,
     reward: Plunder,
 }
 
@@ -607,14 +607,12 @@ impl InfrastructurePillage {
     fn new(
         rules: &Ruleset,
         damage: InfrastructureDamage,
-        source: pillage::PillageSource<'_>,
+        source: pillage::PillageSource,
         reward: Plunder,
     ) -> Self {
         let improvement = match source {
-            pillage::PillageSource::Improvement(kind) => {
-                Some(pillage::improvement_base(rules, kind).into())
-            }
-            pillage::PillageSource::District(_) => None,
+            pillage::PillageSource::Improvement(kind) => Some(rules.improvement_base(kind)),
+            pillage::PillageSource::District(_) | pillage::PillageSource::Route => None,
         };
         Self {
             damage,
@@ -640,7 +638,6 @@ fn finish_pillage(
     spend_pillage_movement(rules, game, unit, effects.movement_cost);
     let bonus = pillage
         .improvement
-        .as_deref()
         .map_or(crate::yields::Yields::ZERO, |kind| {
             crate::civilization::complete::pillage_bonus(rules, game, unit, kind)
         });

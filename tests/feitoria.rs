@@ -1,5 +1,6 @@
 //! Independent public-description profile, without native parity claims.
 use crate::trade_fixture::{make_destination_foreign as foreign, two_city_trade};
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     ids::*,
     model::*,
@@ -61,7 +62,7 @@ fn build(r: &Ruleset, g: &mut Game, nau: UnitId, plot: u32) {
     g.units.get_mut(nau).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
     let cmd = c6_sim::civilization::actions::Command::CreateInfrastructure {
         unit: nau,
-        kind: "feitoria".into(),
+        kind: ImprovementKind::Feitoria,
         plot: PlotId(plot),
     };
     c6_sim::civilization::actions::validate(r, g, PlayerId(0), &cmd).unwrap();
@@ -131,7 +132,7 @@ fn admission_rejects_closed_borders_strategic_and_adjacent_atomically() {
     let (r, mut g, _, _, _, nau) = fixture();
     let cmd = c6_sim::civilization::actions::Command::CreateInfrastructure {
         unit: nau,
-        kind: "feitoria".into(),
+        kind: ImprovementKind::Feitoria,
         plot: PlotId(2),
     };
     g.players
@@ -155,7 +156,7 @@ fn admission_rejects_closed_borders_strategic_and_adjacent_atomically() {
         g.board.get_mut(id).unwrap().resource = Some("wheat".into());
     }
     g.board.get_mut(PlotId(3)).unwrap().improvement = Some(Improvement {
-        kind: "feitoria".into(),
+        kind: ImprovementKind::Feitoria,
         pillaged: true,
     });
     assert!(c6_sim::civilization::actions::validate(&r, &g, PlayerId(0), &cmd).is_err());
@@ -305,7 +306,7 @@ fn options_share_placement_and_keep_hidden_neighbors_conditional() {
     sim.game.units.get_mut(nau).unwrap().plot = site;
     let command = civ::Command::CreateInfrastructure {
         unit: nau,
-        kind: "feitoria".into(),
+        kind: ImprovementKind::Feitoria,
         plot: site,
     };
     let availability = |sim: &c6_sim::Simulator| {
@@ -390,7 +391,7 @@ fn custom_installed_grant_and_origin_trait_are_authoritative() {
     );
     let custom = r
         .improvements
-        .get_mut("feitoria")
+        .get_mut(ImprovementKind::Feitoria)
         .unwrap()
         .destination_route_yields
         .as_mut()
@@ -477,7 +478,7 @@ fn stock_purchase_and_culture_bomb_recreate_mines_with_different_pillage() {
     tile.road = RouteTier::Ancient;
     tile.route_pillaged = true;
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: true,
     });
     let known_tile = tile.clone();
@@ -517,7 +518,7 @@ fn stock_purchase_and_culture_bomb_recreate_mines_with_different_pillage() {
         let tile = game.board.get(plot).unwrap();
         assert_eq!(tile.owner, Some(buyer));
         let improvement = tile.improvement.as_ref().unwrap();
-        assert_eq!(improvement.kind, "mine");
+        assert_eq!(improvement.kind, ImprovementKind::Mine);
         assert_eq!(improvement.pillaged, foreign_plot);
         assert_eq!(tile.road, RouteTier::Ancient);
         assert!(tile.route_pillaged);
@@ -618,7 +619,7 @@ fn stock_foreign_culture_bomb_records_creation_moments_even_when_damage_is_resto
     tile.terrain = Terrain::Grassland;
     tile.owner = Some(PlayerId(1));
     tile.improvement = Some(Improvement {
-        kind: "seaside_resort".into(),
+        kind: ImprovementKind::SeasideResort,
         pillaged: true,
     });
     culture_bomb(&rules, &mut game, actor, PlotId(0), true);
@@ -656,7 +657,7 @@ fn stock_foreign_culture_bomb_checks_resident_aircraft_before_rebuilding_airstri
     let tile = base.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Grassland;
     tile.improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     base.systems.air.airstrip_owners.insert(plot, actor);
@@ -703,6 +704,6 @@ fn stock_foreign_culture_bomb_checks_resident_aircraft_before_rebuilding_airstri
             .as_ref()
             .unwrap()
             .kind,
-        "airstrip"
+        ImprovementKind::Airstrip
     );
 }

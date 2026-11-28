@@ -1,5 +1,6 @@
 //! Public-description coverage for this independent approximate simulator.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -342,7 +343,7 @@ fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
     let tile = sim.game.board.get_mut(pillaged).unwrap();
     tile.owner = Some(OTHER);
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     for affected_city in [city, enemy_city] {
@@ -819,7 +820,7 @@ fn repair_first_rests_but_repair_after_moving_does_not() {
         }
         let target = sim.game.units.get(id).unwrap().plot;
         sim.game.board.get_mut(target).unwrap().improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: true,
         });
         sim.execute(OWNER, Command::RepairTile { builder: id })
@@ -929,7 +930,7 @@ fn units_without_fortify_can_skip_to_rest_and_gain_defense_from_entering_a_fort(
     let (mut sim, city, _, plot) = fixture();
     let id = unit(&mut sim, OWNER, "missionary", plot, 40);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "fort".into(),
+        kind: ImprovementKind::Fort,
         pillaged: false,
     });
     assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 0);

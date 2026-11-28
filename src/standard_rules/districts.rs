@@ -1,5 +1,6 @@
 //! Standard Gathering Storm district costs, upkeep, unlocks and ordinary adjacency.
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     geography::NaturalWonder::{GreatBarrierReef, Pamukkale},
     model::Feature::{Geothermal, Rainforest, Reef, Woods},
@@ -120,7 +121,7 @@ pub(crate) fn adjacency_rules(district: DistrictKind) -> Vec<DistrictAdjacencyRu
         percent: 100,
     };
     let family = DistrictFamily;
-    let improvement = |key: &str| Improvement(key.into());
+    let improvement = Improvement;
     let pamukkale = NaturalWonderKind(Pamukkale);
     let mut rules = match district {
         DistrictKind::Campus => vec![
@@ -151,9 +152,9 @@ pub(crate) fn adjacency_rules(district: DistrictKind) -> Vec<DistrictAdjacencyRu
             each(family(DistrictKind::Dam), 200),
             each(family(DistrictKind::Canal), 200),
             each(StrategicResource, 100),
-            each(improvement("quarry"), 100),
-            pair(improvement("mine")),
-            pair(improvement("lumber_mill")),
+            each(improvement(ImprovementKind::Quarry), 100),
+            pair(improvement(ImprovementKind::Mine)),
+            pair(improvement(ImprovementKind::LumberMill)),
         ],
         DistrictKind::TheaterSquare => vec![
             each(WorldWonder, 200),

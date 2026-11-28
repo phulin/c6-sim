@@ -1,6 +1,7 @@
 //! Rock Band venue eligibility and concert settlement.
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 mod decisions;
 use crate::{culture, ids::*, model::*, rules::*};
 pub use decisions::DecisionScope;
@@ -235,7 +236,7 @@ fn stock_district_venue_bonus(kind: DistrictKind, band: &Band) -> (i32, u8) {
 fn seaside_resort_venue(plot: &Plot, band: &Band) -> bool {
     band.promotions.contains(&Promotion::SurfBand)
         && plot.improvement.as_ref().is_some_and(|improvement| {
-            improvement.kind == "seaside_resort" && !improvement.pillaged
+            improvement.kind == ImprovementKind::SeasideResort && !improvement.pillaged
         })
 }
 

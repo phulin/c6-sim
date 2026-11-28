@@ -2,7 +2,7 @@
 //! Feature removal shares prerequisites and credits with construction and harvesting.
 use super::*;
 use crate::{
-    civilization::{self, ContentKind},
+    civilization::improvement_available,
     model::{ImprovementKind, Player, Plot},
     rules::{
         ImprovementDef, WorkTarget, WorkerCapabilities, compiled_construction::ConstructionCatalog,
@@ -119,14 +119,17 @@ fn stored_resource(player: &Player, key: &str) -> bool {
 }
 
 #[derive(Clone, Copy)]
-enum Work<'a> {
-    Improve { plot: PlotId, improvement: &'a str },
+enum Work {
+    Improve {
+        plot: PlotId,
+        improvement: ImprovementKind,
+    },
     Repair,
     Clear,
 }
 
-impl<'a> Work<'a> {
-    fn from_command(command: &'a Command) -> Option<(UnitId, Self)> {
+impl Work {
+    fn from_command(command: &Command) -> Option<(UnitId, Self)> {
         match command {
             Command::ImproveTile {
                 builder,
@@ -136,7 +139,7 @@ impl<'a> Work<'a> {
                 *builder,
                 Self::Improve {
                     plot: *plot,
-                    improvement,
+                    improvement: *improvement,
                 },
             )),
             Command::RepairTile { builder } => Some((*builder, Self::Repair)),
@@ -157,7 +160,7 @@ impl<'a> Work<'a> {
 fn placement(
     rules: &Ruleset,
     actor: PlayerId,
-    (kind, definition): (&ImprovementKind, &ImprovementDef),
+    (kind, definition): (ImprovementKind, &ImprovementDef),
     tile: &Plot,
     ns: &[(&Plot, Option<&str>)],
     city_tiles: Option<Vec<&Plot>>,
@@ -165,7 +168,7 @@ fn placement(
 ) -> Result<(), &'static str> {
     let adjacent = || {
         ns.iter()
-            .any(|(t, _)| t.improvement.as_ref().is_some_and(|i| &i.kind == kind))
+            .any(|(t, _)| t.improvement.as_ref().is_some_and(|i| i.kind == kind))
     };
     if definition.disallow_adjacent_same_kind && adjacent() {
         return Err("improvement cannot border its own kind");
@@ -186,25 +189,24 @@ fn placement(
         city_tiles.as_ref().is_some_and(|tiles| {
             tiles
                 .iter()
-                .all(|t| !t.improvement.as_ref().is_some_and(|i| &i.kind == kind))
+                .all(|t| !t.improvement.as_ref().is_some_and(|i| i.kind == kind))
         })
     };
-    let kind = kind.as_str();
     let valid = match kind {
-        "chemamull" => appeal.is_some_and(|v| v >= 4),
-        "open_air_museum" => unique_city(),
-        "hacienda" => matches!(
+        ImprovementKind::Chemamull => appeal.is_some_and(|v| v >= 4),
+        ImprovementKind::OpenAirMuseum => unique_city(),
+        ImprovementKind::Hacienda => matches!(
             tile.terrain,
             crate::model::Terrain::Grassland | crate::model::Terrain::Plains
         ),
-        "outback_station" => {
+        ImprovementKind::OutbackStation => {
             matches!(
                 tile.terrain,
                 crate::model::Terrain::Grassland | crate::model::Terrain::Plains
             ) && !tile.hills
                 || tile.terrain == crate::model::Terrain::Desert
         }
-        "terrace_farm" => {
+        ImprovementKind::TerraceFarm => {
             tile.hills
                 && matches!(
                     tile.terrain,
@@ -213,18 +215,18 @@ fn placement(
                         | crate::model::Terrain::Desert
                 )
         }
-        "stepwell" => !tile.hills && !adjacent(),
-        "kurgan" | "ziggurat" => !tile.hills,
-        "mekewap" | "chateau" => bonus_or_luxury() && !adjacent(),
-        "sphinx" => tile.terrain != crate::model::Terrain::Snow && !adjacent(),
-        "rock_hewn_church" => tile.hills && !adjacent(),
-        "pairidaeza" => {
+        ImprovementKind::Stepwell => !tile.hills && !adjacent(),
+        ImprovementKind::Kurgan | ImprovementKind::Ziggurat => !tile.hills,
+        ImprovementKind::Mekewap | ImprovementKind::Chateau => bonus_or_luxury() && !adjacent(),
+        ImprovementKind::Sphinx => tile.terrain != crate::model::Terrain::Snow && !adjacent(),
+        ImprovementKind::RockHewnChurch => tile.hills && !adjacent(),
+        ImprovementKind::Pairidaeza => {
             !matches!(
                 tile.terrain,
                 crate::model::Terrain::Snow | crate::model::Terrain::Tundra
             ) && !adjacent()
         }
-        "polder" => {
+        ImprovementKind::Polder => {
             tile.terrain == crate::model::Terrain::Coast
                 && ns
                     .iter()
@@ -239,14 +241,14 @@ fn placement(
                     .count()
                     >= 3
         }
-        "kampung" => ns.iter().any(|(_, resource)| {
+        ImprovementKind::Kampung => ns.iter().any(|(_, resource)| {
             resource
                 .and_then(|k| rules.resources.get(k))
-                .is_some_and(|d| d.improvement == "fishing_boats")
+                .is_some_and(|d| d.improvement == Some(ImprovementKind::FishingBoats))
         }),
-        "great_wall" => ns.iter().any(|(t, _)| t.owner != Some(actor)),
-        "golf_course" | "ice_hockey_rink" => {
-            (kind != "golf_course" || tile.terrain != crate::model::Terrain::Desert)
+        ImprovementKind::GreatWall => ns.iter().any(|(t, _)| t.owner != Some(actor)),
+        ImprovementKind::GolfCourse | ImprovementKind::IceHockeyRink => {
+            (kind != ImprovementKind::GolfCourse || tile.terrain != crate::model::Terrain::Desert)
                 && unique_city()
         }
         _ => true,
@@ -271,19 +273,15 @@ impl ImprovementSite<'_> {
     fn assess(
         &self,
         rules: &Ruleset,
-        kind: &ImprovementKind,
+        kind: ImprovementKind,
         definition: &ImprovementDef,
         has_resource: impl FnOnce(&str) -> bool,
     ) -> Result<(), &'static str> {
-        let improvement = kind.as_str();
+        let improvement = kind;
         let tile = self.tile;
         let resource = self.resource;
-        if !civilization::content_available(
-            rules,
-            self.player,
-            ContentKind::Improvement,
-            improvement,
-        ) || !requirements(self.player, &definition.requirements, has_resource)
+        if !improvement_available(rules, self.player, improvement)
+            || !requirements(self.player, &definition.requirements, has_resource)
         {
             return Err("improvement unavailable or prerequisites missing");
         }
@@ -299,7 +297,7 @@ impl ImprovementSite<'_> {
         {
             return Err("improvement forbids this feature");
         }
-        if improvement == "lumber_mill"
+        if improvement == ImprovementKind::LumberMill
             && !(tile.feature == Some(Feature::Woods)
                 || (tile.feature == Some(Feature::Rainforest)
                     && self.player.civics.contains("mercantilism")))
@@ -318,7 +316,7 @@ impl ImprovementSite<'_> {
             return Err("invalid improvement terrain");
         }
         if !definition.valid_resources.is_empty()
-            && !matches!(improvement, "farm" | "mine")
+            && !matches!(improvement, ImprovementKind::Farm | ImprovementKind::Mine)
             && !resource.is_some_and(|r| definition.valid_resources.iter().any(|key| key == r))
         {
             return Err("improvement requires matching resource");
@@ -356,7 +354,7 @@ pub(crate) fn assess_improvement_site(
     game: &Game,
     actor: PlayerId,
     target: PlotId,
-    kind: &ImprovementKind,
+    kind: ImprovementKind,
     definition: &ImprovementDef,
 ) -> Result<(), &'static str> {
     let player = game.players.get(actor).ok_or("unknown player")?;
@@ -402,9 +400,9 @@ fn assess_core<'a>(
     rules: &Ruleset,
     input: Input<'_>,
     builder: UnitId,
-    work: Work<'_>,
+    work: Work,
     has_resource: impl FnOnce(&str) -> bool,
-    resolve_improvement: impl FnOnce(&str) -> Option<(ImprovementKind, &'a ImprovementDef)>,
+    resolve_improvement: impl FnOnce(ImprovementKind) -> Option<&'a ImprovementDef>,
     catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<Plan, &'static str> {
     let Input {
@@ -440,7 +438,8 @@ fn assess_core<'a>(
             if plot != target {
                 return Err("inconsistent worker target");
             }
-            let (kind, d) = resolve_improvement(improvement).ok_or("unknown improvement")?;
+            let kind = improvement;
+            let d = resolve_improvement(kind).ok_or("unknown improvement")?;
             let actor_def = rules
                 .units
                 .get_kind(&u.kind)
@@ -464,7 +463,7 @@ fn assess_core<'a>(
                 resource,
                 target,
             }
-            .assess(rules, &kind, d, has_resource)?;
+            .assess(rules, kind, d, has_resource)?;
             Ok(Plan::Construct {
                 unit: builder,
                 plot,
@@ -513,14 +512,16 @@ pub(crate) fn placement_truth(
     game: &Game,
     actor: PlayerId,
     plot: PlotId,
-    kind: &str,
+    kind: ImprovementKind,
 ) -> Result<(), &'static str> {
-    if matches!(kind, "industry" | "corporation") {
+    if matches!(
+        kind,
+        ImprovementKind::Industry | ImprovementKind::Corporation
+    ) {
         return Err("use the dedicated Industry or Corporation action");
     }
     let definition = rules.improvements.get(kind).ok_or("unknown improvement")?;
-    let kind = game.improvement_kind_for_key(kind);
-    placement_truth_for(rules, game, actor, plot, (&kind, definition))
+    placement_truth_for(rules, game, actor, plot, (kind, definition))
 }
 
 fn placement_truth_for(
@@ -528,10 +529,13 @@ fn placement_truth_for(
     game: &Game,
     actor: PlayerId,
     plot: PlotId,
-    candidate: (&ImprovementKind, &ImprovementDef),
+    candidate: (ImprovementKind, &ImprovementDef),
 ) -> Result<(), &'static str> {
-    let kind = candidate.0.as_str();
-    if matches!(kind, "industry" | "corporation") {
+    let kind = candidate.0;
+    if matches!(
+        kind,
+        ImprovementKind::Industry | ImprovementKind::Corporation
+    ) {
         return Err("use the dedicated Industry or Corporation action");
     }
     if crate::environment::drought_affects_improvement(kind)
@@ -547,7 +551,12 @@ fn placement_truth_for(
         .filter_map(|id| game.board.get(id))
         .map(|tile| (tile, revealed_resource(rules, game, actor, tile)))
         .collect();
-    let city_tiles = if matches!(kind, "open_air_museum" | "golf_course" | "ice_hockey_rink") {
+    let city_tiles = if matches!(
+        kind,
+        ImprovementKind::OpenAirMuseum
+            | ImprovementKind::GolfCourse
+            | ImprovementKind::IceHockeyRink
+    ) {
         game.players
             .get(actor)
             .and_then(|p| {
@@ -565,8 +574,8 @@ fn placement_truth_for(
     } else {
         None
     };
-    let appeal =
-        (kind == "chemamull").then(|| i32::from(crate::geography::appeal_value(game, plot)));
+    let appeal = (kind == ImprovementKind::Chemamull)
+        .then(|| i32::from(crate::geography::appeal_value(game, plot)));
     placement(
         rules, actor, candidate, tile, &neighbors, city_tiles, appeal,
     )
@@ -611,25 +620,10 @@ pub(super) fn prepare(
         id,
         work,
         |key| stored_resource(player, key),
-        |key| resolve_improvement(rules, game, catalog, key),
+        |kind| rules.improvements.get(kind),
         catalog,
     )
     .map_err(str::to_owned)
-}
-
-fn resolve_improvement<'r>(
-    rules: &'r Ruleset,
-    game: &Game,
-    catalog: Option<&ConstructionCatalog<'_, 'r>>,
-    key: &str,
-) -> Option<(ImprovementKind, &'r ImprovementDef)> {
-    match catalog {
-        Some(catalog) => catalog.improvements().resolve(key),
-        None => rules
-            .improvements
-            .get(key)
-            .map(|def| (game.improvement_kind_for_key(key), def)),
-    }
 }
 
 /// Worker permission at an actor-owned unit, using the same visible remembered
@@ -749,8 +743,8 @@ impl<'a> Orders<'a> {
         &self,
         builder: UnitId,
         site: Input<'a>,
-        work: Work<'_>,
-        candidate: Option<(&ImprovementKind, &'a ImprovementDef)>,
+        work: Work,
+        candidate: Option<&'a ImprovementDef>,
     ) -> bool {
         assess_core(
             self.rules,
@@ -758,10 +752,7 @@ impl<'a> Orders<'a> {
             builder,
             work,
             |key| self.has_resource(key),
-            |key| match candidate {
-                Some((kind, def)) => Some((kind.clone(), def)),
-                None => resolve_improvement(self.rules, self.game, self.catalog.as_ref(), key),
-            },
+            |kind| candidate.or_else(|| self.rules.improvements.get(kind)),
             self.catalog.as_ref(),
         )
         .is_ok()
@@ -793,34 +784,8 @@ impl<'a> Orders<'a> {
         under: Option<Input<'a>>,
         out: &mut Vec<Command>,
     ) {
-        match &self.catalog {
-            Some(catalog) => {
-                self.extend_choices(builder, unit, under, out, catalog.improvements().iter())
-            }
-            None => self.extend_choices(
-                builder,
-                unit,
-                under,
-                out,
-                self.rules
-                    .improvements
-                    .iter()
-                    .map(|(key, def)| (key.into(), def)),
-            ),
-        }
-    }
-
-    fn extend_choices(
-        &self,
-        builder: UnitId,
-        unit: &'a Unit,
-        under: Option<Input<'a>>,
-        out: &mut Vec<Command>,
-        candidates: impl Iterator<Item = (ImprovementKind, &'a ImprovementDef)>,
-    ) {
         let adjacent = OnceCell::new();
-        for (kind, def) in candidates {
-            let improvement = kind.as_str();
+        for (improvement, def) in self.rules.improvements.iter() {
             let nearby = if def.work_target == WorkTarget::AdjacentOrUnderUnit {
                 adjacent
                     .get_or_init(|| {
@@ -842,12 +807,12 @@ impl<'a> Orders<'a> {
                     builder,
                     site,
                     Work::Improve { plot, improvement },
-                    Some((&kind, def)),
+                    Some(def),
                 ) {
                     out.push(Command::ImproveTile {
                         builder,
                         plot,
-                        improvement: improvement.to_owned(),
+                        improvement,
                     });
                 }
             }
@@ -879,10 +844,10 @@ impl Plan {
                 plot,
                 improvement,
             } => {
-                let changes_free_power = crate::environment::improvement_power(&improvement)
+                let changes_free_power = crate::environment::improvement_power(improvement)
                     .is_some()
                     || crate::environment::plot_has_renewable_improvement(game, plot);
-                game.install_improvement(plot, improvement.clone(), actor);
+                game.install_improvement(plot, improvement, actor);
                 crate::research_boosts::improvement_created(rules, game, plot);
                 if changes_free_power {
                     crate::environment::refresh_plot_free_power(rules, game, plot);
@@ -893,7 +858,7 @@ impl Plan {
                     actor,
                     unit,
                     plot,
-                    &improvement,
+                    improvement,
                     events,
                 );
                 crate::tactics::grant_built_improvement_fortification(rules, game, plot);
@@ -901,7 +866,7 @@ impl Plan {
                     game,
                     actor,
                     plot,
-                    improvement.as_str(),
+                    improvement,
                 );
             }
             Self::Repair { unit, plot } => {
@@ -967,12 +932,12 @@ pub(crate) fn consume_charge(rules: &Ruleset, game: &mut Game, unit: UnitId) {
 }
 
 /// Compatibility for callers asking only the environment-specific placement rules.
-pub(crate) fn environment_placement(tile: &Plot, kind: &str) -> bool {
+pub(crate) fn environment_placement(tile: &Plot, kind: ImprovementKind) -> bool {
     match kind {
-        "geothermal_plant" => tile.feature == Some(Feature::Geothermal),
-        "solar_farm" => !tile.hills && !crate::query::is_water(tile),
-        "wind_farm" => tile.hills && !crate::query::is_water(tile),
-        "offshore_wind_farm" => tile.terrain == crate::model::Terrain::Coast,
+        ImprovementKind::GeothermalPlant => tile.feature == Some(Feature::Geothermal),
+        ImprovementKind::SolarFarm => !tile.hills && !crate::query::is_water(tile),
+        ImprovementKind::WindFarm => tile.hills && !crate::query::is_water(tile),
+        ImprovementKind::OffshoreWindFarm => tile.terrain == crate::model::Terrain::Coast,
         _ => true,
     }
 }

@@ -1,6 +1,7 @@
 //! Public-documentation scenarios for the independent approximate simulator.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     civilization::traits,
     culture, engine,
@@ -138,7 +139,7 @@ fn installed_definitions_and_damage_control_bonuses_without_rng() {
         c6_sim::production::ConstructionStatus::Complete;
     // Pillaging an improvement does not remove the feature or stop the Marae.
     g.board.get_mut(PlotId(66)).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: true,
     });
     assert_eq!(culture::tourism_sources(&r, &g, PlayerId(0)).secular, 777);

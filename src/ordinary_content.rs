@@ -1,6 +1,7 @@
 //! Independently authored public-documentation rules; approximate simulation, not native parity.
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -139,7 +140,7 @@ pub enum PolicyEffect {
     BuildingYieldModifier(crate::modifier::BuildingYieldModifier),
     BuildingYields(Vec<BuildingKind>, Yields),
     /// Legacy serialized additive yields for an operating improvement.
-    ImprovementYields(Key, Yields),
+    ImprovementYields(ImprovementKind, Yields),
     TradeYields {
         scope: TradeScope,
         origin: Yields,
@@ -298,7 +299,7 @@ pub enum WonderPlacement {
     AdjacentDistrict(DistrictKind),
     AdjacentBuilding(BuildingKind),
     AdjacentResource(Key),
-    AdjacentImprovement(Key),
+    AdjacentImprovement(ImprovementKind),
     Feature(Feature),
     Terrain(Terrain),
     TundraOrSnow,
@@ -362,7 +363,7 @@ pub enum WonderEffect {
         empire: bool,
         terrain: Option<Terrain>,
         feature: Option<Feature>,
-        improvement: Option<Key>,
+        improvement: Option<ImprovementKind>,
         hills: Option<bool>,
         exclude_floodplains: bool,
         yields: Yields,
@@ -388,7 +389,7 @@ pub enum WonderEffect {
     Resource(Key, i32),
     ImprovementAmenities {
         radius: u32,
-        kinds: Vec<Key>,
+        kinds: Vec<ImprovementKind>,
         amount: i32,
     },
     MineQuarryProduction(i32),

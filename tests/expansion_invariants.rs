@@ -1,4 +1,5 @@
 //! Independent integration checks: immutable queries, legal commands, snapshots and rejections.
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     action_space::Availability,
     civilization::CivilizationSelection,
@@ -282,7 +283,7 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
     let enemy = PlayerId(1);
     sim.game.board.get_mut(plot).unwrap().owner = Some(enemy);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     sim.game.diplomacy.relation_mut(actor, enemy).at_war = true;

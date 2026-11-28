@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 
 pub(super) fn land_target(tile: &Plot) -> bool {
     !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean)
@@ -179,7 +180,7 @@ impl<'a> StockRaid<'a> {
             PillageTarget::Outpost
         } else if let Some(improvement) = &tile.improvement {
             if improvement.pillaged
-                || improvement.kind == "airstrip"
+                || improvement.kind == ImprovementKind::Airstrip
                     && crate::air::airstrip_owner(rules, game, plot, tile) == Some(actor)
             {
                 return None;
@@ -211,7 +212,7 @@ impl<'a> StockRaid<'a> {
         let source = if damage.district_target() {
             pillage::PillageSource::District(self.game.districts.get(tile.district?)?.kind)
         } else {
-            pillage::PillageSource::Improvement(&tile.improvement.as_ref()?.kind)
+            pillage::PillageSource::Improvement(tile.improvement.as_ref()?.kind)
         };
         let reward = pillage::reward_for(self.rules, source).unwrap_or(Plunder::None);
         Some(InfrastructurePillage::new(

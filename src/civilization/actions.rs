@@ -3,6 +3,7 @@ use super::{
     complete::Event,
     traits::{Trait, has},
 };
+use crate::model::ImprovementKind;
 use crate::{ids::*, model::*, rules::*};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,7 +21,7 @@ pub enum Command {
     },
     CreateInfrastructure {
         unit: UnitId,
-        kind: String,
+        kind: ImprovementKind,
         plot: PlotId,
     },
     PlantWoods {
@@ -112,7 +113,7 @@ impl Infrastructure {
         match unit.kind.as_str() {
             "legion" => Some(Self::RomanFort),
             "toa" => Some(Self::Pa),
-            "nau" if r.improvements.contains_key("feitoria") => Some(Self::Feitoria),
+            "nau" if r.improvements.contains_key(ImprovementKind::Feitoria) => Some(Self::Feitoria),
             "builder" if has(r, p, Trait::QhapaqNan) && p.civics.contains("foreign_trade") => {
                 Some(Self::QhapaqNan)
             }
@@ -120,12 +121,12 @@ impl Infrastructure {
         }
     }
 
-    pub(super) fn key(self) -> &'static str {
+    pub(super) fn kind(self) -> ImprovementKind {
         match self {
-            Self::RomanFort => "roman_fort",
-            Self::Pa => "pa",
-            Self::QhapaqNan => "qhapaq_nan",
-            Self::Feitoria => "feitoria",
+            Self::RomanFort => ImprovementKind::RomanFort,
+            Self::Pa => ImprovementKind::Pa,
+            Self::QhapaqNan => ImprovementKind::QhapaqNan,
+            Self::Feitoria => ImprovementKind::Feitoria,
         }
     }
 
@@ -254,7 +255,7 @@ pub(crate) fn prepare(
         } => {
             let u = unit(*id).ok_or("unit not ready")?;
             let t = g.board.get(*plot).ok_or("unknown plot")?;
-            if kind == "qhapaq_nan" {
+            if *kind == ImprovementKind::QhapaqNan {
                 if g.board.distance(u.plot, *plot).is_none_or(|d| d > 1) {
                     return Err("Qhapaq Nan target must be adjacent".into());
                 }
@@ -269,7 +270,7 @@ pub(crate) fn prepare(
             }
             let infrastructure = Infrastructure::for_unit(r, p, u)
                 .filter(|infrastructure| {
-                    infrastructure.key() == kind && infrastructure.supports(t.terrain)
+                    infrastructure.kind() == *kind && infrastructure.supports(t.terrain)
                 })
                 .filter(|infrastructure| {
                     *infrastructure != Infrastructure::Feitoria
@@ -359,8 +360,8 @@ impl Plan {
                 infrastructure,
                 plot,
             } => {
-                let kind = infrastructure.key().to_owned();
-                g.install_improvement(plot, g.improvement_kind_for_key(&kind), actor);
+                let kind = infrastructure.kind();
+                g.install_improvement(plot, kind, actor);
                 crate::research_boosts::improvement_created(r, g, plot);
                 crate::engine::workers::consume_charge(r, g, unit);
                 crate::engine::emit_game_event(g, Event::ImprovementBuilt { actor, plot, kind });
@@ -387,7 +388,7 @@ pub(crate) fn feitoria_site<'a>(
     adjacent: impl Iterator<Item = &'a Plot>,
     open_borders: bool,
 ) -> bool {
-    if !r.improvements.contains_key("feitoria")
+    if !r.improvements.contains_key(ImprovementKind::Feitoria)
         || tile.terrain != Terrain::Coast
         || !tile.owner.is_some_and(|owner| owner != actor)
         || !open_borders
@@ -400,7 +401,7 @@ pub(crate) fn feitoria_site<'a>(
         if tile
             .improvement
             .as_ref()
-            .is_some_and(|i| i.kind == "feitoria")
+            .is_some_and(|i| i.kind == ImprovementKind::Feitoria)
         {
             return false;
         }

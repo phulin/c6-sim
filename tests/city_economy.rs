@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command, FoodBank, HappinessLevel},
@@ -111,7 +112,7 @@ fn lock_improvement(
     sim: &mut Simulator,
     actor: PlayerId,
     city: CityId,
-    kind: &str,
+    kind: ImprovementKind,
     terrain: Terrain,
 ) -> PlotId {
     let plot = working_plot(&sim.game, city);
@@ -120,7 +121,7 @@ fn lock_improvement(
     tile.feature = None;
     tile.resource = None;
     tile.improvement = Some(Improvement {
-        kind: kind.into(),
+        kind,
         pillaged: false,
     });
     sim.execute(
@@ -149,7 +150,13 @@ fn opening_apprenticeship_increases_current_production() {
         .technologies
         .insert("pottery".into());
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    lock_improvement(&mut sim, actor, city, "mine", Terrain::Grassland);
+    lock_improvement(
+        &mut sim,
+        actor,
+        city,
+        ImprovementKind::Mine,
+        Terrain::Grassland,
+    );
     let item = Production::Building(BuildingKind::Granary);
     set_production(&mut sim, actor, city, item.clone());
     prepare_opening_research(&mut sim, actor, ResearchKind::Technology, "apprenticeship");
@@ -180,7 +187,13 @@ fn opening_apprenticeship_increases_current_production() {
 fn opening_cartography_increases_current_gold() {
     let (rules, game, actor, city) = fixture();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    lock_improvement(&mut sim, actor, city, "fishing_boats", Terrain::Coast);
+    lock_improvement(
+        &mut sim,
+        actor,
+        city,
+        ImprovementKind::FishingBoats,
+        Terrain::Coast,
+    );
     set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
     prepare_opening_research(&mut sim, actor, ResearchKind::Technology, "cartography");
     let before = query::city_yields(&sim.rules, &sim.game, city).gold;
@@ -209,7 +222,13 @@ fn opening_feudalism_increases_current_faith_after_gold() {
         }),
     });
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    lock_improvement(&mut sim, actor, city, "stepwell", Terrain::Grassland);
+    lock_improvement(
+        &mut sim,
+        actor,
+        city,
+        ImprovementKind::Stepwell,
+        Terrain::Grassland,
+    );
     set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
     prepare_opening_research(&mut sim, actor, ResearchKind::Civic, "feudalism");
     let p = sim.game.players.get(actor).unwrap();
@@ -1523,7 +1542,7 @@ fn improvement_housing_counts_halves_and_ignores_pillage() {
         .collect();
     for p in &tiles {
         game.board.get_mut(*p).unwrap().improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
     }

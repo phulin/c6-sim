@@ -1,4 +1,5 @@
 //! Synthetic public-description profile, not native parity.
+use c6_sim::model::ImprovementKind;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
 use c6_sim::{
@@ -115,12 +116,12 @@ fn common_foe_required_but_formal_alliance_only_for_strength_and_declaration() {
     g.diplomacy.relation_mut(PlayerId(1), PlayerId(2)).at_war = false;
     assert!(e::recipient(&r, &g, a, PlayerId(2)).is_none());
 }
-fn pillage(r: &Ruleset, g: &mut Game, actor: u32, a: UnitId, kind: &str) {
+fn pillage(r: &Ruleset, g: &mut Game, actor: u32, a: UnitId, kind: ImprovementKind) {
     let plot = g.units.get(a).unwrap().plot;
     let t = g.board.get_mut(plot).unwrap();
     t.owner = Some(PlayerId(2));
     t.improvement = Some(Improvement {
-        kind: kind.into(),
+        kind,
         pillaged: false,
     });
     let c = Command::Pillage {
@@ -190,7 +191,7 @@ fn shared_norway_mine_science_finishes_research() {
     let p = g.players.get_mut(PlayerId(0)).unwrap();
     p.research.selected = Some("pottery".into());
     p.research.investments.insert("pottery".into(), cost - 1);
-    pillage(&r, &mut g, 1, a, "mine");
+    pillage(&r, &mut g, 1, a, ImprovementKind::Mine);
     assert!(
         g.players
             .get(PlayerId(0))
@@ -302,18 +303,22 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
         let t = g.board.get_mut(PlotId(41)).unwrap();
         t.owner = Some(PlayerId(2));
         t.improvement = Some(Improvement {
-            kind: "mine".into(),
+            kind: ImprovementKind::Mine,
             pillaged: false,
         });
 
         let player = g.players.get_mut(actor).unwrap();
         player.government = "classical_republic".into();
         player.civics.insert("military_training".into());
-        let baseline =
-            tactics::pillage_reward(&r, &g, actor, tactics::PillageSource::Improvement("mine"))
-                .unwrap()
-                .0
-                .gold;
+        let baseline = tactics::pillage_reward(
+            &r,
+            &g,
+            actor,
+            tactics::PillageSource::Improvement(ImprovementKind::Mine),
+        )
+        .unwrap()
+        .0
+        .gold;
         let mut sim = engine::Simulator {
             rules: Arc::new(r),
             game: g,
@@ -329,7 +334,7 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
             &sim.rules,
             &sim.game,
             actor,
-            tactics::PillageSource::Improvement("mine"),
+            tactics::PillageSource::Improvement(ImprovementKind::Mine),
         )
         .unwrap()
         .0

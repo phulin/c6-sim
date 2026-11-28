@@ -1,6 +1,7 @@
 //! Independent public-rule regressions; these do not establish native Civ VI parity.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     Command, GameConfig, Simulator, city_economy,
     civilization::CivilizationSelection,
@@ -73,7 +74,7 @@ fn site(
     sim: &mut Simulator,
     city: CityId,
     resource: Option<&str>,
-    improvement: Option<&str>,
+    improvement: Option<ImprovementKind>,
     terrain: Terrain,
 ) -> PlotId {
     let owner = sim.game.cities.get(city).unwrap().owner;
@@ -93,7 +94,7 @@ fn site(
         terrain,
         resource: resource.map(Into::into),
         improvement: improvement.map(|kind| Improvement {
-            kind: kind.into(),
+            kind,
             pillaged: false,
         }),
         ..Default::default()
@@ -133,21 +134,21 @@ fn purchased_bazaar_inherits_bank_economy_and_accumulates_one_per_local_type() {
         &mut sim,
         city,
         Some("iron"),
-        Some("mine"),
+        Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     site(
         &mut sim,
         city,
         Some("iron"),
-        Some("mine"),
+        Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     site(
         &mut sim,
         city,
         Some("horses"),
-        Some("pasture"),
+        Some(ImprovementKind::Pasture),
         Terrain::Grassland,
     );
     let before_gold = query::city_yields(&sim.rules, &sim.game, city).gold;
@@ -192,28 +193,28 @@ fn amenities_use_local_distinct_physical_luxuries_not_imports_or_grants() {
         &mut sim,
         city,
         Some("silk"),
-        Some("plantation"),
+        Some(ImprovementKind::Plantation),
         Terrain::Grassland,
     );
     site(
         &mut sim,
         city,
         Some("silk"),
-        Some("plantation"),
+        Some(ImprovementKind::Plantation),
         Terrain::Grassland,
     );
     let salt = site(
         &mut sim,
         city,
         Some("salt"),
-        Some("mine"),
+        Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     let outside = site(
         &mut sim,
         city,
         Some("diamonds"),
-        Some("mine"),
+        Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     sim.game
@@ -289,7 +290,7 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
         &mut sim,
         city,
         Some("iron"),
-        Some("mine"),
+        Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     // A second city supplies coal but has no Bazaar of its own.
@@ -308,7 +309,7 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
         &mut sim,
         other_city,
         Some("coal"),
-        Some("mine"),
+        Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     sim.game

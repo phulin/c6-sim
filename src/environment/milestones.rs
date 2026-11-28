@@ -1,5 +1,5 @@
 use crate::ids::DistrictId;
-use crate::model::{BuildingKind, DistrictKind, WonderKind};
+use crate::model::{BuildingKind, DistrictKind, ImprovementKind, WonderKind};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeSet, fmt};
 
@@ -8,17 +8,17 @@ use std::{collections::BTreeSet, fmt};
 pub enum InfrastructureKind {
     Building(BuildingKind),
     District(DistrictKind),
-    Improvement(String),
+    Improvement(ImprovementKind),
 }
 
 impl InfrastructureKind {
-    fn from_wire(key: String) -> Self {
-        if let Some(kind) = BuildingKind::from_key(&key) {
-            Self::Building(kind)
-        } else if let Some(kind) = DistrictKind::from_key(&key) {
-            Self::District(kind)
+    fn from_wire(key: &str) -> Option<Self> {
+        if let Some(kind) = BuildingKind::from_key(key) {
+            Some(Self::Building(kind))
+        } else if let Some(kind) = DistrictKind::from_key(key) {
+            Some(Self::District(kind))
         } else {
-            Self::Improvement(key)
+            ImprovementKind::from_key(key).map(Self::Improvement)
         }
     }
 }
@@ -28,7 +28,7 @@ impl fmt::Display for InfrastructureKind {
         match self {
             Self::Building(kind) => kind.fmt(formatter),
             Self::District(kind) => kind.fmt(formatter),
-            Self::Improvement(key) => formatter.write_str(key),
+            Self::Improvement(kind) => kind.fmt(formatter),
         }
     }
 }
@@ -41,7 +41,9 @@ impl Serialize for InfrastructureKind {
 
 impl<'de> Deserialize<'de> for InfrastructureKind {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer).map(Self::from_wire)
+        let key = String::deserialize(deserializer)?;
+        Self::from_wire(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown infrastructure {key}")))
     }
 }
 
@@ -83,9 +85,7 @@ impl StockMilestone {
         let (prefix, value) = key.split_once(':')?;
         match prefix {
             "wonder" => value.parse().ok().map(Self::Wonder),
-            "unique-infrastructure" => {
-                Some(Self::Unique(InfrastructureKind::from_wire(value.into())))
-            }
+            "unique-infrastructure" => InfrastructureKind::from_wire(value).map(Self::Unique),
             _ => {
                 let kind = BuildingMilestone::ALL
                     .into_iter()
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn stock_milestones_keep_legacy_lexical_save_representation() {
-        let wire = r#"["eureka:pottery","science-building:2:library","unique-infrastructure:madrasa","wonder:great_library"]"#;
+        let wire = r#"["eureka:pottery","science-building:2:library","unique-infrastructure:madrasa","unique-infrastructure:mission","wonder:great_library"]"#;
         let mut ledger: Milestones = serde_json::from_str(wire).unwrap();
         assert!(!ledger.insert(MilestoneKey::building(
             BuildingMilestone::Science,
@@ -254,6 +254,11 @@ mod tests {
         assert!(
             !ledger.insert(MilestoneKey::unique(InfrastructureKind::Building(
                 BuildingKind::Madrasa
+            )))
+        );
+        assert!(
+            !ledger.insert(MilestoneKey::unique(InfrastructureKind::Improvement(
+                ImprovementKind::Mission
             )))
         );
         assert!(!ledger.insert(MilestoneKey::wonder(WonderKind::GreatLibrary)));

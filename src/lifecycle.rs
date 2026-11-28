@@ -884,7 +884,7 @@ impl CityTransfer {
                     rules,
                     game,
                     recipient,
-                    &improvement.kind,
+                    improvement.kind,
                 ) {
                     improvement_ownership::recreate_transferred(
                         rules,

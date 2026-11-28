@@ -184,9 +184,9 @@ impl<'a> Choices<'a> {
             Command::RushDistrict { city, .. } => self.rush(unit, city) == Some(Rush::District),
             Command::RushWonder { city, .. } => self.rush(unit, city) == Some(Rush::Wonder),
             Command::PlantWoods { .. } => self.can_plant(id, unit),
-            Command::CreateInfrastructure { ref kind, plot, .. } => {
+            Command::CreateInfrastructure { kind, plot, .. } => {
                 self.infrastructure(unit).is_some_and(|infrastructure| {
-                    infrastructure.key() == kind
+                    infrastructure.kind() == kind
                         && self
                             .infrastructure_site(unit, infrastructure, plot)
                             .is_some()
@@ -283,7 +283,7 @@ impl<'a> Choices<'a> {
                     };
                     commands.push(Command::CreateInfrastructure {
                         unit: id,
-                        kind: infrastructure.key().into(),
+                        kind: infrastructure.kind(),
                         plot,
                     });
                 }

@@ -1,6 +1,7 @@
 //! Feature clearing and charged worker operations.
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -104,7 +105,7 @@ fn stock_feature_removal_requires_unimproved_plot() {
         let (mut sim, actor, _, builder, plot) = fixture(Feature::Woods);
         research(&mut sim, actor, Feature::Woods);
         sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-            kind: "lumber_mill".into(),
+            kind: ImprovementKind::LumberMill,
             pillaged,
         });
         visibility::refresh_visibility(&sim.rules, &mut sim.game);

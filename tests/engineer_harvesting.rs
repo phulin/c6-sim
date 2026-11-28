@@ -2,6 +2,7 @@
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Currency, complete_city_production, grant_building},
@@ -181,7 +182,7 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
             }
             8 | 9 => {
                 sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: "farm".into(),
+                    kind: ImprovementKind::Farm,
                     pillaged: case == 9,
                 });
             }

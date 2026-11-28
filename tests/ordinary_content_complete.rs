@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -416,7 +417,7 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
     let farm = PlotId(2);
     g.board.get_mut(farm).unwrap().resource = Some("wheat".into());
     g.board.get_mut(farm).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     assert_eq!(ordinary::plot_yields(&r, &g, c, farm).food, 100);

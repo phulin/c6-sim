@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::ImprovementKind;
 use crate::{
     action_space::Availability,
     query::{construction::player::ConstructionView, movement::observed::Facts},
@@ -305,7 +306,10 @@ impl<'a> Decisions<'a> {
                 .is_some_and(|def| def.can_improve);
         let is_industry = |tile: &Plot| {
             tile.improvement.as_ref().is_some_and(|improvement| {
-                matches!(improvement.kind.as_str(), "industry" | "corporation")
+                matches!(
+                    improvement.kind,
+                    ImprovementKind::Industry | ImprovementKind::Corporation
+                )
             })
         };
         self.game.systems.culture.corporations.enabled
@@ -664,7 +668,7 @@ impl<'a> Decisions<'a> {
             && tile
                 .improvement
                 .as_ref()
-                .is_some_and(|i| i.kind == "industry" && !i.pillaged)
+                .is_some_and(|i| i.kind == ImprovementKind::Industry && !i.pillaged)
             && self
                 .cities()
                 .find(|(_, city)| city.territory.contains(&plot))
@@ -676,7 +680,7 @@ impl<'a> Decisions<'a> {
                         .any(|tile| {
                             tile.improvement
                                 .as_ref()
-                                .is_some_and(|i| i.kind == "corporation")
+                                .is_some_and(|i| i.kind == ImprovementKind::Corporation)
                         })
                 })
     }

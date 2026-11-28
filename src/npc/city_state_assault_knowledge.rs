@@ -383,6 +383,7 @@ pub(crate) fn forget_city(game: &mut Game, city: CityId) {
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         culture::{Slot, Work, WorkKind, WorkLocation},
         engine::{Command, Simulator, initialize_first_activation},
@@ -446,7 +447,7 @@ mod tests {
             tile.owner = Some(MAJOR);
             tile.resource = Some(kind.into());
             tile.improvement = Some(Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged,
             });
             if assigned {

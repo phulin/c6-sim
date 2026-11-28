@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     Simulator, culture,
     hex::Board,
@@ -57,7 +58,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
     player.technologies.insert("flight".into());
     rules
         .improvements
-        .get_mut("farm")
+        .get_mut(ImprovementKind::Farm)
         .unwrap()
         .flight_tourism_source = Some(FlightTourismSource::Culture);
     let mut custom = rules.buildings[BuildingKind::Monument].clone();
@@ -67,7 +68,9 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
     ]
     .map(|(recipient, culture)| Rule {
         recipient,
-        conditions: vec![RecipientCondition::OperatingImprovement("farm".into())],
+        conditions: vec![RecipientCondition::OperatingImprovement(
+            ImprovementKind::Farm,
+        )],
         operations: vec![Operation::Add(Value::Culture(culture))],
     })
     .into();
@@ -81,7 +84,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     assert_eq!(
@@ -143,7 +146,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
         query::tile_yields(&rules, &game, coast) + coast_bonus
     );
     game.board.get_mut(coast).unwrap().improvement = Some(Improvement {
-        kind: "fishing_boats".into(),
+        kind: ImprovementKind::FishingBoats,
         pillaged: true,
     });
     let coast_bonus = Yields {
@@ -171,7 +174,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
     let tile = game.board.get_mut(farm).unwrap();
     tile.resource = Some("wheat".into());
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     assert_eq!(

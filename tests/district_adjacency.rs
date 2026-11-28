@@ -1,5 +1,6 @@
 use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
@@ -89,9 +90,9 @@ fn add_district(game: &mut Game, city: CityId, plot: PlotId, kind: DistrictKind)
     id
 }
 
-fn improve(game: &mut Game, plot: PlotId, kind: &str) {
+fn improve(game: &mut Game, plot: PlotId, kind: ImprovementKind) {
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: kind.into(),
+        kind,
         pillaged: false,
     });
 }
@@ -109,7 +110,7 @@ fn campus_and_holy_site_count_their_own_features_and_separate_pairs() {
     assert_eq!((campus(&game), holy(&game)), (0, 0));
 
     game.board.get_mut(adjacent[3]).unwrap().feature = Some(Feature::Woods);
-    improve(&mut game, adjacent[3], "lumber_mill");
+    improve(&mut game, adjacent[3], ImprovementKind::LumberMill);
     assert_eq!((campus(&game), holy(&game)), (0, 100));
 
     game.board.get_mut(adjacent[4]).unwrap().feature = Some(Feature::Rainforest);
@@ -379,13 +380,13 @@ fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_impr
     let production = |game: &Game| {
         query::district_adjacency(&rules, game, plot, DistrictKind::IndustrialZone).production
     };
-    improve(&mut game, adjacent[0], "mine");
-    improve(&mut game, adjacent[1], "lumber_mill");
+    improve(&mut game, adjacent[0], ImprovementKind::Mine);
+    improve(&mut game, adjacent[1], ImprovementKind::LumberMill);
     let bath = add_district(&mut game, city, adjacent[2], DistrictKind::Bath);
     assert_eq!(production(&game), 200);
-    improve(&mut game, adjacent[3], "mine");
-    improve(&mut game, adjacent[4], "lumber_mill");
-    improve(&mut game, adjacent[5], "quarry");
+    improve(&mut game, adjacent[3], ImprovementKind::Mine);
+    improve(&mut game, adjacent[4], ImprovementKind::LumberMill);
+    improve(&mut game, adjacent[5], ImprovementKind::Quarry);
     assert_eq!(production(&game), 500);
 
     let mine = game.board.get_mut(adjacent[0]).unwrap();

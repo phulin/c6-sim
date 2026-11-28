@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -102,61 +103,61 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
     let city_state_minor_envoys = (Some(city_state), 2);
     let city_state_suzerain = (Some(city_state), 3);
     let cases = [
-        ("builder", 1, 1, home, "farm", false, false, true),
+        ("builder", 1, 1, home, ImprovementKind::Farm, false, false, true),
         (
             "military_engineer",
             0,
             1,
             neutral,
-            "farm",
+            ImprovementKind::Farm,
             false,
             false,
             false,
         ),
-        ("legion", 1, 0, neutral, "farm", false, false, false),
-        ("legion", 1, 1, neutral, "farm", false, false, true),
-        ("toa", 1, 1, (Some(rival), 0), "farm", false, false, false),
+        ("legion", 1, 0, neutral, ImprovementKind::Farm, false, false, false),
+        ("legion", 1, 1, neutral, ImprovementKind::Farm, false, false, true),
+        ("toa", 1, 1, (Some(rival), 0), ImprovementKind::Farm, false, false, false),
         (
             "toa",
             1,
             1,
             city_state_minor_envoys,
-            "farm",
+            ImprovementKind::Farm,
             false,
             false,
             false,
         ),
-        ("toa", 1, 1, city_state_suzerain, "farm", true, false, true),
-        ("builder", 1, 1, home, "farm", true, false, false),
-        ("builder", 1, 1, neutral, "farm", true, false, false),
-        ("builder", 1, 1, neutral, "mine", true, false, true),
+        ("toa", 1, 1, city_state_suzerain, ImprovementKind::Farm, true, false, true),
+        ("builder", 1, 1, home, ImprovementKind::Farm, true, false, false),
+        ("builder", 1, 1, neutral, ImprovementKind::Farm, true, false, false),
+        ("builder", 1, 1, neutral, ImprovementKind::Mine, true, false, true),
         (
             "builder",
             1,
             1,
             city_state_suzerain,
-            "farm",
+            ImprovementKind::Farm,
             false,
             true,
             false,
         ),
-        ("builder", 1, 1, home, "farm", false, true, false),
-        ("nau", 1, 1, neutral, "fishing_boats", false, false, true),
+        ("builder", 1, 1, home, ImprovementKind::Farm, false, true, false),
+        ("nau", 1, 1, neutral, ImprovementKind::FishingBoats, false, false, true),
         (
             "builder",
             1,
             1,
             neutral,
-            "fishing_boats",
+            ImprovementKind::FishingBoats,
             false,
             false,
             true,
         ),
-        ("great_prophet", 1, 1, neutral, "farm", false, false, false),
-        ("missionary", 1, 1, neutral, "farm", false, false, false),
-        ("archaeologist", 1, 1, neutral, "farm", false, false, false),
-        ("naturalist", 1, 1, neutral, "farm", false, false, false),
-        ("mountie", 1, 1, neutral, "farm", false, false, false),
+        ("great_prophet", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
+        ("missionary", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
+        ("archaeologist", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
+        ("naturalist", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
+        ("mountie", 1, 1, neutral, ImprovementKind::Farm, false, false, false),
     ];
     for case @ (kind, charges, quarters, (owner, envoys), improvement, drought, flooded, allowed) in
         cases
@@ -171,16 +172,16 @@ fn improvement_repair_checks_charges_territory_drought_and_coastal_flooding() {
         worker.kind = kind.into();
         worker.charges = charges;
         worker.movement = MovementPoints::from_quarters(quarters);
-        worker.embarked = kind == "builder" && improvement == "fishing_boats";
+        worker.embarked = kind == "builder" && improvement == ImprovementKind::FishingBoats;
         let tile = game.board.get_mut(plot).unwrap();
-        tile.terrain = if improvement == "fishing_boats" {
+        tile.terrain = if improvement == ImprovementKind::FishingBoats {
             Terrain::Coast
         } else {
             Terrain::Grassland
         };
         tile.owner = owner;
         tile.improvement = Some(Improvement {
-            kind: improvement.into(),
+            kind: improvement,
             pillaged: true,
         });
         let hazard = game.systems.environment.hazards.entry(plot).or_default();
@@ -210,7 +211,7 @@ fn repair_road_and_improvement_are_independent_and_cost_no_charge() {
     tile.road = RouteTier::Railroad;
     tile.route_pillaged = true;
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: true,
     });
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
@@ -288,7 +289,7 @@ fn repair_finishes_linked_movement_even_when_the_improvement_setter_refuses() {
     let tile = game.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Mountain;
     tile.improvement = Some(Improvement {
-        kind: "mountain_tunnel".into(),
+        kind: ImprovementKind::MountainTunnel,
         pillaged: true,
     });
 
@@ -324,7 +325,7 @@ fn pillage_rewards_cost_and_repair_preserve_rng() {
     let tile = g.board.get_mut(PlotId(0)).unwrap();
     tile.owner = Some(PlayerId(1));
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     let before = g.rng.clone();
@@ -785,7 +786,7 @@ fn anarchy_pillage_credits_gold_and_preserves_damage_and_action_cost() {
     let tile = g.board.get_mut(PlotId(0)).unwrap();
     tile.owner = Some(PlayerId(1));
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     government_fixture::enter(&r, &mut g, actor);

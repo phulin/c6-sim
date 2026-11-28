@@ -4,6 +4,7 @@ use crate::environment::{
     disaster_damage::{Damage, Settlement, severe_land_damage},
     storm_effects::credit_weather_yield,
 };
+use crate::model::ImprovementKind;
 use crate::{
     hex::{Hex, HexGeometry},
     modifier::YieldChannel,
@@ -223,7 +224,7 @@ fn fertilize(game: &mut Game, plot: PlotId, channel: YieldChannel) -> bool {
     let tile = game.board.get_mut(plot).unwrap();
     let feature = tile.feature;
     let improvement_removed = tile.improvement.as_ref().is_some_and(|improvement| {
-        improvement.kind == "lumber_mill"
+        improvement.kind == ImprovementKind::LumberMill
             && matches!(feature, Some(Feature::Woods | Feature::Rainforest))
     });
     if improvement_removed {

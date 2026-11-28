@@ -13,8 +13,7 @@ use crate::{
     rng::RngStreams,
     rules::{
         PolicySlot, Ruleset, compiled_governments::GovernmentNames,
-        compiled_improvements::ImprovementTypeNames, compiled_projects::ProjectNames,
-        compiled_units::UnitTypeNames,
+        compiled_projects::ProjectNames, compiled_units::UnitTypeNames,
     },
     store::Store,
 };
@@ -2588,57 +2587,6 @@ impl Game {
                 item.bind_project_kind(Some(names));
             }
         }
-    }
-
-    pub(crate) fn bind_improvement_types(&mut self, rules: &Ruleset) {
-        let names = self
-            .systems
-            .improvement_types
-            .as_ref()
-            .filter(|names| names.matches(rules))
-            .map_or_else(|| ImprovementTypeNames::new(rules), Arc::clone);
-        for improvement in self.improvements_mut() {
-            improvement.kind.bind(&names);
-        }
-        self.systems.improvement_types = Some(names);
-    }
-
-    pub(crate) fn ensure_improvement_types(&mut self, rules: &Ruleset) {
-        if !self
-            .systems
-            .improvement_types
-            .as_ref()
-            .is_some_and(|names| names.matches(rules))
-        {
-            self.bind_improvement_types(rules);
-        }
-    }
-
-    pub(crate) fn unbind_improvement_types(&mut self) {
-        self.systems.improvement_types = None;
-        for improvement in self.improvements_mut() {
-            improvement.kind.unbind();
-        }
-    }
-
-    pub(crate) fn improvement_kind_for_key(&self, key: &str) -> ImprovementKind {
-        self.systems
-            .improvement_types
-            .as_ref()
-            .and_then(|names| names.resolve(key).map(|id| names.kind(id)))
-            .unwrap_or_else(|| key.into())
-    }
-
-    fn improvements_mut(&mut self) -> impl Iterator<Item = &mut Improvement> {
-        self.board
-            .plots
-            .iter_mut()
-            .chain(
-                self.players
-                    .iter_mut()
-                    .flat_map(|(_, player)| player.known_plots.values_mut()),
-            )
-            .filter_map(|tile| tile.improvement.as_mut())
     }
 
     fn resource_names(&self, rules: &Ruleset) -> Option<&Arc<ResourceTypeNames>> {

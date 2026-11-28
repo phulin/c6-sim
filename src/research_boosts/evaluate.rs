@@ -2,6 +2,7 @@ use super::{Condition, Historical, History, Metric, incremental::ImprovementInde
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     civilization::{ContentKind, replacement_for},
     ids::*,
@@ -85,13 +86,13 @@ pub(super) fn building_base(rules: &Ruleset, kind: BuildingKind) -> BuildingKind
 }
 
 struct ImprovedPlot<'a> {
-    kind: &'a str,
+    kind: ImprovementKind,
     resource: Option<&'a str>,
 }
 
 #[derive(Default)]
-struct UnpillagedImprovementCounts<'a> {
-    by_kind: BTreeMap<&'a str, u32>,
+struct UnpillagedImprovementCounts {
+    by_kind: crate::rules::stock_kinds::KindMap<ImprovementKind, u32>,
     total: u32,
 }
 
@@ -212,7 +213,7 @@ pub(super) struct Evaluation<'a> {
     units: OnceCell<Vec<OwnedUnit<'a>>>,
     improvement_sources: PlotSources<'a>,
     improvements: OnceCell<Vec<ImprovedPlot<'a>>>,
-    unpillaged: OnceCell<UnpillagedImprovementCounts<'a>>,
+    unpillaged: OnceCell<UnpillagedImprovementCounts>,
 }
 
 impl<'a> Evaluation<'a> {
@@ -484,12 +485,12 @@ impl<'a> Evaluation<'a> {
             return None;
         }
         Some(ImprovedPlot {
-            kind: self.base(&improvement.kind),
+            kind: self.rules.improvement_base(improvement.kind),
             resource: tile.resource.as_deref(),
         })
     }
 
-    fn unpillaged_improvements(&self) -> &UnpillagedImprovementCounts<'a> {
+    fn unpillaged_improvements(&self) -> &UnpillagedImprovementCounts {
         self.unpillaged.get_or_init(|| {
             let mut counts = UnpillagedImprovementCounts::default();
             for tile in &self.game.board.plots {
@@ -500,7 +501,7 @@ impl<'a> Evaluation<'a> {
                 else {
                     continue;
                 };
-                *counts.by_kind.entry(improvement.kind.as_str()).or_default() += 1;
+                *counts.by_kind.get_or_insert_with(improvement.kind, || 0) += 1;
                 // Barbarian Outposts are separate from plot improvements in Game.
                 if tile.district.is_none() && tile.city.is_none() {
                     counts.total += 1;

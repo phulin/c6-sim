@@ -1,6 +1,7 @@
 //! Public-description synthetic mechanics; this is not native Civ VI parity.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -338,7 +339,7 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
     let tile = game.board.get_mut(mountain).unwrap();
     tile.terrain = Terrain::Mountain;
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
@@ -355,7 +356,10 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
     assert!(!view.is_visible(mountain));
     let remembered = view.known_plot(mountain).unwrap();
     assert_eq!(remembered.terrain, Terrain::Mountain);
-    assert_eq!(remembered.improvement.as_ref().unwrap().kind, "mine");
+    assert_eq!(
+        remembered.improvement.as_ref().unwrap().kind,
+        ImprovementKind::Mine
+    );
     assert!(
         view.civilization_unit_options(builder)
             .iter()
@@ -363,7 +367,7 @@ fn qhapaq_nan_remembered_mountain_keeps_placement_conditional() {
                 matches!(family.availability, Availability::Conditional { .. })
                     && matches!(&family.choices, ActionFamily::Civilization(commands)
                     if commands.contains(&civ::Command::CreateInfrastructure {
-                        unit: builder, kind: "qhapaq_nan".into(), plot: mountain,
+                        unit: builder, kind: ImprovementKind::QhapaqNan, plot: mountain,
                     }))
             })
     );

@@ -1,5 +1,6 @@
 //! Independent public-rules profile; no native parity claim.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
@@ -393,7 +394,7 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
     for plot in s.game.cities.get(city).unwrap().territory.clone() {
         if s.game.board.get(plot).unwrap().district.is_none() {
             s.game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged: false,
             });
         }

@@ -1,6 +1,7 @@
 //! Synthetic public-rules scenarios: these establish simulator behavior, not native parity.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 
 use c6_sim::{
     civilization::{self, traits},
@@ -110,7 +111,7 @@ fn seowon_observatory_hansa_and_acropolis_override_their_actual_context() {
     g.players.get_mut(p).unwrap().civilization = "maya".into();
     g.board.get_mut(free).unwrap().terrain = Terrain::Grassland;
     g.board.get_mut(free).unwrap().improvement = Some(Improvement {
-        kind: "plantation".into(),
+        kind: ImprovementKind::Plantation,
         pillaged: false,
     });
     assert_eq!(
@@ -198,7 +199,7 @@ fn mali_production_desert_and_mine_effects_are_conditional() {
     g.board.get_mut(plot).unwrap().terrain = Terrain::Desert;
     g.board.get_mut(plot).unwrap().hills = true;
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     let mali = query::tile_yields(&rules, &g, plot);
@@ -265,7 +266,7 @@ fn mountain_working_and_maori_civic_scaling_are_actual_tile_queries() {
         .extend(["mercantilism".into(), "conservation".into()]);
     assert_eq!(query::tile_yields(&rules, &g, plot).production, early + 300);
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "lumber_mill".into(),
+        kind: ImprovementKind::LumberMill,
         pillaged: false,
     });
     assert_eq!(
@@ -357,11 +358,11 @@ fn chemamull_appeal_placement_rounding_and_flight_are_real_yields() {
     let (rules, mut g, p, c) = fixture("mapuche", "lautaro");
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
     g.board.get_mut(plot).unwrap().appeal = 3;
-    assert!(traits::validate_improvement(&rules, &g, p, plot, "chemamull").is_err());
+    assert!(traits::validate_improvement(&rules, &g, p, plot, ImprovementKind::Chemamull).is_err());
     g.board.get_mut(plot).unwrap().appeal = 5;
-    assert!(traits::validate_improvement(&rules, &g, p, plot, "chemamull").is_ok());
+    assert!(traits::validate_improvement(&rules, &g, p, plot, ImprovementKind::Chemamull).is_ok());
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "chemamull".into(),
+        kind: ImprovementKind::Chemamull,
         pillaged: false,
     });
     assert_eq!(query::tile_yields(&rules, &g, plot).culture, 300);
@@ -386,9 +387,11 @@ fn chemamull_appeal_placement_rounding_and_flight_are_real_yields() {
 fn open_air_museum_terrain_diversity_loyalty_and_one_per_city() {
     let (rules, mut g, p, c) = fixture("sweden", "kristina");
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
-    assert!(traits::validate_improvement(&rules, &g, p, plot, "open_air_museum").is_ok());
+    assert!(
+        traits::validate_improvement(&rules, &g, p, plot, ImprovementKind::OpenAirMuseum).is_ok()
+    );
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "open_air_museum".into(),
+        kind: ImprovementKind::OpenAirMuseum,
         pillaged: false,
     });
     assert_eq!(query::tile_yields(&rules, &g, plot).culture, 200);
@@ -409,7 +412,7 @@ fn open_air_museum_terrain_diversity_loyalty_and_one_per_city() {
             &g,
             p,
             g.cities.get(c).unwrap().plot,
-            "open_air_museum"
+            ImprovementKind::OpenAirMuseum
         )
         .is_err()
     );
@@ -428,7 +431,7 @@ fn open_air_museum_terrain_diversity_loyalty_and_one_per_city() {
             &g,
             p,
             g.cities.get(c).unwrap().plot,
-            "open_air_museum"
+            ImprovementKind::OpenAirMuseum
         )
         .is_err()
     );

@@ -646,13 +646,13 @@ fn placed_wonders_require_consistent_unique_city_links() {
     let mut invalid = serde_json::to_value(game.board.get(plot).unwrap()).unwrap();
     invalid["wonder"] = serde_json::json!("unknown");
     assert!(serde_json::from_value::<c6_sim::model::Plot>(invalid).is_err());
-    let mut game = sim.game.clone();
-    game.board.get_mut(plot).unwrap().wonder = None;
-    game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
-        kind: format!("wonder:{kind}").into(),
-        pillaged: false,
+    let mut invalid = serde_json::to_value(game.board.get(plot).unwrap()).unwrap();
+    invalid["wonder"] = serde_json::Value::Null;
+    invalid["improvement"] = serde_json::json!({
+        "kind": format!("wonder:{kind}"),
+        "pillaged": false,
     });
-    assert!(validate_game(&sim.rules, &game).is_err());
+    assert!(serde_json::from_value::<c6_sim::model::Plot>(invalid).is_err());
 }
 
 #[test]

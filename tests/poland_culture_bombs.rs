@@ -1,5 +1,6 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, Simulator,
@@ -547,7 +548,7 @@ fn culture_allies_are_protected_and_jadwiga_is_separate_from_polish_identity() {
         GameEvent::ImprovementBuilt {
             actor: POLAND,
             plot: TRIGGER,
-            kind: "fort".into(),
+            kind: ImprovementKind::Fort,
         },
     );
     assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(POLAND));

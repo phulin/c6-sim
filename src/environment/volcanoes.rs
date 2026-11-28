@@ -513,6 +513,7 @@ pub(super) fn volcanic_footprint(game: &Game, epicenter: PlotId, severity: u32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ImprovementKind;
     use crate::{
         hex::Board,
         rng::Rng,
@@ -648,7 +649,7 @@ mod tests {
             tile.original_vegetation = crate::vegetation::initial(feature);
         }
         game.board.get_mut(woods).unwrap().improvement = Some(Improvement {
-            kind: "lumber_mill".into(),
+            kind: ImprovementKind::LumberMill,
             pillaged: false,
         });
         game.systems.environment.hazards.insert(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     Command, Simulator,
     ids::{PlotId, UnitId},
@@ -390,7 +391,7 @@ fn rate_samples_purchased_deposits_independently_of_other_income() {
         Some(crate::model::WonderKind::Pyramids);
     for plot in [improved, no_owning_city] {
         game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-            kind: "oil_well".into(),
+            kind: ImprovementKind::OilWell,
             pillaged: false,
         });
     }

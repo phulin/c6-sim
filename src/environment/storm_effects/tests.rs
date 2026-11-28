@@ -52,9 +52,9 @@ fn add_city(game: &mut Game, owner: PlayerId) -> CityId {
     city
 }
 
-fn set_improvement(game: &mut Game, key: &str) {
+fn set_improvement(game: &mut Game, kind: ImprovementKind) {
     game.board.get_mut(OUTLYING).unwrap().improvement = Some(Improvement {
-        kind: key.into(),
+        kind,
         pillaged: false,
     });
 }
@@ -381,7 +381,7 @@ fn hurricane_lowland_overrides_are_unscaled_on_half_strength_passes() {
         let mut game = fixture(&rules, 1);
         let owner = game.active_player;
         let city = add_city(&mut game, owner);
-        set_improvement(&mut game, "farm");
+        set_improvement(&mut game, ImprovementKind::Farm);
         let district = set_district(
             &mut game,
             city,
@@ -504,19 +504,49 @@ fn defensible_district_skips_single_building_damage_but_allows_district_damage()
 fn improvement_destruction_respects_ownership_liang_and_impassable_resistance() {
     let rules = Ruleset::stock();
     for (key, owned, protected, terrain, expected) in [
-        ("farm", false, false, Terrain::Grassland, Some(false)),
-        ("farm", true, true, Terrain::Grassland, Some(false)),
-        ("farm", true, false, Terrain::Grassland, None),
-        ("great_wall", true, false, Terrain::Grassland, Some(true)),
-        ("ski_resort", true, false, Terrain::Mountain, Some(false)),
         (
-            "mountain_tunnel",
+            ImprovementKind::Farm,
+            false,
+            false,
+            Terrain::Grassland,
+            Some(false),
+        ),
+        (
+            ImprovementKind::Farm,
+            true,
+            true,
+            Terrain::Grassland,
+            Some(false),
+        ),
+        (ImprovementKind::Farm, true, false, Terrain::Grassland, None),
+        (
+            ImprovementKind::GreatWall,
+            true,
+            false,
+            Terrain::Grassland,
+            Some(true),
+        ),
+        (
+            ImprovementKind::SkiResort,
             true,
             false,
             Terrain::Mountain,
             Some(false),
         ),
-        ("qhapaq_nan", true, false, Terrain::Mountain, Some(false)),
+        (
+            ImprovementKind::MountainTunnel,
+            true,
+            false,
+            Terrain::Mountain,
+            Some(false),
+        ),
+        (
+            ImprovementKind::QhapaqNan,
+            true,
+            false,
+            Terrain::Mountain,
+            Some(false),
+        ),
     ] {
         let mut game = fixture(&rules, 8);
         let owner = game.active_player;

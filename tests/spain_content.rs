@@ -1,4 +1,5 @@
 //! Independent public-documentation profile, not native Civ VI parity.
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -122,13 +123,13 @@ fn unit(g: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
     g.players.get_mut(owner).unwrap().units.push(id);
     id
 }
-fn mission(g: &mut Game, city: CityId, plot: PlotId, kind: &str) {
+fn mission(g: &mut Game, city: CityId, plot: PlotId, kind: ImprovementKind) {
     let owner = g.cities.get(city).unwrap().owner;
     g.cities.get_mut(city).unwrap().territory.insert(plot);
     let tile = g.board.get_mut(plot).unwrap();
     tile.owner = Some(owner);
     tile.improvement = Some(Improvement {
-        kind: kind.into(),
+        kind,
         pillaged: false,
     });
 }
@@ -224,7 +225,7 @@ fn treasure_fleet_final_routes_baseline_tripled_domestic_and_international() {
 fn mission_yields_research_and_district_replacements_use_installed_definition() {
     let (mut r, mut g, c) = scenario();
     let plot = PlotId(56);
-    mission(&mut g, c[1], plot, "mission");
+    mission(&mut g, c[1], plot, ImprovementKind::Mission);
     assert_eq!(
         delta(&r, &g, plot),
         Yields {
@@ -274,7 +275,7 @@ fn mission_yields_research_and_district_replacements_use_installed_definition() 
     g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Placed;
     assert_eq!(delta(&r, &g, plot).science, 400);
     // No runtime content-key dispatch: scale and rename, remove original definition.
-    let mut custom = r.improvements.remove("mission").unwrap();
+    let mut custom = r.improvements.remove(ImprovementKind::Mission).unwrap();
     custom.effects = vec![ImprovementEffect::CivicYields {
         civic: "cultural_heritage".into(),
         yields: Yields {
@@ -283,14 +284,14 @@ fn mission_yields_research_and_district_replacements_use_installed_definition() 
         },
     }];
     custom.adjacency_effects.clear();
-    r.improvements.insert("research_garden".into(), custom);
+    r.improvements.insert(ImprovementKind::Fort, custom);
     g.board
         .get_mut(plot)
         .unwrap()
         .improvement
         .as_mut()
         .unwrap()
-        .kind = "research_garden".into();
+        .kind = ImprovementKind::Fort;
     assert_eq!(
         delta(&r, &g, plot),
         Yields {
@@ -300,7 +301,7 @@ fn mission_yields_research_and_district_replacements_use_installed_definition() 
         }
     );
     r.improvements
-        .get_mut("research_garden")
+        .get_mut(ImprovementKind::Fort)
         .unwrap()
         .effects
         .clear();
@@ -323,8 +324,8 @@ fn mission_current_capital_yields_original_capital_loyalty_and_captured_owner() 
         .geography
         .continents
         .insert(PlotId(57), ContinentId(1));
-    mission(&mut g, c[1], plot, "mission");
-    mission(&mut g, c[1], PlotId(58), "mission");
+    mission(&mut g, c[1], plot, ImprovementKind::Mission);
+    mission(&mut g, c[1], PlotId(58), ImprovementKind::Mission);
     assert_eq!(civilization::complete::loyalty(&r, &g, c[1]), 2);
     assert_eq!(delta(&r, &g, plot).food, 100);
     g.players.get_mut(A).unwrap().capital = Some(c[1]);
@@ -387,7 +388,7 @@ fn mission_commands_education_unlock_and_features_rejected_transactionally() {
     ] {
         let (r, mut g, c) = scenario();
         let plot = PlotId(56);
-        mission(&mut g, c[1], plot, "mission");
+        mission(&mut g, c[1], plot, ImprovementKind::Mission);
         g.board.get_mut(plot).unwrap().improvement = None;
         g.board.get_mut(plot).unwrap().feature = feature;
         let builder = unit(&mut g, A, "builder", plot);
@@ -404,7 +405,7 @@ fn mission_commands_education_unlock_and_features_rejected_transactionally() {
         let command = Command::ImproveTile {
             builder,
             plot,
-            improvement: "mission".into(),
+            improvement: ImprovementKind::Mission,
         };
         assert!(s.validate(A, &command).is_err());
         s.game
@@ -427,7 +428,7 @@ fn mission_commands_education_unlock_and_features_rejected_transactionally() {
                     .as_ref()
                     .unwrap()
                     .kind,
-                "mission"
+                ImprovementKind::Mission
             );
         } else {
             let before = s.snapshot_json().unwrap();
@@ -855,11 +856,15 @@ fn mission_definition_pillage_scales_and_credits_faith_during_anarchy() {
         for (renamed, amount, raid) in [(false, 25, false), (true, 40, false), (true, 40, true)] {
             let (mut r, mut g, c) = scenario();
             let plot = PlotId(60);
-            let kind = if renamed { "custom_mission" } else { "mission" };
+            let kind = if renamed {
+                ImprovementKind::TradingDome
+            } else {
+                ImprovementKind::Mission
+            };
             if renamed {
-                let mut d = r.improvements.remove("mission").unwrap();
+                let mut d = r.improvements.remove(ImprovementKind::Mission).unwrap();
                 d.pillage_reward = Some(tactics::Plunder::Faith(amount));
-                r.improvements.insert(kind.into(), d);
+                r.improvements.insert(kind, d);
             }
             mission(&mut g, c[2], plot, kind);
             let id = unit(&mut g, A, "conquistador", plot);
@@ -1129,8 +1134,11 @@ fn mission_pillage_damages_with_an_omitted_or_zero_reward() {
     for reward in [None, Some(tactics::Plunder::None)] {
         let (mut r, mut g, c) = scenario();
         let plot = PlotId(60);
-        mission(&mut g, c[2], plot, "mission");
-        r.improvements.get_mut("mission").unwrap().pillage_reward = reward;
+        mission(&mut g, c[2], plot, ImprovementKind::Mission);
+        r.improvements
+            .get_mut(ImprovementKind::Mission)
+            .unwrap()
+            .pillage_reward = reward;
         let id = unit(&mut g, A, "conquistador", plot);
         g.diplomacy.relation_mut(A, B).at_war = true;
         let mut s = Simulator {
@@ -1215,7 +1223,7 @@ fn worked_mission_collected_in_actual_owner_settlement() {
     // Keep the six-population city Content to isolate the Mission's yields.
     g.cities.get_mut(c[1]).unwrap().amenities_bonus = 3;
     g.systems.geography.continents.insert(plot, ContinentId(1));
-    mission(&mut g, c[1], plot, "mission");
+    mission(&mut g, c[1], plot, ImprovementKind::Mission);
     g.players
         .get_mut(A)
         .unwrap()

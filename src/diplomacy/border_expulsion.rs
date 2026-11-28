@@ -1107,6 +1107,7 @@ fn relocate_stock_unit(
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         MovementPoints,
         content::stock_ruleset,
@@ -1457,7 +1458,7 @@ mod tests {
             let tile = game.board.get_mut(plot).unwrap();
             tile.owner = Some(VISITOR);
             tile.improvement = Some(Improvement {
-                kind: "airstrip".into(),
+                kind: ImprovementKind::Airstrip,
                 pillaged: false,
             });
             game.players.get_mut(VISITOR).unwrap().visible.insert(plot);
@@ -1509,7 +1510,7 @@ mod tests {
         assert!(has_open_borders(&rules, &game, FORMER_OPPONENT, VISITOR));
         game.players.get_mut(VISITOR).unwrap().discovered = [PlotId(2), destination].into();
         game.board.get_mut(destination).unwrap().improvement = Some(Improvement {
-            kind: "fort".into(),
+            kind: ImprovementKind::Fort,
             pillaged: false,
         });
 

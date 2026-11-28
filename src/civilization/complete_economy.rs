@@ -3,6 +3,7 @@ use super::*;
 use crate::civilization::traits::{CityYieldTraits, trait_check};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use std::cell::LazyCell;
 
 pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
@@ -37,7 +38,7 @@ pub(crate) fn plot_yields_for(
         tiles
     });
     let neighbors = || adjacent.iter().flatten().copied();
-    let adjacent_improvement = |kind: &str| {
+    let adjacent_improvement = |kind: ImprovementKind| {
         neighbors()
             .filter(|t| {
                 t.improvement
@@ -61,10 +62,10 @@ pub(crate) fn plot_yields_for(
             .improvement
             .as_ref()
             .filter(|i| !i.pillaged)
-            .map(|i| i.kind.as_str())
+            .map(|i| i.kind)
         {
-            Some("farm" | "camp") => y(2, 0, 0, 0, 0, 0),
-            Some("mine" | "lumber_mill") => y(0, 2, 0, 0, 0, 0),
+            Some(ImprovementKind::Farm | ImprovementKind::Camp) => y(2, 0, 0, 0, 0, 0),
+            Some(ImprovementKind::Mine | ImprovementKind::LumberMill) => y(0, 2, 0, 0, 0, 0),
             _ => Yields::ZERO,
         };
     }
@@ -75,12 +76,12 @@ pub(crate) fn plot_yields_for(
             .is_some_and(|d| d.class == ResourceClass::Luxury)
         && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
         && (adjacent_district(DistrictKind::TheaterSquare) > 0
-            || adjacent_improvement("chateau") > 0)
+            || adjacent_improvement(ImprovementKind::Chateau) > 0)
     {
         out.culture += 200;
     }
     if let Some(i) = t.improvement.as_ref().filter(|i| !i.pillaged) {
-        if has(Trait::Mayab) && i.kind == "farm" {
+        if has(Trait::Mayab) && i.kind == ImprovementKind::Farm {
             out.production += 100
                 * neighbors()
                     .filter_map(|t| t.district)
@@ -92,7 +93,7 @@ pub(crate) fn plot_yields_for(
                     .count() as i32;
         }
         if has(Trait::TaSeti)
-            && i.kind == "mine"
+            && i.kind == ImprovementKind::Mine
             && let Some(d) = t.resource.as_deref().and_then(|k| r.resources.get(k))
         {
             out += match d.class {
@@ -100,7 +101,7 @@ pub(crate) fn plot_yields_for(
                 ResourceClass::Bonus | ResourceClass::Luxury => y(0, 0, 2, 0, 0, 0),
             };
         }
-        if has(Trait::GrandBarays) && i.kind == "farm" {
+        if has(Trait::GrandBarays) && i.kind == ImprovementKind::Farm {
             out += y(
                 2 * i32::from(adjacent_district(DistrictKind::Aqueduct) > 0),
                 0,
@@ -111,8 +112,8 @@ pub(crate) fn plot_yields_for(
             );
         }
 
-        match i.kind.as_str() {
-            "terrace_farm" => {
+        match i.kind {
+            ImprovementKind::TerraceFarm => {
                 out += y(
                     neighbors()
                         .filter(|t| t.terrain == Terrain::Mountain)
@@ -128,7 +129,8 @@ pub(crate) fn plot_yields_for(
                 } else {
                     i32::from(t.river || neighbors().any(|t| t.terrain == Terrain::Coast))
                 };
-                let farms = adjacent_improvement("terrace_farm") + adjacent_improvement("farm");
+                let farms = adjacent_improvement(ImprovementKind::TerraceFarm)
+                    + adjacent_improvement(ImprovementKind::Farm);
                 out += y(
                     if p.technologies.contains("replaceable_parts") {
                         farms
@@ -144,11 +146,11 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "outback_station" => {
+            ImprovementKind::OutbackStation => {
                 out += y(
-                    adjacent_improvement("pasture"),
+                    adjacent_improvement(ImprovementKind::Pasture),
                     if p.technologies.contains("steam_power") {
-                        adjacent_improvement("outback_station") / 2
+                        adjacent_improvement(ImprovementKind::OutbackStation) / 2
                     } else {
                         0
                     },
@@ -158,12 +160,12 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
                 if p.civics.contains("rapid_deployment") {
-                    out.food += adjacent_improvement("outback_station") / 2 * 100;
+                    out.food += adjacent_improvement(ImprovementKind::OutbackStation) / 2 * 100;
                 }
             }
-            "hacienda" => {
-                let plantations = adjacent_improvement("plantation");
-                let haciendas = adjacent_improvement("hacienda");
+            ImprovementKind::Hacienda => {
+                let plantations = adjacent_improvement(ImprovementKind::Plantation);
+                let haciendas = adjacent_improvement(ImprovementKind::Hacienda);
                 out += y(
                     if p.technologies.contains("replaceable_parts") {
                         plantations
@@ -181,8 +183,8 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "plantation" => {
-                let n = adjacent_improvement("hacienda");
+            ImprovementKind::Plantation => {
+                let n = adjacent_improvement(ImprovementKind::Hacienda);
                 out.production += 100
                     * if p.civics.contains("rapid_deployment") {
                         n
@@ -190,21 +192,21 @@ pub(crate) fn plot_yields_for(
                         n / 2
                     };
             }
-            "great_wall" => {
+            ImprovementKind::GreatWall => {
                 out += y(
                     0,
                     0,
-                    2 * adjacent_improvement("great_wall"),
+                    2 * adjacent_improvement(ImprovementKind::GreatWall),
                     0,
                     if p.technologies.contains("castles") {
-                        2 * adjacent_improvement("great_wall")
+                        2 * adjacent_improvement(ImprovementKind::GreatWall)
                     } else {
                         0
                     },
                     0,
                 );
             }
-            "mekewap" => {
+            ImprovementKind::Mekewap => {
                 let bonus = neighbors()
                     .filter(|t| {
                         t.resource
@@ -239,7 +241,7 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "sphinx" => {
+            ImprovementKind::Sphinx => {
                 out += y(
                     0,
                     0,
@@ -250,7 +252,7 @@ pub(crate) fn plot_yields_for(
                     2 * i32::from(neighbors().any(|t| t.wonder.is_some())),
                 );
             }
-            "rock_hewn_church" => {
+            ImprovementKind::RockHewnChurch => {
                 out += y(
                     0,
                     0,
@@ -262,7 +264,7 @@ pub(crate) fn plot_yields_for(
                         .count() as i32,
                 );
             }
-            "chateau" => {
+            ImprovementKind::Chateau => {
                 out += y(
                     0,
                     0,
@@ -277,9 +279,9 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "stepwell" => {
+            ImprovementKind::Stepwell => {
                 out += y(
-                    i32::from(adjacent_improvement("farm") > 0)
+                    i32::from(adjacent_improvement(ImprovementKind::Farm) > 0)
                         + i32::from(p.civics.contains("professional_sports")),
                     0,
                     0,
@@ -289,9 +291,9 @@ pub(crate) fn plot_yields_for(
                         + i32::from(p.civics.contains("feudalism")),
                 );
             }
-            "kampung" => {
+            ImprovementKind::Kampung => {
                 out += y(
-                    adjacent_improvement("fishing_boats"),
+                    adjacent_improvement(ImprovementKind::FishingBoats),
                     i32::from(p.civics.contains("civil_engineering")),
                     0,
                     0,
@@ -299,8 +301,8 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "polder" => {
-                let n = adjacent_improvement("polder");
+            ImprovementKind::Polder => {
+                let n = adjacent_improvement(ImprovementKind::Polder);
                 out += y(
                     n * if p.technologies.contains("replaceable_parts") {
                         2
@@ -322,7 +324,7 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "nubian_pyramid" => {
+            ImprovementKind::NubianPyramid => {
                 out += y(
                     i32::from(neighbors().any(|t| t.city.is_some())),
                     adjacent_district(DistrictKind::IndustrialZone),
@@ -333,7 +335,7 @@ pub(crate) fn plot_yields_for(
                     adjacent_district(DistrictKind::HolySite),
                 );
             }
-            "pairidaeza" => {
+            ImprovementKind::Pairidaeza => {
                 out += y(
                     0,
                     0,
@@ -346,7 +348,7 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "golf_course" => {
+            ImprovementKind::GolfCourse => {
                 out += y(
                     0,
                     0,
@@ -357,14 +359,14 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "kurgan" => {
+            ImprovementKind::Kurgan => {
                 out += y(
                     0,
                     0,
                     0,
                     0,
                     0,
-                    adjacent_improvement("pasture")
+                    adjacent_improvement(ImprovementKind::Pasture)
                         * (if p.technologies.contains("stirrups") {
                             2
                         } else {
@@ -372,7 +374,7 @@ pub(crate) fn plot_yields_for(
                         }),
                 );
             }
-            "ziggurat" => {
+            ImprovementKind::Ziggurat => {
                 out += y(
                     0,
                     0,
@@ -382,7 +384,7 @@ pub(crate) fn plot_yields_for(
                     0,
                 );
             }
-            "ice_hockey_rink" => {
+            ImprovementKind::IceHockeyRink => {
                 let n = neighbors()
                     .filter(|t| matches!(t.terrain, Terrain::Tundra | Terrain::Snow))
                     .count() as i32;
@@ -446,7 +448,7 @@ pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
                     !i.pillaged
                         && r.resources
                             .get(key)
-                            .is_some_and(|d| i.kind == d.improvement)
+                            .is_some_and(|d| Some(i.kind) == d.improvement)
                 })
             {
                 *copies.entry(key).or_default() += 1;
@@ -844,7 +846,7 @@ pub(crate) fn district_adjacency_with_sources(
                 g.board.get(**id).is_some_and(|t| {
                     t.improvement
                         .as_ref()
-                        .is_some_and(|i| i.kind == "farm" && !i.pillaged)
+                        .is_some_and(|i| i.kind == ImprovementKind::Farm && !i.pillaged)
                 })
             })
             .count() as i32;
@@ -880,7 +882,7 @@ pub(crate) fn district_adjacency_with_sources(
             .filter(|t| {
                 t.improvement
                     .as_ref()
-                    .is_some_and(|i| i.kind == "mine" && !i.pillaged)
+                    .is_some_and(|i| i.kind == ImprovementKind::Mine && !i.pillaged)
             })
             .count() as i32;
         let quarries = ns
@@ -888,7 +890,7 @@ pub(crate) fn district_adjacency_with_sources(
             .filter(|t| {
                 t.improvement
                     .as_ref()
-                    .is_some_and(|i| i.kind == "quarry" && !i.pillaged)
+                    .is_some_and(|i| i.kind == ImprovementKind::Quarry && !i.pillaged)
             })
             .count() as i32;
         let strategic = ns
@@ -959,7 +961,7 @@ pub(crate) fn district_adjacency_with_sources(
                     g.board.get(**id).is_some_and(|t| {
                         t.improvement
                             .as_ref()
-                            .is_some_and(|i| i.kind == "mine" && !i.pillaged)
+                            .is_some_and(|i| i.kind == ImprovementKind::Mine && !i.pillaged)
                     })
                 })
                 .count() as i32;
@@ -995,7 +997,7 @@ pub fn production_percent(r: &Ruleset, g: &Game, id: CityId, item: &Production) 
             g.board.get(*id).is_some_and(|t| {
                 t.improvement
                     .as_ref()
-                    .is_some_and(|i| i.kind == "nubian_pyramid" && !i.pillaged)
+                    .is_some_and(|i| i.kind == ImprovementKind::NubianPyramid && !i.pillaged)
             })
         })
     {
@@ -1099,15 +1101,15 @@ pub(crate) fn unique_housing_sources(
     for &id in &c.territory {
         if let Some(improvement) = g.board.get(id).and_then(|t| t.improvement.as_ref())
             && !improvement.pillaged
-            && match improvement.kind.as_str() {
-                "stepwell" => p.technologies.contains("sanitation"),
-                "mekewap" => p.civics.contains("civil_service"),
-                "kampung" => p.technologies.contains("mass_production"),
+            && match improvement.kind {
+                ImprovementKind::Stepwell => p.technologies.contains("sanitation"),
+                ImprovementKind::Mekewap => p.civics.contains("civil_service"),
+                ImprovementKind::Kampung => p.technologies.contains("mass_production"),
                 _ => false,
             }
         {
             evaluation.add(
-                HousingSource::UniqueImprovement(id, &improvement.kind),
+                HousingSource::UniqueImprovement(id, improvement.kind),
                 HousingEffect::Flat(1),
             );
         }
@@ -1184,7 +1186,7 @@ pub fn improvement_tourism(g: &Game, id: PlotId) -> i32 {
         .into_iter()
         .filter_map(|id| g.board.get(id))
         .collect();
-    let adjacent = |kind: &str| {
+    let adjacent = |kind: ImprovementKind| {
         ns.iter()
             .filter(|t| {
                 t.improvement
@@ -1200,52 +1202,54 @@ pub fn improvement_tourism(g: &Game, id: PlotId) -> i32 {
             .filter(|d| d.kind == kind && crate::production::district_operational(d))
             .count() as i32
     };
-    let amount = match i.kind.as_str() {
-        "sphinx" => {
+    let amount = match i.kind {
+        ImprovementKind::Sphinx => {
             1 + i32::from(t.feature == Some(Feature::Floodplains))
                 + i32::from(p.civics.contains("natural_history"))
         }
-        "great_wall" => {
+        ImprovementKind::GreatWall => {
             if p.technologies.contains("castles") {
-                2 * adjacent("great_wall")
+                2 * adjacent(ImprovementKind::GreatWall)
             } else {
                 0
             }
         }
-        "chateau" => 2 + 2 * ns.iter().filter(|t| t.wonder.is_some()).count() as i32,
-        "pairidaeza" => {
+        ImprovementKind::Chateau => 2 + 2 * ns.iter().filter(|t| t.wonder.is_some()).count() as i32,
+        ImprovementKind::Pairidaeza => {
             1 + districts(DistrictKind::HolySite)
                 + districts(DistrictKind::Lavra)
                 + districts(DistrictKind::TheaterSquare)
                 + districts(DistrictKind::Acropolis)
                 + i32::from(p.civics.contains("diplomatic_service"))
         }
-        "golf_course" => {
+        ImprovementKind::GolfCourse => {
             districts(DistrictKind::CityCenter)
                 + districts(DistrictKind::EntertainmentComplex)
                 + districts(DistrictKind::StreetCarnival)
                 + districts(DistrictKind::Hippodrome)
         }
-        "ziggurat" => i32::from(t.river) + i32::from(p.civics.contains("natural_history")),
-        "ice_hockey_rink" => ns
+        ImprovementKind::Ziggurat => {
+            i32::from(t.river) + i32::from(p.civics.contains("natural_history"))
+        }
+        ImprovementKind::IceHockeyRink => ns
             .iter()
             .filter(|t| matches!(t.terrain, Terrain::Tundra | Terrain::Snow))
             .count() as i32,
-        "rock_hewn_church" => {
+        ImprovementKind::RockHewnChurch => {
             1 + ns
                 .iter()
                 .filter(|t| t.hills || t.terrain == Terrain::Mountain)
                 .count() as i32
         }
-        "kurgan" => {
-            1 + adjacent("pasture")
+        ImprovementKind::Kurgan => {
+            1 + adjacent(ImprovementKind::Pasture)
                 * (if p.technologies.contains("stirrups") {
                     2
                 } else {
                     1
                 })
         }
-        "kampung" => ns
+        ImprovementKind::Kampung => ns
             .iter()
             .filter(|t| {
                 t.resource.as_deref().is_some_and(|key| {
@@ -1291,7 +1295,7 @@ pub fn validate_improvement(
     g: &Game,
     actor: PlayerId,
     plot: PlotId,
-    kind: &str,
+    kind: ImprovementKind,
 ) -> Result<(), String> {
     crate::engine::workers::placement_truth(r, g, actor, plot, kind).map_err(str::to_owned)
 }
@@ -1333,14 +1337,14 @@ mod tests {
             feature: Some(Feature::Floodplains),
             resource: Some("wine".into()),
             improvement: Some(Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged: false,
             }),
             ..Plot::default()
         };
         let other = PlotId(1);
         game.board.get_mut(other).unwrap().improvement = Some(Improvement {
-            kind: "chateau".into(),
+            kind: ImprovementKind::Chateau,
             pillaged: false,
         });
 

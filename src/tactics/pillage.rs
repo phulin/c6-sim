@@ -2,27 +2,30 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::modifier::{PillageRewardChannel, pillage_reward_percent};
 pub use crate::rules::Plunder;
 use crate::yields::Yields;
 /// The district or improvement a pillage damages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PillageSource<'a> {
+pub enum PillageSource {
     District(DistrictKind),
-    Improvement(&'a str),
+    Improvement(ImprovementKind),
+    Route,
 }
 
-impl PillageSource<'_> {
+impl PillageSource {
     fn is_district(self) -> bool {
         matches!(self, Self::District(_))
     }
 }
 
 /// Base plunder amounts for installed stock districts and improvements.
-pub fn plunder(source: PillageSource<'_>) -> Option<Plunder> {
+pub fn plunder(source: PillageSource) -> Option<Plunder> {
     match source {
         PillageSource::District(kind) => district_plunder(kind),
         PillageSource::Improvement(kind) => improvement_plunder(kind),
+        PillageSource::Route => Some(Plunder::None),
     }
 }
 
@@ -59,21 +62,63 @@ fn district_plunder(kind: DistrictKind) -> Option<Plunder> {
     })
 }
 
-fn improvement_plunder(kind: &str) -> Option<Plunder> {
+fn improvement_plunder(kind: ImprovementKind) -> Option<Plunder> {
     use Plunder::*;
     Some(match kind {
-        "route" | "feitoria" | "fort" | "roman_fort" | "airstrip" | "missile_silo"
-        | "ski_resort" | "pa" => None,
-        "farm" | "fishing_boats" | "fishery" | "city_park" | "seastead" | "ice_hockey_rink"
-        | "terrace_farm" | "golf_course" | "kampung" | "stepwell" | "outback_station"
-        | "mekewap" | "cahokia_mounds" | "hacienda" => Healing(50),
-        "quarry" | "plantation" | "alcazar" | "colossal_head" | "kurgan" | "monastery"
-        | "mahavihara" | "moai" | "nazca_line" | "nubian_pyramid" | "rock_hewn_church"
-        | "sphinx" | "pasture" | "camp" | "chateau" | "open_air_museum" | "polder"
-        | "chemamull" | "pairidaeza" | "batey" => Faith(25),
-        "mine" | "lumber_mill" | "oil_well" | "offshore_oil_rig" | "solar_farm" | "wind_farm"
-        | "offshore_wind_farm" | "geothermal_plant" | "seaside_resort" | "great_wall"
-        | "ziggurat" | "industry" | "corporation" => Gold(50),
+        ImprovementKind::Feitoria
+        | ImprovementKind::Fort
+        | ImprovementKind::RomanFort
+        | ImprovementKind::Airstrip
+        | ImprovementKind::MissileSilo
+        | ImprovementKind::SkiResort
+        | ImprovementKind::Pa => None,
+        ImprovementKind::Farm
+        | ImprovementKind::FishingBoats
+        | ImprovementKind::Fishery
+        | ImprovementKind::CityPark
+        | ImprovementKind::Seastead
+        | ImprovementKind::IceHockeyRink
+        | ImprovementKind::TerraceFarm
+        | ImprovementKind::GolfCourse
+        | ImprovementKind::Kampung
+        | ImprovementKind::Stepwell
+        | ImprovementKind::OutbackStation
+        | ImprovementKind::Mekewap
+        | ImprovementKind::CahokiaMounds
+        | ImprovementKind::Hacienda => Healing(50),
+        ImprovementKind::Quarry
+        | ImprovementKind::Plantation
+        | ImprovementKind::Alcazar
+        | ImprovementKind::ColossalHead
+        | ImprovementKind::Kurgan
+        | ImprovementKind::Monastery
+        | ImprovementKind::Mahavihara
+        | ImprovementKind::Moai
+        | ImprovementKind::NazcaLine
+        | ImprovementKind::NubianPyramid
+        | ImprovementKind::RockHewnChurch
+        | ImprovementKind::Sphinx
+        | ImprovementKind::Pasture
+        | ImprovementKind::Camp
+        | ImprovementKind::Chateau
+        | ImprovementKind::OpenAirMuseum
+        | ImprovementKind::Polder
+        | ImprovementKind::Chemamull
+        | ImprovementKind::Pairidaeza
+        | ImprovementKind::Batey => Faith(25),
+        ImprovementKind::Mine
+        | ImprovementKind::LumberMill
+        | ImprovementKind::OilWell
+        | ImprovementKind::OffshoreOilRig
+        | ImprovementKind::SolarFarm
+        | ImprovementKind::WindFarm
+        | ImprovementKind::OffshoreWindFarm
+        | ImprovementKind::GeothermalPlant
+        | ImprovementKind::SeasideResort
+        | ImprovementKind::GreatWall
+        | ImprovementKind::Ziggurat
+        | ImprovementKind::Industry
+        | ImprovementKind::Corporation => Gold(50),
         _ => return Option::None,
     })
 }
@@ -112,7 +157,7 @@ pub fn pillage_reward(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    source: PillageSource<'_>,
+    source: PillageSource,
 ) -> Option<(Yields, i32)> {
     reward_for(rules, source)
         .map(|reward| scale_reward(rules, game, actor, reward, source.is_district()))
@@ -145,20 +190,20 @@ pub(super) fn scale_reward(
     (yields, healing)
 }
 
-pub(super) fn reward_for(rules: &Ruleset, source: PillageSource<'_>) -> Option<Plunder> {
+pub(super) fn reward_for(rules: &Ruleset, source: PillageSource) -> Option<Plunder> {
     match source {
         PillageSource::District(DistrictKind::Oppidum) => None,
         PillageSource::District(kind) => district_plunder(kind)
             .or_else(|| district_plunder(rules.district_base(kind)))
             .or_else(|| crate::canals::is_canal(rules, kind).then_some(Plunder::Gold(50))),
-        PillageSource::Improvement("route") => Some(Plunder::None),
+        PillageSource::Route => Some(Plunder::None),
         PillageSource::Improvement(kind) => rules
             .improvements
             .get(kind)
             .and_then(|d| d.pillage_reward)
             .or_else(|| improvement_plunder(kind))
             .or_else(|| {
-                let family = improvement_base(rules, kind);
+                let family = rules.improvement_base(kind);
                 rules
                     .improvements
                     .get(family)
@@ -236,18 +281,8 @@ fn building_is_exposed(
     present
 }
 
-/// The improvement a unique improvement replaces, or the improvement itself.
-pub(super) fn improvement_base<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
-    rules
-        .unique_content
-        .items
-        .get(kind)
-        .and_then(|u| u.replaces.as_deref())
-        .unwrap_or(kind)
-}
-
 fn improvement_target_reward(rules: &Ruleset, improvement: &Improvement) -> Option<Plunder> {
-    let kind = improvement.kind.as_str();
+    let kind = improvement.kind;
     if improvement.pillaged || rules.improvements.get(kind).is_none_or(|d| !d.can_pillage) {
         return None;
     }
@@ -274,7 +309,7 @@ pub(crate) fn neutral_engineer_infrastructure(tile: &Plot) -> bool {
         && tile
             .improvement
             .as_ref()
-            .is_some_and(|i| matches!(i.kind.as_str(), "fort" | "airstrip"))
+            .is_some_and(|i| matches!(i.kind, ImprovementKind::Fort | ImprovementKind::Airstrip))
 }
 
 pub(crate) struct Plan {
@@ -411,7 +446,7 @@ pub(crate) fn repair_allowed(
                         && crate::diplomacy::suzerain(game, owner) == Some(actor)
                 }
                 _ => {
-                    !(crate::environment::drought_affects_improvement(&improvement.kind)
+                    !(crate::environment::drought_affects_improvement(improvement.kind)
                         && crate::environment::drought_at(game, unit.plot))
                 }
             }
@@ -491,7 +526,7 @@ pub(super) fn direct_tile_target<'a>(
     game: &'a Game,
     plot: PlotId,
     tile: &'a Plot,
-) -> Option<(PillageTarget, PillageSource<'a>)> {
+) -> Option<(PillageTarget, PillageSource)> {
     let improvement = tile.improvement.as_ref().filter(|i| !i.pillaged);
     if (improvement.is_none() && tile.district.is_none())
         || tile.terrain == Terrain::Mountain
@@ -503,7 +538,7 @@ pub(super) fn direct_tile_target<'a>(
     if let Some(improvement) = improvement {
         return Some((
             PillageTarget::Improvement,
-            PillageSource::Improvement(&improvement.kind),
+            PillageSource::Improvement(improvement.kind),
         ));
     }
     if tile.wonder.is_some() {

@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
@@ -475,7 +476,7 @@ fn appeal_is_pure_and_changes_after_adjacent_development() {
     assert_eq!(appeal(&r, &g, a), -1);
     g.board.get_mut(n).unwrap().feature = None;
     g.board.get_mut(n).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     assert_eq!(appeal(&r, &g, a), -1);
@@ -581,7 +582,7 @@ fn forestry_management_stacks_after_establishment_and_excludes_improved_sources(
     assert_eq!(appeal(&rules, &game, woods), 0);
 
     game.board.get_mut(woods).unwrap().improvement = Some(Improvement {
-        kind: "lumber_mill".into(),
+        kind: ImprovementKind::LumberMill,
         pillaged: false,
     });
     assert_eq!(appeal(&rules, &game, recipient), 1);
@@ -984,7 +985,7 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
     g.players.get_mut(p).unwrap().capital = Some(c);
     for plot in [home, away] {
         g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-            kind: "airstrip".into(),
+            kind: ImprovementKind::Airstrip,
             pillaged: false,
         });
     }
@@ -995,7 +996,7 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
         &GameEvent::ImprovementBuilt {
             actor: p,
             plot: home,
-            kind: "airstrip".into(),
+            kind: ImprovementKind::Airstrip,
         },
     );
     assert!(!has_boost(&r, &g, p, "rapid_deployment", true));
@@ -1006,7 +1007,7 @@ fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_
         &GameEvent::ImprovementBuilt {
             actor: p,
             plot: away,
-            kind: "airstrip".into(),
+            kind: ImprovementKind::Airstrip,
         },
     );
     assert!(has_boost(&r, &g, p, "rapid_deployment", true));

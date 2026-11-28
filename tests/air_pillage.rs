@@ -1,6 +1,7 @@
 use crate::air_fixture::{empty_board, insert_city, insert_unit};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints,
     action_space::{ActionFamily, Availability},
@@ -24,7 +25,7 @@ fn fixture() -> (Ruleset, Game, UnitId) {
     city(&mut g, 1, 8);
     let bomber = unit(&mut g, 0, "bomber", 0);
     air::reconcile(&r, &mut g);
-    improvement(&mut g, 4, "mine");
+    improvement(&mut g, 4, ImprovementKind::Mine);
     sync(&mut g);
     (r, g, bomber)
 }
@@ -44,11 +45,11 @@ fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
 fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
     insert_unit(g, owner, kind, plot, 0)
 }
-fn improvement(g: &mut Game, plot: u32, kind: &str) {
+fn improvement(g: &mut Game, plot: u32, kind: ImprovementKind) {
     let tile = g.board.get_mut(PlotId(plot)).unwrap();
     tile.owner = Some(PlayerId(1));
     tile.improvement = Some(Improvement {
-        kind: kind.into(),
+        kind,
         pillaged: false,
     });
 }
@@ -271,7 +272,7 @@ fn culture_bomb_retains_aircraft_paired_to_the_former_airstrip_owner() {
         .unwrap()
         .territory
         .insert(trigger);
-    improvement(&mut game, strip.0, "airstrip");
+    improvement(&mut game, strip.0, ImprovementKind::Airstrip);
     game.cities.get_mut(donor).unwrap().territory.insert(strip);
 
     let resident = unit(&mut game, former_owner.0, "fighter", strip.0);

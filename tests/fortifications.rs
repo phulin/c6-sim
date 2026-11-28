@@ -1,6 +1,7 @@
 //! Combat and lifecycle regressions for fortified sites.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::action_space::resolves;
@@ -734,17 +735,24 @@ fn unit_combat_uses_intact_defensive_improvements_and_stored_fortification() {
         activate(&mut scenario, actor);
         let command = attack(attacker, AttackTarget::Unit(target), mode);
 
-        for improvement in ["fort", "roman_fort", "great_wall", "pa", "alcazar", "farm"] {
+        for improvement in [
+            ImprovementKind::Fort,
+            ImprovementKind::RomanFort,
+            ImprovementKind::GreatWall,
+            ImprovementKind::Pa,
+            ImprovementKind::Alcazar,
+            ImprovementKind::Farm,
+        ] {
             for (pillaged, turns) in [(false, 0), (false, 1), (true, 2)] {
                 let mut trial = Simulator {
                     rules: sim.rules.clone(),
                     game: scenario.game.clone(),
                 };
                 let tile = trial.game.board.get_mut(plot).unwrap();
-                tile.hills = improvement != "farm";
+                tile.hills = improvement != ImprovementKind::Farm;
                 let terrain_bonus = 3 * i32::from(tile.hills);
                 tile.improvement = Some(Improvement {
-                    kind: improvement.into(),
+                    kind: improvement,
                     pillaged,
                 });
                 trial.game.units.get_mut(target).unwrap().fortified_turns = turns;
@@ -752,7 +760,7 @@ fn unit_combat_uses_intact_defensive_improvements_and_stored_fortification() {
                 let roll = 24 + rng.gameplay.below(12).unwrap();
                 let bonus = terrain_bonus
                     + 3 * i32::from(turns)
-                    + 4 * i32::from(!pillaged && improvement != "farm");
+                    + 4 * i32::from(!pillaged && improvement != ImprovementKind::Farm);
                 if mode == AttackMode::Melee {
                     rng.gameplay.below(12);
                 }
@@ -797,9 +805,9 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
             (false, None, None, 1, 3),
             (false, None, None, 2, 6),
             (true, Some(Feature::Woods), None, 2, 12),
-            (false, None, Some(("fort", false)), 0, 4),
-            (true, None, Some(("alcazar", false)), 2, 13),
-            (true, None, Some(("alcazar", true)), 2, 9),
+            (false, None, Some((ImprovementKind::Fort, false)), 0, 4),
+            (true, None, Some((ImprovementKind::Alcazar, false)), 2, 13),
+            (true, None, Some((ImprovementKind::Alcazar, true)), 2, 9),
         ] {
             let mut trial = Simulator {
                 rules: sim.rules.clone(),
@@ -808,10 +816,7 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
             let tile = trial.game.board.get_mut(plot).unwrap();
             tile.hills = hills;
             tile.feature = feature;
-            tile.improvement = improvement.map(|(kind, pillaged)| Improvement {
-                kind: kind.into(),
-                pillaged,
-            });
+            tile.improvement = improvement.map(|(kind, pillaged)| Improvement { kind, pillaged });
             let defender = trial.game.units.get_mut(target).unwrap();
             defender.fortified = fortified_turns > 0;
             defender.fortified_turns = fortified_turns;
@@ -2233,7 +2238,7 @@ fn nuclear_detonation_exhausts_district_defenses_without_stamping_an_attack() {
     let origin = s.game.cities.get(home).unwrap().plot;
     let tile = s.game.board.get_mut(origin).unwrap();
     tile.improvement = Some(c6_sim::model::Improvement {
-        kind: "missile_silo".into(),
+        kind: ImprovementKind::MissileSilo,
         pillaged: false,
     });
     stock_nuclear_device(&mut s.game);
@@ -2264,7 +2269,7 @@ fn a_pillaged_city_center_repairs_before_garrison_healing_resumes() {
     let center = s.game.board.get(plot).unwrap().district.unwrap();
     let model = s.game.board.get_mut(origin).unwrap();
     model.improvement = Some(c6_sim::model::Improvement {
-        kind: "missile_silo".into(),
+        kind: ImprovementKind::MissileSilo,
         pillaged: false,
     });
     stock_nuclear_device(&mut s.game);

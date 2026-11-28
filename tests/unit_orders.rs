@@ -1,6 +1,7 @@
 //! Unit attention and route orders.
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/fortified_sites.rs"]
 mod fortified_sites;
 
@@ -1596,7 +1597,7 @@ fn isolated_air_alert_line(sim: &mut Simulator, terrain: Terrain) -> [PlotId; 7]
 
 fn airstrip_fighter(sim: &mut Simulator, home: PlotId) -> UnitId {
     sim.game.board.get_mut(home).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     let fighter = add(sim, OWNER, "fighter", home);
@@ -2237,7 +2238,7 @@ fn explicit_worker_and_tactical_repairs_resume_attention_without_breaking_rest()
         activate(&mut sim);
         activate(&mut sim);
         sim.game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: true,
         });
         let unit = sim.game.units.get(id).unwrap();
@@ -3405,7 +3406,7 @@ fn move_to_takes_a_known_tunnel_and_settles_the_ordinary_step_cost() {
         tile.terrain = Terrain::Mountain;
         if i == 1 || i == 4 {
             tile.improvement = Some(c6_sim::model::Improvement {
-                kind: "mountain_tunnel".into(),
+                kind: ImprovementKind::MountainTunnel,
                 pillaged: false,
             });
         }
@@ -3623,7 +3624,7 @@ fn automate_exploration_commits_a_hidden_stop_before_civilian_capture() {
         tile.terrain = Terrain::Mountain;
         if index == 0 || index == 3 {
             tile.improvement = Some(c6_sim::model::Improvement {
-                kind: "mountain_tunnel".into(),
+                kind: ImprovementKind::MountainTunnel,
                 pillaged: false,
             });
         }

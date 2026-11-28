@@ -1,4 +1,5 @@
 //! Public-reference approximate Gathering Storm governments; no native parity claim.
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -732,7 +733,11 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
         let t = s.game.board.get_mut(p[i]).unwrap();
         t.resource = Some((*key).into());
         t.improvement = Some(Improvement {
-            kind: if *key == "silk" { "plantation" } else { "mine" }.into(),
+            kind: if *key == "silk" {
+                ImprovementKind::Plantation
+            } else {
+                ImprovementKind::Mine
+            },
             pillaged: i == 2,
         });
     }

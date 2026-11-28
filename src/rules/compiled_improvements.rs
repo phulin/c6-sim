@@ -1,82 +1,77 @@
-//! Dense improvement definitions scoped to an installed ruleset.
-use super::{ImprovementDef, Ruleset, rule_keys::rule_kind};
-use crate::ids::Id;
-use std::sync::Arc;
+//! Stock plot improvement identities.
+use super::stock_kinds::stock_kind;
 
-rule_kind!(
-    /// A plot improvement's lexical key, stored by ordinal in an installed game.
-    ImprovementKind,
-    ImprovementTypeId,
-    ImprovementTypeNames
+stock_kind!(
+    /// A stock plot improvement.
+    ImprovementKind, "improvement" {
+        Airstrip = "airstrip",
+        Alcazar = "alcazar",
+        Batey = "batey",
+        CahokiaMounds = "cahokia_mounds",
+        Camp = "camp",
+        Chateau = "chateau",
+        Chemamull = "chemamull",
+        CityPark = "city_park",
+        ColossalHead = "colossal_head",
+        Corporation = "corporation",
+        Farm = "farm",
+        Feitoria = "feitoria",
+        Fishery = "fishery",
+        FishingBoats = "fishing_boats",
+        Fort = "fort",
+        GeothermalPlant = "geothermal_plant",
+        GolfCourse = "golf_course",
+        GreatWall = "great_wall",
+        Hacienda = "hacienda",
+        IceHockeyRink = "ice_hockey_rink",
+        Industry = "industry",
+        Kampung = "kampung",
+        Kurgan = "kurgan",
+        LumberMill = "lumber_mill",
+        Mahavihara = "mahavihara",
+        Mekewap = "mekewap",
+        Mine = "mine",
+        MissileSilo = "missile_silo",
+        Mission = "mission",
+        Moai = "moai",
+        Monastery = "monastery",
+        MountainTunnel = "mountain_tunnel",
+        NazcaLine = "nazca_line",
+        NubianPyramid = "nubian_pyramid",
+        OffshoreOilRig = "offshore_oil_rig",
+        OffshoreWindFarm = "offshore_wind_farm",
+        OilWell = "oil_well",
+        OpenAirMuseum = "open_air_museum",
+        OutbackStation = "outback_station",
+        Pa = "pa",
+        Pairidaeza = "pairidaeza",
+        Pasture = "pasture",
+        Plantation = "plantation",
+        Polder = "polder",
+        QhapaqNan = "qhapaq_nan",
+        Quarry = "quarry",
+        RockHewnChurch = "rock_hewn_church",
+        RomanFort = "roman_fort",
+        SeasideResort = "seaside_resort",
+        Seastead = "seastead",
+        SkiResort = "ski_resort",
+        SolarFarm = "solar_farm",
+        Sphinx = "sphinx",
+        Stepwell = "stepwell",
+        TerraceFarm = "terrace_farm",
+        TradingDome = "trading_dome",
+        WindFarm = "wind_farm",
+        Ziggurat = "ziggurat",
+    }
 );
 
-impl ImprovementTypeNames {
-    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Self::from_map(&rules.improvements)
-    }
-
-    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.matches_map(&rules.improvements)
-    }
-
-    pub(crate) fn kind(self: &Arc<Self>, id: ImprovementTypeId) -> ImprovementKind {
-        ImprovementKind(self.bound_key(id))
-    }
-}
-
-impl ImprovementKind {
-    pub(crate) fn unbind(&mut self) {
-        self.0.unbind();
-    }
-}
-
-pub(crate) fn definition<'r>(
-    rules: &'r Ruleset,
-    compiled: Option<&CompiledImprovements<'r>>,
-    kind: &ImprovementKind,
-) -> Option<&'r ImprovementDef> {
-    match compiled {
-        Some(catalog) => catalog.definition(kind),
-        None => rules.improvements.get(kind.as_str()),
-    }
-}
-
-pub(crate) struct CompiledImprovements<'r> {
-    names: Arc<ImprovementTypeNames>,
-    definitions: Box<[&'r ImprovementDef]>,
-}
-
-impl<'r> CompiledImprovements<'r> {
-    pub(crate) fn new(rules: &'r Ruleset, installed: Option<&Arc<ImprovementTypeNames>>) -> Self {
-        Self {
-            names: installed
-                .filter(|names| names.matches(rules))
-                .map_or_else(|| ImprovementTypeNames::new(rules), Arc::clone),
-            definitions: rules.improvements.values().collect(),
-        }
-    }
-
-    pub(crate) fn resolve(&self, key: &str) -> Option<(ImprovementKind, &'r ImprovementDef)> {
-        let id = self.names.resolve(key)?;
-        Some((self.names.kind(id), self.definitions[id.index()]))
-    }
-
-    pub(crate) fn definition(&self, kind: &ImprovementKind) -> Option<&'r ImprovementDef> {
-        let id = kind.0.id_for(&self.names)?;
-        self.definitions.get(id.index()).copied()
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (ImprovementKind, &'r ImprovementDef)> {
-        self.definitions
-            .iter()
-            .enumerate()
-            .map(|(index, &def)| (self.names.kind(ImprovementTypeId::from_index(index)), def))
-    }
-}
+pub(crate) type CompiledImprovements =
+    super::stock_kinds::KindMap<ImprovementKind, super::ImprovementDef>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::{ImprovementDef, Ruleset};
     use crate::{
         MovementPoints,
         engine::{Command, Simulator, transfer_city},
@@ -88,15 +83,53 @@ mod tests {
         visibility::refresh_visibility,
         yields::Yields,
     };
+    use std::sync::Arc;
 
-    const AUTHORED: &str = "authored_improvement";
+    const CUSTOMIZED: ImprovementKind = ImprovementKind::Pasture;
+
+    #[test]
+    fn ruleset_preserves_stock_key_order_and_rejects_unknown_keys() {
+        let rules = Ruleset::stock();
+        assert!(
+            rules
+                .improvements
+                .keys()
+                .eq(ImprovementKind::ALL.iter().copied())
+        );
+        assert_eq!(serde_json::to_string(&CUSTOMIZED).unwrap(), r#""pasture""#);
+        let imported: ImprovementKind = serde_json::from_str(r#""pasture""#).unwrap();
+        assert_eq!(imported, CUSTOMIZED);
+        assert!(serde_json::from_str::<ImprovementKind>(r#""unknown_improvement""#).is_err());
+    }
+
+    #[test]
+    fn ruleset_imports_legacy_unique_and_resource_improvement_keys() {
+        let rules = Ruleset::stock();
+        let json = serde_json::to_string(&rules).unwrap();
+        let restored: Ruleset = serde_json::from_str(&json).unwrap();
+        assert_eq!(serde_json::to_string(&restored).unwrap(), json);
+        assert_eq!(
+            restored.unique_content.improvements[ImprovementKind::Mission]
+                .civilization
+                .as_deref(),
+            Some("spain"),
+        );
+        assert_eq!(
+            restored.resources["wheat"].improvement,
+            Some(ImprovementKind::Farm)
+        );
+        assert_eq!(
+            serde_json::to_value(crate::rules::ResourceDef::default()).unwrap()["improvement"],
+            ""
+        );
+    }
 
     fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         let mut rules = Ruleset::stock();
         rules.improvements.insert(
-            AUTHORED.into(),
+            CUSTOMIZED,
             ImprovementDef {
-                name: "Authored Improvement".into(),
+                name: "Customized Improvement".into(),
                 yields: Yields {
                     production: 700,
                     ..Yields::ZERO
@@ -104,6 +137,7 @@ mod tests {
                 ..ImprovementDef::default()
             },
         );
+        rules.improvements.remove(ImprovementKind::Fort);
         let rules = Arc::new(rules);
         let game = new_game(
             &rules,
@@ -176,25 +210,20 @@ mod tests {
         builder
     }
 
-    fn build(builder: UnitId, plot: PlotId, key: &str) -> Command {
+    fn build(builder: UnitId, plot: PlotId, kind: ImprovementKind) -> Command {
         Command::ImproveTile {
             builder,
             plot,
-            improvement: key.into(),
+            improvement: kind,
         }
     }
 
-    fn installed(game: &Game, improvement: &Improvement, key: &str, pillaged: bool) {
-        let names = game.systems.improvement_types.as_ref().unwrap();
-        assert_eq!(
-            improvement.kind.0.bound_id(names),
-            Some(names.resolve(key).unwrap())
-        );
+    fn installed(improvement: &Improvement, kind: ImprovementKind, pillaged: bool) {
+        assert_eq!(improvement.kind, kind);
         assert_eq!(improvement.pillaged, pillaged);
-        assert_eq!(serde_json::to_value(improvement).unwrap()["kind"], key);
     }
 
-    fn installed_board(sim: &Simulator, plot: PlotId, key: &str, pillaged: bool) {
+    fn installed_board(sim: &Simulator, plot: PlotId, kind: ImprovementKind, pillaged: bool) {
         let improvement = sim
             .game
             .board
@@ -203,14 +232,15 @@ mod tests {
             .improvement
             .as_ref()
             .unwrap();
-        installed(&sim.game, improvement, key, pillaged);
+        installed(improvement, kind, pillaged);
     }
 
     #[test]
     fn capture_and_rebuild_keep_the_previous_owners_fogged_improvement() {
         let (mut sim, actor, city, builder, plot) = fixture();
-        sim.execute(actor, build(builder, plot, "farm")).unwrap();
-        installed_board(&sim, plot, "farm", false);
+        sim.execute(actor, build(builder, plot, ImprovementKind::Farm))
+            .unwrap();
+        installed_board(&sim, plot, ImprovementKind::Farm, false);
         let captor = sim
             .game
             .players
@@ -220,7 +250,7 @@ mod tests {
             .0;
         transfer_city(&sim.rules, &mut sim.game, city, captor).unwrap();
         assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(captor));
-        installed_board(&sim, plot, "farm", false);
+        installed_board(&sim, plot, ImprovementKind::Farm, false);
         let far = (0..u32::try_from(sim.game.board.plots.len()).unwrap())
             .map(PlotId)
             .find(|&site| {
@@ -237,7 +267,7 @@ mod tests {
         let builder = add_builder(&mut sim.game, captor, plot);
         refresh_visibility(&sim.rules, &mut sim.game);
         let remove = Command::RemoveImprovement { builder };
-        let rebuild = build(builder, plot, AUTHORED);
+        let rebuild = build(builder, plot, CUSTOMIZED);
         {
             let mut session = sim.decision_session();
             assert!(
@@ -251,7 +281,7 @@ mod tests {
         }
         sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ONE;
         sim.execute(captor, rebuild).unwrap();
-        installed_board(&sim, plot, AUTHORED, false);
+        installed_board(&sim, plot, CUSTOMIZED, false);
         sim.game.active_player = actor;
         let previous_owner = sim.player_view().unwrap();
         assert!(!previous_owner.is_visible(plot));
@@ -261,6 +291,6 @@ mod tests {
             .improvement
             .as_ref()
             .unwrap();
-        installed(&sim.game, remembered, "farm", false);
+        installed(remembered, ImprovementKind::Farm, false);
     }
 }

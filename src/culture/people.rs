@@ -4,6 +4,7 @@ use crate::MovementPoints;
 use crate::civilization::{self, ContentKind};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::ordinary_content::{PolicyEffect, active_policy_effects};
 use crate::query::{self, OccupancyLayer, construction::GreatPersonPlacement};
 use crate::resources::ResourceBalances;
@@ -4495,7 +4496,7 @@ pub fn city_great_people_points(
                 game.board
                     .get(**p)
                     .and_then(|t| t.improvement.as_ref())
-                    .is_some_and(|i| i.kind == "industry" && !i.pillaged)
+                    .is_some_and(|i| i.kind == ImprovementKind::Industry && !i.pillaged)
             })
             .count();
         *points.entry(Class::Merchant).or_default() += industries as i32 * 100;

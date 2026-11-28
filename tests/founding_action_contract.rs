@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -315,7 +316,7 @@ fn stock_city_center_keeps_fissures_and_resources_but_clears_improvements() {
     tile.feature = Some(Feature::Geothermal);
     tile.resource = Some("iron".into());
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     sim.execute(ACTOR, command(settler)).unwrap();

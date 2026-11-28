@@ -1,6 +1,7 @@
 //! Publicly documented geography with independent deterministic map geometry and LOS.
 use crate::civilization::is_district;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 mod catalog;
 pub(crate) mod chokepoint_circumcircle;
 pub(crate) mod chokepoint_edge_selection;
@@ -1373,15 +1374,21 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
                     || district.is_some_and(|d| d.pillaged),
             );
             if let Some(i) = &t.improvement {
-                score += match i.kind.as_str() {
-                    "mine" | "quarry" | "oil_well" | "offshore_oil_rig" | "airstrip" => -1,
+                score += match i.kind {
+                    ImprovementKind::Mine
+                    | ImprovementKind::Quarry
+                    | ImprovementKind::OilWell
+                    | ImprovementKind::OffshoreOilRig
+                    | ImprovementKind::Airstrip => -1,
                     _ if i.pillaged => 0,
-                    "city_park" => 2,
-                    "sphinx" => 2,
-                    "golf_course" => 1,
-                    "pairidaeza" | "chateau" | "nazca_line" => 1,
-                    "rock_hewn_church" => 1,
-                    "ice_hockey_rink" => 2,
+                    ImprovementKind::CityPark => 2,
+                    ImprovementKind::Sphinx => 2,
+                    ImprovementKind::GolfCourse => 1,
+                    ImprovementKind::Pairidaeza
+                    | ImprovementKind::Chateau
+                    | ImprovementKind::NazcaLine => 1,
+                    ImprovementKind::RockHewnChurch => 1,
+                    ImprovementKind::IceHockeyRink => 2,
                     _ => 0,
                 };
             }
@@ -2310,14 +2317,6 @@ fn district_family(rules: &Ruleset, kind: DistrictKind) -> DistrictKind {
         .and_then(|d| d.replaces)
         .unwrap_or(kind)
 }
-fn family<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
-    rules
-        .unique_content
-        .items
-        .get(key)
-        .and_then(|d| d.replaces.as_deref())
-        .unwrap_or(key)
-}
 pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEvent) {
     use crate::engine::GameEvent;
     let (actor, plot) = match event {
@@ -2342,12 +2341,14 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
             (*actor, *plot)
         }
         GameEvent::ImprovementBuilt { actor, plot, kind }
-            if family(rules, kind) == "airstrip"
+            if rules.improvement_base(*kind) == ImprovementKind::Airstrip
                 && game
                     .board
                     .get(*plot)
                     .and_then(|p| p.improvement.as_ref())
-                    .is_some_and(|i| family(rules, &i.kind) == "airstrip") =>
+                    .is_some_and(|i| {
+                        rules.improvement_base(i.kind) == ImprovementKind::Airstrip
+                    }) =>
         {
             (*actor, *plot)
         }

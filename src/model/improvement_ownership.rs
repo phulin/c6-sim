@@ -1,6 +1,6 @@
 use super::{Game, Improvement, ImprovementKind};
 use crate::{
-    civilization::{self, ContentKind},
+    civilization,
     ids::{PlayerId, PlotId},
     rules::Ruleset,
 };
@@ -26,8 +26,8 @@ impl Game {
         plot: PlotId,
         tile: &super::Plot,
     ) -> Option<PlayerId> {
-        let kind = &tile.improvement.as_ref()?.kind;
-        if kind.as_str() == "airstrip"
+        let kind = tile.improvement.as_ref()?.kind;
+        if kind == ImprovementKind::Airstrip
             && let Some(&owner) = self.systems.air.airstrip_owners.get(&plot)
         {
             return Some(owner);
@@ -35,7 +35,7 @@ impl Game {
         self.systems
             .improvement_ownership
             .get(&plot)
-            .filter(|state| &state.kind == kind)
+            .filter(|state| state.kind == kind)
             .map_or(tile.owner, |state| state.owner)
     }
 
@@ -47,11 +47,11 @@ impl Game {
     ) {
         self.remove_improvement(plot);
         self.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-            kind: kind.clone(),
+            kind,
             pillaged: false,
         });
         {
-            if kind == "airstrip" {
+            if kind == ImprovementKind::Airstrip {
                 self.systems.air.airstrip_owners.insert(plot, builder);
             }
             self.systems.improvement_ownership.insert(
@@ -71,7 +71,7 @@ impl Game {
             .board
             .get(plot)
             .and_then(|tile| tile.improvement.as_ref())
-            .map(|improvement| improvement.kind.clone())
+            .map(|improvement| improvement.kind)
         else {
             return;
         };
@@ -117,26 +117,32 @@ pub(crate) fn allowed_after_transfer(
     rules: &Ruleset,
     game: &Game,
     recipient: PlayerId,
-    kind: &str,
+    kind: ImprovementKind,
 ) -> bool {
     let player = game.players.get(recipient).unwrap();
     match kind {
-        "fishery" | "city_park" => player
+        ImprovementKind::Fishery | ImprovementKind::CityPark => player
             .cities
             .iter()
             .any(|&city| crate::diplomacy::allows_improvement(game, city, kind)),
-        "monastery" | "batey" | "cahokia_mounds" | "alcazar" | "colossal_head" | "mahavihara"
-        | "nazca_line" | "moai" | "trading_dome" => {
+        ImprovementKind::Monastery
+        | ImprovementKind::Batey
+        | ImprovementKind::CahokiaMounds
+        | ImprovementKind::Alcazar
+        | ImprovementKind::ColossalHead
+        | ImprovementKind::Mahavihara
+        | ImprovementKind::NazcaLine
+        | ImprovementKind::Moai
+        | ImprovementKind::TradingDome => {
             crate::diplomacy::citystate_improvement_unlocked(game, recipient, kind)
         }
         _ => {
             rules.improvements.contains_key(kind)
                 && rules
                     .unique_content
-                    .items
+                    .improvements
                     .get(kind)
-                    .filter(|unique| unique.kind == ContentKind::Improvement)
-                    .is_none_or(|unique| civilization::owns(player, unique))
+                    .is_none_or(|unique| civilization::owns_improvement(player, unique))
         }
     }
 }
@@ -169,7 +175,7 @@ pub(crate) fn recreate_transferred(
     improvement: Improvement,
     cause: Recreation,
 ) {
-    game.install_improvement(plot, improvement.kind.clone(), recipient);
+    game.install_improvement(plot, improvement.kind, recipient);
     crate::research_boosts::plot_changed(game, plot);
     crate::research_boosts::improvement_created(rules, game, plot);
     if cause != Recreation::CityTransfer {
@@ -178,7 +184,7 @@ pub(crate) fn recreate_transferred(
             game,
             recipient,
             plot,
-            improvement.kind.as_str(),
+            improvement.kind,
         );
     }
     if cause != Recreation::Annex && improvement.pillaged {

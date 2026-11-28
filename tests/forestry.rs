@@ -1,4 +1,5 @@
 //! Public-documentation-based approximate forestry profile, not native parity.
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -123,7 +124,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
             7 => sim.game.board.get_mut(plot).unwrap().resource = Some("wheat".into()),
             8 => {
                 sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: "farm".into(),
+                    kind: ImprovementKind::Farm,
                     pillaged: true,
                 })
             }
@@ -362,7 +363,7 @@ fn planting_enables_actual_park_and_updates_park_and_seaside_tourism() {
         river,
         appeal: 4,
         improvement: Some(Improvement {
-            kind: "seaside_resort".into(),
+            kind: ImprovementKind::SeasideResort,
             pillaged: false,
         }),
         ..Default::default()
@@ -495,7 +496,7 @@ fn actual_appeal_yield_consumer_and_natural_wonder_permission_use_current_facts(
         owner: Some(actor),
         river,
         improvement: Some(Improvement {
-            kind: "chemamull".into(),
+            kind: ImprovementKind::Chemamull,
             pillaged: false,
         }),
         ..Default::default()

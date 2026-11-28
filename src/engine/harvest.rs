@@ -6,8 +6,7 @@ use crate::{
     research::membership::{MembershipLookup, TechnologyId},
     rules::{
         FormationClass, HarvestYield, ResourceAcquisition, ResourceClass, ResourceDef,
-        ResourceHarvest,
-        compiled_improvements::{self, CompiledImprovements},
+        ResourceHarvest, compiled_improvements::CompiledImprovements,
         compiled_resources::ResourceConstruction,
     },
 };
@@ -178,7 +177,7 @@ fn assess_removal(
     unit: &Unit,
     tile: &Plot,
     restricted: bool,
-    compiled: Option<&CompiledImprovements<'_>>,
+    compiled: Option<&CompiledImprovements>,
 ) -> Result<(), &'static str> {
     assess_work(
         actor,
@@ -195,7 +194,9 @@ fn assess_removal(
         .improvement
         .as_ref()
         .ok_or("plot has no improvement to remove")?;
-    let definition = compiled_improvements::definition(rules, compiled, &improvement.kind)
+    let definition = compiled
+        .unwrap_or(&rules.improvements)
+        .get(improvement.kind)
         .ok_or("unknown improvement")?;
     if !definition.can_remove {
         return Err("improvement cannot be removed");

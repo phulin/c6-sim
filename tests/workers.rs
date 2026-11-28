@@ -1,4 +1,5 @@
 //! Public-documentation-based approximate charged worker operations.
+use c6_sim::model::ImprovementKind;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use c6_sim::{
@@ -124,7 +125,7 @@ fn field_upgrade_initializes_the_replacement_worker_charges() {
 fn charged_military_removal_is_free_and_zero_charge_rejects_without_rng() {
     let (mut sim, actor, _, unit, plot) = fixture("legion");
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     sim.execute(actor, Command::RemoveImprovement { builder: unit })
@@ -133,7 +134,7 @@ fn charged_military_removal_is_free_and_zero_charge_rejects_without_rng() {
     sim.game.units.get_mut(unit).unwrap().charges = 0;
     reset(&mut sim, unit);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     reject(
@@ -161,7 +162,7 @@ fn drought_construction_reopens_at_expiry_and_allows_mines() {
     let farm = Command::ImproveTile {
         builder: unit,
         plot,
-        improvement: "farm".into(),
+        improvement: ImprovementKind::Farm,
     };
     assert!(
         sim.player_view()
@@ -191,7 +192,7 @@ fn drought_construction_reopens_at_expiry_and_allows_mines() {
     let mine = Command::ImproveTile {
         builder: unit,
         plot,
-        improvement: "mine".into(),
+        improvement: ImprovementKind::Mine,
     };
     assert!(
         sim.player_view()
@@ -218,7 +219,7 @@ fn drought_construction_reopens_at_expiry_and_allows_mines() {
 fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
     let (mut sim, actor, _, unit, plot) = fixture("builder");
     let farm = Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     };
     sim.game.board.get_mut(plot).unwrap().improvement = Some(farm);
@@ -261,7 +262,7 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         .improvement
         .as_mut()
         .unwrap()
-        .kind = "mine".into();
+        .kind = ImprovementKind::Mine;
     reset(&mut sim, unit);
     let commands = sim
         .player_view()
@@ -281,7 +282,7 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         .as_mut()
         .unwrap();
     assert!(!repaired.pillaged);
-    repaired.kind = "farm".into();
+    repaired.kind = ImprovementKind::Farm;
     repaired.pillaged = true;
 
     sim.game.turn = sim.game.systems.environment.hazards[&plot].drought_until;

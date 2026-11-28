@@ -1,6 +1,7 @@
 //! Derived values respond to current authoritative state without consuming RNG.
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -119,7 +120,7 @@ fn fractional_fishery_housing_and_loyalty_affect_growth_without_rounding_early()
     game.board.get_mut(plot).unwrap().owner = Some(a);
     let before = c6_sim::city_economy::housing_hundredths(&rules, &game, city_id);
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "fishery".into(),
+        kind: ImprovementKind::Fishery,
         pillaged: false,
     });
     assert_eq!(
@@ -200,7 +201,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     farm_tile.owner = Some(defender);
     farm_tile.road = RouteTier::Ancient;
     farm_tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     let farm_yields = query::tile_yields(&rules, &game, farm_plot);
@@ -232,7 +233,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     tile.road = RouteTier::Ancient;
     tile.resource = Some("iron".into());
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     let exit_tile = game.board.get_mut(exit).unwrap();

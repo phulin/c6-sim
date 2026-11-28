@@ -1,5 +1,6 @@
 //! Independent public-reference emergency scenarios; no original-engine parity claim.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints,
     air::{self, Device, Launcher},
@@ -179,7 +180,7 @@ fn silo_launch(game: &mut Game, device: Device, plot: u32) -> Command {
     let tile = game.board.get_mut(silo).unwrap();
     tile.owner = Some(owner);
     tile.improvement = Some(Improvement {
-        kind: "missile_silo".into(),
+        kind: ImprovementKind::MissileSilo,
         pillaged: false,
     });
     let arsenal = game.systems.air.arsenals.entry(owner).or_default();

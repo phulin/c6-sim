@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -152,7 +153,7 @@ fn self_exclusion_mutual_tagmas_colocated_apostles_and_query_purity() {
     assert_eq!(strength_bonus(&r, &g, second, Strength::Combat), 4);
     let apostle = unit(&mut g, 0, "apostle", 0);
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: true,
     });
     let before = serde_json::to_string(&g).unwrap();

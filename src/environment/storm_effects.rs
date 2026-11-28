@@ -2,6 +2,7 @@
 use super::{DisasterKind, DisasterOccurrence, HazardMetadata, refresh_city_free_power};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{District, Game, Unit},
@@ -347,7 +348,7 @@ impl DisasterPlot {
             .unwrap()
             .improvement
             .as_ref()
-            .is_some_and(|improvement| disaster_resistant_improvement(improvement.kind.as_str()))
+            .is_some_and(|improvement| disaster_resistant_improvement(improvement.kind))
     }
 
     pub(super) fn damage_improvement(&self, game: &mut Game, destroy: bool) -> Option<bool> {
@@ -356,7 +357,7 @@ impl DisasterPlot {
         }
         let tile = game.board.get_mut(self.plot).unwrap();
         let improvement = tile.improvement.as_mut()?;
-        if destroy && !disaster_resistant_improvement(improvement.kind.as_str()) {
+        if destroy && !disaster_resistant_improvement(improvement.kind) {
             game.remove_improvement(self.plot);
             crate::resources::note_luxury_plot_change(game, self.plot);
             return Some(true);
@@ -506,10 +507,14 @@ impl DisasterPlot {
     }
 }
 
-fn disaster_resistant_improvement(kind: &str) -> bool {
+fn disaster_resistant_improvement(kind: ImprovementKind) -> bool {
     matches!(
         kind,
-        "ski_resort" | "mountain_tunnel" | "great_wall" | "qhapaq_nan" | "rock_hewn_church"
+        ImprovementKind::SkiResort
+            | ImprovementKind::MountainTunnel
+            | ImprovementKind::GreatWall
+            | ImprovementKind::QhapaqNan
+            | ImprovementKind::RockHewnChurch
     )
 }
 

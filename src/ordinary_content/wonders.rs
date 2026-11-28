@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::model::WonderKind;
 use crate::{
     culture::Class,
@@ -956,13 +957,17 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             modifier_rules: std::iter::once(local_city_modifier(vec![AddPercent(
                 Value::Production(20),
             )]))
-            .chain(["mine", "quarry"].into_iter().map(|kind| {
-                plot_yields_in_city_context(
-                    RecipientCondition::SameCity,
-                    RecipientCondition::OperatingImprovement(kind.into()),
-                    vec![Add(Value::Production(100))],
-                )
-            }))
+            .chain(
+                [ImprovementKind::Mine, ImprovementKind::Quarry]
+                    .into_iter()
+                    .map(|kind| {
+                        plot_yields_in_city_context(
+                            RecipientCondition::SameCity,
+                            RecipientCondition::OperatingImprovement(kind),
+                            vec![Add(Value::Production(100))],
+                        )
+                    }),
+            )
             .collect(),
             grants: vec![],
         },
@@ -1083,14 +1088,14 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 18000,
             technology: Some("archery"),
             civic: None,
-            placement: vec![Land, AdjacentImprovement("camp".into())],
+            placement: vec![Land, AdjacentImprovement(ImprovementKind::Camp)],
             amenities: 0,
             effects: vec![],
             modifier_rules: vec![
                 local_city_modifier(vec![Add(Value::Food(400)), Add(Value::Housing(3))]),
-                Rule::regional_plot_amenities("camp", 4, 1),
-                Rule::regional_plot_amenities("pasture", 4, 1),
-                Rule::regional_plot_amenities("plantation", 4, 1),
+                Rule::regional_plot_amenities(ImprovementKind::Camp, 4, 1),
+                Rule::regional_plot_amenities(ImprovementKind::Pasture, 4, 1),
+                Rule::regional_plot_amenities(ImprovementKind::Plantation, 4, 1),
             ],
             grants: vec![],
         },

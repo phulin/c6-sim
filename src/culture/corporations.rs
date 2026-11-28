@@ -1,6 +1,7 @@
 //! Optional Monopolies and Corporations economy, reconstructed from public rules.
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CorporationState {
     pub enabled: bool,
@@ -40,7 +41,7 @@ pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: 
         })
         .count()
 }
-fn city_has(game: &Game, city: CityId, kind: &str) -> bool {
+fn city_has(game: &Game, city: CityId, kind: ImprovementKind) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.territory.iter().any(|p| {
             game.board
@@ -96,14 +97,14 @@ pub fn can_build_industry(
             .get(key)
             .is_some_and(|r| r.class == ResourceClass::Luxury)
         && control_count(rules, game, actor, key) >= 2
-        && !city_has(game, city, "industry")
-        && !city_has(game, city, "corporation")
+        && !city_has(game, city, ImprovementKind::Industry)
+        && !city_has(game, city, ImprovementKind::Corporation)
         && !game.board.plots.iter().any(|t| {
             t.owner == Some(actor)
                 && t.resource.as_deref() == Some(key)
-                && t.improvement
-                    .as_ref()
-                    .is_some_and(|i| i.kind == "industry" || i.kind == "corporation")
+                && t.improvement.as_ref().is_some_and(|i| {
+                    i.kind == ImprovementKind::Industry || i.kind == ImprovementKind::Corporation
+                })
         })
 }
 pub fn can_create_corporation(
@@ -148,14 +149,14 @@ pub fn can_create_corporation(
             .board
             .get(plot)
             .and_then(|t| t.improvement.as_ref())
-            .is_some_and(|i| i.kind == "industry" && !i.pillaged)
+            .is_some_and(|i| i.kind == ImprovementKind::Industry && !i.pillaged)
         && control_count(rules, game, actor, key) >= map_count.min(3)
-        && !city_has(game, city, "corporation")
+        && !city_has(game, city, ImprovementKind::Corporation)
         && !game.board.plots.iter().any(|t| {
             t.resource.as_deref() == Some(key)
                 && t.improvement
                     .as_ref()
-                    .is_some_and(|i| i.kind == "corporation")
+                    .is_some_and(|i| i.kind == ImprovementKind::Corporation)
         })
 }
 pub fn build_industry(
@@ -165,12 +166,12 @@ pub fn build_industry(
     unit: UnitId,
     plot: PlotId,
 ) {
-    game.install_improvement(plot, game.improvement_kind_for_key("industry"), actor);
+    game.install_improvement(plot, ImprovementKind::Industry, actor);
     consume_unit(rules, game, unit);
 }
 pub fn create_corporation(rules: &Ruleset, game: &mut Game, person: u32, plot: PlotId) {
     let actor = game.systems.culture.people[person as usize].owner;
-    game.install_improvement(plot, game.improvement_kind_for_key("corporation"), actor);
+    game.install_improvement(plot, ImprovementKind::Corporation, actor);
     people::retire_person(rules, game, person as usize);
     people::on_person_expenditure(rules, game, actor, plot);
 }
@@ -180,7 +181,7 @@ pub fn corporation_resource(game: &Game, city: CityId) -> Option<&str> {
         let t = game.board.get(*p)?;
         t.improvement
             .as_ref()
-            .filter(|i| i.kind == "corporation" && !i.pillaged)?;
+            .filter(|i| i.kind == ImprovementKind::Corporation && !i.pillaged)?;
         t.resource.as_deref()
     })
 }
@@ -278,15 +279,15 @@ pub fn corporation_tile_yields(game: &Game, plot: PlotId) -> Yields {
         .get(plot)
         .and_then(|t| t.improvement.as_ref())
         .filter(|i| !i.pillaged)
-        .map(|i| i.kind.as_str())
+        .map(|i| i.kind)
     {
-        Some("industry") => Yields {
+        Some(ImprovementKind::Industry) => Yields {
             food: 200,
             production: 200,
             gold: 100,
             ..Yields::ZERO
         },
-        Some("corporation") => Yields {
+        Some(ImprovementKind::Corporation) => Yields {
             food: 400,
             production: 1000,
             gold: 300,
@@ -335,9 +336,9 @@ pub(crate) fn corporation_city_bonuses(
             let tile = game.board.get(plot)?;
             let improvement = tile.improvement.as_ref().filter(|i| !i.pillaged)?;
             let (kind, amount) = industry_bonus(tile.resource.as_deref()?)?;
-            match improvement.kind.as_str() {
-                "industry" if kind == key => Some(amount),
-                "corporation" if kind == key => Some(amount * 2),
+            match improvement.kind {
+                ImprovementKind::Industry if kind == key => Some(amount),
+                ImprovementKind::Corporation if kind == key => Some(amount * 2),
                 _ => None,
             }
         });
@@ -459,9 +460,9 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
         let active = game.board.plots.iter().any(|t| {
             t.owner == Some(actor)
                 && t.resource.as_deref() == Some(key.as_str())
-                && t.improvement
-                    .as_ref()
-                    .is_some_and(|i| i.kind == "industry" || i.kind == "corporation")
+                && t.improvement.as_ref().is_some_and(|i| {
+                    i.kind == ImprovementKind::Industry || i.kind == ImprovementKind::Corporation
+                })
         });
         total += own as i32 * without as i32 * if active { 3 } else { 1 };
     }
@@ -469,11 +470,11 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
 }
 pub fn install_corporation_rules(rules: &mut Ruleset) {
     for (kind, name, tech) in [
-        ("industry", "Industry", "currency"),
-        ("corporation", "Corporation", "economics"),
+        (ImprovementKind::Industry, "Industry", "currency"),
+        (ImprovementKind::Corporation, "Corporation", "economics"),
     ] {
         rules.improvements.insert(
-            kind.into(),
+            kind,
             ImprovementDef {
                 tourism: 0,
                 adjacency_effects: Vec::new(),

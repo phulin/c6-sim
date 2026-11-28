@@ -1,4 +1,5 @@
 //! Public-reference approximate Flight conversion, through construction and settlement.
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints, Simulator, culture,
     diplomacy::CityStateIdentity,
@@ -11,7 +12,7 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+fn fixture(kind: ImprovementKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
@@ -69,10 +70,10 @@ fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     p.envoys.insert(PlayerId(2), 3);
     p.met.extend([PlayerId(1), PlayerId(2)]);
     let key = match kind {
-        "alcazar" => "granada",
-        "batey" => "caguana",
-        "colossal_head" => "la_venta",
-        "moai" => "rapa_nui",
+        ImprovementKind::Alcazar => "granada",
+        ImprovementKind::Batey => "caguana",
+        ImprovementKind::ColossalHead => "la_venta",
+        ImprovementKind::Moai => "rapa_nui",
         _ => unreachable!(),
     };
     sim.game
@@ -95,7 +96,7 @@ fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
         Command::ImproveTile {
             builder,
             plot,
-            improvement: kind.into(),
+            improvement: kind,
         },
     )
     .unwrap();
@@ -122,17 +123,17 @@ fn tourism(s: &Simulator, a: PlayerId) -> i32 {
 #[test]
 fn constructed_unworked_improvements_convert_dynamic_yields() {
     for (kind, expected) in [
-        ("alcazar", 200),
-        ("batey", 100),
-        ("colossal_head", 200),
-        ("moai", 100),
+        (ImprovementKind::Alcazar, 200),
+        (ImprovementKind::Batey, 100),
+        (ImprovementKind::ColossalHead, 200),
+        (ImprovementKind::Moai, 100),
     ] {
         let (mut s, a, _, _, _) = fixture(kind);
         assert_eq!(tourism(&s, a), 0, "{kind}");
         flight(&mut s, a);
         assert_eq!(tourism(&s, a), expected, "{kind}");
     }
-    let (mut s, a, _, _, plot) = fixture("batey");
+    let (mut s, a, _, _, plot) = fixture(ImprovementKind::Batey);
     let neighbors: Vec<_> = s
         .game
         .board
@@ -153,7 +154,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
         .insert("exploration".into());
     assert_eq!(tourism(&s, a), 500);
 
-    let (mut s, a, _, _, plot) = fixture("colossal_head");
+    let (mut s, a, _, _, plot) = fixture(ImprovementKind::ColossalHead);
     let neighbors = s.game.board.neighbors(plot);
     for &id in &neighbors[..2] {
         s.game.board.get_mut(id).unwrap().feature = Some(Feature::Woods);
@@ -169,7 +170,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
     assert_eq!(tourism(&s, a), 400);
     // Extra Faith is supplied by the same special tile composition used for work.
     s.game.board.get_mut(neighbors[2]).unwrap().improvement = Some(Improvement {
-        kind: "nazca_line".into(),
+        kind: ImprovementKind::NazcaLine,
         pillaged: false,
     });
     assert_eq!(tourism(&s, a), 500);
@@ -183,7 +184,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
         .pillaged = true;
     assert_eq!(tourism(&s, a), 400);
 
-    let (mut s, a, _, _, plot) = fixture("moai");
+    let (mut s, a, _, _, plot) = fixture(ImprovementKind::Moai);
     for id in s
         .game
         .board
@@ -194,7 +195,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
         .collect::<Vec<_>>()
     {
         s.game.board.get_mut(id).unwrap().improvement = Some(Improvement {
-            kind: "moai".into(),
+            kind: ImprovementKind::Moai,
             pillaged: false,
         });
     }
@@ -211,7 +212,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
 
 #[test]
 fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
-    let (mut s, a, city, _, plot) = fixture("alcazar");
+    let (mut s, a, city, _, plot) = fixture(ImprovementKind::Alcazar);
     flight(&mut s, a);
     s.game.board.get_mut(plot).unwrap().resource = Some("coffee".into());
     assert_eq!(tourism(&s, a), 200, "intrinsic resource Culture excluded");
@@ -260,24 +261,31 @@ fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
     t.improvement = improvement;
     Arc::make_mut(&mut s.rules)
         .improvements
-        .get_mut("alcazar")
+        .get_mut(ImprovementKind::Alcazar)
         .unwrap()
         .flight_tourism_source = None;
     assert_eq!(tourism(&s, a), 0);
     Arc::make_mut(&mut s.rules)
         .improvements
-        .get_mut("alcazar")
+        .get_mut(ImprovementKind::Alcazar)
         .unwrap()
         .flight_tourism_source = Some(FlightTourismSource::Faith);
     assert_eq!(tourism(&s, a), 0);
-    Arc::make_mut(&mut s.rules).improvements.remove("alcazar");
+    Arc::make_mut(&mut s.rules)
+        .improvements
+        .remove(ImprovementKind::Alcazar);
     assert_eq!(tourism(&s, a), 0);
-    let mut custom = s.rules.improvements.get("batey").unwrap().clone();
+    let mut custom = s
+        .rules
+        .improvements
+        .get(ImprovementKind::Batey)
+        .unwrap()
+        .clone();
     custom.yields.culture = 357;
     custom.flight_tourism_source = Some(FlightTourismSource::Culture);
     Arc::make_mut(&mut s.rules)
         .improvements
-        .insert("custom_flight".into(), custom);
+        .insert(ImprovementKind::Camp, custom);
     s.game
         .board
         .get_mut(plot)
@@ -285,13 +293,14 @@ fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
         .improvement
         .as_mut()
         .unwrap()
-        .kind = "custom_flight".into();
+        .kind = ImprovementKind::Camp;
     assert_eq!(
         tourism(&s, a),
         535,
         "custom definitions opt in without a name whitelist"
     );
-    let mut serialized = serde_json::to_value(&s.rules.improvements["custom_flight"]).unwrap();
+    let mut serialized =
+        serde_json::to_value(&s.rules.improvements[ImprovementKind::Camp]).unwrap();
     serialized
         .as_object_mut()
         .unwrap()
@@ -301,19 +310,20 @@ fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
     let mut rules = Ruleset::stock();
     rules
         .improvements
-        .get_mut("alcazar")
+        .get_mut(ImprovementKind::Alcazar)
         .unwrap()
         .flight_tourism_source = None;
     c6_sim::diplomacy::install_citystate_rules(&mut rules);
     assert_eq!(
-        rules.improvements["alcazar"].flight_tourism_source, None,
+        rules.improvements[ImprovementKind::Alcazar].flight_tourism_source,
+        None,
         "installer preserves custom definition"
     );
 }
 
 #[test]
 fn owner_activation_settles_tourism_into_cultural_victory_ledger() {
-    let (mut s, a, city, _, _) = fixture("alcazar");
+    let (mut s, a, city, _, _) = fixture(ImprovementKind::Alcazar);
     flight(&mut s, a);
     s.execute(
         a,

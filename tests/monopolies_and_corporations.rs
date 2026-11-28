@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -114,7 +115,7 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.resource = Some("tea".into());
         tile.improvement = (plot != vacant).then(|| Improvement {
-            kind: "plantation".into(),
+            kind: ImprovementKind::Plantation,
             pillaged: false,
         });
     }
@@ -158,11 +159,11 @@ fn placement(city: CityId) -> Command {
     })
 }
 
-fn improve((builder, plot): (UnitId, PlotId), improvement: &str) -> Command {
+fn improve((builder, plot): (UnitId, PlotId), improvement: ImprovementKind) -> Command {
     Command::ImproveTile {
         builder,
         plot,
-        improvement: improvement.into(),
+        improvement,
     }
 }
 
@@ -189,16 +190,16 @@ fn merchant_at(sim: &mut Simulator, plot: PlotId) -> u32 {
 #[test]
 fn only_opt_in_requires_all_mode_definitions() {
     let stock = Ruleset::stock();
-    for (key, name) in [
-        ("industry", "Industry"),
-        ("corporation", "Corporation"),
-        ("create_product", "Create New Product"),
+    for (kind, name) in [
+        (Some(ImprovementKind::Industry), "Industry"),
+        (Some(ImprovementKind::Corporation), "Corporation"),
+        (None, "Create New Product"),
     ] {
         let mut rules = stock.clone();
-        if key == "create_product" {
-            rules.projects.remove(key).unwrap();
+        if let Some(kind) = kind {
+            rules.improvements.remove(kind).unwrap();
         } else {
-            rules.improvements.remove(key).unwrap();
+            rules.projects.remove("create_product").unwrap();
         }
         assert!(new_game(&rules, config(false)).is_ok());
         assert_eq!(
@@ -216,15 +217,15 @@ fn disabled_mode_blocks_ordinary_and_dedicated_actions() {
             .unwrap()
             .action_space()
             .unwrap()
-            .contains(&improve(vacant, "plantation"))
+            .contains(&improve(vacant, ImprovementKind::Plantation))
     );
-    reject(&mut sim, improve(vacant, "industry"));
-    reject(&mut sim, improve(vacant, "corporation"));
+    reject(&mut sim, improve(vacant, ImprovementKind::Industry));
+    reject(&mut sim, improve(vacant, ImprovementKind::Corporation));
     reject(&mut sim, industry(site));
     execute_offered(&mut sim, Command::DisbandUnit { unit: site.0 });
     let person = merchant_at(&mut sim, site.1);
     let tile = sim.game.board.get_mut(site.1).unwrap();
-    tile.improvement.as_mut().unwrap().kind = "industry".into();
+    tile.improvement.as_mut().unwrap().kind = ImprovementKind::Industry;
     refresh_visibility(&sim.rules, &mut sim.game);
     reject(
         &mut sim,
@@ -240,7 +241,7 @@ fn disabled_mode_blocks_ordinary_and_dedicated_actions() {
         .improvement
         .as_mut()
         .unwrap()
-        .kind = "corporation".into();
+        .kind = ImprovementKind::Corporation;
     sim.game
         .systems
         .culture

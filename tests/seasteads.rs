@@ -1,4 +1,5 @@
 //! Public-reference, approximate Seastead behavior; no original-engine comparison.
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints, Simulator, canals, city_economy, culture,
     engine::Command,
@@ -86,12 +87,12 @@ fn command(builder: UnitId, plot: PlotId) -> Command {
     Command::ImproveTile {
         builder,
         plot,
-        improvement: "seastead".into(),
+        improvement: ImprovementKind::Seastead,
     }
 }
-fn install(game: &mut Game, plot: PlotId, kind: &str) {
+fn install(game: &mut Game, plot: PlotId, kind: ImprovementKind) {
     game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: kind.into(),
+        kind,
         pillaged: false,
     });
 }
@@ -121,7 +122,7 @@ fn last_charge_removes_builder_and_ocean_is_supported() {
 fn spacing_includes_foreign_pillaged_improvements_without_exposing_their_records() {
     let (mut sim, actor, _, builder, plot) = fixture();
     let neighbor = sim.game.board.neighbors(plot)[0];
-    install(&mut sim.game, neighbor, "seastead");
+    install(&mut sim.game, neighbor, ImprovementKind::Seastead);
     let t = sim.game.board.get_mut(neighbor).unwrap();
     t.owner = Some(PlayerId(1));
     t.improvement.as_mut().unwrap().pillaged = true;
@@ -145,10 +146,10 @@ fn spacing_includes_foreign_pillaged_improvements_without_exposing_their_records
 #[test]
 fn live_effects_count_multiple_foreign_boats_and_reefs_without_flight_or_working() {
     let (mut sim, actor, city, _, plot) = fixture();
-    install(&mut sim.game, plot, "seastead");
+    install(&mut sim.game, plot, ImprovementKind::Seastead);
     let neighbors = sim.game.board.neighbors(plot);
     for &n in &neighbors[0..2] {
-        install(&mut sim.game, n, "fishing_boats");
+        install(&mut sim.game, n, ImprovementKind::FishingBoats);
         sim.game.board.get_mut(n).unwrap().owner = Some(PlayerId(1));
     }
     for &n in &neighbors[1..3] {
@@ -197,9 +198,9 @@ fn live_effects_count_multiple_foreign_boats_and_reefs_without_flight_or_working
 #[test]
 fn pillage_removal_and_feature_changes_update_both_endpoints() {
     let (mut sim, actor, city, builder, plot) = fixture();
-    install(&mut sim.game, plot, "seastead");
+    install(&mut sim.game, plot, ImprovementKind::Seastead);
     let boat = sim.game.board.neighbors(plot)[0];
-    install(&mut sim.game, boat, "fishing_boats");
+    install(&mut sim.game, boat, ImprovementKind::FishingBoats);
     sim.game.board.get_mut(boat).unwrap().feature = Some(Feature::Reef);
     sim.game
         .board
@@ -278,7 +279,7 @@ fn hidden_spacing_reports_only_bounded_constructibility_permission() {
     let (mut sim, actor, _, builder, plot) = fixture();
     let neighbor = sim.game.board.neighbors(plot)[0];
     let mut hidden = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
-    install(&mut hidden.game, neighbor, "seastead");
+    install(&mut hidden.game, neighbor, ImprovementKind::Seastead);
     for world in [&mut sim.game, &mut hidden.game] {
         let player = world.players.get_mut(actor).unwrap();
         player.visible.remove(&neighbor);

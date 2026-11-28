@@ -1,6 +1,7 @@
 //! Tourism uses hundredths, with independent lifetime pressure and Q8 carry per opponent.
 use super::*;
 use crate::congress::{WorkTourismEffect, work_tourism_effect};
+use crate::model::ImprovementKind;
 
 use crate::hex::Board;
 use crate::model::DistrictKind;
@@ -643,12 +644,12 @@ fn improvement_tourism(
             {
                 continue;
             }
-            let direct = if improvement.kind == "seaside_resort" {
+            let direct = if improvement.kind == ImprovementKind::SeasideResort {
                 i64::from(crate::geography::appeal_value(game, plot).max(0)) * seaside_percent
             } else {
                 i64::from(crate::civilization::traits::plot_tourism(game, plot))
             };
-            let definition = rules.improvements.get(improvement.kind.as_str());
+            let definition = rules.improvements.get(improvement.kind);
             let base = definition.map_or(0, |d| d.tourism);
             let flight = definition
                 .and_then(|d| d.flight_tourism_source)

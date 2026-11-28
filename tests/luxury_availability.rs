@@ -1,5 +1,6 @@
 //! Approximate public-rule luxury connections and commitments; no native parity claim.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -146,7 +147,7 @@ fn improve(sim: &mut Simulator, builder: UnitId) {
         EngineCommand::ImproveTile {
             builder,
             plot: sim.game.units.get(builder).unwrap().plot,
-            improvement: "camp".into(),
+            improvement: ImprovementKind::Camp,
         },
     )
     .unwrap();
@@ -233,11 +234,11 @@ fn metadata_terrain_pillage_capture_reveal_and_covered_sources() {
     let (mut sim, city, _, plot) = fixture();
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     assert_eq!(copies(&sim, 0, "honey"), 0);
-    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "camp".into();
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::Camp;
     assert_eq!(copies(&sim, 0, "honey"), 1);
     let tile = tile_mut(&mut sim, plot);
     tile.road = c6_sim::RouteTier::Ancient;
@@ -258,9 +259,9 @@ fn metadata_terrain_pillage_capture_reveal_and_covered_sources() {
     assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
     tile_mut(&mut sim, plot).resource = Some("amber".into());
     tile_mut(&mut sim, plot).terrain = Terrain::Coast;
-    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "mine".into();
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::Mine;
     assert_eq!(copies(&sim, 1, "amber"), 0);
-    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "fishing_boats".into();
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::FishingBoats;
     assert_eq!(copies(&sim, 1, "amber"), 1);
     tile_mut(&mut sim, plot).improvement = None;
     tile_mut(&mut sim, plot).city = Some(city);
@@ -356,11 +357,11 @@ fn city_state_amenities_require_real_connection_and_do_not_create_export_stock()
         .insert(cs, 3);
     tile_mut(&mut sim, plot).owner = Some(cs);
     tile_mut(&mut sim, plot).improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     assert!(!d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
-    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = "camp".into();
+    tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::Camp;
     sim.game
         .players
         .get_mut(PlayerId(0))
@@ -484,7 +485,7 @@ fn registered_leases_keep_acceptance_order_and_remain_active_after_source_loss()
     tile.feature = None;
     tile.resource = Some("honey".into());
     tile.improvement = Some(Improvement {
-        kind: "camp".into(),
+        kind: ImprovementKind::Camp,
         pillaged: false,
     });
     assert_eq!(copies(&sim, 0, "honey"), 2);

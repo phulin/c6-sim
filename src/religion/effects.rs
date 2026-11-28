@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::ordinary_content::{WonderEffect, WonderGrant};
 
 pub fn has_belief(game: &Game, religion: ReligionId, key: &str) -> bool {
@@ -1059,10 +1060,9 @@ fn monastery_healing(game: &Game, unit: &Unit, allow_allied: bool) -> i32 {
                         .diplomacy
                         .relation(unit.owner, owner)
                         .is_some_and(|relation| relation.alliance))
-        }) && plot
-            .improvement
-            .as_ref()
-            .is_some_and(|improvement| improvement.kind == "monastery" && !improvement.pillaged)
+        }) && plot.improvement.as_ref().is_some_and(|improvement| {
+            improvement.kind == ImprovementKind::Monastery && !improvement.pillaged
+        })
     })) * 15
 }
 

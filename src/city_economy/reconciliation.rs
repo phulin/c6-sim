@@ -84,7 +84,7 @@ impl CitizenChanges {
                     changed_luxuries |= resource == Some(ResourceClass::Luxury);
                     if resource == Some(ResourceClass::Strategic)
                         || tile.improvement.as_ref().is_some_and(|improvement| {
-                            crate::environment::improvement_power(&improvement.kind).is_some()
+                            crate::environment::improvement_power(improvement.kind).is_some()
                         })
                     {
                         self.players.extend(tile.owner);
@@ -222,6 +222,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         hex::Board,
         ids::UnitId,
@@ -298,7 +299,7 @@ mod tests {
         let mut rules = Ruleset::stock();
         rules
             .improvements
-            .get_mut("farm")
+            .get_mut(ImprovementKind::Farm)
             .unwrap()
             .adjacency_effects = vec![ImprovementAdjacencyEffect {
             source: ImprovementAdjacencySource::Feature(Feature::Woods),
@@ -316,7 +317,7 @@ mod tests {
         add_city(&mut game, PlayerId(1), PlotId(1), &[source]);
         game.cities.get_mut(city).unwrap().focus = CitizenFocus::Food;
         game.board.get_mut(candidate).unwrap().improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
         game.board.get_mut(old_best).unwrap().feature = Some(Feature::Oasis);
@@ -418,7 +419,7 @@ mod tests {
         let mut rules = Ruleset::stock();
         rules
             .improvements
-            .get_mut("mine")
+            .get_mut(ImprovementKind::Mine)
             .unwrap()
             .yields
             .production = 500;
@@ -444,7 +445,7 @@ mod tests {
             tile.terrain = terrain;
             tile.hills = true;
             tile.improvement = Some(Improvement {
-                kind: "mine".into(),
+                kind: ImprovementKind::Mine,
                 pillaged: false,
             });
         }

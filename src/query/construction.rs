@@ -4945,7 +4945,6 @@ mod tests {
                 Domains::new(rules),
                 ResourceTypeNames::new(rules),
                 ProjectNames::new(rules),
-                &game.systems,
             );
             let named = PlayerView::new(rules, &game).unwrap();
             let managed = PlayerView::new(rules, &game)
@@ -5364,7 +5363,6 @@ mod tests {
             Domains::new(rules),
             ResourceTypeNames::new(rules),
             ProjectNames::new(rules),
-            &sim.game.systems,
         );
         for (project, actual, status, pillaged, available) in [
             (matched, branch, Complete, false, [true; 4]),
@@ -5531,7 +5529,6 @@ mod tests {
             Domains::new(rules),
             resource_names,
             ProjectNames::new(rules),
-            &sim.game.systems,
         );
         let commands = [
             select(city, Production::Unit("scout".into())),

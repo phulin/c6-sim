@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{model::Era, rules::Ruleset, standard_rules};
 use std::collections::BTreeSet;
 
@@ -186,7 +187,7 @@ fn ordinary_improvement_research_stages_are_additive_and_pillage_safe() {
     let mut player = Player::default();
     let mut plot = Plot {
         improvement: Some(Improvement {
-            kind: "mine".into(),
+            kind: ImprovementKind::Mine,
             pillaged: false,
         }),
         ..Plot::default()
@@ -208,7 +209,7 @@ fn ordinary_improvement_research_stages_are_additive_and_pillage_safe() {
         0
     );
     plot.improvement = Some(Improvement {
-        kind: "camp".into(),
+        kind: ImprovementKind::Camp,
         pillaged: false,
     });
     player.civics.insert("mercantilism".into());

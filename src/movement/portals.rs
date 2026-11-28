@@ -1,4 +1,5 @@
 //! Mountain Tunnel registrations and directional traversal edges.
+use crate::model::ImprovementKind;
 use crate::{
     hex::{Board, HexGeometry},
     ids::{PlayerId, PlotId},
@@ -142,7 +143,7 @@ impl MountainPortals {
 pub(crate) fn source_active(plot: &Plot) -> bool {
     plot.terrain == Terrain::Mountain
         && plot.improvement.as_ref().is_some_and(|improvement| {
-            improvement.kind == "mountain_tunnel" && !improvement.pillaged
+            improvement.kind == ImprovementKind::MountainTunnel && !improvement.pillaged
         })
 }
 
@@ -432,7 +433,10 @@ pub(crate) fn legacy_tunnel_plot(plot: &Plot) -> bool {
     plot.terrain == Terrain::Mountain
         && plot.improvement.as_ref().is_some_and(|improvement| {
             !improvement.pillaged
-                && matches!(improvement.kind.as_str(), "mountain_tunnel" | "qhapaq_nan")
+                && matches!(
+                    improvement.kind,
+                    ImprovementKind::MountainTunnel | ImprovementKind::QhapaqNan
+                )
         })
 }
 
@@ -452,7 +456,7 @@ pub(crate) fn is_qhapaq_nan(plot: &Plot) -> bool {
         && plot
             .improvement
             .as_ref()
-            .is_some_and(|improvement| improvement.kind == "qhapaq_nan")
+            .is_some_and(|improvement| improvement.kind == ImprovementKind::QhapaqNan)
 }
 
 fn inferred_tunnel_exits<'a>(
@@ -578,7 +582,7 @@ mod tests {
         }
         for source in [PlotId(12), PlotId(13)] {
             game.board.get_mut(source).unwrap().improvement = Some(crate::model::Improvement {
-                kind: "mountain_tunnel".into(),
+                kind: ImprovementKind::MountainTunnel,
                 pillaged: false,
             });
             attach(&rules, &mut game, source);
@@ -615,7 +619,7 @@ mod tests {
         let tile = game.board.get_mut(source).unwrap();
         tile.terrain = Terrain::Mountain;
         tile.improvement = Some(crate::model::Improvement {
-            kind: "mountain_tunnel".into(),
+            kind: ImprovementKind::MountainTunnel,
             pillaged: false,
         });
         attach(&rules, &mut game, source);

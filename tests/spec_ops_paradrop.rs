@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
@@ -115,7 +116,7 @@ fn airstrip(sim: &mut Simulator, plot: PlotId, owner: Option<PlayerId>, pillaged
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.owner = owner;
     tile.improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged,
     });
 }
@@ -183,7 +184,7 @@ fn paradrop_applies_entry_fortification_only_for_an_intact_fort() {
         let landing = sim.game.board.get_mut(ADJACENT).unwrap();
         landing.owner = Some(ACTOR);
         landing.improvement = Some(Improvement {
-            kind: "fort".into(),
+            kind: ImprovementKind::Fort,
             pillaged,
         });
         let mover = sim.game.units.get_mut(unit).unwrap();
@@ -404,7 +405,7 @@ fn stock_airstrip_checks_enemy_occupation_at_the_airstrip_definition_index() {
     let tile = sim.game.board.get_mut(index_plot).unwrap();
     tile.owner = Some(ACTOR);
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     show_all(&mut sim);

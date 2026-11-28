@@ -2,6 +2,7 @@
 use super::Historical as H;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     culture::Class,
     model::Era,
@@ -18,12 +19,12 @@ pub enum Metric {
     Buildings(BuildingKind),
     Districts(DistrictKind),
     CompletedDistricts(DistrictKind),
-    Improvements(&'static str),
-    ImprovementResources(&'static str),
+    Improvements(ImprovementKind),
+    ImprovementResources(ImprovementKind),
     ResourceImproved(&'static str),
-    ImprovementOnResource(&'static str, &'static str),
+    ImprovementOnResource(ImprovementKind, &'static str),
     /// Exact stock improvement type, or all ordinary improvements when absent.
-    UnpillagedImprovements(Option<&'static str>),
+    UnpillagedImprovements(Option<ImprovementKind>),
     SpecialtyKinds,
     DistrictsTotal,
     ImprovementsTotal,
@@ -66,7 +67,7 @@ pub enum Condition {
     /// Creation of this improvement on the revealed resource, or explicit revelation
     /// of the resource underneath an operating improvement that acquires it.
     ResourceImprovementEvent {
-        improvement: &'static str,
+        improvement: ImprovementKind,
         resource: &'static str,
     },
     ThemedBuilding,
@@ -139,11 +140,11 @@ pub(super) struct ImprovementTrigger {
 pub(super) enum ImprovementSource {
     Creation,
     Counted {
-        kind: &'static str,
+        kind: ImprovementKind,
         resource: ResourceRequirement,
     },
     ExactResource {
-        improvement: &'static str,
+        improvement: ImprovementKind,
         resource: &'static str,
     },
 }
@@ -165,7 +166,7 @@ const fn creation(research: (ResearchKind, &'static str)) -> ImprovementTrigger 
 
 const fn counted(
     research: (ResearchKind, &'static str),
-    kind: &'static str,
+    kind: ImprovementKind,
     minimum: u32,
     resource: ResourceRequirement,
 ) -> ImprovementTrigger {
@@ -181,7 +182,7 @@ const fn counted(
 
 const fn exact_resource(
     research: (ResearchKind, &'static str),
-    improvement: &'static str,
+    improvement: ImprovementKind,
     resource: &'static str,
 ) -> ImprovementTrigger {
     ImprovementTrigger {
@@ -200,32 +201,70 @@ const fn exact_resource(
 // Creation callbacks walk these rows in stock order. Counted rows also run on repair and purchase.
 pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
     creation((Civic, "craftsmanship")),
-    counted((Civic, "feudalism"), "farm", 6, Unrestricted),
-    counted((Technology, "irrigation"), "farm", 1, Revealed),
-    counted((Technology, "masonry"), "quarry", 1, Revealed),
-    counted((Technology, "wheel"), "mine", 1, Revealed),
+    counted((Civic, "feudalism"), ImprovementKind::Farm, 6, Unrestricted),
+    counted(
+        (Technology, "irrigation"),
+        ImprovementKind::Farm,
+        1,
+        Revealed,
+    ),
+    counted(
+        (Technology, "masonry"),
+        ImprovementKind::Quarry,
+        1,
+        Revealed,
+    ),
+    counted((Technology, "wheel"), ImprovementKind::Mine, 1, Revealed),
     counted(
         (Technology, "celestial_navigation"),
-        "fishing_boats",
+        ImprovementKind::FishingBoats,
         2,
         Revealed,
     ),
-    counted((Technology, "horseback_riding"), "pasture", 1, Revealed),
-    exact_resource((Technology, "iron_working"), "mine", "iron"),
-    counted((Technology, "apprenticeship"), "mine", 3, Unrestricted),
+    counted(
+        (Technology, "horseback_riding"),
+        ImprovementKind::Pasture,
+        1,
+        Revealed,
+    ),
+    exact_resource((Technology, "iron_working"), ImprovementKind::Mine, "iron"),
+    counted(
+        (Technology, "apprenticeship"),
+        ImprovementKind::Mine,
+        3,
+        Unrestricted,
+    ),
     counted(
         (Technology, "mass_production"),
-        "lumber_mill",
+        ImprovementKind::LumberMill,
         1,
         Unrestricted,
     ),
-    counted((Technology, "ballistics"), "fort", 2, Unrestricted),
-    exact_resource((Technology, "rifling"), "mine", "niter"),
+    counted(
+        (Technology, "ballistics"),
+        ImprovementKind::Fort,
+        2,
+        Unrestricted,
+    ),
+    exact_resource((Technology, "rifling"), ImprovementKind::Mine, "niter"),
     creation((Technology, "steel")),
-    exact_resource((Technology, "plastics"), "oil_well", "oil"),
-    exact_resource((Technology, "nanotechnology"), "mine", "aluminum"),
-    counted((Civic, "environmentalism"), "solar_farm", 2, Unrestricted),
-    exact_resource((Civic, "corporate_libertarianism"), "mine", "uranium"),
+    exact_resource((Technology, "plastics"), ImprovementKind::OilWell, "oil"),
+    exact_resource(
+        (Technology, "nanotechnology"),
+        ImprovementKind::Mine,
+        "aluminum",
+    ),
+    counted(
+        (Civic, "environmentalism"),
+        ImprovementKind::SolarFarm,
+        2,
+        Unrestricted,
+    ),
+    exact_resource(
+        (Civic, "corporate_libertarianism"),
+        ImprovementKind::Mine,
+        "uranium",
+    ),
 ];
 
 fn at_publication(kind: ResearchKind, key: &str) -> bool {
@@ -267,7 +306,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least("writing", MetMajors, 1),
         at_least(
             "celestial_navigation",
-            ImprovementResources("fishing_boats"),
+            ImprovementResources(ImprovementKind::FishingBoats),
             2,
         ),
         at_least("construction", Buildings(BuildingKind::WaterMill), 1),
@@ -277,7 +316,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least("iron_working", Historical(H::IronMineBuilt), 1),
         at_least("mathematics", SpecialtyKinds, 3),
         at_least("shipbuilding", Units("galley"), 2),
-        at_least("apprenticeship", Improvements("mine"), 3),
+        at_least("apprenticeship", Improvements(ImprovementKind::Mine), 3),
         ("buttress", WonderEraAtLeast(Era::Classical)),
         at_least("castles", GovernmentSlots, 6),
         at_least("education", GreatPeopleClass(Class::Scientist), 1),
@@ -289,7 +328,11 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ("banking", Civic("guilds")),
         at_least("cartography", Units("caravel"), 2),
         at_least("gunpowder", Buildings(BuildingKind::Armory), 1),
-        at_least("mass_production", Improvements("lumber_mill"), 1),
+        at_least(
+            "mass_production",
+            Improvements(ImprovementKind::LumberMill),
+            1,
+        ),
         at_least("metal_casting", Units("crossbowman"), 2),
         at_least("printing", Buildings(BuildingKind::University), 2),
         at_least("siege_tactics", Units("trebuchet"), 2),
@@ -378,7 +421,7 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ("theology", Religion),
         at_least("civil_service", MaximumPopulation, 10),
         at_least("divine_right", Buildings(BuildingKind::Temple), 2),
-        at_least("feudalism", Improvements("farm"), 6),
+        at_least("feudalism", Improvements(ImprovementKind::Farm), 6),
         at_least("guilds", Buildings(BuildingKind::Market), 2),
         at_least("medieval_faires", TradeRoutes, 4),
         at_least("mercenaries", LandCombatUnits, 8),
@@ -417,7 +460,11 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ),
         ("rapid_deployment", ForeignContinentAirfield),
         at_least("space_race", Districts(DistrictKind::Spaceport), 1),
-        at_least("environmentalism", Improvements("solar_farm"), 2),
+        at_least(
+            "environmentalism",
+            Improvements(ImprovementKind::SolarFarm),
+            2,
+        ),
         at_least("globalization", Buildings(BuildingKind::Airport), 2),
         ("social_media", Technology("telecommunications")),
         at_least("digital_democracy", Units("rock_band"), 1),
@@ -466,7 +513,10 @@ fn installed_condition(
     static STEEL: LazyLock<Condition> = LazyLock::new(|| {
         Condition::All(vec![
             Condition::AtLeast(Metric::Units("ironclad"), 1),
-            Condition::AtLeast(Metric::ImprovementOnResource("mine", "coal"), 1),
+            Condition::AtLeast(
+                Metric::ImprovementOnResource(ImprovementKind::Mine, "coal"),
+                1,
+            ),
         ])
     });
     match (kind, key) {

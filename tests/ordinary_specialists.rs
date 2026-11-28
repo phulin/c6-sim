@@ -3,6 +3,7 @@ use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     city_economy::{self as economy, Command as Economy},
     engine::{Command, Simulator},
@@ -748,7 +749,7 @@ fn specialist_bonus_is_independent_of_powered_flat_building_yields() {
         for plot in plots {
             if sim.game.board.get(plot).unwrap().district.is_none() {
                 sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: "solar_farm".into(),
+                    kind: ImprovementKind::SolarFarm,
                     pillaged: false,
                 });
             }
@@ -1700,7 +1701,7 @@ fn both_builder_improvement_repair_commands_refresh_the_city_workforce() {
             .find(|&plot| c6_sim::query::is_passable_land(sim.game.board.get(plot).unwrap()))
             .unwrap();
         sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: true,
         });
         let builder = sim.game.units.insert(Unit {

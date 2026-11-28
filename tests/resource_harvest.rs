@@ -1,6 +1,7 @@
 //! Resource harvest yields and the external-policy contract.
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::WonderKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
@@ -373,7 +374,7 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
             }
             9 => {
                 sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                    kind: "farm".into(),
+                    kind: ImprovementKind::Farm,
                     pillaged: true,
                 });
             }
@@ -560,7 +561,7 @@ fn next_activation(sim: &mut Simulator, actor: PlayerId) {
 fn improved_resource_requires_two_explicit_actions_across_activations() {
     let (mut sim, actor, city, builder, plot) = fixture("copper");
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     visibility::refresh_visibility(&sim.rules, &mut sim.game);

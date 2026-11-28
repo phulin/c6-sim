@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     engine,
     hex::{Board, Hex},
@@ -178,7 +179,7 @@ fn seowon_and_observatory_keep_their_own_adjacency_formulas() {
     let plantation = game.board.id_at(Hex { q: 4, r: 4 }).unwrap();
     game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
     game.board.get_mut(plantation).unwrap().improvement = Some(Improvement {
-        kind: "plantation".into(),
+        kind: ImprovementKind::Plantation,
         pillaged: false,
     });
     for (civilization, leader, kind, with_plaza, without_bonus) in [
@@ -211,7 +212,7 @@ fn hansa_and_oppidum_keep_their_own_adjacency_formulas() {
     let tile = game.board.get_mut(quarry).unwrap();
     tile.resource = Some("stone".into());
     tile.improvement = Some(Improvement {
-        kind: "quarry".into(),
+        kind: ImprovementKind::Quarry,
         pillaged: false,
     });
     for (civilization, leader, kind, without_bonus) in [

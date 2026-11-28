@@ -1,6 +1,7 @@
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -51,7 +52,7 @@ fn fixture_at(center: PlotId, wrap_x: bool) -> (Ruleset, Game, PlayerId, CityId,
         let plot = game.board.get_mut(id).unwrap();
         plot.owner = owner;
         plot.improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: is_pillaged,
         });
     }
@@ -91,7 +92,7 @@ fn unworked_third_ring_housing_drives_growth_across_the_map_seam() {
         let plot = game.board.get_mut(id).unwrap();
         plot.owner = Some(player);
         plot.improvement = improved.then(|| Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
     }
@@ -100,7 +101,7 @@ fn unworked_third_ring_housing_drives_growth_across_the_map_seam() {
     let evaluation = breakdown(&rules, &game, city);
     assert_eq!(evaluation.hundredths, 250);
     assert!(evaluation.contributions.contains(&HousingContribution {
-        source: HousingSource::Improvement(third_ring, "farm"),
+        source: HousingSource::Improvement(third_ring, ImprovementKind::Farm),
         hundredths: 50,
     }));
     assert_eq!(
@@ -112,7 +113,7 @@ fn unworked_third_ring_housing_drives_growth_across_the_map_seam() {
     assert_eq!(game.cities.get(city).unwrap().food, FoodBank::default());
 
     game.board.get_mut(near_farm).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     assert_eq!(query::housing(&rules, &game, city), 3);
@@ -151,7 +152,7 @@ fn fourth_ring_monastery_provides_colonialism_housing() {
     let plot = game.board.get_mut(fourth_ring).unwrap();
     plot.owner = Some(player);
     plot.improvement = Some(Improvement {
-        kind: "monastery".into(),
+        kind: ImprovementKind::Monastery,
         pillaged: false,
     });
 
@@ -164,7 +165,7 @@ fn fourth_ring_monastery_provides_colonialism_housing() {
     let evaluation = breakdown(&rules, &game, city);
     assert_eq!(evaluation.hundredths, 350);
     assert!(evaluation.contributions.contains(&HousingContribution {
-        source: HousingSource::CityStateImprovement(fourth_ring, "monastery"),
+        source: HousingSource::CityStateImprovement(fourth_ring, ImprovementKind::Monastery),
         hundredths: 100,
     }));
 }

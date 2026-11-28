@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -144,15 +145,16 @@ fn rejected_without_payment(sim: &mut Simulator, actor: PlayerId, command: &Comm
     assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
-fn set_iron_deposit(sim: &mut Simulator, plot: PlotId, improvement: Option<(&str, bool)>) {
+fn set_iron_deposit(
+    sim: &mut Simulator,
+    plot: PlotId,
+    improvement: Option<(ImprovementKind, bool)>,
+) {
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Plains;
     tile.hills = true;
     tile.resource = Some("iron".into());
-    tile.improvement = improvement.map(|(kind, pillaged)| Improvement {
-        kind: kind.into(),
-        pillaged,
-    });
+    tile.improvement = improvement.map(|(kind, pillaged)| Improvement { kind, pillaged });
 }
 
 fn clear_city_deposits(sim: &mut Simulator, city: CityId) {
@@ -191,7 +193,7 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
                 && sim.game.board.get(plot).unwrap().owner.is_none()
         })
         .unwrap();
-    set_iron_deposit(&mut sim, mine, Some(("mine", false)));
+    set_iron_deposit(&mut sim, mine, Some((ImprovementKind::Mine, false)));
     sim.game.board.get_mut(mine).unwrap().owner = Some(actor);
     sim.game
         .cities
@@ -295,7 +297,7 @@ fn revelation_credits_only_explored_owned_extractors_and_updates_fogged_resource
         set_iron_deposit(&mut sim, plot, None);
     }
     for plot in [fogged, never_seen, foreign] {
-        set_iron_deposit(&mut sim, plot, Some(("mine", false)));
+        set_iron_deposit(&mut sim, plot, Some((ImprovementKind::Mine, false)));
         sim.game.board.get_mut(plot).unwrap().owner =
             Some(if plot == foreign { PlayerId(1) } else { actor });
     }
@@ -314,11 +316,23 @@ fn revelation_credits_only_explored_owned_extractors_and_updates_fogged_resource
             ConstructionStatus::Complete,
             false,
             false,
-            ("mine", false),
+            (ImprovementKind::Mine, false),
             4,
         ),
-        (ConstructionStatus::Placed, false, false, ("mine", true), 2),
-        (ConstructionStatus::Complete, true, true, ("farm", false), 1),
+        (
+            ConstructionStatus::Placed,
+            false,
+            false,
+            (ImprovementKind::Mine, true),
+            2,
+        ),
+        (
+            ConstructionStatus::Complete,
+            true,
+            true,
+            (ImprovementKind::Farm, false),
+            1,
+        ),
     ] {
         let mut attempt = Simulator {
             rules: sim.rules.clone(),
@@ -443,7 +457,7 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
         tile.feature = None;
         tile.resource = Some("oil".into());
         tile.improvement = Some(Improvement {
-            kind: "offshore_oil_rig".into(),
+            kind: ImprovementKind::OffshoreOilRig,
             pillaged: false,
         });
     };

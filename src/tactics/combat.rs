@@ -1,5 +1,6 @@
 //! Conditional promotion effects and support auras. All queries are pure.
 use super::*;
+use crate::model::ImprovementKind;
 use PromotionId::*;
 /// The method used by the initiating side, shared by both sides of an encounter.
 /// Unit promotion class is separate: naval ranged fire is Ranged, not Bombard.
@@ -136,7 +137,9 @@ pub(crate) fn combat_modifier_at(
                 if own_tile.is_some_and(|p| {
                     p.district.is_some()
                         || p.city.is_some()
-                        || p.improvement.as_ref().is_some_and(|i| i.kind == "fort")
+                        || p.improvement
+                            .as_ref()
+                            .is_some_and(|i| i.kind == ImprovementKind::Fort)
                 }) =>
             {
                 10
@@ -973,7 +976,13 @@ pub fn fort_defense_bonus(game: &Game, plot: PlotId) -> i32 {
             .and_then(|p| p.improvement.as_ref())
             .is_some_and(|i| {
                 !i.pillaged
-                    && matches!(i.kind.as_str(), "fort" | "roman_fort" | "pa" | "great_wall")
+                    && matches!(
+                        i.kind,
+                        ImprovementKind::Fort
+                            | ImprovementKind::RomanFort
+                            | ImprovementKind::Pa
+                            | ImprovementKind::GreatWall
+                    )
             }),
     )
 }
@@ -1014,7 +1023,7 @@ pub(crate) fn improvement_fortification_turns(rules: &Ruleset, improvement: &Imp
         !improvement.pillaged
             && rules
                 .improvements
-                .get(improvement.kind.as_str())
+                .get(improvement.kind)
                 .is_some_and(|definition| definition.automatic_fortification),
     )
 }

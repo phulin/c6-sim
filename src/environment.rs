@@ -1,6 +1,7 @@
 //! Public-documentation-inspired, approximate Gathering Storm environment and ages.
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     geography,
     ids::*,
@@ -2306,14 +2307,14 @@ pub fn install_rules(rules: &mut Ruleset) {
         });
     for (key, name, tech, terrains, hills) in [
         (
-            "solar_farm",
+            ImprovementKind::SolarFarm,
             "Solar Farm",
             "satellites",
             vec![Terrain::Grassland, Terrain::Plains, Terrain::Desert],
             false,
         ),
         (
-            "wind_farm",
+            ImprovementKind::WindFarm,
             "Wind Farm",
             "composites",
             vec![
@@ -2325,14 +2326,14 @@ pub fn install_rules(rules: &mut Ruleset) {
             true,
         ),
         (
-            "offshore_wind_farm",
+            ImprovementKind::OffshoreWindFarm,
             "Offshore Wind Farm",
             "composites",
             vec![Terrain::Coast],
             false,
         ),
         (
-            "geothermal_plant",
+            ImprovementKind::GeothermalPlant,
             "Geothermal Plant",
             "synthetic_materials",
             vec![
@@ -2346,8 +2347,7 @@ pub fn install_rules(rules: &mut Ruleset) {
     ] {
         rules
             .improvements
-            .entry(key.into())
-            .or_insert(ImprovementDef {
+            .get_or_insert_with(key, || ImprovementDef {
                 tourism: 0,
                 adjacency_effects: Vec::new(),
                 forbidden_features: Vec::new(),
@@ -2438,7 +2438,7 @@ pub fn religion_converted(game: &mut Game, actor: PlayerId, city: CityId) {
     }
 }
 
-pub fn improvement_allowed(game: &Game, plot: PlotId, kind: &str) -> bool {
+pub fn improvement_allowed(game: &Game, plot: PlotId, kind: ImprovementKind) -> bool {
     game.board
         .get(plot)
         .is_some_and(|tile| crate::engine::workers::environment_placement(tile, kind))

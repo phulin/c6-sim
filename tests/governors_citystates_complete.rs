@@ -2,6 +2,7 @@ use super::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as d, CityStateIdentity, Command, GovernorKind, Promotion},
@@ -753,7 +754,7 @@ fn promoted_queries_require_establishment_and_actual_context() {
     );
     assert_eq!(d::renewable_extra_power(&g, c), 0);
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
-        kind: "solar_farm".into(),
+        kind: ImprovementKind::SolarFarm,
         pillaged: false,
     });
     assert_eq!(d::renewable_extra_power(&g, c), 2);
@@ -821,9 +822,11 @@ fn special_improvement_conditions_apply_after_loss_of_suzerainty() {
     let plot = PlotId(0);
     g.board.get_mut(plot).unwrap().hills = false;
     g.board.get_mut(plot).unwrap().feature = None;
-    assert!(d::validate_special_improvement(&g, actor, c, plot, "mahavihara").is_ok());
+    assert!(
+        d::validate_special_improvement(&g, actor, c, plot, ImprovementKind::Mahavihara).is_ok()
+    );
     g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "mahavihara".into(),
+        kind: ImprovementKind::Mahavihara,
         pillaged: false,
     });
     let nearby = g.board.neighbors(plot)[0];
@@ -931,7 +934,7 @@ fn governor_effect_families_read_city_context() {
     );
     assign(&mut g, GovernorKind::Liang);
     assert!(d::environmental_damage_immune(&g, c));
-    assert!(d::allows_improvement(&g, c, "fishery"));
+    assert!(d::allows_improvement(&g, c, ImprovementKind::Fishery));
     assert_eq!(d::city_housing(&r, &g, c), 0);
     let district = g.districts.insert(District {
         city: c,

@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -274,7 +275,7 @@ fn corporation_consumes_merchant_once_even_with_multiple_unused_charges() {
         let tile = sim.game.board.get_mut(*plot).unwrap();
         tile.resource = Some("tea".into());
         tile.improvement = Some(Improvement {
-            kind: "plantation".into(),
+            kind: ImprovementKind::Plantation,
             pillaged: false,
         });
     }
@@ -286,7 +287,7 @@ fn corporation_consumes_merchant_once_even_with_multiple_unused_charges() {
         .improvement
         .as_mut()
         .unwrap()
-        .kind = "industry".into();
+        .kind = ImprovementKind::Industry;
     let merchant = person(&mut sim, "marcus_licinius_crassus", plot);
     assert_eq!(
         sim.game.systems.culture.people[merchant as usize].charges,

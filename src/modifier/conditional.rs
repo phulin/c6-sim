@@ -4,6 +4,7 @@ use super::{
     PillageRewardChannel, UnitAcquisitionSource, UpgradeCostChannel,
 };
 use crate::model::BuildingKind;
+use crate::model::ImprovementKind;
 use crate::{
     civilization::infrastructure,
     culture::Class,
@@ -167,7 +168,7 @@ pub enum RecipientCondition {
     ExcludesFeature(Feature),
     HasFeature(Feature),
     Lake,
-    OperatingImprovement(Key),
+    OperatingImprovement(ImprovementKind),
     /// A pillaged improvement still occupies the plot.
     NoImprovement,
     Freshwater,
@@ -736,12 +737,12 @@ impl Rule {
         })
     }
 
-    pub(crate) fn regional_plot_amenities(kind: &str, radius: u32, amount: i32) -> Self {
+    pub(crate) fn regional_plot_amenities(kind: ImprovementKind, radius: u32, amount: i32) -> Self {
         Self {
             recipient: RecipientKind::Plot,
             conditions: vec![
                 RecipientCondition::SameOwner,
-                RecipientCondition::OperatingImprovement(kind.into()),
+                RecipientCondition::OperatingImprovement(kind),
                 RecipientCondition::WithinRadius(radius),
             ],
             operations: vec![Operation::Add(Value::Amenities(amount))],
@@ -1451,7 +1452,7 @@ impl RecipientLocation {
             }
             RecipientCondition::Lake => crate::ordinary_content::is_lake(game, self.plot),
             RecipientCondition::OperatingImprovement(kind) => {
-                plot.and_then(operating_improvement) == Some(kind.as_str())
+                plot.and_then(operating_improvement) == Some(*kind)
             }
             RecipientCondition::NoImprovement => {
                 plot.is_some_and(|plot| plot.improvement.is_none())
@@ -1587,11 +1588,11 @@ pub(crate) struct RecipientFacts<'a> {
     policy_loyalty: CityPolicyLoyaltyFacts,
 }
 
-fn operating_improvement(plot: &Plot) -> Option<&str> {
+fn operating_improvement(plot: &Plot) -> Option<ImprovementKind> {
     plot.improvement
         .as_ref()
         .filter(|improvement| !improvement.pillaged)
-        .map(|improvement| improvement.kind.as_str())
+        .map(|improvement| improvement.kind)
 }
 
 impl<'a> RecipientFacts<'a> {
@@ -2155,15 +2156,16 @@ impl<'a> WonderSource<'a> {
                 && hills.is_none_or(|hills| plot.hills == hills)
                 && (!exclude_floodplains
                     || matches(RecipientCondition::ExcludesFeature(Feature::Floodplains)))
-                && improvement
-                    .as_deref()
-                    .is_none_or(|kind| operating_improvement(plot) == Some(kind)) =>
+                && improvement.is_none_or(|kind| operating_improvement(plot) == Some(kind)) =>
             {
                 Some(*yields)
             }
             WonderEffect::MineQuarryProduction(amount)
                 if same_city()
-                    && matches!(operating_improvement(plot), Some("mine" | "quarry")) =>
+                    && matches!(
+                        operating_improvement(plot),
+                        Some(ImprovementKind::Mine | ImprovementKind::Quarry)
+                    ) =>
             {
                 Some(Yields {
                     production: *amount,
@@ -2358,7 +2360,7 @@ pub fn plot_policy_modifiers<'a>(
                     PolicyEffect::PlotModifier(rule) => {
                         facts.assess(game, None, owner, || None, rule)?
                     }
-                    PolicyEffect::ImprovementYields(kind, yields) if kind == improvement => {
+                    PolicyEffect::ImprovementYields(kind, yields) if *kind == improvement => {
                         Adjustments {
                             add: Values {
                                 yields: *yields,

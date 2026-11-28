@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     culture::Class,
     modifier::{
@@ -120,7 +121,7 @@ fn new_builder_charges(amount: u32) -> PolicyEffect {
     })
 }
 
-fn improvement_modifier(kind: &str, value: Value) -> PolicyEffect {
+fn improvement_modifier(kind: ImprovementKind, value: Value) -> PolicyEffect {
     PlotModifier(Rule {
         recipient: RecipientKind::PlotInCityContext,
         conditions: vec![RecipientCondition::OperatingImprovement(kind.into())],
@@ -431,7 +432,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                improvement_modifier("farm", Value::Production(100)),
+                improvement_modifier(ImprovementKind::Farm, Value::Production(100)),
                 city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
                 IndustrialAdjacencyFood,
                 GreatPeoplePercent(-50),
@@ -3400,7 +3401,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }
             "collectivism" => {
                 card.effects = vec![
-                    improvement_modifier("farm", Value::Food(100)),
+                    improvement_modifier(ImprovementKind::Farm, Value::Food(100)),
                     city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
                     district_adjacency(DistrictKind::IndustrialZone, 100),
                     GreatPeoplePercent(-50),

@@ -120,7 +120,7 @@ pub(crate) fn validate_policy_definition(
             ..
         }
         | PolicyEffect::FavorPerBuilding(key, _) => building(key),
-        PolicyEffect::ImprovementYields(key, _) => rules.improvements.contains_key(key),
+        PolicyEffect::ImprovementYields(key, _) => rules.improvements.contains_key(*key),
         PolicyEffect::ResourceAccumulation(keys, _) => {
             !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(key))
         }
@@ -1162,7 +1162,6 @@ mod tests {
 
     fn compile<'r>(
         rules: &'r Ruleset,
-        game: &Game,
         research: &Compiled,
         resources: Arc<ResourceTypeNames>,
     ) -> DecisionRules<'r> {
@@ -1172,7 +1171,6 @@ mod tests {
             research.domains(),
             resources,
             ProjectNames::new(rules),
-            &game.systems,
         )
     }
 
@@ -1228,7 +1226,7 @@ mod tests {
         research.bind_membership(&mut game);
         let resource_names = game.bind_resource_types(&rules);
         game.bind_policy_types(&rules);
-        let compiled = compile(&rules, &game, &research, resource_names);
+        let compiled = compile(&rules, &research, resource_names);
         let check = |rules: &Ruleset, game: &Game, compiled: &DecisionRules<'_>, reason| {
             let player = game.players.get(actor).unwrap();
             for carrying in [false, true] {
@@ -1342,7 +1340,7 @@ mod tests {
         edited_research.bind_membership(&mut game);
         let edited_resources = game.bind_resource_types(&edited);
         check(&rules, &game, &compiled, None);
-        let edited_compiled = compile(&edited, &game, &edited_research, edited_resources);
+        let edited_compiled = compile(&edited, &edited_research, edited_resources);
         check(&edited, &game, &edited_compiled, None);
         game.players
             .get_mut(actor)

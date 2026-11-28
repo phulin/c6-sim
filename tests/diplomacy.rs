@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     action_space::Availability,
@@ -1601,7 +1602,7 @@ fn stock_war_expulsion_applies_landing_improvement_fortification() {
     for (pillaged, expected) in [(false, 2), (true, 0)] {
         let mut game = game.clone();
         game.board.get_mut(landing).unwrap().improvement = Some(Improvement {
-            kind: "fort".into(),
+            kind: ImprovementKind::Fort,
             pillaged,
         });
         d::apply_checked(

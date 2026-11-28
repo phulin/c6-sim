@@ -40,6 +40,7 @@ impl PlayerView<'_> {
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         MovementPoints, Simulator,
         action_space::{ActionFamily, Availability},
@@ -362,12 +363,12 @@ mod tests {
         let remembered = p.known_plots.entry(site).or_default();
         remembered.terrain = Terrain::Mountain;
         remembered.improvement = Some(Improvement {
-            kind: "mine".into(),
+            kind: ImprovementKind::Mine,
             pillaged: false,
         });
         let order = Command::CreateInfrastructure {
             unit,
-            kind: "qhapaq_nan".into(),
+            kind: ImprovementKind::QhapaqNan,
             plot: site,
         };
         assert!(sim.validate(actor, &system(order.clone())).is_ok());
@@ -386,7 +387,7 @@ mod tests {
         check(&sim);
 
         sim.game.board.get_mut(site).unwrap().improvement = Some(Improvement {
-            kind: "mine".into(),
+            kind: ImprovementKind::Mine,
             pillaged: false,
         });
         assert!(sim.validate(actor, &system(order.clone())).is_err());

@@ -1,6 +1,7 @@
 //! Contextual civilization combat rules.
 use super::*;
 use crate::civilization::traits::trait_check;
+use crate::model::ImprovementKind;
 
 /// Flat strength contributed by civilization/leader conditions and unique unit abilities.
 pub fn strength(
@@ -590,7 +591,7 @@ pub fn can_coastal_raid(r: &Ruleset, g: &Game, id: UnitId) -> bool {
         || d.class == UnitClass::NavalMelee && owns(r, g, u.owner, Trait::ThunderboltNorth)
 }
 
-pub fn pillage_bonus(r: &Ruleset, g: &Game, id: UnitId, kind: &str) -> Yields {
+pub fn pillage_bonus(r: &Ruleset, g: &Game, id: UnitId, kind: ImprovementKind) -> Yields {
     let Some(u) = g.units.get(id) else {
         return Yields::ZERO;
     };
@@ -598,11 +599,14 @@ pub fn pillage_bonus(r: &Ruleset, g: &Game, id: UnitId, kind: &str) -> Yields {
     if owns(r, g, actor, Trait::ThunderboltNorth) {
         let amount = crate::tactics::scaled_pillage_amount(r, g, actor, 25);
         let bonus = match kind {
-            "mine" => Yields {
+            ImprovementKind::Mine => Yields {
                 science: amount,
                 ..Yields::ZERO
             },
-            "quarry" | "pasture" | "plantation" | "camp" => Yields {
+            ImprovementKind::Quarry
+            | ImprovementKind::Pasture
+            | ImprovementKind::Plantation
+            | ImprovementKind::Camp => Yields {
                 culture: amount,
                 ..Yields::ZERO
             },
@@ -771,7 +775,7 @@ pub fn unique_healing_bonus(g: &Game, id: UnitId) -> i32 {
         .get(id)
         .and_then(|u| g.board.get(u.plot))
         .and_then(|p| p.improvement.as_ref())
-        .filter(|i| i.kind == "pa" && !i.pillaged)
+        .filter(|i| i.kind == ImprovementKind::Pa && !i.pillaged)
         .map_or(0, |_| 10)
 }
 pub fn merge_unit_effects(

@@ -1,6 +1,7 @@
 //! World-to-domain adapter. Resolves ownership, source instances and neutral
 //! runtime facts; all unit selection and rate arithmetic live in the kernel.
 use super::*;
+use crate::model::ImprovementKind;
 use crate::{
     congress::{Resolution, Side, Target as CongressTarget},
     culture::{EmpireBonusKind, WorkKind},
@@ -180,9 +181,9 @@ fn unit_production_total(
             if let Some(improvement) = plot.improvement.as_ref().filter(|i| !i.pillaged)
                 && let Some(resource) = plot.resource.as_deref()
             {
-                let source = match improvement.kind.as_str() {
-                    "industry" => Some(Source::Industry(resource.to_owned())),
-                    "corporation" => Some(Source::Corporation(resource.to_owned())),
+                let source = match improvement.kind {
+                    ImprovementKind::Industry => Some(Source::Industry(resource.to_owned())),
+                    ImprovementKind::Corporation => Some(Source::Corporation(resource.to_owned())),
                     _ => None,
                 };
                 if let Some(source) = source {

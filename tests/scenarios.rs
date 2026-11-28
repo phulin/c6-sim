@@ -1,4 +1,5 @@
 use c6_sim::action_space::resolves;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     engine::{Command, Production, Simulator},
     model::Phase,
@@ -146,7 +147,7 @@ fn founding_production_research_and_builder_lifecycle() {
         Command::ImproveTile {
             builder,
             plot,
-            improvement: "farm".into(),
+            improvement: ImprovementKind::Farm,
         },
     );
     assert!(!sim.game.units.contains(builder));
@@ -167,7 +168,7 @@ fn founding_production_research_and_builder_lifecycle() {
             .as_ref()
             .unwrap()
             .kind,
-        "farm"
+        ImprovementKind::Farm
     );
 }
 

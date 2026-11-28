@@ -1,5 +1,6 @@
 //! Physical resource connections, revelation credits and static luxury availability.
 //! Recurring strategic accumulation remains in `unit_economy`.
+use crate::model::ImprovementKind;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{Game, Key, Plot},
@@ -163,24 +164,24 @@ pub(crate) fn extracting_improvement(
             return false;
         }
         if def.class == ResourceClass::Luxury
-            && matches!(improvement.kind.as_str(), "industry" | "corporation")
+            && matches!(
+                improvement.kind,
+                ImprovementKind::Industry | ImprovementKind::Corporation
+            )
         {
             return true;
         }
-        let terrain_allowed = rules
-            .improvements
-            .get(improvement.kind.as_str())
-            .is_some_and(|i| {
-                i.valid_terrains.is_empty() || i.valid_terrains.contains(&tile.terrain)
-            });
+        let terrain_allowed = rules.improvements.get(improvement.kind).is_some_and(|i| {
+            i.valid_terrains.is_empty() || i.valid_terrains.contains(&tile.terrain)
+        });
         terrain_allowed
             && if key == "oil" && crate::query::is_water(tile) {
-                improvement.kind == "offshore_oil_rig"
+                improvement.kind == ImprovementKind::OffshoreOilRig
             } else {
-                improvement.kind == def.improvement
+                Some(improvement.kind) == def.improvement
                     || rules
                         .improvements
-                        .get(improvement.kind.as_str())
+                        .get(improvement.kind)
                         .is_some_and(|i| i.valid_resources.iter().any(|k| k == key))
             }
     })

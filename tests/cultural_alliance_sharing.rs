@@ -1,5 +1,6 @@
 use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     culture::{self, CityBonusKind, Slot, Work, WorkKind},
@@ -24,7 +25,11 @@ const D: PlayerId = PlayerId(3);
 fn fixture() -> (Simulator, CityId) {
     let mut rules = Ruleset::stock();
     rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
-    rules.improvements.get_mut("mine").unwrap().tourism = 103;
+    rules
+        .improvements
+        .get_mut(ImprovementKind::Mine)
+        .unwrap()
+        .tourism = 103;
     rules.projects.insert(
         "fixture_project".into(),
         ProjectDef {
@@ -310,7 +315,7 @@ fn mine(game: &mut Game, plot: PlotId) {
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(B);
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
 }

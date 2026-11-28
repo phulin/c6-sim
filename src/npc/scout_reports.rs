@@ -598,6 +598,7 @@ fn has_return_route(
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         MovementPoints, air,
         engine::{AttackMode, AttackTarget, Command, Simulator},
@@ -697,7 +698,7 @@ mod tests {
             game.board.get_mut(plot).unwrap().owner = Some(owner);
         }
         game.board.get_mut(farm).unwrap().improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
         RaidTarget { city, plot: center }
@@ -901,7 +902,7 @@ mod tests {
             let tile = game.board.get_mut(plot).unwrap();
             tile.owner = Some(PlayerId(0));
             tile.improvement = Some(Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged: false,
             });
         };
@@ -1606,7 +1607,7 @@ mod tests {
             let tile = game.board.get_mut(base).unwrap();
             tile.owner = Some(actor);
             tile.improvement = Some(Improvement {
-                kind: "airstrip".into(),
+                kind: ImprovementKind::Airstrip,
                 pillaged: false,
             });
             let attacker = add_unit(&mut game, actor, "bomber", base);

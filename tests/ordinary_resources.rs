@@ -1,5 +1,6 @@
 //! Public-description catalog checks through ordinary simulator entry points.
 use crate::adjacent_worker::adjacent_worker;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::Command,
@@ -43,7 +44,7 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
         Command::ImproveTile {
             builder,
             plot,
-            improvement: "farm".into(),
+            improvement: ImprovementKind::Farm,
         },
     )
     .unwrap();

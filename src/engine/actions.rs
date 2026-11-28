@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::model::WonderKind;
 use crate::research::{self, ResearchKind};
 use crate::{
@@ -1891,11 +1892,11 @@ pub(super) fn construction_effects(
     actor: PlayerId,
     builder: UnitId,
     plot: PlotId,
-    improvement: &str,
+    improvement: ImprovementKind,
     events: &mut Vec<String>,
 ) {
     let tile = game.board.get(plot).unwrap();
-    if improvement == "mine" && tile.resource.is_some() {
+    if improvement == ImprovementKind::Mine && tile.resource.is_some() {
         research_boosts::record(
             game,
             actor,
@@ -1904,13 +1905,18 @@ pub(super) fn construction_effects(
     }
     let tile = game.board.get(plot).unwrap();
     let history = match improvement {
-        "farm" if tile.resource.is_some() => Some(Historical::ResourceFarmBuilt),
-        "quarry" => Some(Historical::QuarryBuilt),
-        "pasture" => Some(Historical::PastureBuilt),
-        "fishing_boats" if tile.resource.is_some() => Some(Historical::SeaResourceImproved),
-        "fort" => Some(Historical::FortBuilt),
-        "oil_well" | "offshore_oil_rig" => Some(Historical::OilWellBuilt),
-        "mine" if tile.resource.is_some() => match tile.resource.as_deref().unwrap() {
+        ImprovementKind::Farm if tile.resource.is_some() => Some(Historical::ResourceFarmBuilt),
+        ImprovementKind::Quarry => Some(Historical::QuarryBuilt),
+        ImprovementKind::Pasture => Some(Historical::PastureBuilt),
+        ImprovementKind::FishingBoats if tile.resource.is_some() => {
+            Some(Historical::SeaResourceImproved)
+        }
+        ImprovementKind::Fort => Some(Historical::FortBuilt),
+        ImprovementKind::OilWell | ImprovementKind::OffshoreOilRig => {
+            Some(Historical::OilWellBuilt)
+        }
+        ImprovementKind::Mine if tile.resource.is_some() => match tile.resource.as_deref().unwrap()
+        {
             "iron" => Some(Historical::IronMineBuilt),
             "niter" => Some(Historical::NiterMineBuilt),
             "coal" => Some(Historical::CoalMineBuilt),
@@ -1928,7 +1934,7 @@ pub(super) fn construction_effects(
         GameEvent::ImprovementBuilt {
             actor,
             plot,
-            kind: improvement.to_owned(),
+            kind: improvement,
         },
     );
     crate::city_economy::builder_plot_changed(rules, game, plot);

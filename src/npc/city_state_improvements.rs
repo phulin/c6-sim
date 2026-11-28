@@ -273,13 +273,10 @@ fn plot_is_available(
                         .as_ref()
                         .is_some_and(|plan| plan.plot == plot)
             })
-        && rules
-            .improvements
-            .get(kind.as_str())
-            .is_some_and(|definition| {
-                workers::assess_improvement_site(rules, game, city.owner, plot, kind, definition)
-                    .is_ok()
-            })
+        && rules.improvements.get(*kind).is_some_and(|definition| {
+            workers::assess_improvement_site(rules, game, city.owner, plot, *kind, definition)
+                .is_ok()
+        })
 }
 
 fn free_builder(game: &Game, owner: PlayerId, id: UnitId) -> Option<&Unit> {
@@ -347,7 +344,12 @@ fn clear_plan(game: &mut Game, city: CityId) {
     }
 }
 
-pub(crate) fn constructed_improvement(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str) {
+pub(crate) fn constructed_improvement(
+    game: &mut Game,
+    owner: PlayerId,
+    plot: PlotId,
+    kind: ImprovementKind,
+) {
     let city = game
         .systems
         .npc
@@ -376,7 +378,7 @@ fn score_plot(
 ) -> Option<i64> {
     let state = game.cities.get(city)?;
     let tile = game.board.get(plot)?;
-    let farm = rules.improvements.get("farm")?;
+    let farm = rules.improvements.get(ImprovementKind::Farm)?;
     // Later valuations cover flat, resource-free Farm sites without a feature to clear.
     if tile.hills
         || !matches!(tile.terrain, Terrain::Grassland | Terrain::Plains)
@@ -453,7 +455,7 @@ fn pick_improvement(
             .max(1);
     }
     let charge_cost_q8 = i64::from(cost / 100).checked_div(i64::from(charges))? * Q8;
-    let farm = game.improvement_kind_for_key("farm");
+    let farm = ImprovementKind::Farm;
     let mut best = None;
     for plot in city_economy::stock_city_plots(&game.board, state.plot) {
         if !plot_is_available(rules, game, city, state, plot, &farm) {
@@ -1009,7 +1011,7 @@ pub(crate) fn worker_order(view: &PlayerView<'_>, game: &Game) -> Option<Command
             Command::ImproveTile {
                 builder: id,
                 plot: plan.plot,
-                improvement: plan.improvement.as_str().to_owned(),
+                improvement: plan.improvement,
             }
         };
         if view.allows(&command).unwrap_or(false) {

@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -150,7 +151,7 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
     let to = g.board.neighbors(plot)[0];
     g.board.get_mut(to).unwrap().owner = Some(PlayerId(1));
     g.board.get_mut(to).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     let id = unit(&mut g, 0, "privateer", plot);
@@ -877,7 +878,7 @@ fn tactical_queries_preserve_conditional_targets_and_gate_owned_choices() {
     g.units.get_mut(military).unwrap().experience = 0;
     g.board.get_mut(PlotId(0)).unwrap().owner = Some(actor);
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: true,
     });
     c6_sim::visibility::refresh_visibility(&r, &mut g);

@@ -3,6 +3,7 @@ pub(crate) use crate::hex::RiverEdge;
 use crate::hex::{Board, Hex, HexGeometry, river_edge};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::model::WonderKind;
 
 /// Setup level for naturally scheduled disasters. The saved representation
@@ -301,9 +302,16 @@ pub(super) fn damage_improvement(game: &mut Game, plot: PlotId, destroy: bool) -
     let Some(improvement) = tile.improvement.as_mut() else {
         return false;
     };
-    match improvement.kind.as_str() {
-        "mountain_tunnel" | "qhapaq_nan" | "ski_resort" => false,
-        kind if destroy && !matches!(kind, "great_wall" | "rock_hewn_church") => {
+    match improvement.kind {
+        ImprovementKind::MountainTunnel
+        | ImprovementKind::QhapaqNan
+        | ImprovementKind::SkiResort => false,
+        kind if destroy
+            && !matches!(
+                kind,
+                ImprovementKind::GreatWall | ImprovementKind::RockHewnChurch
+            ) =>
+        {
             game.remove_improvement(plot);
             true
         }
@@ -527,9 +535,14 @@ pub(super) fn resolve_drought(game: &mut Game, epicenter: PlotId, severity: u32,
         let can_damage = (!scheduled || city.is_some())
             && !city.is_some_and(|id| crate::diplomacy::environmental_damage_immune(game, id))
             && tile.improvement.as_ref().is_some_and(|i| {
-                drought_affects_improvement(&i.kind)
+                drought_affects_improvement(i.kind)
                     || (scheduled
-                        && matches!(i.kind.as_str(), "outback_station" | "mekewap" | "hacienda"))
+                        && matches!(
+                            i.kind,
+                            ImprovementKind::OutbackStation
+                                | ImprovementKind::Mekewap
+                                | ImprovementKind::Hacienda
+                        ))
             });
         if can_damage && damage_improvement(game, plot, destroy) {
             crate::resources::note_luxury_plot_change(game, plot);
@@ -767,10 +780,15 @@ pub(crate) fn drought_at(game: &Game, plot: PlotId) -> bool {
         .is_some_and(|h| h.drought_active(game.turn))
 }
 
-pub(crate) fn drought_affects_improvement(kind: &str) -> bool {
+pub(crate) fn drought_affects_improvement(kind: ImprovementKind) -> bool {
     matches!(
         kind,
-        "farm" | "camp" | "plantation" | "pasture" | "cahokia_mounds" | "terrace_farm"
+        ImprovementKind::Farm
+            | ImprovementKind::Camp
+            | ImprovementKind::Plantation
+            | ImprovementKind::Pasture
+            | ImprovementKind::CahokiaMounds
+            | ImprovementKind::TerraceFarm
     )
 }
 
@@ -784,7 +802,7 @@ pub fn drought_food_protected(game: &Game, plot: PlotId) -> bool {
     ) || tile
         .improvement
         .as_ref()
-        .is_some_and(|i| i.kind == "stepwell" && !i.pillaged)
+        .is_some_and(|i| i.kind == ImprovementKind::Stepwell && !i.pillaged)
     {
         return true;
     }

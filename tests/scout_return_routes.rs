@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints,
     engine::{Command, Simulator},
@@ -537,7 +538,7 @@ fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers()
             tile.terrain = Terrain::Grassland;
         } else {
             tile.improvement = Some(Improvement {
-                kind: "mountain_tunnel".into(),
+                kind: ImprovementKind::MountainTunnel,
                 pillaged: false,
             });
         }

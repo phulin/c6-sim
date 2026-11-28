@@ -1,5 +1,6 @@
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -1282,7 +1283,7 @@ fn stock_free_cities_attempt_a_builder_for_foreign_repairs_without_drawing_a_cla
     );
     sim.game.board.get_mut(repair).unwrap().owner = Some(CHALLENGER);
     sim.game.board.get_mut(repair).unwrap().improvement = Some(c6_sim::model::Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: true,
     });
     for _ in 0..4 {
@@ -1333,7 +1334,7 @@ fn stock_free_city_builder_skips_with_a_pillaged_farm_in_its_city() {
         let tile = sim.game.board.get_mut(farm).unwrap();
         tile.owner = Some(owner);
         tile.improvement = Some(c6_sim::model::Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: true,
         });
         for _ in 0..5 {
@@ -1429,7 +1430,7 @@ fn stock_free_city_repairs_use_the_previous_priority_cache_and_current_target_pl
         let (mut sim, city, owner) = reinforcement_fixture();
         sim.game.board.get_mut(PlotId(71)).unwrap().improvement =
             Some(c6_sim::model::Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged: true,
             });
         for _ in 0..3 {
@@ -1467,7 +1468,7 @@ fn stock_free_city_target_memory_is_limited_to_one_targets_activation() {
         let (mut sim, city, owner) = reinforcement_fixture();
         sim.game.board.get_mut(PlotId(71)).unwrap().improvement =
             Some(c6_sim::model::Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged: true,
             });
         for _ in 1..visible_at {

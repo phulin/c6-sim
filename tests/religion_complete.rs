@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -1290,7 +1291,7 @@ fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh()
     let p = g.board.get_mut(PlotId(100)).unwrap();
     p.owner = Some(PlayerId(1));
     p.improvement = Some(Improvement {
-        kind: "monastery".into(),
+        kind: ImprovementKind::Monastery,
         pillaged: false,
     });
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).alliance = true;
@@ -2520,7 +2521,7 @@ fn religious_defender_receives_independent_fort_automatic_fortification() {
     );
     let mut fortified = plain.clone();
     fortified.board.get_mut(PlotId(11)).unwrap().improvement = Some(Improvement {
-        kind: "fort".into(),
+        kind: ImprovementKind::Fort,
         pillaged: false,
     });
     fortified.units.get_mut(defender).unwrap().fortified_turns = 2;

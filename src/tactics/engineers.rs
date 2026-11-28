@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{RouteTier, environment::FIRST_RAILROAD_KEY};
 use std::collections::VecDeque;
 
@@ -30,7 +31,7 @@ enum Effect {
         tier: crate::RouteTier,
         railroad_cost: Option<RailroadCost>,
     },
-    Improvement(&'static str),
+    Improvement(ImprovementKind),
     Contribute {
         city: CityId,
         credit: i32,
@@ -258,7 +259,7 @@ fn prepare_site_work(
                 && !t.hills
                 && tech("rocketry") =>
         {
-            Effect::Improvement("missile_silo")
+            Effect::Improvement(ImprovementKind::MissileSilo)
         }
         EngineerWork::Contribute { city } => Effect::Contribute {
             city,
@@ -271,7 +272,7 @@ fn prepare_site_work(
                 && t.feature.is_none()
                 && tech("siege_tactics") =>
         {
-            Effect::Improvement("fort")
+            Effect::Improvement(ImprovementKind::Fort)
         }
         EngineerWork::Airstrip
             if u.hp > 0
@@ -279,7 +280,7 @@ fn prepare_site_work(
                 && airstrip_site(t, actor)
                 && crate::engine::workers::unrestricted(game, plot) =>
         {
-            Effect::Improvement("airstrip")
+            Effect::Improvement(ImprovementKind::Airstrip)
         }
         EngineerWork::Railroad
             if ordinary_land
@@ -303,7 +304,7 @@ fn prepare_site_work(
                 && t.owner == Some(actor)
                 && t.improvement.is_none() =>
         {
-            Effect::Improvement("mountain_tunnel")
+            Effect::Improvement(ImprovementKind::MountainTunnel)
         }
         _ => return None,
     };
@@ -495,7 +496,7 @@ impl Plan {
                 }
             }
             Effect::Improvement(kind) => {
-                game.install_improvement(plot, game.improvement_kind_for_key(kind), actor);
+                game.install_improvement(plot, *kind, actor);
                 crate::research_boosts::improvement_created(rules, game, plot);
                 crate::movement::portals::attach(rules, game, plot);
                 crate::engine::emit_game_event(
@@ -506,7 +507,7 @@ impl Plan {
                         kind: (*kind).into(),
                     },
                 );
-                if *kind == "fort" {
+                if *kind == ImprovementKind::Fort {
                     crate::research_boosts::record(
                         game,
                         actor,

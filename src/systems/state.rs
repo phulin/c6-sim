@@ -9,9 +9,6 @@ pub struct SystemsState {
     #[serde(skip)]
     pub(crate) research_graphs: Option<std::sync::Arc<crate::research::StockGraphs>>,
     #[serde(skip)]
-    pub(crate) improvement_types:
-        Option<std::sync::Arc<crate::rules::compiled_improvements::ImprovementTypeNames>>,
-    #[serde(skip)]
     pub(crate) government_names:
         Option<std::sync::Arc<crate::rules::compiled_governments::GovernmentNames>>,
     #[serde(skip)]

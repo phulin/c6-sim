@@ -535,6 +535,7 @@ fn draw<T>(rng: &mut Rng, candidates: &mut Vec<T>) -> Option<T> {
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::policy::StockPolicy;
     use crate::{
         engine::Simulator,

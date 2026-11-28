@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     MovementPoints, Simulator,
     engine::Obligation,
@@ -719,7 +720,7 @@ fn stock_city_state_checks_food_focus_once_after_workforce_settlement() {
     tile.terrain = Terrain::Desert;
     tile.hills = true;
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     sim.game.board.get_mut(food).unwrap().terrain = Terrain::Tundra;
@@ -798,7 +799,7 @@ fn borrowed_tactical_pillage_preserves_base_worker_ties() {
     let tile = sim.game.board.get_mut(work).unwrap();
     tile.owner = Some(actor);
     tile.improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: true,
     });
     let tile = sim.game.board.get_mut(spoil).unwrap();

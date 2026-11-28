@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -157,7 +158,7 @@ fn reactor_accident_severities_apply_distinct_damage_and_fallout_without_rng() {
         .get_mut(improvement_plot)
         .unwrap()
         .improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     let city_state = sim.game.cities.get_mut(city).unwrap();

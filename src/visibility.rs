@@ -2000,6 +2000,7 @@ impl<'a> UnitSight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ImprovementKind;
     use crate::player_view::PlayerView;
 
     pub(super) fn sight_scenario(rules: &crate::rules::Ruleset, city_states: u32) -> Game {
@@ -2070,7 +2071,7 @@ mod tests {
         let (actor, rival) = (stale.active_player, PlayerId(1));
         let (airstrip, patrol) = (PlotId(1), PlotId(6));
         stale.board.get_mut(airstrip).unwrap().improvement = Some(Improvement {
-            kind: "airstrip".into(),
+            kind: ImprovementKind::Airstrip,
             pillaged: false,
         });
         stale.bind_unit_types(&rules);
@@ -3067,14 +3068,17 @@ mod tests {
         for plot in [PlotId(1), PlotId(6)] {
             let tile = game.board.get_mut(plot).unwrap();
             tile.improvement = Some(Improvement {
-                kind: "farm".into(),
+                kind: ImprovementKind::Farm,
                 pillaged: false,
             });
             tile.road = crate::RouteTier::Ancient;
         }
         check_incremental_sight(&rules, &mut game, None, BTreeSet::new());
         let plots = &game.players.get(actor).unwrap().known_plots;
-        assert_eq!(plots[&PlotId(6)].improvement.as_ref().unwrap().kind, "farm");
+        assert_eq!(
+            plots[&PlotId(6)].improvement.as_ref().unwrap().kind,
+            ImprovementKind::Farm
+        );
         assert_eq!(plots[&PlotId(6)].road, crate::RouteTier::Ancient);
         assert!(plots[&PlotId(1)].improvement.is_none());
         assert_eq!(plots[&PlotId(1)].road, crate::RouteTier::None);

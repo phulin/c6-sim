@@ -1,6 +1,7 @@
 //! Contextual civilization trade rules.
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 
 pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
     let Some(p) = g.players.get(actor) else {
@@ -213,7 +214,11 @@ pub fn bilateral_trade_yields(
                     && g.board.get(**id).is_some_and(|t| {
                         t.owner == Some(b.owner)
                             && t.improvement.as_ref().is_some_and(|i| {
-                                !i.pillaged && matches!(i.kind.as_str(), "camp" | "pasture")
+                                !i.pillaged
+                                    && matches!(
+                                        i.kind,
+                                        ImprovementKind::Camp | ImprovementKind::Pasture
+                                    )
                             })
                     })
             })
@@ -258,7 +263,7 @@ pub fn bilateral_trade_yields(
                 && let Some(tile) = g.board.get(*id)
                 && tile.owner == Some(b.owner)
                 && let Some(improvement) = tile.improvement.as_ref().filter(|i| !i.pillaged)
-                && let Some(definition) = r.improvements.get(improvement.kind.as_str())
+                && let Some(definition) = r.improvements.get(improvement.kind)
             {
                 out.origin += grants(definition).unwrap_or(Yields::ZERO);
             }

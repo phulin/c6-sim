@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints, RouteTier,
     action_space::{ActionFamily, Availability},
@@ -124,7 +125,7 @@ fn direct_pillage_uses_the_current_individual_movement_allowance() {
     let tile = sim.game.board.get_mut(ORIGIN).unwrap();
     tile.road = RouteTier::Ancient;
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     for (hills, quarters, expected) in [
@@ -219,11 +220,14 @@ fn pillage_credits_balances_and_research_progress_during_anarchy() {
     let gold = player.gold.cents();
     let faith = player.faith.hundredths();
     let plots: Vec<_> = sim.game.board.ids().take(4).collect();
-    for (plot, kind) in [(plots[0], "mine"), (plots[1], "pasture")] {
+    for (plot, kind) in [
+        (plots[0], ImprovementKind::Mine),
+        (plots[1], ImprovementKind::Pasture),
+    ] {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.owner = Some(ENEMY);
         tile.improvement = Some(Improvement {
-            kind: kind.into(),
+            kind,
             pillaged: false,
         });
     }
@@ -341,7 +345,7 @@ fn based_aircraft_cannot_directly_pillage_its_neutral_airstrip() {
     let unit = add_unit(&mut sim.game, ACTOR, "fighter", ORIGIN);
     add_unit(&mut sim.game, ACTOR, "builder", ORIGIN);
     sim.game.board.get_mut(ORIGIN).unwrap().improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     sim.game.systems.air.aircraft.insert(
@@ -398,7 +402,7 @@ fn stock_coastal_raid_keeps_hidden_targets_out_of_player_options() {
     sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
     let ship = add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     refresh_visibility(&sim.rules, &mut sim.game);
@@ -462,7 +466,7 @@ fn stock_coastal_raid_preserves_mixed_entry_order_on_return_and_reload() {
     move_person_step(&sim.rules, &mut sim.game, person, plot, MovementPoints::ONE);
     let builder = add_unit(&mut sim.game, ENEMY, "builder", plot);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     refresh_visibility(&sim.rules, &mut sim.game);

@@ -30,6 +30,7 @@ pub use compiled_civilizations::{
     CivilizationCatalog, CivilizationKind, LeaderCatalog, LeaderKind,
 };
 pub use compiled_districts::DistrictKind;
+pub use compiled_improvements::ImprovementKind;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
 pub use compiled_units::{UnitCatalog, UnitEntry};
@@ -38,7 +39,7 @@ pub use compiled_wonders::WonderKind;
 /// Immutable installed definitions compiled for decision sessions.
 pub(crate) struct DecisionRules<'r> {
     pub(crate) units: compiled_units::CompiledUnits<'r>,
-    pub(crate) improvements: compiled_improvements::CompiledImprovements<'r>,
+    pub(crate) improvements: &'r compiled_improvements::CompiledImprovements,
     projects: compiled_projects::CompiledProjects<'r>,
     districts: compiled_districts::CompiledDistricts<'r>,
     wonders: compiled_wonders::CompiledWonders<'r>,
@@ -54,7 +55,6 @@ impl<'r> DecisionRules<'r> {
         research_domains: Domains,
         resource_names: std::sync::Arc<ResourceTypeNames>,
         project_names: std::sync::Arc<compiled_projects::ProjectNames>,
-        systems: &crate::systems::SystemsState,
     ) -> Self {
         let construction = compiled_construction::CompiledConstruction::new(
             rules,
@@ -72,10 +72,7 @@ impl<'r> DecisionRules<'r> {
                 &construction,
             ),
             districts,
-            improvements: compiled_improvements::CompiledImprovements::new(
-                rules,
-                systems.improvement_types.as_ref(),
-            ),
+            improvements: &rules.improvements,
             wonders: compiled_wonders::CompiledWonders::new(rules, &construction),
             policies: compiled_policies::CompiledPolicies::new(&rules.policies, &construction),
             construction,
@@ -106,7 +103,7 @@ pub struct Ruleset {
     pub research_completion_rewards: ResearchCompletionRewards,
     pub districts: stock_kinds::KindMap<DistrictKind, DistrictDef>,
     pub buildings: stock_kinds::KindMap<BuildingKind, BuildingDef>,
-    pub improvements: BTreeMap<Key, ImprovementDef>,
+    pub improvements: stock_kinds::KindMap<ImprovementKind, ImprovementDef>,
     pub resources: BTreeMap<Key, ResourceDef>,
     pub governments: BTreeMap<Key, GovernmentDef>,
     pub policies: PolicyCatalog,
@@ -116,6 +113,15 @@ pub struct Ruleset {
 }
 
 impl Ruleset {
+    /// The improvement a unique improvement directly replaces, or the improvement itself.
+    pub fn improvement_base(&self, kind: ImprovementKind) -> ImprovementKind {
+        self.unique_content
+            .improvements
+            .get(kind)
+            .and_then(|unique| unique.replaces)
+            .unwrap_or(kind)
+    }
+
     /// The district a unique district directly replaces, or the district itself.
     pub fn district_base(&self, kind: DistrictKind) -> DistrictKind {
         self.unique_districts
@@ -560,7 +566,7 @@ pub enum DistrictAdjacencySource {
     WorldWonder,
     District,
     DistrictFamily(DistrictKind),
-    Improvement(Key),
+    Improvement(ImprovementKind),
     StrategicResource,
     CoastalResource,
 }
@@ -620,7 +626,7 @@ pub struct BuildingDef {
 /// be operational; feature sources describe terrain regardless of its owner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImprovementAdjacencySource {
-    Improvement(Key),
+    Improvement(ImprovementKind),
     Feature(Feature),
     /// Completed, unpillaged district, including replacements of this family.
     District(DistrictKind),
@@ -791,7 +797,7 @@ impl Default for ResourceDef {
             class: ResourceClass::default(),
             yields: Yields::ZERO,
             valid_terrains: Vec::new(),
-            improvement: String::new(),
+            improvement: None,
             reveal_technology: None,
             harvest: None,
             placement: Vec::new(),
@@ -821,7 +827,8 @@ pub struct ResourceDef {
     pub class: ResourceClass,
     pub yields: Yields,
     pub valid_terrains: Vec<Terrain>,
-    pub improvement: Key,
+    #[serde(with = "optional_improvement_key")]
+    pub improvement: Option<ImprovementKind>,
     pub reveal_technology: Option<Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harvest: Option<ResourceHarvest>,
@@ -829,6 +836,30 @@ pub struct ResourceDef {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placement: Vec<ResourcePlacement>,
 }
+mod optional_improvement_key {
+    use super::ImprovementKind;
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::borrow::Cow;
+
+    pub(super) fn serialize<S: Serializer>(
+        kind: &Option<ImprovementKind>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(kind.map_or("", ImprovementKind::as_str))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<ImprovementKind>, D::Error> {
+        let key = Cow::<'de, str>::deserialize(deserializer)?;
+        if key.is_empty() {
+            Ok(None)
+        } else {
+            key.parse().map(Some).map_err(serde::de::Error::custom)
+        }
+    }
+}
+
 impl ResourceDef {
     /// Generation eligibility comes entirely from the installed resource definition.
     pub fn can_generate_on(&self, plot: &Plot) -> bool {

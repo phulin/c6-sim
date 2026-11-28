@@ -1,5 +1,6 @@
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     civilization::{self, Ability, CivilizationSelection, ContentKind},
     content::stock_ruleset,
@@ -91,27 +92,39 @@ fn unique_replacements_and_generated_content_are_semantic() {
         civilization::district_for(&r, &roman, DistrictKind::Aqueduct),
         DistrictKind::Bath
     );
-    for key in [
-        "roman_fort",
-        "pa",
-        "qhapaq_nan",
-        "feitoria",
-        "comandante_general",
-    ] {
-        let u = &r.unique_content.items[key];
-        assert!(!u.constructible);
-        let civ = u.civilization.as_deref().unwrap_or("sweden");
-        let player = Player {
-            civilization: civ.into(),
-            leader: u
-                .leader
+    let owner = |civilization: &Option<String>, leader: &Option<String>| {
+        let civilization = civilization.as_deref().unwrap_or("sweden");
+        Player {
+            civilization: civilization.into(),
+            leader: leader
                 .as_deref()
-                .unwrap_or_else(|| r.civilizations[civ].default_leader.as_str())
+                .unwrap_or_else(|| r.civilizations[civilization].default_leader.as_str())
                 .into(),
             ..Player::default()
-        };
-        assert!(!civilization::content_available(&r, &player, u.kind, key));
+        }
+    };
+    for kind in [
+        ImprovementKind::RomanFort,
+        ImprovementKind::Pa,
+        ImprovementKind::QhapaqNan,
+        ImprovementKind::Feitoria,
+    ] {
+        let unique = &r.unique_content.improvements[kind];
+        assert!(!unique.constructible);
+        assert!(!civilization::improvement_available(
+            &r,
+            &owner(&unique.civilization, &unique.leader),
+            kind,
+        ));
     }
+    let general = &r.unique_content.items["comandante_general"];
+    assert!(!general.constructible);
+    assert!(!civilization::content_available(
+        &r,
+        &owner(&general.civilization, &general.leader),
+        ContentKind::Unit,
+        "comandante_general",
+    ));
     // Kristina's Bibliotheque is a constructible tier-two Government Plaza
     // option, rather than a generated building or Intelligence Agency clone.
     let kristina = Player {
@@ -137,21 +150,22 @@ fn unique_replacements_and_generated_content_are_semantic() {
     assert_eq!(library.district, DistrictKind::GovernmentPlaza);
     assert_eq!(library.prerequisite_building_any.len(), 3);
     assert_eq!(library.mutually_exclusive_buildings.len(), 3);
-    assert_eq!(r.improvements["chemamull"].yields.production, 100);
+    assert_eq!(
+        r.improvements[ImprovementKind::Chemamull].yields.production,
+        100
+    );
     assert!(r.unique_content.buildings[BuildingKind::Marae].constructible);
-    for key in ["chemamull", "open_air_museum"] {
-        assert!(r.unique_content.items[key].constructible);
+    for kind in [ImprovementKind::Chemamull, ImprovementKind::OpenAirMuseum] {
+        assert!(r.unique_content.improvements[kind].constructible);
     }
     for (id, u) in &r.unique_content.items {
         let exists = match u.kind {
             ContentKind::Unit => r.units.contains_key(id),
-            ContentKind::Improvement => r.improvements.contains_key(id),
         };
         assert!(exists, "catalog entry {id} has concrete typed definition");
         if let Some(base) = &u.replaces {
             let base_exists = match u.kind {
                 ContentKind::Unit => r.units.contains_key(base),
-                ContentKind::Improvement => r.improvements.contains_key(base),
             };
             assert!(base_exists, "replacement base {base} for {id}");
         }
@@ -163,6 +177,19 @@ fn unique_replacements_and_generated_content_are_semantic() {
                 .replaces
                 .is_none_or(|base| r.buildings.contains_key(base))
         );
+    }
+
+    for (kind, unique) in r.unique_content.improvements.iter() {
+        assert!(
+            r.improvements.contains_key(kind),
+            "unique improvement {kind}"
+        );
+        if let Some(base) = unique.replaces {
+            assert!(
+                r.improvements.contains_key(base),
+                "replacement base {base} for {kind}"
+            );
+        }
     }
     for (kind, unique) in r.unique_districts.iter() {
         assert!(r.districts.contains_key(kind), "unique district {kind}");

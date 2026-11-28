@@ -1,6 +1,7 @@
 //! Approximate city economy with explicit citizen policy and deterministic borders.
 //! See `docs/city-economy.md` for city rules and approximations.
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 mod assignments;
 pub(crate) mod policy;
 mod reconciliation;
@@ -431,13 +432,16 @@ fn validate_tile_swap(
             || tile.wonder.is_some()
             || crate::production::wonder_site_reserved(game, plot)
             || tile.improvement.as_ref().is_some_and(|improvement| {
-                let kind = improvement.kind.as_str();
+                let kind = improvement.kind;
                 rules
                     .improvements
                     .get(kind)
                     .is_some_and(|def| def.one_per_city)
                     || (game.systems.culture.corporations.enabled
-                        && matches!(kind, "industry" | "corporation"))
+                        && matches!(
+                            kind,
+                            ImprovementKind::Industry | ImprovementKind::Corporation
+                        ))
             })
     };
     if protected {
@@ -785,7 +789,7 @@ fn annex_claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> 
     if game.board.get(plot).unwrap().improvement.is_some()
         && game.improvement_owner(plot) != Some(owner)
         && let Some(improvement) = improvement_ownership::remove_with_callbacks(rules, game, plot)
-        && rules.improvements.contains_key(improvement.kind.as_str())
+        && rules.improvements.contains_key(improvement.kind)
     {
         improvement_ownership::recreate_transferred(
             rules,

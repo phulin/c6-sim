@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints,
     air::{self, Base},
@@ -87,7 +88,7 @@ fn make_airstrip(game: &mut Game, plot: PlotId, owner: PlayerId) -> Base {
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(owner);
     tile.improvement = Some(Improvement {
-        kind: "airstrip".into(),
+        kind: ImprovementKind::Airstrip,
         pillaged: false,
     });
     Base::Airstrip(plot)

@@ -3,6 +3,7 @@
 use super::{Ability, abilities};
 use crate::civilization::is_district;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 
@@ -497,9 +498,9 @@ pub(crate) fn district_adjacency_with_sources(
             if let Some(i) = &n.improvement
                 && !i.pillaged
             {
-                amount += match i.kind.as_str() {
-                    "plantation" => 200,
-                    "farm" => 50,
+                amount += match i.kind {
+                    ImprovementKind::Plantation => 200,
+                    ImprovementKind::Farm => 50,
                     _ => 0,
                 };
             }
@@ -559,7 +560,7 @@ pub(crate) fn contextual_plot_yields_for(
     let mut out = infrastructure_yields(r, g, id, p, wonder)
         + super::complete::plot_yields_for(r, g, id, p, owner, traits);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
-    if has(Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
+    if has(Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == ImprovementKind::Mine) {
         out += y(0, -1, 4, 0, 0, 0);
     }
     if has(Trait::Mita) && p.terrain == Terrain::Mountain {
@@ -571,7 +572,7 @@ pub(crate) fn contextual_plot_yields_for(
                 g.board.get(**n).is_some_and(|p| {
                     p.improvement
                         .as_ref()
-                        .is_some_and(|i| i.kind == "terrace_farm" && !i.pillaged)
+                        .is_some_and(|i| i.kind == ImprovementKind::TerraceFarm && !i.pillaged)
                 })
             })
             .count() as i32;
@@ -616,17 +617,17 @@ pub(crate) fn contextual_plot_yields_for(
             })
             .count() as i32;
         if nearby > 0 {
-            out += match improvement.kind.as_str() {
-                "farm" => y(nearby, 0, 0, 0, 0, 0),
-                "mine" => y(0, 0, 0, nearby, 0, 0),
+            out += match improvement.kind {
+                ImprovementKind::Farm => y(nearby, 0, 0, 0, 0, 0),
+                ImprovementKind::Mine => y(0, 0, 0, nearby, 0, 0),
                 _ => Yields::ZERO,
             };
         }
     }
     if has(Trait::LastBestWest) && p.terrain == Terrain::Tundra {
-        out += match improvement.map(|i| i.kind.as_str()) {
-            Some("farm" | "camp") => y(2, 0, 0, 0, 0, 0),
-            Some("mine" | "lumber_mill") => y(0, 2, 0, 0, 0, 0),
+        out += match improvement.map(|i| i.kind) {
+            Some(ImprovementKind::Farm | ImprovementKind::Camp) => y(2, 0, 0, 0, 0, 0),
+            Some(ImprovementKind::Mine | ImprovementKind::LumberMill) => y(0, 2, 0, 0, 0, 0),
             _ => Yields::ZERO,
         };
     }
@@ -803,7 +804,7 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
             if g.board
                 .get(id)
                 .and_then(|p| p.improvement.as_ref())
-                .is_some_and(|i| i.kind == "farm" && !i.pillaged)
+                .is_some_and(|i| i.kind == ImprovementKind::Farm && !i.pillaged)
             {
                 evaluation.add(
                     HousingSource::TraitAtPlot(Trait::Mayab, id),
@@ -1081,12 +1082,12 @@ fn infrastructure_yields(
 ) -> Yields {
     let mut out = Yields::ZERO;
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
-        match i.kind.as_str() {
-            "chemamull" => {
+        match i.kind {
+            ImprovementKind::Chemamull => {
                 out.culture =
                     (i32::from(crate::geography::appeal_value(g, id).max(0)) * 3 / 4) * 100
             }
-            "open_air_museum" => {
+            ImprovementKind::OpenAirMuseum => {
                 if let Some(owner) = p.owner {
                     out.culture = 200 * terrain_diversity(g, owner);
                 }
@@ -1112,11 +1113,11 @@ pub fn plot_tourism(g: &Game, id: PlotId) -> i32 {
     };
     let mut out = super::complete::improvement_tourism(g, id);
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
-        match i.kind.as_str() {
-            "chemamull" if owner.technologies.contains("flight") => {
+        match i.kind {
+            ImprovementKind::Chemamull if owner.technologies.contains("flight") => {
                 out += (i32::from(crate::geography::appeal_value(g, id).max(0)) * 3 / 4) * 100
             }
-            "open_air_museum" => out += 200 * terrain_diversity(g, p.owner.unwrap()),
+            ImprovementKind::OpenAirMuseum => out += 200 * terrain_diversity(g, p.owner.unwrap()),
             _ => {}
         }
     }
@@ -1132,7 +1133,7 @@ pub fn city_loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
                 g.board.get(**id).is_some_and(|p| {
                     p.improvement
                         .as_ref()
-                        .is_some_and(|i| !i.pillaged && i.kind == "open_air_museum")
+                        .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::OpenAirMuseum)
                 })
             })
             .count() as i32
@@ -1143,7 +1144,7 @@ pub fn validate_improvement(
     g: &Game,
     actor: PlayerId,
     plot: PlotId,
-    kind: &str,
+    kind: ImprovementKind,
 ) -> Result<(), String> {
     crate::engine::workers::placement_truth(r, g, actor, plot, kind).map_err(str::to_owned)
 }

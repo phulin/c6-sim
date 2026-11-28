@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     environment::{self, ActiveWeather, DisasterKind, Event, StormEndpoint},
     hex::Board,
@@ -241,7 +242,7 @@ fn a_diagonal_tornado_hits_the_partial_path_before_leaving_the_board() {
     game.board.get_mut(entering).unwrap().terrain = Terrain::Coast;
     for id in [entering, edge] {
         game.board.get_mut(id).unwrap().improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
     }

@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
@@ -368,7 +369,7 @@ fn worker_and_district_checks_agree_with_action_discovery() {
     let build = Command::ImproveTile {
         builder,
         plot,
-        improvement: "lumber_mill".into(),
+        improvement: ImprovementKind::LumberMill,
     };
     let district = Command::SetProduction {
         city,

@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -105,7 +106,7 @@ fn builder_charge_deletes_exhausted_unit() {
         Command::ImproveTile {
             builder: unit,
             plot,
-            improvement: "farm".into(),
+            improvement: ImprovementKind::Farm,
         },
     )
     .unwrap();
@@ -121,7 +122,7 @@ fn builder_charge_deletes_exhausted_unit() {
             .as_ref()
             .unwrap()
             .kind,
-        "farm"
+        ImprovementKind::Farm
     );
 }
 #[test]
@@ -275,7 +276,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     tile.original_vegetation =
         c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
     tile.improvement = Some(c6_sim::model::Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     s.game
@@ -364,7 +365,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
             Command::ImproveTile {
                 builder,
                 plot,
-                improvement: "farm".into()
+                improvement: ImprovementKind::Farm
             }
         )
         .is_err()

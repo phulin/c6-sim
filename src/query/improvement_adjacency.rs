@@ -17,7 +17,7 @@ pub fn effects(rules: &Ruleset, game: &Game, plot: PlotId) -> (Yields, i32) {
         .improvement
         .as_ref()
         .filter(|i| !i.pillaged)
-        .and_then(|i| rules.improvements.get(i.kind.as_str()))
+        .and_then(|i| rules.improvements.get(i.kind))
     else {
         return (Yields::ZERO, 0);
     };
@@ -74,7 +74,7 @@ pub fn context_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
         .improvement
         .as_ref()
         .filter(|i| !i.pillaged)
-        .and_then(|i| rules.improvements.get(i.kind.as_str()))
+        .and_then(|i| rules.improvements.get(i.kind))
     else {
         return Yields::ZERO;
     };
@@ -141,7 +141,7 @@ pub fn city_loyalty(rules: &Ruleset, game: &Game, city: crate::ids::CityId) -> i
                 && tile.wonder.is_none()
         })
         .filter_map(|tile| tile.improvement.as_ref().filter(|i| !i.pillaged))
-        .filter_map(|i| rules.improvements.get(i.kind.as_str()))
+        .filter_map(|i| rules.improvements.get(i.kind))
         .flat_map(|def| &def.effects)
         .filter_map(|effect| match effect {
             ImprovementEffect::ForeignOriginalCapitalContinentCityLoyalty(amount) => Some(*amount),

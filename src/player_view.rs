@@ -1085,6 +1085,7 @@ fn city_name_constraint() -> NameConstraint {
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         MovementPoints,
         engine::Simulator,
@@ -1863,7 +1864,7 @@ mod tests {
         sim.game.units.get_mut(warrior).unwrap().movement = crate::MovementPoints::from_whole(2);
         let tile = work_tile(&mut sim, work);
         tile.improvement = Some(crate::model::Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: true,
         });
         tile.road = RouteTier::Ancient;
@@ -1872,7 +1873,7 @@ mod tests {
         tile.owner = Some(rival);
         tile.road = RouteTier::Ancient;
         tile.improvement = Some(crate::model::Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
 
@@ -1946,7 +1947,7 @@ mod tests {
         let tile = work_tile(&mut sim, land);
         tile.owner = Some(rival);
         tile.improvement = Some(Improvement {
-            kind: "farm".into(),
+            kind: ImprovementKind::Farm,
             pillaged: false,
         });
         let raider = add_unit(&mut sim.game, actor, water, "privateer", 100);

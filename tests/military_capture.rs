@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
@@ -102,19 +103,19 @@ fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
             state.territory.extend([mine, fort]);
             let plot = state.plot;
             let territory = state.territory.clone();
-            for (site, kind, pillaged) in [(mine, "mine", true), (fort, "fort", false)] {
+            for (site, kind, pillaged) in [
+                (mine, ImprovementKind::Mine, true),
+                (fort, ImprovementKind::Fort, false),
+            ] {
                 let tile = direct.game.board.get_mut(site).unwrap();
                 tile.owner = Some(defender);
-                tile.improvement = Some(Improvement {
-                    kind: kind.into(),
-                    pillaged,
-                });
+                tile.improvement = Some(Improvement { kind, pillaged });
             }
             let foreign = PlayerId(0);
             direct.game.systems.improvement_ownership.insert(
                 fort,
                 ImprovementOwnership {
-                    kind: "fort".into(),
+                    kind: ImprovementKind::Fort,
                     owner: Some(foreign),
                     original_builder: Some(foreign),
                 },

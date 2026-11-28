@@ -2,6 +2,7 @@
 use super::{decision::Facts, *};
 use crate::action_space::{ActionFamily, Availability, Family};
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 
 /// A single owned unit or missile silo whose Air options can be queried.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -403,7 +404,7 @@ impl<'a> Orders<'a> {
     fn silo_known(&self, tile: &Plot) -> bool {
         tile.owner == Some(self.actor)
             && tile.improvement.as_ref().is_some_and(|improvement| {
-                improvement.kind == "missile_silo" && !improvement.pillaged
+                improvement.kind == ImprovementKind::MissileSilo && !improvement.pillaged
             })
     }
 

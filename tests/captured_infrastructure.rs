@@ -1,6 +1,7 @@
 //! Ownership normalization is an approximate public-prose profile, not native parity.
 use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -504,15 +505,18 @@ fn nested_owned_aliases_select_the_leaf_without_destroying_the_ancestor_site() {
     );
 }
 
-fn inherited_improvement(game: &mut Game, city: CityId, plot: PlotId, kind: &str, pillaged: bool) {
+fn inherited_improvement(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    kind: ImprovementKind,
+    pillaged: bool,
+) {
     let city = game.cities.get_mut(city).unwrap();
     city.territory.insert(plot);
     let tile = game.board.get_mut(plot).unwrap();
     tile.owner = Some(city.owner);
-    tile.improvement = Some(Improvement {
-        kind: kind.into(),
-        pillaged,
-    });
+    tile.improvement = Some(Improvement { kind, pillaged });
 }
 
 #[test]
@@ -565,20 +569,32 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
             .unwrap()
             .territory
             .remove(&nearby_farm);
-        inherited_improvement(&mut sim.game, nearby, nearby_farm, "farm", false);
-        inherited_improvement(&mut sim.game, city, mine, "mine", true);
+        inherited_improvement(
+            &mut sim.game,
+            nearby,
+            nearby_farm,
+            ImprovementKind::Farm,
+            false,
+        );
+        inherited_improvement(&mut sim.game, city, mine, ImprovementKind::Mine, true);
         let tile = sim.game.board.get_mut(mine).unwrap();
         tile.hills = true;
         tile.resource = Some("iron".into());
         tile.road = c6_sim::RouteTier::Railroad;
         tile.route_pillaged = true;
-        inherited_improvement(&mut sim.game, city, mill, "lumber_mill", false);
+        inherited_improvement(
+            &mut sim.game,
+            city,
+            mill,
+            ImprovementKind::LumberMill,
+            false,
+        );
         sim.game.board.get_mut(mill).unwrap().feature = Some(Feature::Woods);
         let third_party = free_cities(&sim.game);
         sim.game.systems.improvement_ownership.insert(
             mill,
             ImprovementOwnership {
-                kind: "lumber_mill".into(),
+                kind: ImprovementKind::LumberMill,
                 owner: Some(third_party),
                 original_builder: Some(third_party),
             },
@@ -599,15 +615,15 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
         let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         for game in [&sim.game, &restored.game] {
             assert!(!game.cities.contains(city));
-            for (plot, kind, pillaged) in [(mine, "mine", true), (mill, "lumber_mill", false)] {
+            for (plot, kind, pillaged) in [
+                (mine, ImprovementKind::Mine, true),
+                (mill, ImprovementKind::LumberMill, false),
+            ] {
                 let tile = game.board.get(plot).unwrap();
                 assert_eq!(tile.owner, None);
                 assert_eq!(
                     tile.improvement,
-                    (!true).then(|| Improvement {
-                        kind: kind.into(),
-                        pillaged,
-                    })
+                    (!true).then(|| Improvement { kind, pillaged })
                 );
                 assert_eq!(
                     game.improvement_owner(plot),
@@ -625,7 +641,10 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
             assert_eq!(game.board.get(mill).unwrap().feature, Some(Feature::Woods));
             let tile = game.board.get(nearby_farm).unwrap();
             assert_eq!(tile.owner, Some(NEW));
-            assert_eq!(tile.improvement.as_ref().unwrap().kind, "farm");
+            assert_eq!(
+                tile.improvement.as_ref().unwrap().kind,
+                ImprovementKind::Farm
+            );
             assert!(
                 game.cities
                     .get(nearby)
@@ -651,22 +670,25 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
         foreign_strip,
     ] = [53, 54, 55, 67, 77, 78, 79, 80].map(PlotId);
     for (plot, kind, pillaged) in [
-        (farm, "farm", true),
-        (mine, "mine", true),
-        (unique, "qhapaq_nan", false),
-        (foreign, "mine", false),
-        (unowned, "farm", false),
-        (tunnel, "mountain_tunnel", true),
-        (old_strip, "airstrip", true),
-        (foreign_strip, "airstrip", false),
+        (farm, ImprovementKind::Farm, true),
+        (mine, ImprovementKind::Mine, true),
+        (unique, ImprovementKind::QhapaqNan, false),
+        (foreign, ImprovementKind::Mine, false),
+        (unowned, ImprovementKind::Farm, false),
+        (tunnel, ImprovementKind::MountainTunnel, true),
+        (old_strip, ImprovementKind::Airstrip, true),
+        (foreign_strip, ImprovementKind::Airstrip, false),
     ] {
         inherited_improvement(&mut game, city, plot, kind, pillaged);
     }
-    for (plot, kind, owner) in [(foreign, "mine", Some(NEW)), (unowned, "farm", None)] {
+    for (plot, kind, owner) in [
+        (foreign, ImprovementKind::Mine, Some(NEW)),
+        (unowned, ImprovementKind::Farm, None),
+    ] {
         game.systems.improvement_ownership.insert(
             plot,
             ImprovementOwnership {
-                kind: kind.into(),
+                kind,
                 owner,
                 original_builder: Some(NEW),
             },
@@ -675,7 +697,11 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
     game.systems.air.airstrip_owners.insert(foreign_strip, NEW);
     game.systems.air.airstrip_owners.insert(old_strip, OLD);
     game.board.get_mut(tunnel).unwrap().terrain = Terrain::Mountain;
-    rules.improvements.get_mut("farm").unwrap().can_pillage = false;
+    rules
+        .improvements
+        .get_mut(ImprovementKind::Farm)
+        .unwrap()
+        .can_pillage = false;
     let mine_tile = game.board.get_mut(mine).unwrap();
     mine_tile.resource = Some("iron".into());
     mine_tile.road = c6_sim::RouteTier::Railroad;
@@ -724,10 +750,10 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
     assert_eq!(sim.game.cities.get(city).unwrap().owner, NEW);
     assert_eq!(sim.game.units.get(attacker).unwrap().plot, center);
     for (plot, kind, pillaged) in [
-        (farm, "farm", true),
-        (mine, "mine", true),
-        (tunnel, "mountain_tunnel", false),
-        (old_strip, "airstrip", true),
+        (farm, ImprovementKind::Farm, true),
+        (mine, ImprovementKind::Mine, true),
+        (tunnel, ImprovementKind::MountainTunnel, false),
+        (old_strip, ImprovementKind::Airstrip, true),
     ] {
         let improvement = sim
             .game
@@ -782,8 +808,8 @@ fn stock_transfer_uses_improvement_allowance_from_another_recipient_city() {
     let (rules, mut game, city, _) = fixture("rome", "rome", DistrictKind::Encampment);
     let other = game.players.get(NEW).unwrap().capital.unwrap();
     let [fishery, park] = [67, 68].map(PlotId);
-    inherited_improvement(&mut game, city, fishery, "fishery", false);
-    inherited_improvement(&mut game, city, park, "city_park", false);
+    inherited_improvement(&mut game, city, fishery, ImprovementKind::Fishery, false);
+    inherited_improvement(&mut game, city, park, ImprovementKind::CityPark, false);
     game.board.get_mut(fishery).unwrap().terrain = Terrain::Coast;
     let mut liang = Governor {
         kind: "liang".into(),

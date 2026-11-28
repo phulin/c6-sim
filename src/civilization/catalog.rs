@@ -2,6 +2,7 @@
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     civilization::{
         Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent, UniqueDistrict,
@@ -889,21 +890,21 @@ fn install_traits(r: &mut Ruleset) {
         (
             "gaul",
             vec![ImprovementYields {
-                improvement: "mine".into(),
+                improvement: ImprovementKind::Mine,
                 yields: y(0, 0, 0, 0, 1, 0),
             }],
         ),
         (
             "maya",
             vec![ImprovementYields {
-                improvement: "farm".into(),
+                improvement: ImprovementKind::Farm,
                 yields: y(0, 0, 1, 0, 0, 0),
             }],
         ),
         (
             "maori",
             vec![ImprovementYields {
-                improvement: "fishing_boats".into(),
+                improvement: ImprovementKind::FishingBoats,
                 yields: y(1, 0, 0, 0, 0, 0),
             }],
         ),
@@ -2650,7 +2651,7 @@ fn install_infrastructure(r: &mut Ruleset) {
         hills,
     ) in [
         (
-            "hacienda",
+            ImprovementKind::Hacienda,
             "Hacienda",
             "gran_colombia",
             "",
@@ -2666,7 +2667,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "outback_station",
+            ImprovementKind::OutbackStation,
             "Outback Station",
             "australia",
             "",
@@ -2682,7 +2683,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "ice_hockey_rink",
+            ImprovementKind::IceHockeyRink,
             "Ice Hockey Rink",
             "canada",
             "",
@@ -2698,7 +2699,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "great_wall",
+            ImprovementKind::GreatWall,
             "Great Wall",
             "china",
             "masonry",
@@ -2714,10 +2715,23 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "mekewap", "Mekewap", "cree", "pottery", "", 0, 1, 0, 0, 0, 0, 1, 0, false,
+            ImprovementKind::Mekewap,
+            "Mekewap",
+            "cree",
+            "pottery",
+            "",
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            false,
         ),
         (
-            "sphinx",
+            ImprovementKind::Sphinx,
             "Sphinx",
             "egypt",
             "",
@@ -2733,7 +2747,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "rock_hewn_church",
+            ImprovementKind::RockHewnChurch,
             "Rock-Hewn Church",
             "ethiopia",
             "",
@@ -2749,10 +2763,23 @@ fn install_infrastructure(r: &mut Ruleset) {
             true,
         ),
         (
-            "chateau", "Chateau", "france", "", "humanism", 0, 0, 1, 0, 2, 0, 0, 0, false,
+            ImprovementKind::Chateau,
+            "Chateau",
+            "france",
+            "",
+            "humanism",
+            0,
+            0,
+            1,
+            0,
+            2,
+            0,
+            0,
+            0,
+            false,
         ),
         (
-            "terrace_farm",
+            ImprovementKind::TerraceFarm,
             "Terrace Farm",
             "inca",
             "",
@@ -2768,7 +2795,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             true,
         ),
         (
-            "stepwell",
+            ImprovementKind::Stepwell,
             "Stepwell",
             "india",
             "irrigation",
@@ -2784,7 +2811,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "kampung",
+            ImprovementKind::Kampung,
             "Kampung",
             "indonesia",
             "shipbuilding",
@@ -2800,7 +2827,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "chemamull",
+            ImprovementKind::Chemamull,
             "Chemamull",
             "mapuche",
             "",
@@ -2816,7 +2843,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "polder",
+            ImprovementKind::Polder,
             "Polder",
             "netherlands",
             "",
@@ -2832,7 +2859,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "nubian_pyramid",
+            ImprovementKind::NubianPyramid,
             "Nubian Pyramid",
             "nubia",
             "masonry",
@@ -2848,7 +2875,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "pairidaeza",
+            ImprovementKind::Pairidaeza,
             "Pairidaeza",
             "persia",
             "",
@@ -2864,7 +2891,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "golf_course",
+            ImprovementKind::GolfCourse,
             "Golf Course",
             "scotland",
             "",
@@ -2880,7 +2907,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "kurgan",
+            ImprovementKind::Kurgan,
             "Kurgan",
             "scythia",
             "animal_husbandry",
@@ -2896,7 +2923,7 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "mission",
+            ImprovementKind::Mission,
             "Mission",
             "spain",
             "education",
@@ -2912,10 +2939,23 @@ fn install_infrastructure(r: &mut Ruleset) {
             false,
         ),
         (
-            "ziggurat", "Ziggurat", "sumeria", "", "", 0, 0, 0, 2, 0, 0, 0, 0, false,
+            ImprovementKind::Ziggurat,
+            "Ziggurat",
+            "sumeria",
+            "",
+            "",
+            0,
+            0,
+            0,
+            2,
+            0,
+            0,
+            0,
+            0,
+            false,
         ),
         (
-            "open_air_museum",
+            ImprovementKind::OpenAirMuseum,
             "Open-Air Museum",
             "sweden",
             "",
@@ -2932,9 +2972,9 @@ fn install_infrastructure(r: &mut Ruleset) {
         ),
     ] {
         let valid_terrains = match id {
-            "kampung" | "polder" => vec![Terrain::Coast],
-            "ice_hockey_rink" => vec![Terrain::Tundra, Terrain::Snow],
-            "nubian_pyramid" => vec![Terrain::Desert],
+            ImprovementKind::Kampung | ImprovementKind::Polder => vec![Terrain::Coast],
+            ImprovementKind::IceHockeyRink => vec![Terrain::Tundra, Terrain::Snow],
+            ImprovementKind::NubianPyramid => vec![Terrain::Desert],
             _ => vec![
                 Terrain::Grassland,
                 Terrain::Plains,
@@ -2944,9 +2984,9 @@ fn install_infrastructure(r: &mut Ruleset) {
             ],
         };
         r.improvements.insert(
-            id.into(),
+            id,
             ImprovementDef {
-                automatic_fortification: id == "great_wall",
+                automatic_fortification: id == ImprovementKind::GreatWall,
                 flight_tourism_source: None,
                 owner_change: None,
                 destination_route_yields: None,
@@ -2958,13 +2998,23 @@ fn install_infrastructure(r: &mut Ruleset) {
                 requires_resource_free: false,
                 work_target: Default::default(),
                 disallow_adjacent_same_kind: false,
-                one_per_city: matches!(id, "golf_course" | "ice_hockey_rink" | "open_air_museum"),
+                one_per_city: matches!(
+                    id,
+                    ImprovementKind::GolfCourse
+                        | ImprovementKind::IceHockeyRink
+                        | ImprovementKind::OpenAirMuseum
+                ),
                 can_pillage: true,
                 can_remove: true,
                 workable: true,
                 name: name.into(),
                 yields: y(food, prod, gold, science, culture, faith),
-                housing_hundredths: if matches!(id, "hacienda" | "outback_station" | "polder") {
+                housing_hundredths: if matches!(
+                    id,
+                    ImprovementKind::Hacienda
+                        | ImprovementKind::OutbackStation
+                        | ImprovementKind::Polder
+                ) {
                     50
                 } else {
                     housing * 100
@@ -2976,10 +3026,17 @@ fn install_infrastructure(r: &mut Ruleset) {
                 requirements: req(tech, civic),
             },
         );
-        unique(r, id, ContentKind::Improvement, civ, "", "");
+        r.unique_content.improvements.insert(
+            id,
+            super::UniqueImprovement {
+                constructible: true,
+                civilization: opt(civ),
+                ..Default::default()
+            },
+        );
     }
     // Ordinary Mission mechanics belong to its installed definition, including after transfer.
-    let mission = r.improvements.get_mut("mission").unwrap();
+    let mission = r.improvements.get_mut(ImprovementKind::Mission).unwrap();
     mission.requires_resource_free = true;
     mission.pillage_reward = Some(crate::tactics::Plunder::Faith(25));
     mission.forbidden_features = vec![
@@ -3043,23 +3100,44 @@ fn install_generated_content(r: &mut Ruleset) {
         .unwrap()
         .constructible = false;
     for (id, name, civ, tech, civic) in [
-        ("roman_fort", "Roman Fort", "rome", "iron_working", ""),
-        ("pa", "Pa", "maori", "construction", ""),
-        ("qhapaq_nan", "Qhapaq Nan", "inca", "", "foreign_trade"),
-        ("feitoria", "Feitoria", "portugal", "cartography", ""),
+        (
+            ImprovementKind::RomanFort,
+            "Roman Fort",
+            "rome",
+            "iron_working",
+            "",
+        ),
+        (ImprovementKind::Pa, "Pa", "maori", "construction", ""),
+        (
+            ImprovementKind::QhapaqNan,
+            "Qhapaq Nan",
+            "inca",
+            "",
+            "foreign_trade",
+        ),
+        (
+            ImprovementKind::Feitoria,
+            "Feitoria",
+            "portugal",
+            "cartography",
+            "",
+        ),
     ] {
         r.improvements.insert(
-            id.into(),
+            id,
             ImprovementDef {
-                automatic_fortification: matches!(id, "roman_fort" | "pa"),
+                automatic_fortification: matches!(
+                    id,
+                    ImprovementKind::RomanFort | ImprovementKind::Pa
+                ),
                 flight_tourism_source: None,
-                owner_change: (id == "feitoria").then_some(
+                owner_change: (id == ImprovementKind::Feitoria).then_some(
                     crate::rules::ImprovementOwnerChangeRule {
                         remove_for_trait: Some(super::traits::Trait::CasaIndia),
                         remove_for_free_cities: true,
                     },
                 ),
-                destination_route_yields: (id == "feitoria").then(|| {
+                destination_route_yields: (id == ImprovementKind::Feitoria).then(|| {
                     crate::rules::DestinationRouteYield {
                         origin_trait: Some(super::traits::Trait::CasaIndia),
                         foreign_only: true,
@@ -3073,17 +3151,17 @@ fn install_generated_content(r: &mut Ruleset) {
                 forbidden_features: Vec::new(),
                 requires_resource_free: false,
                 work_target: Default::default(),
-                disallow_adjacent_same_kind: id == "feitoria",
+                disallow_adjacent_same_kind: id == ImprovementKind::Feitoria,
                 can_pillage: true,
-                can_remove: id != "feitoria",
+                can_remove: id != ImprovementKind::Feitoria,
                 workable: true,
                 name: name.into(),
-                yields: if id == "feitoria" {
+                yields: if id == ImprovementKind::Feitoria {
                     y(0, 1, 4, 0, 0, 0)
                 } else {
                     Yields::ZERO
                 },
-                valid_terrains: if id == "feitoria" {
+                valid_terrains: if id == ImprovementKind::Feitoria {
                     vec![Terrain::Coast]
                 } else {
                     vec![
@@ -3097,8 +3175,14 @@ fn install_generated_content(r: &mut Ruleset) {
                 ..ImprovementDef::default()
             },
         );
-        unique(r, id, ContentKind::Improvement, civ, "", "");
-        r.unique_content.items.get_mut(id).unwrap().constructible = false;
+        r.unique_content.improvements.insert(
+            id,
+            super::UniqueImprovement {
+                constructible: false,
+                civilization: opt(civ),
+                ..Default::default()
+            },
+        );
     }
     r.buildings.insert(
         BuildingKind::QueensBibliotheque,

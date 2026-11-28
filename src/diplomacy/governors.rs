@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::modifier::{
     Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, Value,
 };
@@ -1475,15 +1476,15 @@ pub fn environmental_damage_immune(game: &Game, city: CityId) -> bool {
         Some(Promotion::ReinforcedMaterials),
     )
 }
-pub fn allows_improvement(game: &Game, city: CityId, kind: &str) -> bool {
+pub fn allows_improvement(game: &Game, city: CityId, kind: ImprovementKind) -> bool {
     match kind {
-        "fishery" => governor_has(
+        ImprovementKind::Fishery => governor_has(
             game,
             city,
             GovernorKind::Liang,
             Some(Promotion::Aquaculture),
         ),
-        "city_park" => governor_has(
+        ImprovementKind::CityPark => governor_has(
             game,
             city,
             GovernorKind::Liang,

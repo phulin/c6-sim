@@ -1,6 +1,7 @@
 //! Public-documentation-based identity and bounded abilities, not exact game parity.
 //! Registered identities explicitly list abilities this simulation does not implement.
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     model::{BuildingKind, Feature, Key, Player, Plot, Production, Terrain},
     modifier::Modifier,
@@ -19,7 +20,9 @@ pub mod enkidu;
 pub(crate) mod infrastructure;
 pub mod traits;
 mod unique_content;
-pub use unique_content::{ContentKind, UniqueBuilding, UniqueContent, UniqueContentCatalog};
+pub use unique_content::{
+    ContentKind, UniqueBuilding, UniqueContent, UniqueContentCatalog, UniqueImprovement,
+};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CivilizationDef {
@@ -125,7 +128,7 @@ pub enum Ability {
         percent: i32,
     },
     ImprovementYields {
-        improvement: Key,
+        improvement: ImprovementKind,
         yields: Yields,
     },
 }
@@ -168,6 +171,10 @@ pub(crate) fn owns(player: &Player, unique: &UniqueContent) -> bool {
     owned_by(player, &unique.civilization, &unique.leader)
 }
 pub(crate) fn owns_building(player: &Player, unique: &UniqueBuilding) -> bool {
+    owned_by(player, &unique.civilization, &unique.leader)
+}
+
+pub(crate) fn owns_improvement(player: &Player, unique: &UniqueImprovement) -> bool {
     owned_by(player, &unique.civilization, &unique.leader)
 }
 pub(crate) fn owns_district(player: &Player, unique: &UniqueDistrict) -> bool {
@@ -401,6 +408,22 @@ pub fn building_available(rules: &Ruleset, player: &Player, kind: BuildingKind) 
 
 pub fn is_building(rules: &Ruleset, actual: BuildingKind, base: BuildingKind) -> bool {
     infrastructure::building_matches(rules, actual, base)
+}
+
+/// Whether this player can construct the improvement under its ownership and replacement rules.
+pub fn improvement_available(rules: &Ruleset, player: &Player, kind: ImprovementKind) -> bool {
+    let uniques = &rules.unique_content.improvements;
+    if uniques
+        .get(kind)
+        .is_some_and(|unique| !unique.constructible || !owns_improvement(player, unique))
+    {
+        return false;
+    }
+
+    uniques
+        .iter()
+        .find(|(_, unique)| unique.replaces == Some(kind) && owns_improvement(player, unique))
+        .is_none_or(|(replacement, _)| replacement == kind)
 }
 
 /// The district this player builds in place of `base`.

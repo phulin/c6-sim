@@ -1,6 +1,7 @@
 //! Independent approximate public-reference government profile; no native parity claim.
 use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -174,9 +175,9 @@ fn collectivism_plot_modifier_follows_operating_farms_and_the_city_owner() {
         PolicyEffect::PlotModifier(_)
     ));
     let (farm, mine) = (plots[0], plots[1]);
-    for (plot, kind) in [(farm, "farm"), (mine, "mine")] {
+    for (plot, kind) in [(farm, ImprovementKind::Farm), (mine, ImprovementKind::Mine)] {
         s.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-            kind: kind.into(),
+            kind,
             pillaged: false,
         });
     }
@@ -240,7 +241,9 @@ fn serialized_legacy_and_typed_plot_modifiers_keep_effect_order() {
         legacy(i32::MAX - 40),
         PolicyEffect::PlotModifier(Rule {
             recipient: RecipientKind::Plot,
-            conditions: vec![RecipientCondition::OperatingImprovement("farm".into())],
+            conditions: vec![RecipientCondition::OperatingImprovement(
+                ImprovementKind::Farm,
+            )],
             operations: vec![Operation::Add(Value::Food(100))],
         }),
         legacy(-i32::MAX),
@@ -248,7 +251,7 @@ fn serialized_legacy_and_typed_plot_modifiers_keep_effect_order() {
     let (mut s, city, plots) = fixture(rules);
     let plot = plots[0];
     s.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
+        kind: ImprovementKind::Farm,
         pillaged: false,
     });
     let worked = |s: &Simulator| query::worked_plot_yields(&s.rules, &s.game, city, plot);

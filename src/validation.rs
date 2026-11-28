@@ -352,7 +352,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
     }
     if let Some(i) = &plot.improvement {
         require(
-            rules.improvements.contains_key(i.kind.as_str()),
+            rules.improvements.contains_key(i.kind),
             format!("unknown improvement {}", i.kind),
         )?;
     }
@@ -953,7 +953,7 @@ fn validate_city_or_plot_condition(
 ) -> Result<(), String> {
     match condition {
         RecipientCondition::OperatingImprovement(kind) => require(
-            rules.improvements.contains_key(kind),
+            rules.improvements.contains_key(*kind),
             "unknown modifier improvement",
         ),
         RecipientCondition::NoImprovement
@@ -1279,7 +1279,7 @@ fn validate_pantheon_plot_condition(
                 .try_for_each(|condition| validate_pantheon_plot_condition(rules, condition))
         }
         OperatingImprovement(kind) => require(
-            rules.improvements.contains_key(kind),
+            rules.improvements.contains_key(*kind),
             "unknown modifier improvement",
         ),
         HasFeature(_)
@@ -1738,7 +1738,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             let installed = match &rule.source {
                 DistrictAdjacencySource::DistrictFamily(family) => has_district_key(rules, *family),
                 DistrictAdjacencySource::Improvement(improvement) => {
-                    rules.improvements.contains_key(improvement)
+                    rules.improvements.contains_key(*improvement)
                 }
                 _ => true,
             };
@@ -1785,7 +1785,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         for effect in &d.adjacency_effects {
             match &effect.source {
                 crate::rules::ImprovementAdjacencySource::Improvement(key) => require(
-                    rules.improvements.contains_key(key),
+                    rules.improvements.contains_key(*key),
                     "unknown adjacency improvement",
                 )?,
                 crate::rules::ImprovementAdjacencySource::District(key) => require(
@@ -1805,13 +1805,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     for d in rules.resources.values() {
         require(
             (match d.acquisition {
-                crate::rules::ResourceAcquisition::Map => {
-                    rules.improvements.contains_key(&d.improvement)
-                }
+                crate::rules::ResourceAcquisition::Map => d
+                    .improvement
+                    .is_some_and(|kind| rules.improvements.contains_key(kind)),
                 crate::rules::ResourceAcquisition::Granted => {
-                    d.improvement.is_empty()
-                        && d.valid_terrains.is_empty()
-                        && d.placement.is_empty()
+                    d.improvement.is_none() && d.valid_terrains.is_empty() && d.placement.is_empty()
                 }
             }) && d
                 .reveal_technology
@@ -1898,7 +1896,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                         && rules.buildings.contains_key(*building)
                 }
                 WonderPlacement::AdjacentResource(key) => rules.resources.contains_key(key),
-                WonderPlacement::AdjacentImprovement(key) => rules.improvements.contains_key(key),
+                WonderPlacement::AdjacentImprovement(key) => rules.improvements.contains_key(*key),
                 _ => true,
             };
             require(valid, "invalid wonder placement reference")?;
@@ -1912,10 +1910,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 WonderEffect::Resource(key, _) => rules.resources.contains_key(key),
                 WonderEffect::PlotYields { improvement, .. } => improvement
                     .as_ref()
-                    .is_none_or(|key| rules.improvements.contains_key(key)),
-                WonderEffect::ImprovementAmenities { kinds, .. } => {
-                    kinds.iter().all(|key| rules.improvements.contains_key(key))
-                }
+                    .is_none_or(|key| rules.improvements.contains_key(*key)),
+                WonderEffect::ImprovementAmenities { kinds, .. } => kinds
+                    .iter()
+                    .all(|key| rules.improvements.contains_key(*key)),
                 WonderEffect::CityYields(condition, _)
                 | WonderEffect::CityYieldPercent(condition, _) => {
                     city_condition_references_valid(rules, condition)
@@ -2051,13 +2049,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     crate::civilization::infrastructure::validate_rules(rules)?;
     for (key, u) in &rules.unique_content.items {
-        use crate::civilization::ContentKind;
-        let exists = |key: &str| match u.kind {
-            ContentKind::Unit => rules.units.contains_key(key),
-            ContentKind::Improvement => rules.improvements.contains_key(key),
-        };
         require(
-            exists(key) && u.replaces.as_ref().is_none_or(|base| exists(base)),
+            rules.units.contains_key(key)
+                && u.replaces
+                    .as_ref()
+                    .is_none_or(|base| rules.units.contains_key(base)),
             "unique content definition missing",
         )?;
         require(
@@ -2081,6 +2077,27 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .as_ref()
                     .is_none_or(|owner| rules.leaders.contains_key(owner)),
             "unique content owner missing",
+        )?;
+    }
+
+    for (kind, unique) in rules.unique_content.improvements.iter() {
+        require(
+            rules.improvements.contains_key(kind)
+                && unique
+                    .replaces
+                    .is_none_or(|base| rules.improvements.contains_key(base)),
+            "unique improvement definition missing",
+        )?;
+        require(
+            unique
+                .civilization
+                .as_ref()
+                .is_none_or(|key| rules.civilizations.contains_key(key))
+                && unique
+                    .leader
+                    .as_ref()
+                    .is_none_or(|key| rules.leaders.contains_key(key)),
+            "unique improvement owner missing",
         )?;
     }
     Ok(())

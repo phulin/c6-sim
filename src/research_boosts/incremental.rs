@@ -385,6 +385,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
 mod tests {
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::ImprovementKind;
     use crate::{
         content::stock_ruleset,
         model::{City, District, Improvement, Terrain},
@@ -462,7 +463,7 @@ mod tests {
         let plots = [PlotId(1), PlotId(15), PlotId(42)];
         for plot in plots {
             game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                kind: "mine".into(),
+                kind: ImprovementKind::Mine,
                 pillaged: false,
             });
         }
@@ -554,7 +555,7 @@ mod tests {
         let tile = game.board.get_mut(mine).unwrap();
         tile.owner = Some(PlayerId(0));
         tile.improvement = Some(Improvement {
-            kind: "mine".into(),
+            kind: ImprovementKind::Mine,
             pillaged: false,
         });
         let adjustment = 3 - crate::geography::appeal_value(&game, site);

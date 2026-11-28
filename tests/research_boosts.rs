@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
@@ -282,7 +283,7 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
     coal.owner = Some(actor);
     coal.resource = Some("coal".into());
     coal.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: true,
     });
     let expected = [
@@ -411,7 +412,7 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
     let tile = sim.game.board.get_mut(mine).unwrap();
     tile.resource = Some("coal".into());
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: true,
     });
     for plot in [farm, neutral] {
@@ -461,7 +462,7 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
             Command::ImproveTile {
                 builder,
                 plot: farm,
-                improvement: "farm".into(),
+                improvement: ImprovementKind::Farm,
             },
         )
         .unwrap();
@@ -491,7 +492,7 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.resource = Some("oil".into());
     tile.improvement = Some(Improvement {
-        kind: "oil_well".into(),
+        kind: ImprovementKind::OilWell,
         pillaged: false,
     });
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -567,10 +568,10 @@ fn stock_ungated_improvement_boosts_count_current_owned_exact_types() {
     use c6_sim::Command;
 
     for (key, improvement, minimum, civic) in [
-        ("feudalism", "farm", 6, true),
-        ("mass_production", "lumber_mill", 1, false),
-        ("ballistics", "fort", 2, false),
-        ("environmentalism", "solar_farm", 2, true),
+        ("feudalism", ImprovementKind::Farm, 6, true),
+        ("mass_production", ImprovementKind::LumberMill, 1, false),
+        ("ballistics", ImprovementKind::Fort, 2, false),
+        ("environmentalism", ImprovementKind::SolarFarm, 2, true),
     ] {
         let (mut sim, actor, cities) = public_engine_with_two_cities();
         let mut plots = cities.into_iter().flat_map(|city| {
@@ -589,7 +590,7 @@ fn stock_ungated_improvement_boosts_count_current_owned_exact_types() {
             tile.feature = None;
             tile.resource = None;
             tile.improvement = Some(Improvement {
-                kind: improvement.into(),
+                kind: improvement,
                 pillaged: plot == target,
             });
         }
@@ -611,7 +612,7 @@ fn stock_ungated_improvement_boosts_count_current_owned_exact_types() {
                         .improvement
                         .as_mut()
                         .unwrap()
-                        .kind = "farm".into();
+                        .kind = ImprovementKind::Farm;
                 }
             }
             let report = sim.execute(actor, Command::RepairTile { builder }).unwrap();

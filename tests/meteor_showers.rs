@@ -1,3 +1,4 @@
+use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use std::sync::Arc;
@@ -170,7 +171,7 @@ fn impact_preserves_units_and_terrain_and_keeps_neutral_sites_separate() {
     let tile = sim.game.board.get_mut(SITE).unwrap();
     tile.resource = Some("iron".into());
     tile.improvement = Some(Improvement {
-        kind: "mine".into(),
+        kind: ImprovementKind::Mine,
         pillaged: false,
     });
     tile.road = RouteTier::Ancient;

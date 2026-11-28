@@ -3,6 +3,7 @@ use crate::{
     configuration_fixture,
     trade_fixture::{insert_city, make_destination_foreign as foreign, two_city_trade},
 };
+use c6_sim::model::ImprovementKind;
 use c6_sim::{
     Command, Simulator, diplomacy,
     ids::*,
@@ -29,12 +30,12 @@ fn leader(g: &mut Game, id: u32, name: &str) {
 }
 fn improvements(g: &mut Game, b: CityId) {
     let owner = g.cities.get(b).unwrap().owner;
-    for (plot, kind) in [(PlotId(2), "camp"), (PlotId(3), "pasture")] {
+    for (plot, kind) in [(PlotId(2), ImprovementKind::Camp), (PlotId(3), ImprovementKind::Pasture)] {
         g.cities.get_mut(b).unwrap().territory.insert(plot);
         let tile = g.board.get_mut(plot).unwrap();
         tile.owner = Some(owner);
         tile.improvement = Some(Improvement {
-            kind: kind.into(),
+            kind,
             pillaged: false,
         });
     }

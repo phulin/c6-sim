@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::ImprovementKind;
 use crate::{
     Simulator,
     civilization::CivilizationSelection,
@@ -284,7 +285,7 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
         Command::ImproveTile {
             builder: unit,
             plot,
-            improvement: "farm".into(),
+            improvement: ImprovementKind::Farm,
         }
     );
     work.execute(*geneva, improve).unwrap();
@@ -301,7 +302,7 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
             .as_ref()
             .unwrap()
             .kind,
-        "farm"
+        ImprovementKind::Farm
     );
     assert!(!assigned_builder(&work.game, unit));
     assert!(
@@ -315,7 +316,7 @@ fn stock_continents_city_states_request_and_start_builders_in_separate_activatio
     );
     assert_replans_after_save(work, *geneva, unit, next_plot);
 
-    stale.install_improvement(plot, stale.improvement_kind_for_key("farm"), *geneva);
+    stale.install_improvement(plot, ImprovementKind::Farm, *geneva);
     let mut stale = Simulator::new(rules, stale).unwrap();
     reach_activation(&mut stale, *geneva, 11);
     assert!(!assigned_builder(&stale.game, unit));
@@ -419,7 +420,7 @@ fn assert_replans_after_save(
             Command::ImproveTile {
                 builder: unit,
                 plot: next_plot,
-                improvement: "farm".into(),
+                improvement: ImprovementKind::Farm,
             }
         );
         game.execute(geneva, improve).unwrap();
@@ -431,7 +432,7 @@ fn assert_replans_after_save(
                 .unwrap()
                 .improvement
                 .as_ref()
-                .is_some_and(|farm| farm.kind == "farm")
+                .is_some_and(|farm| farm.kind == ImprovementKind::Farm)
         );
     }
 }

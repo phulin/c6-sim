@@ -3,6 +3,7 @@ use super::{
     DisasterKind, Event, HazardMetadata, credit_fertility, damage_improvement, flood_at,
     refresh_city_free_power,
 };
+use crate::model::ImprovementKind;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{Feature, Game, Plot},
@@ -91,7 +92,7 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     let destroy = tile
         .improvement
         .as_ref()
-        .is_some_and(|i| i.kind == "lumber_mill");
+        .is_some_and(|i| i.kind == ImprovementKind::LumberMill);
     let district = tile.district;
     let mut damaged = damage_improvement(game, plot, destroy);
     if let Some(district) = district

@@ -2,6 +2,7 @@
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::{
     engine::{GameEvent, ProductionSource},
     ids::PlayerId,
@@ -804,7 +805,7 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
             | M::ImprovementResources(key)
             | M::UnpillagedImprovements(Some(key)),
             _,
-        ) => (!rules.improvements.contains_key(*key)).then_some(*key),
+        ) => (!rules.improvements.contains_key(*key)).then_some(key.as_str()),
         C::AtLeast(M::ResourceImproved(key), _) => {
             (!rules.resources.contains_key(*key)).then_some(*key)
         }
@@ -814,7 +815,10 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
             resource,
         } => {
             return [
-                (!rules.improvements.contains_key(*improvement), *improvement),
+                (
+                    !rules.improvements.contains_key(*improvement),
+                    improvement.as_str(),
+                ),
                 (!rules.resources.contains_key(*resource), *resource),
             ]
             .into_iter()
@@ -830,7 +834,10 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
                     !rules.districts.contains_key(DistrictKind::Aerodrome),
                     DistrictKind::Aerodrome.as_str(),
                 ),
-                (!rules.improvements.contains_key("airstrip"), "airstrip"),
+                (
+                    !rules.improvements.contains_key(ImprovementKind::Airstrip),
+                    ImprovementKind::Airstrip.as_str(),
+                ),
             ]
             .into_iter()
             .filter(|(missing, _)| *missing)

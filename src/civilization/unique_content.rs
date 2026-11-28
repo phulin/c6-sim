@@ -1,5 +1,5 @@
 use crate::{
-    model::{BuildingKind, Key},
+    model::{BuildingKind, ImprovementKind, Key},
     rules::stock_kinds::KindMap,
 };
 use serde::{Deserialize, Serialize};
@@ -8,11 +8,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContentKind {
     Unit,
-    Improvement,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UniqueContent {
-    /// False for generated-only units or improvements requiring an unimplemented creation method.
+    /// False for generated-only units requiring a separate creation method.
     pub constructible: bool,
     pub kind: ContentKind,
     pub civilization: Option<Key>,
@@ -28,56 +27,80 @@ pub struct UniqueBuilding {
     pub replaces: Option<BuildingKind>,
 }
 
+/// An improvement only its civilization or leader may construct.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UniqueImprovement {
+    pub constructible: bool,
+    pub civilization: Option<Key>,
+    pub leader: Option<Key>,
+    pub replaces: Option<ImprovementKind>,
+}
+
 /// Unique declarations split by identity domain in memory and stored in the
 /// original mixed map on the wire.
 #[derive(Clone, Debug, Default)]
 pub struct UniqueContentCatalog {
     pub items: BTreeMap<Key, UniqueContent>,
     pub buildings: KindMap<BuildingKind, UniqueBuilding>,
+    pub improvements: KindMap<ImprovementKind, UniqueImprovement>,
 }
 
 impl Serialize for UniqueContentCatalog {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
+        #[derive(Serialize)]
+        struct Declaration<'a> {
+            constructible: bool,
+            kind: UniqueKind,
+            civilization: &'a Option<Key>,
+            leader: &'a Option<Key>,
+            replaces: Option<&'a str>,
+        }
 
-        let mut map = serializer.serialize_map(Some(self.items.len() + self.buildings.len()))?;
-        let mut items = self.items.iter().peekable();
-        for (kind, unique) in self.buildings.iter() {
-            let key = kind.as_str();
-            while items.peek().is_some_and(|(name, _)| name.as_str() < key) {
-                let (name, item) = items.next().expect("peeked unique declaration");
-                map.serialize_entry(name, item)?;
-            }
-            if items.peek().is_some_and(|(name, _)| name.as_str() == key) {
-                return Err(serde::ser::Error::custom(format!(
-                    "duplicate unique content key {key}"
-                )));
-            }
-
-            #[derive(Serialize)]
-            struct BuildingDeclaration<'a> {
-                constructible: bool,
-                kind: UniqueKind,
-                civilization: &'a Option<Key>,
-                leader: &'a Option<Key>,
-                replaces: Option<BuildingKind>,
-            }
-
-            map.serialize_entry(
-                key,
-                &BuildingDeclaration {
+        let units = self.items.iter().map(|(key, unique)| {
+            (
+                key.as_str(),
+                Declaration {
+                    constructible: unique.constructible,
+                    kind: UniqueKind::Unit,
+                    civilization: &unique.civilization,
+                    leader: &unique.leader,
+                    replaces: unique.replaces.as_deref(),
+                },
+            )
+        });
+        let buildings = self.buildings.iter().map(|(kind, unique)| {
+            (
+                kind.as_str(),
+                Declaration {
                     constructible: unique.constructible,
                     kind: UniqueKind::Building,
                     civilization: &unique.civilization,
                     leader: &unique.leader,
-                    replaces: unique.replaces,
+                    replaces: unique.replaces.map(BuildingKind::as_str),
                 },
-            )?;
+            )
+        });
+        let improvements = self.improvements.iter().map(|(kind, unique)| {
+            (
+                kind.as_str(),
+                Declaration {
+                    constructible: unique.constructible,
+                    kind: UniqueKind::Improvement,
+                    civilization: &unique.civilization,
+                    leader: &unique.leader,
+                    replaces: unique.replaces.map(ImprovementKind::as_str),
+                },
+            )
+        });
+        let mut entries = BTreeMap::new();
+        for (key, unique) in units.chain(buildings).chain(improvements) {
+            if entries.insert(key, unique).is_some() {
+                return Err(serde::ser::Error::custom(format!(
+                    "duplicate unique content key {key}"
+                )));
+            }
         }
-        for (key, item) in items {
-            map.serialize_entry(key, item)?;
-        }
-        map.end()
+        entries.serialize(serializer)
     }
 }
 
@@ -102,40 +125,52 @@ impl<'de> Deserialize<'de> for UniqueContentCatalog {
         let entries = BTreeMap::<Key, Declaration>::deserialize(deserializer)?;
         let mut catalog = Self::default();
         for (key, unique) in entries {
-            let item_kind = match unique.kind {
-                UniqueKind::Unit => Some(ContentKind::Unit),
-                UniqueKind::Improvement => Some(ContentKind::Improvement),
-                UniqueKind::Building => None,
-            };
-            if let Some(kind) = item_kind {
-                catalog.items.insert(
-                    key,
-                    UniqueContent {
-                        constructible: unique.constructible,
-                        kind,
-                        civilization: unique.civilization,
-                        leader: unique.leader,
-                        replaces: unique.replaces,
-                    },
-                );
-                continue;
+            match unique.kind {
+                UniqueKind::Unit => {
+                    catalog.items.insert(
+                        key,
+                        UniqueContent {
+                            constructible: unique.constructible,
+                            kind: ContentKind::Unit,
+                            civilization: unique.civilization,
+                            leader: unique.leader,
+                            replaces: unique.replaces,
+                        },
+                    );
+                }
+                UniqueKind::Building => {
+                    catalog.buildings.insert(
+                        key.parse().map_err(serde::de::Error::custom)?,
+                        UniqueBuilding {
+                            constructible: unique.constructible,
+                            civilization: unique.civilization,
+                            leader: unique.leader,
+                            replaces: unique
+                                .replaces
+                                .as_deref()
+                                .map(str::parse)
+                                .transpose()
+                                .map_err(serde::de::Error::custom)?,
+                        },
+                    );
+                }
+                UniqueKind::Improvement => {
+                    catalog.improvements.insert(
+                        key.parse().map_err(serde::de::Error::custom)?,
+                        UniqueImprovement {
+                            constructible: unique.constructible,
+                            civilization: unique.civilization,
+                            leader: unique.leader,
+                            replaces: unique
+                                .replaces
+                                .as_deref()
+                                .map(str::parse)
+                                .transpose()
+                                .map_err(serde::de::Error::custom)?,
+                        },
+                    );
+                }
             }
-            let kind = key.parse().map_err(serde::de::Error::custom)?;
-            let replaces = unique
-                .replaces
-                .as_deref()
-                .map(str::parse)
-                .transpose()
-                .map_err(serde::de::Error::custom)?;
-            catalog.buildings.insert(
-                kind,
-                UniqueBuilding {
-                    constructible: unique.constructible,
-                    civilization: unique.civilization,
-                    leader: unique.leader,
-                    replaces,
-                },
-            );
         }
         Ok(catalog)
     }
@@ -158,7 +193,7 @@ mod tests {
             Some(BuildingKind::University)
         );
         assert_eq!(catalog.items["alp"].kind, ContentKind::Unit);
-        assert_eq!(catalog.items["ziggurat"].kind, ContentKind::Improvement);
+        assert!(catalog.improvements[ImprovementKind::Ziggurat].constructible);
         assert_eq!(serde_json::to_string(&catalog).unwrap(), wire);
         assert!(
             serde_json::from_str::<UniqueContentCatalog>(

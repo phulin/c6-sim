@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::ImprovementKind;
 use crate::modifier::{
     Condition, LandTraining, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind,
     Rule, Value, city_building_modifiers_without_power, plot_building_effects,
@@ -219,7 +220,7 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     let coast = RecipientCondition::Fact(Condition::Terrain(Terrain::Coast));
     let water_mill_farm_bonus = plot_yield(
         vec![
-            RecipientCondition::OperatingImprovement("farm".into()),
+            RecipientCondition::OperatingImprovement(ImprovementKind::Farm),
             RecipientCondition::ResourceClass(ResourceClass::Bonus),
         ],
         Value::Food(100),
@@ -641,7 +642,7 @@ pub fn ordinary_building_plot_yields(
                     .is_some_and(|r| r.class == ResourceClass::Bonus)
                     && p.improvement
                         .as_ref()
-                        .is_some_and(|i| !i.pillaged && i.kind == "farm") =>
+                        .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::Farm) =>
             {
                 out.food += n
             }
