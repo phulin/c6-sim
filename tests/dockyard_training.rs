@@ -921,6 +921,7 @@ fn military_alliance_registration_preserves_pending_upgrade_promotion() {
             sim.execute(actor, Command::UpgradeUnit { unit: old })
                 .unwrap();
             sim.game.board.get_mut(plot).unwrap().feature = None;
+            c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
             let view = sim.player_view().unwrap();
             let (id, unit) = view.owned_unplaced_units().next().unwrap();
             assert_eq!(unit.kind, "caravel");
