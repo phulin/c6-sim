@@ -128,7 +128,7 @@ fn offers_require_acceptance_and_gold_outlasts_quick_open_borders() {
     let district = game.districts.insert(District {
         city: income,
         plot: payer_plot,
-        kind: "city_center".into(),
+        kind: DistrictKind::CityCenter,
         ..District::default()
     });
     game.board.get_mut(payer_plot).unwrap().district = Some(district);
