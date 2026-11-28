@@ -1,6 +1,6 @@
 use crate::model::UnitKind;
 use crate::{
-    congress::{Resolution, Side, Target},
+    congress::{MercenaryCurrency, Resolution, Side, Target},
     engine::Currency,
     ids::PlayerId,
     model::{Game, UnitFormation},
@@ -11,15 +11,9 @@ const HUNDREDTHS: i128 = 100;
 const Q8_ONE: i128 = 256;
 const CURRENCY_INCREMENT: i128 = 5;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FavoredYield {
-    Production,
-    Currency(Currency),
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct MercenaryCompanies {
-    favored_yield: FavoredYield,
+    favored_yield: MercenaryCurrency,
     side: Side,
 }
 
@@ -28,14 +22,8 @@ impl MercenaryCompanies {
         let enactment = game.systems.congress.active.iter().find(|enactment| {
             enactment.resolution == Resolution::MercenaryCompanies && enactment.expires > game.turn
         })?;
-        let Target::Currency(yield_key) = &enactment.target else {
+        let Target::Currency(favored_yield) = enactment.target else {
             return None;
-        };
-        let favored_yield = match yield_key.as_str() {
-            "production" => FavoredYield::Production,
-            "gold" => FavoredYield::Currency(Currency::Gold),
-            "faith" => FavoredYield::Currency(Currency::Faith),
-            _ => return None,
         };
         Some(Self {
             favored_yield,
@@ -193,7 +181,9 @@ impl ProductionBasis {
 
     pub(crate) fn production(self, percent: i32, mercenary: Option<MercenaryCompanies>) -> i32 {
         let mut cost = self.0 * (HUNDREDTHS + i128::from(percent)) / HUNDREDTHS;
-        if let Some(mercenary) = mercenary.filter(|m| m.favored_yield == FavoredYield::Production) {
+        if let Some(mercenary) =
+            mercenary.filter(|m| m.favored_yield == MercenaryCurrency::Production)
+        {
             cost = mercenary.modify(cost);
         }
         to_hundredths(cost)
@@ -222,7 +212,7 @@ impl ProductionBasis {
 
     fn purchase_production(&self, mercenary: Option<MercenaryCompanies>) -> i128 {
         mercenary
-            .filter(|m| m.favored_yield == FavoredYield::Production)
+            .filter(|m| m.favored_yield == MercenaryCurrency::Production)
             .map_or(self.0, |m| m.modify(self.0))
     }
 }
@@ -248,9 +238,9 @@ fn apply_purchase_resolution(
     if let Some(mercenary) = mercenary {
         match mercenary.favored_yield {
             // Undo the Production modifier after conversion and purchase modifiers round.
-            FavoredYield::Production => cost * Q8_ONE / (Q8_ONE - mercenary.modifier()),
-            FavoredYield::Currency(favored) if favored == currency => mercenary.modify(cost),
-            FavoredYield::Currency(_) => cost,
+            MercenaryCurrency::Production => cost * Q8_ONE / (Q8_ONE - mercenary.modifier()),
+            MercenaryCurrency::Purchase(favored) if favored == currency => mercenary.modify(cost),
+            MercenaryCurrency::Purchase(_) => cost,
         }
     } else {
         cost

@@ -2167,7 +2167,6 @@ fn unescorted_stats(
     let (aura_strength, aura_movement) = crate::culture::military_aura(rules, game, id);
     let (retired_strength, retired_movement, _) =
         crate::culture::unit_retirement_bonuses(rules, game, id);
-    let class = class_key(d.class);
     let (siege_range, siege_strength) = if d.class == UnitClass::Siege {
         crate::unit_auras::siege_bonuses(rules, game, id)
     } else {
@@ -2179,7 +2178,7 @@ fn unescorted_stats(
         + retired_strength
         + crate::tactics::formation_strength(rules, game, id)
         + crate::diplomacy::levied_strength_bonus(game, id)
-        + crate::congress::combat_modifier(game, class);
+        + crate::congress::combat_modifier(game, d.class);
     let mut movement = base_unit_movement(rules, game, owner, unit, d);
     for effect in unit_modifier_effects(rules, game, unit, d.class) {
         match *effect {
@@ -4168,7 +4167,8 @@ impl<'a> PurchaseQuotes<'a> {
 
     fn military_percent(&self, faith: bool) -> i32 {
         *self.military_percent[usize::from(faith)].get_or_init(|| {
-            crate::congress::purchase_percent(self.game, if faith { "faith" } else { "gold" })
+            let currency = if faith { Currency::Faith } else { Currency::Gold };
+            crate::congress::purchase_percent(self.game, currency.into())
         })
     }
 

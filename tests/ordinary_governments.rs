@@ -806,7 +806,10 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
 }
 #[test]
 fn congress_and_city_purchase_percent_stack_in_documented_stages() {
-    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+    use c6_sim::{
+        congress::{Enactment, Resolution, Side, Target},
+        engine::Currency,
+    };
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
     district(&mut s, c, p[0], DistrictKind::Suguba);
@@ -816,7 +819,7 @@ fn congress_and_city_purchase_percent_stack_in_documented_stages() {
     s.game.systems.congress.active.push(Enactment {
         resolution: Resolution::MercenaryCompanies,
         side: Side::B,
-        target: Target::Currency("gold".into()),
+        target: Target::Currency(Currency::Gold.into()),
         expires: s.game.turn + 100,
     });
     let actual = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();

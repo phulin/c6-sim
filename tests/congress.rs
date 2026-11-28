@@ -8,7 +8,7 @@ use c6_sim::{
     action_space::{ActionFamily, Family},
     congress::{self as c, *},
     content::stock_ruleset,
-    engine::{Command as EngineCommand, Simulator},
+    engine::{Command as EngineCommand, Currency, Simulator},
     ids::*,
     model::*,
     player_view::ConstructionMethod,
@@ -196,19 +196,76 @@ fn regular_ballot_price_survives_choice_and_snapshot_round_trips() {
 fn snapshot_replay_preserves_unanswered_ballots() {
     let (r, mut g) = fixture();
     session(&mut g, Resolution::MercenaryCompanies);
-    vote(&r, &mut g, 0, Side::B, Target::Currency("gold".into()), 1);
+    vote(
+        &r,
+        &mut g,
+        0,
+        Side::B,
+        Target::Currency(Currency::Gold.into()),
+        1,
+    );
     let json = serde_json::to_string(&g).unwrap();
     let mut replay: Game = serde_json::from_str(&json).unwrap();
     for state in [&mut g, &mut replay] {
-        vote(&r, state, 1, Side::B, Target::Currency("gold".into()), 1);
-        vote(&r, state, 2, Side::A, Target::Currency("faith".into()), 1);
+        vote(
+            &r,
+            state,
+            1,
+            Side::B,
+            Target::Currency(Currency::Gold.into()),
+            1,
+        );
+        vote(
+            &r,
+            state,
+            2,
+            Side::A,
+            Target::Currency(Currency::Faith.into()),
+            1,
+        );
     }
     assert_eq!(
         serde_json::to_string(&g).unwrap(),
         serde_json::to_string(&replay).unwrap()
     );
-    assert_eq!(purchase_percent(&g, "gold"), -50);
-    assert_eq!(purchase_percent(&g, "faith"), 0);
+    assert_eq!(purchase_percent(&g, Currency::Gold.into()), -50);
+    assert_eq!(purchase_percent(&g, Currency::Faith.into()), 0);
+}
+
+#[test]
+fn military_advisory_vote_and_combat_preserve_legacy_unit_class_keys() {
+    use c6_sim::{query, rules::UnitClass};
+
+    let (rules, mut game) = fixture();
+    let warrior_kind = UnitKind::Warrior;
+    let (warrior, _) = game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.kind == warrior_kind)
+        .unwrap();
+    let base = query::unit_stats(&rules, &game, warrior).unwrap().melee;
+    session(&mut game, Resolution::MilitaryAdvisory);
+    for actor in 0..3 {
+        let command =
+            r#"{"Vote":{"agenda":0,"side":"A","target":{"UnitClass":"melee"},"votes":1}}"#;
+        let command: Command = serde_json::from_str(command).unwrap();
+        act(&rules, &mut game, actor, command);
+    }
+    assert_eq!(
+        game.systems.congress.history.last().unwrap().target,
+        Target::UnitClass(UnitClass::Melee)
+    );
+    assert_eq!(
+        query::unit_stats(&rules, &game, warrior).unwrap().melee,
+        base + 5
+    );
+    assert_eq!(combat_modifier(&game, UnitClass::Ranged), 0);
+
+    game.turn = game.systems.congress.active[0].expires;
+    assert_eq!(
+        query::unit_stats(&rules, &game, warrior).unwrap().melee,
+        base
+    );
 }
 #[test]
 fn congress_obligation_blocks_end_turn_until_an_explicit_vote() {

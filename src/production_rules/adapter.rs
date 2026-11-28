@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::ImprovementKind;
 use crate::{
-    congress::{Resolution, Side, Target as CongressTarget},
+    congress::{MercenaryCurrency, Resolution, Side, Target as CongressTarget},
     culture::{EmpireBonusKind, WorkKind},
     diplomacy::{CityStateCategory, GovernorKind, allied_common_war},
     environment::Dedication,
@@ -224,7 +224,7 @@ fn unit_production_total(
         for enactment in &game.systems.congress.active {
             if enactment.expires > game.turn
                 && enactment.resolution == Resolution::MercenaryCompanies
-                && matches!(&enactment.target, CongressTarget::Currency(key) if key == "production")
+                && enactment.target == CongressTarget::Currency(MercenaryCurrency::Production)
             {
                 match enactment.side {
                     Side::A => penalty_enactments += 1,

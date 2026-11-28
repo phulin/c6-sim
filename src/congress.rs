@@ -785,6 +785,10 @@ fn stock_ordinary_ballot_outcome(
                     (Target::GreatPersonClass(class), Target::GreatPersonClass(other)) => {
                         class.key_order().cmp(&other.key_order())
                     }
+                    (Target::UnitClass(class), Target::UnitClass(other)) => {
+                        catalog::unit_class_key::order(*class)
+                            .cmp(&catalog::unit_class_key::order(*other))
+                    }
                     _ => target.cmp(other),
                 })
         })
@@ -1336,7 +1340,11 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setup::{GameConfig, new_game};
+    use crate::{
+        engine::Currency,
+        rules::UnitClass,
+        setup::{GameConfig, new_game},
+    };
 
     fn regular_session(resolution: Resolution) -> (Ruleset, Game) {
         let rules = Ruleset::stock();
@@ -1365,6 +1373,39 @@ mod tests {
         (rules, game)
     }
 
+    const GOLD: MercenaryCurrency = MercenaryCurrency::Purchase(Currency::Gold);
+    const FAITH: MercenaryCurrency = MercenaryCurrency::Purchase(Currency::Faith);
+    const PRODUCTION: MercenaryCurrency = MercenaryCurrency::Production;
+
+    #[test]
+    fn military_advisory_ties_use_opening_order_then_legacy_key_order() {
+        let (rules, game) = regular_session(Resolution::MilitaryAdvisory);
+        let opening = OpeningTargets::Shared(targets(&rules, &game, Resolution::MilitaryAdvisory));
+        let voters = [PlayerId(0), PlayerId(1)];
+        let remaining_favor = voters.map(|voter| (voter, 0)).into();
+        for (first, second, winner) in [
+            (UnitClass::Melee, UnitClass::Recon, UnitClass::Recon),
+            (
+                UnitClass::NavalMelee,
+                UnitClass::NavalCarrier,
+                UnitClass::NavalCarrier,
+            ),
+        ] {
+            let ballots = [first, second].map(|class| Ballot {
+                side: Side::B,
+                target: Target::UnitClass(class),
+                votes: 1,
+                cost: 0,
+                favor_before: 0,
+            });
+            let ballots = voters.into_iter().zip(&ballots).collect::<Vec<_>>();
+            assert_eq!(
+                stock_ordinary_ballot_outcome(&game, &ballots, &remaining_favor, &opening),
+                (Side::B, Target::UnitClass(winner))
+            );
+        }
+    }
+
     #[test]
     fn stock_ordinary_target_ties_use_group_favor_then_definition_order() {
         use Side::{A, B};
@@ -1374,58 +1415,58 @@ mod tests {
             (
                 [10, 40, 165, 0],
                 [
-                    (A, "gold", 2),
-                    (A, "gold", 2),
-                    (A, "faith", 4),
-                    (B, "production", 1),
+                    (A, GOLD, 2),
+                    (A, GOLD, 2),
+                    (A, FAITH, 4),
+                    (B, PRODUCTION, 1),
                 ],
-                (A, "faith"),
+                (A, FAITH),
             ),
             // Both target groups spent half of their weight. Faith spent more Favor.
             (
                 [10, 20, 120, 0],
                 [
-                    (A, "gold", 2),
-                    (A, "gold", 2),
-                    (A, "faith", 4),
-                    (B, "production", 1),
+                    (A, GOLD, 2),
+                    (A, GOLD, 2),
+                    (A, FAITH, 4),
+                    (B, PRODUCTION, 1),
                 ],
-                (A, "faith"),
+                (A, FAITH),
             ),
             // Free votes leave all fractions and expenditures equal.
             (
                 [100, 90, 60, 0],
                 [
-                    (A, "gold", 1),
-                    (A, "production", 1),
-                    (A, "faith", 1),
-                    (B, "gold", 1),
+                    (A, GOLD, 1),
+                    (A, PRODUCTION, 1),
+                    (A, FAITH, 1),
+                    (B, GOLD, 1),
                 ],
-                (A, "faith"),
+                (A, FAITH),
             ),
             // B's tied targets read A's Favor groups. B's production supporter spent
             // a greater share of their own balance, but only gold has A-side support.
             (
                 [100, 10, 10, 0],
                 [
-                    (B, "gold", 2),
-                    (B, "production", 2),
-                    (A, "gold", 2),
-                    (A, "faith", 1),
+                    (B, GOLD, 2),
+                    (B, PRODUCTION, 2),
+                    (A, GOLD, 2),
+                    (A, FAITH, 1),
                 ],
-                (B, "gold"),
+                (B, GOLD),
             ),
             // Neither of B's tied targets has A-side support. Production has the
             // first definition index, although the first voter and key order favor gold.
             (
                 [10, 100, 10, 0],
                 [
-                    (B, "gold", 2),
-                    (B, "production", 2),
-                    (A, "faith", 2),
-                    (A, "faith", 1),
+                    (B, GOLD, 2),
+                    (B, PRODUCTION, 2),
+                    (A, FAITH, 2),
+                    (A, FAITH, 1),
                 ],
-                (B, "production"),
+                (B, PRODUCTION),
             ),
         ] {
             let (rules, mut game) = regular_session(Resolution::MercenaryCompanies);
@@ -1439,7 +1480,7 @@ mod tests {
                 let command = Command::Vote {
                     agenda: 0,
                     side,
-                    target: Target::Currency(currency.into()),
+                    target: Target::Currency(currency),
                     votes,
                 };
                 validate(&rules, &game, actor, &command).unwrap();
@@ -1448,7 +1489,7 @@ mod tests {
             let result = game.systems.congress.history.last().unwrap();
             assert_eq!(
                 (result.side, &result.target),
-                (expected.0, &Target::Currency(expected.1.into()))
+                (expected.0, &Target::Currency(expected.1))
             );
         }
     }
@@ -1553,15 +1594,15 @@ mod tests {
     #[test]
     fn stock_ordinary_side_ties_use_target_concentration_then_lowest_voter() {
         use Side::{A, B};
-        for (second_target, expected) in [("gold", B), ("production", A)] {
+        for (second_target, expected) in [(GOLD, B), (PRODUCTION, A)] {
             let (rules, mut game) = regular_session(Resolution::MercenaryCompanies);
             game.systems.congress.stock_regular_session = Some(game.turn);
             game.phase = Phase::WorldCongress(VotingSession::Regular);
             for (actor, (side, currency, votes, favor)) in [
-                (A, "production", 2, 100),
+                (A, PRODUCTION, 2, 100),
                 (A, second_target, 2, 100),
-                (B, "faith", 3, 30),
-                (B, "faith", 1, 0),
+                (B, FAITH, 3, 30),
+                (B, FAITH, 1, 0),
             ]
             .into_iter()
             .enumerate()
@@ -1571,7 +1612,7 @@ mod tests {
                 let command = Command::Vote {
                     agenda: 0,
                     side,
-                    target: Target::Currency(currency.into()),
+                    target: Target::Currency(currency),
                     votes,
                 };
                 validate(&rules, &game, actor, &command).unwrap();
@@ -1614,10 +1655,10 @@ mod tests {
 
         use Side::{A, B};
         for (actor, (favor, first, second)) in [
-            (40, (B, 3), (A, "gold", 2)),
-            (20, (A, 1), (A, "production", 2)),
-            (60, (A, 4), (B, "gold", 1)),
-            (0, (A, 1), (B, "gold", 1)),
+            (40, (B, 3), (A, GOLD, 2)),
+            (20, (A, 1), (A, PRODUCTION, 2)),
+            (60, (A, 4), (B, GOLD, 1)),
+            (0, (A, 1), (B, GOLD, 1)),
         ]
         .into_iter()
         .enumerate()
@@ -1630,8 +1671,8 @@ mod tests {
             let actor = PlayerId(actor as u32);
             game.players.get_mut(actor).unwrap().diplomatic_favor = favor;
             for (agenda, (side, target, votes)) in [
-                (first.0, Target::UnitClass("melee".into()), first.1),
-                (second.0, Target::Currency(second.1.into()), second.2),
+                (first.0, Target::UnitClass(UnitClass::Melee), first.1),
+                (second.0, Target::Currency(second.1), second.2),
             ]
             .into_iter()
             .enumerate()
@@ -1648,7 +1689,7 @@ mod tests {
         }
         let history = &game.systems.congress.history;
         assert_eq!(history[0].side, A);
-        assert_eq!(history[1].target, Target::Currency("gold".into()));
+        assert_eq!(history[1].target, Target::Currency(GOLD));
         assert_eq!(game.players.get(PlayerId(0)).unwrap().diplomatic_favor, 30);
         assert_eq!(game.players.get(PlayerId(1)).unwrap().diplomatic_favor, 15);
     }

@@ -1,7 +1,9 @@
 //! Ordinary Gathering Storm resolutions and typed target identities.
+use crate::engine::Currency;
 use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
 use crate::model::{DistrictKind, Era, ProjectKind};
+use crate::rules::UnitClass;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -243,14 +245,123 @@ mod tests {
     }
 }
 
-/// Full parameter domains use stable typed identities. Registry-defined targets
-/// remain keys and must be checked against the current immutable Ruleset.
+/// Yields affected by Mercenary Companies, including unit training with Production.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MercenaryCurrency {
+    Purchase(Currency),
+    Production,
+}
+
+impl From<Currency> for MercenaryCurrency {
+    fn from(currency: Currency) -> Self {
+        Self::Purchase(currency)
+    }
+}
+
+impl MercenaryCurrency {
+    fn key_order(self) -> u8 {
+        match self {
+            Self::Purchase(Currency::Faith) => 0,
+            Self::Purchase(Currency::Gold) => 1,
+            Self::Production => 2,
+        }
+    }
+}
+
+impl Ord for MercenaryCurrency {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key_order().cmp(&other.key_order())
+    }
+}
+
+impl PartialOrd for MercenaryCurrency {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Serialize for MercenaryCurrency {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Purchase(Currency::Faith) => "faith",
+            Self::Purchase(Currency::Gold) => "gold",
+            Self::Production => "production",
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for MercenaryCurrency {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        match key.as_str() {
+            "faith" => Ok(Self::Purchase(Currency::Faith)),
+            "gold" => Ok(Self::Purchase(Currency::Gold)),
+            "production" => Ok(Self::Production),
+            _ => Err(serde::de::Error::unknown_variant(
+                &key,
+                &["faith", "gold", "production"],
+            )),
+        }
+    }
+}
+
+pub(super) mod unit_class_key {
+    use super::*;
+    use crate::query::class_key;
+
+    // Legacy ties outside the opening roster used the alphabetical save keys.
+    const BY_KEY: [UnitClass; 17] = [
+        UnitClass::AirBomber,
+        UnitClass::AirFighter,
+        UnitClass::AntiCavalry,
+        UnitClass::Civilian,
+        UnitClass::GiantDeathRobot,
+        UnitClass::HeavyCavalry,
+        UnitClass::LightCavalry,
+        UnitClass::Melee,
+        UnitClass::NavalCarrier,
+        UnitClass::NavalMelee,
+        UnitClass::NavalRaider,
+        UnitClass::NavalRanged,
+        UnitClass::Ranged,
+        UnitClass::Recon,
+        UnitClass::Religious,
+        UnitClass::Siege,
+        UnitClass::Support,
+    ];
+
+    pub(in crate::congress) fn order(class: UnitClass) -> usize {
+        BY_KEY
+            .iter()
+            .position(|&candidate| candidate == class)
+            .unwrap()
+    }
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        class: &UnitClass,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(class_key(*class))
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<UnitClass, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        BY_KEY
+            .into_iter()
+            .find(|&class| class_key(class) == key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown unit class: {key}")))
+    }
+}
+
+/// Targets use stable typed identities and are validated against the current resolution.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Target {
     Player(crate::ids::PlayerId),
-    UnitClass(String),
+    UnitClass(#[serde(with = "unit_class_key")] UnitClass),
     District(DistrictKind),
-    Currency(String),
+    Currency(MercenaryCurrency),
     GreatPersonClass(#[serde(with = "crate::culture::class_key")] crate::culture::Class),
     Resource(ResourceKind),
     Project(ProjectKind),

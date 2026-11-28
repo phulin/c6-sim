@@ -539,7 +539,7 @@ fn nobel_peace_scores_net_sampled_balance_with_a_round_lag_and_respects_the_dead
         congress::Command::Vote {
             agenda: 0,
             side: Side::A,
-            target: Target::Currency("gold".into()),
+            target: Target::Currency(engine::Currency::Gold.into()),
             votes: 3,
         },
     );

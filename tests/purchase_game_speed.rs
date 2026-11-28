@@ -235,7 +235,7 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
     player.civics.insert(CivicId::CodeOfLaws);
     player.policies = [PolicyKind::GodKing].into();
     sim.game.systems.environment.speed_percent = 67;
-    for currency in ["gold", "faith"] {
+    for currency in [Currency::Gold, Currency::Faith] {
         sim.game.systems.congress.active.push(Enactment {
             resolution: Resolution::MercenaryCompanies,
             side: Side::B,

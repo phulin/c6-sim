@@ -10,31 +10,36 @@ use crate::model::LeaderKind;
 use crate::model::PlayerCivilization;
 
 use crate::{
+    engine::Currency,
     espionage::Mission,
-    rules::{ResourceAcquisition, ResourceClass},
+    rules::{ResourceAcquisition, ResourceClass, UnitClass},
     space_race::SpaceProject,
 };
 use std::collections::BTreeSet;
 
-const MILITARY_CLASSES: [&str; 7] = [
-    "recon",
-    "melee",
-    "ranged",
-    "siege",
-    "anti_cavalry",
-    "light_cavalry",
-    "heavy_cavalry",
+const MILITARY_CLASSES: [UnitClass; 7] = [
+    UnitClass::Recon,
+    UnitClass::Melee,
+    UnitClass::Ranged,
+    UnitClass::Siege,
+    UnitClass::AntiCavalry,
+    UnitClass::LightCavalry,
+    UnitClass::HeavyCavalry,
 ];
-const LEGACY_MILITARY_CLASSES: [&str; 7] = [
-    "naval_melee",
-    "naval_ranged",
-    "naval_raider",
-    "naval_carrier",
-    "giant_death_robot",
-    "air_fighter",
-    "air_bomber",
+const LEGACY_MILITARY_CLASSES: [UnitClass; 7] = [
+    UnitClass::NavalMelee,
+    UnitClass::NavalRanged,
+    UnitClass::NavalRaider,
+    UnitClass::NavalCarrier,
+    UnitClass::GiantDeathRobot,
+    UnitClass::AirFighter,
+    UnitClass::AirBomber,
 ];
-const MERCENARY_CURRENCIES: [&str; 3] = ["production", "gold", "faith"];
+const MERCENARY_CURRENCIES: [MercenaryCurrency; 3] = [
+    MercenaryCurrency::Production,
+    MercenaryCurrency::Purchase(Currency::Gold),
+    MercenaryCurrency::Purchase(Currency::Faith),
+];
 const POWER_PLANTS: [BuildingKind; 3] = [
     BuildingKind::NuclearPowerPlant,
     BuildingKind::CoalPowerPlant,
@@ -191,7 +196,7 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
         | Resolution::PublicRelations => majors(game).into_iter().map(Target::Player).collect(),
         Resolution::MilitaryAdvisory => MILITARY_CLASSES
             .into_iter()
-            .map(|key| Target::UnitClass(key.into()))
+            .map(Target::UnitClass)
             .collect(),
         Resolution::UrbanDevelopment => DISTRICTS
             .into_iter()
@@ -200,7 +205,7 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
             .collect(),
         Resolution::MercenaryCompanies => MERCENARY_CURRENCIES
             .into_iter()
-            .map(|key| Target::Currency(key.into()))
+            .map(Target::Currency)
             .collect(),
         Resolution::Patronage => crate::culture::Class::ALL
             .into_iter()
@@ -380,15 +385,12 @@ pub(super) fn stored_target_valid(
             | Resolution::PublicRelations,
             Target::Player(id),
         ) => game.players.contains(*id),
-        (Resolution::MilitaryAdvisory, Target::UnitClass(key)) => {
-            MILITARY_CLASSES.contains(&key.as_str())
-                || LEGACY_MILITARY_CLASSES.contains(&key.as_str())
+        (Resolution::MilitaryAdvisory, Target::UnitClass(class)) => {
+            MILITARY_CLASSES.contains(class) || LEGACY_MILITARY_CLASSES.contains(class)
         }
         (Resolution::UrbanDevelopment, Target::District(key)) => rules.districts.contains_key(*key),
-        (Resolution::MercenaryCompanies, Target::Currency(key)) => {
-            MERCENARY_CURRENCIES.contains(&key.as_str())
-        }
-        (Resolution::Patronage, Target::GreatPersonClass(_)) => true,
+        (Resolution::MercenaryCompanies, Target::Currency(_))
+        | (Resolution::Patronage, Target::GreatPersonClass(_)) => true,
         (Resolution::LuxuryPolicy, Target::Resource(key)) => rules
             .resources
             .get(*key)
@@ -719,12 +721,21 @@ mod tests {
     fn stock_targets_follow_native_core_order() {
         let (rules, mut game) = fixture();
         game.world.era = Era::Future;
+        assert_eq!(
+            serde_json::to_value(targets(&rules, &game, Resolution::MilitaryAdvisory)).unwrap(),
+            serde_json::json!([
+                {"UnitClass": "recon"}, {"UnitClass": "melee"}, {"UnitClass": "ranged"},
+                {"UnitClass": "siege"}, {"UnitClass": "anti_cavalry"},
+                {"UnitClass": "light_cavalry"}, {"UnitClass": "heavy_cavalry"}
+            ])
+        );
+        assert_eq!(
+            serde_json::to_value(targets(&rules, &game, Resolution::MercenaryCompanies)).unwrap(),
+            serde_json::json!([
+                {"Currency": "production"}, {"Currency": "gold"}, {"Currency": "faith"}
+            ])
+        );
         for (resolution, target, expected) in [
-            (
-                Resolution::MilitaryAdvisory,
-                Target::UnitClass as fn(String) -> Target,
-                "recon melee ranged siege anti_cavalry light_cavalry heavy_cavalry",
-            ),
             (
                 Resolution::UrbanDevelopment,
                 (|key: String| Target::District(DistrictKind::from_key(&key).unwrap()))
@@ -732,11 +743,6 @@ mod tests {
                 "city_center holy_site campus encampment harbor aerodrome commercial_hub \
                  entertainment_complex theater_square industrial_zone government_plaza water_park \
                  diplomatic_quarter preserve",
-            ),
-            (
-                Resolution::MercenaryCompanies,
-                Target::Currency,
-                "production gold faith",
             ),
             (
                 Resolution::GlobalEnergyTreaty,
@@ -1024,7 +1030,7 @@ mod tests {
         let agenda = [
             (
                 Resolution::MilitaryAdvisory,
-                Target::UnitClass("air_bomber".into()),
+                serde_json::from_str(r#"{"UnitClass":"air_bomber"}"#).unwrap(),
             ),
             (
                 Resolution::UrbanDevelopment,
@@ -1073,5 +1079,24 @@ mod tests {
         });
         let restored = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
         validate_state(&rules, &restored).unwrap();
+    }
+
+    #[test]
+    fn military_advisory_rejects_nonmilitary_stored_targets() {
+        let (rules, game) = fixture();
+        for class in [
+            UnitClass::Civilian,
+            UnitClass::Religious,
+            UnitClass::Support,
+        ] {
+            assert!(!stored_target_valid(
+                &rules,
+                &game,
+                Resolution::MilitaryAdvisory,
+                &Target::UnitClass(class),
+            ));
+        }
+        assert!(serde_json::from_str::<Target>(r#"{"UnitClass":"unknown"}"#).is_err());
+        assert!(serde_json::from_str::<Target>(r#"{"Currency":"science"}"#).is_err());
     }
 }

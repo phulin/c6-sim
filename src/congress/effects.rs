@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::ResourceKind;
+use crate::rules::UnitClass;
 fn active(game: &Game, r: Resolution) -> impl Iterator<Item = &Enactment> + Clone {
     game.systems
         .congress
@@ -7,9 +8,9 @@ fn active(game: &Game, r: Resolution) -> impl Iterator<Item = &Enactment> + Clon
         .iter()
         .filter(move |e| e.resolution == r && e.expires > game.turn)
 }
-pub fn combat_modifier(game: &Game, class: &str) -> i32 {
+pub fn combat_modifier(game: &Game, class: UnitClass) -> i32 {
     active(game, Resolution::MilitaryAdvisory)
-        .filter(|e| matches!(&e.target,Target::UnitClass(c) if c==class))
+        .filter(|e| e.target == Target::UnitClass(class))
         .map(|e| if e.side == Side::A { 5 } else { -5 })
         .sum()
 }
@@ -74,9 +75,9 @@ pub fn production_allowed(rules: &Ruleset, game: &Game, p: &Production) -> bool 
         if building_bans(game).any(|target| blocks_building(rules, *kind, target)))
 }
 
-pub fn purchase_percent(game: &Game, currency: &str) -> i32 {
+pub fn purchase_percent(game: &Game, currency: MercenaryCurrency) -> i32 {
     active(game, Resolution::MercenaryCompanies)
-        .filter(|e| matches!(&e.target,Target::Currency(c) if c==currency))
+        .filter(|e| e.target == Target::Currency(currency))
         .map(|e| if e.side == Side::A { 100 } else { -50 })
         .sum()
 }

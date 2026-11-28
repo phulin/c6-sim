@@ -16,7 +16,7 @@ mod tests {
         engine::{Command, Obligation},
         ids::PlayerId,
         model::{City, Era, Phase},
-        rules::Ruleset,
+        rules::{Ruleset, UnitClass},
         setup::{GameConfig, new_game},
         systems::{PendingCapture, SystemCommand},
     };
@@ -73,7 +73,7 @@ mod tests {
             order(CongressCommand::Vote {
                 agenda: 0,
                 side: Side::B,
-                target: Target::UnitClass("melee".into()),
+                target: Target::UnitClass(UnitClass::Melee),
                 votes,
             })
         };

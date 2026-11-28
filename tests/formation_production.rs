@@ -1,4 +1,5 @@
 //! Public-rule coverage for the independent approximate simulator.
+use c6_sim::congress::MercenaryCurrency;
 use c6_sim::diplomacy::CityStateIdentity;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -313,14 +314,14 @@ fn nihang_faith_recruitment_applies_speed_facility_and_currency_modifiers() {
     s.game.systems.congress.active.push(Enactment {
         resolution: Resolution::MercenaryCompanies,
         side: Side::B,
-        target: Target::Currency("faith".into()),
+        target: Target::Currency(Currency::Faith.into()),
         expires: s.game.turn + 1,
     });
     assert_eq!(
         query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
         Some(6_000)
     );
-    s.game.systems.congress.active[0].target = Target::Currency("production".into());
+    s.game.systems.congress.active[0].target = Target::Currency(MercenaryCurrency::Production);
     assert_eq!(
         query::purchase_cost(&s.rules, &s.game, actor, city, &item, true),
         Some(12_000)

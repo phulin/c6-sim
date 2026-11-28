@@ -233,7 +233,7 @@ mod tests {
             City, District, DistrictLayout, Feature, Plot, Production, Terrain as TileTerrain,
         },
         production::ConstructionStatus,
-        rules::Ruleset,
+        rules::{Ruleset, UnitClass},
         setup::{GameConfig, new_game},
     };
     use std::sync::Arc;
@@ -525,7 +525,7 @@ mod tests {
                 order(Vote::Vote {
                     agenda: 0,
                     side: Side::B,
-                    target: Target::UnitClass("melee".into()),
+                    target: Target::UnitClass(UnitClass::Melee),
                     votes: 3,
                 }),
                 true,
@@ -543,7 +543,7 @@ mod tests {
                 order(Vote::Vote {
                     agenda: 0,
                     side: Side::B,
-                    target: Target::UnitClass("melee".into()),
+                    target: Target::UnitClass(UnitClass::Melee),
                     votes: 5,
                 }),
                 false,
