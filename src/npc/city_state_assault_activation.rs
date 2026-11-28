@@ -14,6 +14,7 @@ use super::{
         CityBuildLuxuryYields, PriorEconomicGoldBonus, luxury_capture_value_q8,
     },
     city_state_assault_power::local_unit_power,
+    city_state_assault_strategics::strategic_capture_value_q8,
     city_state_assault_trade::has_connection,
     city_state_assault_valuation::{CaptureContext, KnownCaptureCity, capture_value_q8},
     city_state_assault_war_score::is_at_war_in_relations,
@@ -72,12 +73,16 @@ struct EvaluatedEnemy<'a> {
 pub(crate) enum CaptureAssetsUnavailable {
     MissingDistrictObservation,
     GreatWorks,
-    Strategics,
+}
+
+enum CaptureAsset<'a> {
+    Luxury(&'a str),
+    Strategic(&'a str),
 }
 
 fn additional_capture_value_q8(
     city: &KnownCity,
-    mut luxury_value_q8: impl FnMut(&str) -> i32,
+    mut value_q8: impl FnMut(CaptureAsset<'_>) -> i32,
 ) -> Result<i32, CaptureAssetsUnavailable> {
     let assets = city
         .capture_assets
@@ -86,12 +91,17 @@ fn additional_capture_value_q8(
     if !assets.great_works.is_empty() {
         return Err(CaptureAssetsUnavailable::GreatWorks);
     }
-    if !assets.strategics.is_empty() {
-        return Err(CaptureAssetsUnavailable::Strategics);
-    }
-    Ok(assets.luxuries.iter().fold(0i32, |total, resource| {
-        total.saturating_add(luxury_value_q8(resource.as_str()))
-    }))
+    Ok(assets
+        .luxuries
+        .iter()
+        .map(|resource| CaptureAsset::Luxury(resource.as_str()))
+        .chain(
+            assets
+                .strategics
+                .iter()
+                .map(|resource| CaptureAsset::Strategic(resource.as_str())),
+        )
+        .fold(0i32, |total, asset| total.saturating_add(value_q8(asset))))
 }
 
 fn strongest_trained_melee(game: &Game, player: PlayerId) -> u32 {
@@ -151,8 +161,8 @@ impl<'a> CityStateIntel<'a> {
         enemy_land_strength: u32,
         war_score_q8: i32,
     ) -> Option<EvaluatedTarget<'a>> {
-        let additional_value_q8 = additional_capture_value_q8(known, |resource| {
-            luxury_capture_value_q8(
+        let additional_value_q8 = additional_capture_value_q8(known, |asset| match asset {
+            CaptureAsset::Luxury(resource) => luxury_capture_value_q8(
                 self.rules,
                 self.game,
                 self.owner,
@@ -163,7 +173,10 @@ impl<'a> CityStateIntel<'a> {
                     })
                 },
                 self.prior_gold_bonus,
-            )
+            ),
+            CaptureAsset::Strategic(resource) => {
+                strategic_capture_value_q8(self.rules, self.game, self.owner, resource)
+            }
         })
         .ok()?;
         let geography = capture_geography(self.game, self.owner, known)?;
@@ -725,9 +738,9 @@ mod tests {
 
         let known = f.known_target().unwrap();
         assert_eq!(
-            additional_capture_value_q8(known, |resource| match resource {
-                "diamonds" => 257,
-                "silk" => 259,
+            additional_capture_value_q8(known, |asset| match asset {
+                CaptureAsset::Luxury("diamonds") => 257,
+                CaptureAsset::Luxury("silk") => 259,
                 _ => unreachable!(),
             }),
             Ok(516)
@@ -747,69 +760,92 @@ mod tests {
     }
 
     #[test]
-    fn remembered_strategics_and_great_works_prevent_automatic_start() {
-        for unavailable in [
-            CaptureAssetsUnavailable::Strategics,
-            CaptureAssetsUnavailable::GreatWorks,
-        ] {
-            let mut f = Fixture::new(3);
-            f.add_resource(PlotId(50), "silk");
-            match unavailable {
-                CaptureAssetsUnavailable::Strategics => {
-                    f.add_resource(RESOURCE, "iron");
-                    f.sim
-                        .game
-                        .players
-                        .get_mut(ENEMY)
-                        .unwrap()
-                        .technologies
-                        .insert("bronze_working".into());
-                }
-                CaptureAssetsUnavailable::GreatWorks => {
-                    let game = &mut f.sim.game;
-                    let plot = PlotId(51);
-                    let mut theater = District {
-                        city: f.target,
-                        kind: "theater_square".into(),
-                        plot,
-                        ..District::default()
-                    };
-                    theater.buildings.install("amphitheater".into());
-                    let district = game.insert_district(theater);
-                    let city = game.cities.get_mut(f.target).unwrap();
-                    city.districts.push(district);
-                    city.territory.insert(plot);
-                    let tile = game.board.get_mut(plot).unwrap();
-                    tile.owner = Some(ENEMY);
-                    tile.district = Some(district);
-                    game.systems.culture.works.push(Work {
-                        name: "Fixture Writing".into(),
-                        creator: String::new(),
-                        kind: WorkKind::Writing,
-                        era: Era::Ancient,
-                        origin: ENEMY,
-                        location: Slot {
-                            city: f.target,
-                            building: "amphitheater".into(),
-                            index: 0,
-                        }
-                        .into(),
-                    });
-                }
-                CaptureAssetsUnavailable::MissingDistrictObservation => unreachable!(),
-            }
-            f.discover_target();
-            f.activate_city_state();
-            assert!(has_connection(&f.sim.game, f.origin, f.target));
-            f.declare_war();
-            assert_eq!(
-                additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
-                Err(unavailable)
-            );
-            assert!(f.candidate().is_none());
-            f.activate_city_state();
-            assert!(f.active().is_none());
+    fn remembered_strategics_add_one_value_per_resource_type() {
+        let mut f = Fixture::new(3);
+        for player in [OWNER, ENEMY] {
+            f.sim
+                .game
+                .players
+                .get_mut(player)
+                .unwrap()
+                .technologies
+                .extend(["bronze_working".into(), "iron_working".into()]);
         }
+        f.add_resource(RESOURCE, "iron");
+        f.add_resource(PlotId(38), "iron");
+        f.discover_target();
+        f.activate_city_state();
+        f.declare_war();
+
+        let value = strategic_capture_value_q8(&f.sim.rules, &f.sim.game, OWNER, "iron");
+        assert!(value > 0);
+        assert_eq!(
+            additional_capture_value_q8(f.known_target().unwrap(), |asset| match asset {
+                CaptureAsset::Strategic("iron") => value,
+                _ => unreachable!(),
+            }),
+            Ok(value)
+        );
+        let capture = f.candidate().unwrap().capture_value_q8;
+        // The target's deposits come from Targets knowledge. The buyer's
+        // spendable stock is read live when Military values those deposits.
+        f.sim.game.board.get_mut(RESOURCE).unwrap().resource = None;
+        f.sim.game.board.get_mut(PlotId(38)).unwrap().resource = None;
+        assert_eq!(f.candidate().unwrap().capture_value_q8, capture);
+        f.sim
+            .game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .resources
+            .insert("iron".into(), 40);
+        assert!(f.candidate().unwrap().capture_value_q8 < capture);
+    }
+
+    #[test]
+    fn remembered_great_works_prevent_automatic_start() {
+        let mut f = Fixture::new(3);
+        f.add_resource(PlotId(50), "silk");
+        let game = &mut f.sim.game;
+        let plot = PlotId(51);
+        let mut theater = District {
+            city: f.target,
+            kind: "theater_square".into(),
+            plot,
+            ..District::default()
+        };
+        theater.buildings.install("amphitheater".into());
+        let district = game.insert_district(theater);
+        let city = game.cities.get_mut(f.target).unwrap();
+        city.districts.push(district);
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(ENEMY);
+        tile.district = Some(district);
+        game.systems.culture.works.push(Work {
+            name: "Fixture Writing".into(),
+            creator: String::new(),
+            kind: WorkKind::Writing,
+            era: Era::Ancient,
+            origin: ENEMY,
+            location: Slot {
+                city: f.target,
+                building: "amphitheater".into(),
+                index: 0,
+            }
+            .into(),
+        });
+        f.discover_target();
+        f.activate_city_state();
+        assert!(has_connection(&f.sim.game, f.origin, f.target));
+        f.declare_war();
+        assert_eq!(
+            additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
+            Err(CaptureAssetsUnavailable::GreatWorks)
+        );
+        assert!(f.candidate().is_none());
+        f.activate_city_state();
+        assert!(f.active().is_none());
     }
 
     #[test]

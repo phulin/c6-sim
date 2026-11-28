@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     Command, Simulator,
     ids::{PlotId, UnitId},
-    model::{City, District, Era, Improvement, Terrain, Unit},
+    model::{City, District, Era, Improvement, Production, Terrain, Unit},
     policy::{Policy, RandomPolicy},
     production::ConstructionStatus,
     rules::ResearchDef,
@@ -109,6 +109,97 @@ fn forecast_is_sampled_after_research_and_promoted_only_at_deactivation() {
             .unwrap()
             .contains("city_state_assault_strategics")
     );
+}
+
+#[test]
+fn production_boost_enters_forecast_at_deactivation() {
+    let mut rules = Ruleset::stock();
+    for (key, prerequisite) in [
+        ("test_lower", "engineering"),
+        ("test_upper", "test_lower"),
+        ("test_goal", "test_upper"),
+    ] {
+        rules.technologies.insert(
+            key.into(),
+            ResearchDef {
+                cost: 100,
+                prerequisites: vec![prerequisite.into()],
+                ..Default::default()
+            },
+        );
+    }
+    rules
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .requirements
+        .technology = Some("test_goal".into());
+    let mut game = game(&rules);
+    game.active_player = OWNER;
+
+    let plot = game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == OWNER)
+        .unwrap()
+        .1
+        .plot;
+    let city = game.cities.insert(City {
+        owner: OWNER,
+        founder: OWNER,
+        plot,
+        population: 2,
+        hp: 200,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let district = game.insert_district(District {
+        city,
+        kind: "city_center".into(),
+        plot,
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(OWNER);
+    tile.city = Some(city);
+    tile.district = Some(district);
+    let price =
+        crate::research::full_cost(&rules, &game, ResearchKind::Technology, "engineering").unwrap();
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.cities.push(city);
+    player.capital = Some(city);
+    player
+        .technologies
+        .extend(["masonry".into(), "wheel".into()]);
+    player.research.selected = Some("engineering".into());
+    player
+        .research
+        .investments
+        .insert("engineering".into(), price - 2_000);
+
+    let walls = Production::Building("ancient_walls".into());
+    crate::production::select(&rules, &mut game, city, walls.clone()).unwrap();
+    let cost = crate::query::production_cost_in_city(&rules, &game, city, &walls).unwrap();
+    crate::production::add(&rules, &mut game, city, cost).unwrap();
+    sample_research(&rules, &mut game, OWNER);
+    finish_activation(&mut game, OWNER);
+    assert_eq!(value(&rules, &game, "iron"), 0);
+
+    let rules = Arc::new(rules);
+    let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    crate::engine::initialize_first_activation(&rules, &mut sim.game);
+    let player = sim.game.players.get(OWNER).unwrap();
+    assert!(player.boosted_techs.contains("engineering"));
+    assert!(player.technologies.contains("engineering"));
+
+    let snapshot = &sim.game.systems.npc.city_state_assault_strategics.0[&OWNER];
+    assert!(!snapshot.prior_research.contains("test_goal"));
+    assert!(snapshot.pending_research.contains("test_goal"));
+    assert_eq!(value(&rules, &sim.game, "iron"), 0);
+    advance(&mut sim);
+    assert!(value(&rules, &sim.game, "iron") > 0);
 }
 
 #[test]
