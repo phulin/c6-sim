@@ -685,11 +685,16 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             });
         } else {
-            self.visit_category_items(&content, category, |item| {
-                if let Ok(choice) = self.assess(&content, &item, method) {
-                    candidates.push((item, choice));
-                }
-            });
+            self.visit_category_items(
+                &content,
+                category,
+                method == ConstructionMethod::Append,
+                |item| {
+                    if let Ok(choice) = self.assess(&content, &item, method) {
+                        candidates.push((item, choice));
+                    }
+                },
+            );
         }
         candidates
     }
@@ -868,7 +873,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 };
                 let index = usize::from(terms.currency == Currency::Faith);
                 if requested[index] {
-                    self.visit_spatial_items(content, category, |item| {
+                    self.visit_spatial_items(content, category, false, |item| {
                         let mut choices = [None, None];
                         choices[index] = self
                             .assess(content, &item, ConstructionMethod::Purchase(terms.currency))
@@ -891,7 +896,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
     ) {
         for category in ConstructionCategory::ALL {
             let content = self.view.content_for_category(category);
-            self.visit_category_items(&content, category, |item| {
+            self.visit_category_items(&content, category, true, |item| {
                 visit(&item, &|method| self.assess(&content, &item, method).ok());
             });
         }
@@ -901,12 +906,15 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         &self,
         content: &ContentAccess<'_>,
         category: ConstructionCategory,
+        include_append: bool,
         visit: impl FnMut(Production),
     ) {
         match category {
             ConstructionCategory::Districts
             | ConstructionCategory::Wonders
-            | ConstructionCategory::Repairs => self.visit_spatial_items(content, category, visit),
+            | ConstructionCategory::Repairs => {
+                self.visit_spatial_items(content, category, include_append, visit)
+            }
             _ => non_spatial_candidates(
                 content.rules,
                 content,
@@ -1411,10 +1419,17 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         &self,
         content: &ContentAccess<'_>,
         category: ConstructionCategory,
+        include_append: bool,
         mut visit: impl FnMut(Production),
     ) {
         let rules = content.rules;
         let map = self.map();
+        let game = self.view.quotes.game;
+        let construction_plots = || {
+            game.bookkeeping
+                .construction_plots(game, self.id)
+                .expect("owned city exists")
+        };
         match category {
             ConstructionCategory::Repairs => {
                 for (&id, district) in &map.districts {
@@ -1434,7 +1449,6 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         }
                     }
                 }
-                let game = self.view.quotes.game;
                 for plot in crate::production::pillaged_wonder_plots(game, self.id) {
                     visit(Production::Repair(crate::tactics::RepairTarget::Wonder(
                         plot,
@@ -1473,8 +1487,37 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         .map(|(kind, def)| (DistrictKind::from(kind), def))
                         .collect()
                 };
-                for &plot in &self.city.territory {
+                if kinds.is_empty() {
+                    return;
+                }
+                let anchors = construction_plots();
+                let placed: BTreeSet<_> = map
+                    .districts
+                    .values()
+                    .filter(|d| {
+                        d.construction == ConstructionStatus::Placed
+                            && self.city.territory.contains(&d.plot)
+                    })
+                    .map(|d| (d.plot, d.kind))
+                    .collect();
+                let mut plots: Vec<_> = anchors.district.ids().collect();
+                if !placed.is_empty() {
+                    plots.extend(placed.iter().map(|&(plot, _)| plot));
+                    plots.sort_unstable();
+                    plots.dedup();
+                }
+                for plot in plots {
+                    let tile = map.tile(plot);
+                    let new_site = anchors.district.contains(plot)
+                        && self.view.disclosed_wonder_site(plot).is_none();
                     for (kind, district) in &kinds {
+                        if !(new_site
+                            && tile
+                                .is_none_or(|tile| district_coast_matches(tile, district.coastal)))
+                            && !placed.contains(&(plot, *kind))
+                        {
+                            continue;
+                        }
                         if !district.naval_passage {
                             visit(Production::District {
                                 kind: kind.clone(),
@@ -1508,7 +1551,6 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             }
             ConstructionCategory::Wonders => {
-                let game = self.view.quotes.game;
                 let completed = self.view.completed_wonders();
                 let start_era = game.world.start_era;
                 let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
@@ -1532,8 +1574,51 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         })
                         .collect()
                 };
-                for &plot in &self.city.territory {
+                if kinds.is_empty() {
+                    return;
+                }
+                // Append can resolve another requested anchor to the same kind's
+                // placed commitment. Such requests still need their original layout.
+                let redirected: BTreeSet<_> = include_append
+                    .then(|| self.city.production_bank.investments.iter())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| match &entry.item {
+                        Production::Wonder { kind, .. } => Some(*kind),
+                        _ => None,
+                    })
+                    .collect();
+                let anchors = construction_plots();
+                let plots: Vec<_> = if redirected.is_empty() {
+                    anchors.wonder.ids().collect()
+                } else {
+                    self.city.territory.iter().copied().collect()
+                };
+                for plot in plots {
+                    let tile = map.tile(plot);
+                    let open = anchors.wonder.contains(plot);
+                    let site = self.view.disclosed_wonder_site(plot);
                     for (kind, def) in &kinds {
+                        if !redirected.contains(kind)
+                            && !(open
+                                && match site {
+                                    Some(site) => {
+                                        site.city == self.id
+                                            && site.kind == *kind
+                                            && site.status == ConstructionStatus::Placed
+                                    }
+                                    None => tile.is_none_or(|tile| {
+                                        open_site_terrain(
+                                            tile,
+                                            def.placement.contains(&WonderPlacement::Mountain),
+                                        ) && def.placement.iter().all(|placement| {
+                                            wonder_tile_requirement(tile, placement) != Some(false)
+                                        })
+                                    }),
+                                })
+                        {
+                            continue;
+                        }
                         if def.has_canal_layout() {
                             let item = Production::Wonder {
                                 kind: *kind,
@@ -1564,7 +1649,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                                 });
                             }
                         } else if def.has_bridge_layout() {
-                            if let Some(site) = self.view.disclosed_wonder_site(plot) {
+                            if let Some(site) = site {
                                 visit(Production::Wonder {
                                     kind: *kind,
                                     plot,
@@ -1681,6 +1766,189 @@ mod tests {
             Production::Wonder { .. } => ConstructionCategory::Wonders,
             Production::Repair(_) => ConstructionCategory::Repairs,
         }
+    }
+
+    fn construction_offer(
+        sim: &Simulator,
+        city: CityId,
+        item: &Production,
+        method: ConstructionMethod,
+    ) -> Option<Availability> {
+        sim.player_view()
+            .unwrap()
+            .construction_candidates(city, category(item), method)
+            .unwrap()
+            .into_iter()
+            .find(|(order, _)| order == item)
+            .map(|(_, quote)| quote.availability)
+    }
+
+    #[test]
+    fn district_anchor_mask_tracks_visible_changes_and_retains_placed_districts() {
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let plot = PlotId(12);
+        let item = Production::District {
+            kind: DistrictKind::Campus,
+            plot,
+            layout: DistrictLayout::SinglePlot,
+        };
+        let select =
+            |sim: &Simulator| construction_offer(sim, city, &item, ConstructionMethod::Select);
+        assert_eq!(select(&sim), Some(Availability::Known));
+
+        let district = sim.game.districts.insert(District {
+            city,
+            plot,
+            kind: DistrictKind::Campus,
+            construction: ConstructionStatus::Placed,
+            pillaged: true,
+            ..District::default()
+        });
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .push(district);
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.district = Some(district);
+        tile.terrain = TileTerrain::Mountain;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.known_plots.insert(plot, tile.clone());
+        assert_eq!(select(&sim), Some(Availability::Known));
+        sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Complete;
+        assert_eq!(select(&sim), None);
+        let repair = Production::Repair(crate::tactics::RepairTarget::District(district));
+        assert_eq!(
+            construction_offer(&sim, city, &repair, ConstructionMethod::Select),
+            Some(Availability::Known),
+        );
+
+        sim.game.districts.remove(district).unwrap();
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .retain(|&id| id != district);
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&plot);
+        assert!(matches!(
+            select(&sim),
+            Some(Availability::Unconfirmed { .. })
+        ));
+        assert!(
+            truth_can_place_district(&sim.rules, &sim.game, city, plot, DistrictKind::Campus)
+                .is_err()
+        );
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .remove(&plot);
+        assert_eq!(select(&sim), None);
+    }
+
+    #[test]
+    fn wonder_anchor_mask_keeps_fogged_sites_and_committed_append_requests() {
+        let (mut sim, [city, _], other_city) = fixture();
+        let actor = sim.game.active_player;
+        let plot = PlotId(12);
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let kind = WonderKind::HangingGardens;
+        let order = |plot| Production::Wonder {
+            kind,
+            plot,
+            layout: WonderLayout::SinglePlot,
+        };
+        let item = order(plot);
+        let alias = order(center);
+        let district = Production::District {
+            kind: DistrictKind::Campus,
+            plot,
+            layout: DistrictLayout::SinglePlot,
+        };
+        Arc::make_mut(&mut sim.rules).wonders.insert(
+            kind,
+            WonderDef {
+                cost: 60,
+                placement: vec![WonderPlacement::Land, WonderPlacement::Flat],
+                ..WonderDef::default()
+            },
+        );
+        let select =
+            |sim: &Simulator| construction_offer(sim, city, &item, ConstructionMethod::Select);
+        let district_offer =
+            |sim: &Simulator| construction_offer(sim, city, &district, ConstructionMethod::Select);
+        let append =
+            |sim: &Simulator| construction_offer(sim, city, &alias, ConstructionMethod::Append);
+        assert_eq!(select(&sim), Some(Availability::Known));
+        assert_eq!(append(&sim), None);
+        assert_eq!(district_offer(&sim), Some(Availability::Known));
+
+        sim.game.world.wonder_sites.insert(
+            plot,
+            WonderSite {
+                city: other_city,
+                kind,
+                layout: WonderLayout::SinglePlot,
+                status: ConstructionStatus::Placed,
+                admitted_feature: None,
+            },
+        );
+        assert_eq!(select(&sim), None);
+        assert_eq!(district_offer(&sim), None);
+        assert!(truth_wonder_placement(&sim.rules, &sim.game, city, kind, plot).is_err());
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&plot);
+        assert!(matches!(
+            select(&sim),
+            Some(Availability::Unconfirmed { .. })
+        ));
+        assert!(matches!(
+            district_offer(&sim),
+            Some(Availability::Unconfirmed { .. })
+        ));
+
+        sim.game.world.wonder_sites.get_mut(&plot).unwrap().city = city;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.visible.insert(plot);
+        player.known_plots.get_mut(&plot).unwrap().hills = true;
+        sim.game.board.get_mut(plot).unwrap().hills = true;
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .production_bank
+            .investments
+            .push(crate::production::ProductionInvestment {
+                item: item.clone(),
+                invested: crate::production::ProductionWork::ZERO,
+                completion_overflow: None,
+                upfront_resources: BTreeMap::new(),
+                pending_unit_carbon_payer: None,
+                started_turn: sim.game.turn,
+            });
+        assert_eq!(select(&sim), Some(Availability::Known));
+        assert_eq!(append(&sim), Some(Availability::Known));
+        assert_eq!(district_offer(&sim), None);
+
+        let saved = serde_json::to_string(&sim.game).unwrap();
+        assert!(!saved.contains("construction_plots"));
+        sim.game = serde_json::from_str(&saved).unwrap();
+        assert_eq!(serde_json::to_string(&sim.game).unwrap(), saved);
+        assert_eq!(select(&sim), Some(Availability::Known));
+        assert_eq!(append(&sim), Some(Availability::Known));
     }
 
     #[test]

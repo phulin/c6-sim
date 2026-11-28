@@ -29,6 +29,12 @@ use std::fmt;
 use std::sync::Arc;
 
 pub(crate) mod player;
+pub(crate) mod site;
+
+use site::{
+    district_coast_matches, new_district_site, observed_tile, open_site_terrain, vacant_owned_site,
+    within_district_radius, wonder_tile_requirement,
+};
 
 const LAKE_BOUNDARY_UNCONFIRMED: &str = "Lake status depends on unexplored water connections";
 const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplored or fogged banks";
@@ -1072,9 +1078,7 @@ impl<'a> PlacementMap<'a> {
     fn tile(&self, id: PlotId) -> Option<&Plot> {
         match self.tiles {
             Tiles::Truth(board) => board.get(id),
-            Tiles::Known { plots, visible, .. } => {
-                visible.contains(&id).then(|| plots.get(&id)).flatten()
-            }
+            Tiles::Known { plots, visible, .. } => observed_tile(plots, visible, id),
         }
     }
     fn bridge_axes(&self, kind: WonderKind, plot: PlotId) -> crate::bridges::PlacementAxes {
@@ -1753,7 +1757,7 @@ fn district_placement<'a>(
     let distance = map.geometry.distance(c.plot, plot);
     if *kind == DistrictKind::CityCenter
         || !c.territory.contains(&plot)
-        || distance.is_none_or(|d| d > 3)
+        || !within_district_radius(distance)
     {
         return Err("invalid district plot".into());
     }
@@ -1863,12 +1867,7 @@ fn district_placement<'a>(
     )?;
     require(
         check_tile(tile, |p| {
-            p.owner == Some(c.owner)
-                && p.city.is_none()
-                && p.district.is_none()
-                && p.wonder.is_none()
-                && p.terrain != TileTerrain::Mountain
-                && p.feature != Some(Feature::Ice)
+            new_district_site(p, c.owner)
                 && !map.natural_wonders.contains(&plot)
                 && resource.is_none_or(|resource| {
                     resource.class == ResourceClass::Bonus
@@ -1879,7 +1878,7 @@ fn district_placement<'a>(
         uncertain,
     )?;
     require(
-        check_tile(tile, |p| def.coastal == super::is_water(p)),
+        check_tile(tile, |p| district_coast_matches(p, def.coastal)),
         "district land/coast placement mismatch",
         uncertain,
     )?;
@@ -2149,12 +2148,7 @@ fn wonder_placement(
             return Err("wonder construction is contaminated by fallout".into());
         }
         require(
-            map.check(plot, |p| {
-                p.owner == Some(c.owner)
-                    && p.city.is_none()
-                    && p.district.is_none()
-                    && p.wonder.is_none()
-            }),
+            map.check(plot, |p| vacant_owned_site(p, c.owner)),
             "wonder construction plot no longer available",
             uncertain,
         )?;
@@ -2199,12 +2193,8 @@ fn wonder_placement(
     let mountain = def.placement.contains(&WonderPlacement::Mountain);
     require(
         check_tile(tile, |p| {
-            p.owner == Some(c.owner)
-                && p.city.is_none()
-                && p.district.is_none()
-                && p.wonder.is_none()
-                && (p.terrain != TileTerrain::Mountain || mountain)
-                && p.feature != Some(Feature::Ice)
+            vacant_owned_site(p, c.owner)
+                && open_site_terrain(p, mountain)
                 && !map.natural_wonders.contains(&plot)
         }),
         "invalid wonder placement",
@@ -2224,14 +2214,12 @@ fn wonder_placement(
         let mut lake_boundary = false;
         let check = match placement {
             FoundedReligion => Check::from(player.religion.is_some()),
-            Land => check_tile(tile, |p| {
-                !super::is_water(p) && p.terrain != TileTerrain::Mountain
-            }),
-            Flat => check_tile(tile, |p| !p.hills),
-            Hills => check_tile(tile, |p| p.hills),
-            Water => check_tile(tile, super::is_water),
+            Land | Flat | Hills | Water | Mountain | River | AdjacentRiver | Feature(_)
+            | FeatureEither(..) | Terrain(_) | GrasslandOrPlains | TundraOrSnow | NotTundraSnow => {
+                check_tile(tile, |p| wonder_tile_requirement(p, placement).unwrap())
+            }
             Coast => {
-                let coast = check_tile(tile, |p| p.terrain == TileTerrain::Coast);
+                let coast = check_tile(tile, |p| wonder_tile_requirement(p, placement).unwrap());
                 let lake = lake(plot);
                 lake_boundary = coast == Check::Yes && lake == Check::Unknown;
                 coast.and(lake.not())
@@ -2241,7 +2229,6 @@ fn wonder_placement(
                 lake_boundary = lake == Check::Unknown && map.charted_water(plot) == Some(true);
                 lake
             }
-            Mountain => check_tile(tile, |p| p.terrain == TileTerrain::Mountain),
             AdjacentLand => map.any(adjacent.iter().copied(), |id| {
                 map.check(id, |p| !super::is_water(p))
             }),
@@ -2258,7 +2245,6 @@ fn wonder_placement(
                 lake_boundary |= water == Check::Yes && lake == Check::Unknown;
                 water.and(lake.not())
             }),
-            River | AdjacentRiver => check_tile(tile, |p| p.river),
             AdjacentMountain => map.any(adjacent.iter().copied(), |id| {
                 map.check(id, |p| p.terrain == TileTerrain::Mountain)
             }),
@@ -2308,20 +2294,6 @@ fn wonder_placement(
                         .as_ref()
                         .is_some_and(|i| i.kind == *k && !i.pillaged)
                 })
-            }),
-            Feature(f) => check_tile(tile, |p| p.feature == Some(*f)),
-            FeatureEither(a, b) => {
-                check_tile(tile, |p| p.feature == Some(*a) || p.feature == Some(*b))
-            }
-            Terrain(t) => check_tile(tile, |p| p.terrain == *t),
-            GrasslandOrPlains => check_tile(tile, |p| {
-                matches!(p.terrain, TileTerrain::Grassland | TileTerrain::Plains)
-            }),
-            TundraOrSnow => check_tile(tile, |p| {
-                matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
-            }),
-            NotTundraSnow => check_tile(tile, |p| {
-                !matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
             }),
             ContinentDifferent => match (map.continent(plot), facts.original_capital_continent) {
                 (Some(a), Some(b)) => Check::from(*a != b),

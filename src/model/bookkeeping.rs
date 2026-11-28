@@ -4,7 +4,9 @@ use super::{
 };
 use crate::{
     civilization::is_building,
+    hex::HexGeometry,
     production::{district_completed, district_operational},
+    query::construction::site::ObservedConstructionPlots,
     store::StoreRevision,
 };
 use std::{
@@ -63,7 +65,7 @@ impl<I: Id> Bitmap<I> {
         self.len = len;
     }
 
-    fn ids(&self) -> impl Iterator<Item = I> + '_ {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = I> + '_ {
         self.words.iter().enumerate().flat_map(|(index, &word)| {
             let mut bits = word;
             std::iter::from_fn(move || {
@@ -307,10 +309,64 @@ impl DistrictIndexCache {
     }
 }
 
+#[derive(Clone, Debug)]
+struct ConstructionPlotCache {
+    inputs: ConstructionPlotInputs,
+    cities: BTreeMap<CityId, Shared<ObservedConstructionPlots>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ConstructionPlotInputs {
+    cities: StoreRevision,
+    players: StoreRevision,
+    geometry: HexGeometry,
+    plots: usize,
+}
+
+impl ConstructionPlotInputs {
+    fn new(game: &Game) -> Option<Self> {
+        Some(Self {
+            cities: game.cities.revision(),
+            players: game.players.revision(),
+            geometry: HexGeometry::new(game.board.width, game.board.height, game.board.wrap_x)?,
+            plots: game.board.plots.len(),
+        })
+    }
+}
+
+impl ConstructionPlotCache {
+    fn new(inputs: ConstructionPlotInputs) -> Self {
+        Self {
+            inputs,
+            cities: BTreeMap::new(),
+        }
+    }
+
+    fn add(&mut self, game: &Game, city: CityId) -> Option<Shared<ObservedConstructionPlots>> {
+        let data = game.cities.get(city)?;
+        let actor = game.players.get(data.owner)?;
+        Some(
+            self.cities
+                .entry(city)
+                .or_insert_with(|| {
+                    ObservedConstructionPlots::new(
+                        self.inputs.plots,
+                        self.inputs.geometry,
+                        data,
+                        actor,
+                    )
+                    .into()
+                })
+                .clone(),
+        )
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct GameBookkeeping {
     buildings: RwLock<Option<Shared<BuildingMasks>>>,
     districts: RwLock<Option<DistrictIndexCache>>,
+    construction_plots: RwLock<Option<ConstructionPlotCache>>,
     pub(crate) observed_plots: PlotBitmap,
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
     pub(crate) sight_coverage: crate::visibility::SightCoverage,
@@ -321,6 +377,7 @@ impl Clone for GameBookkeeping {
         Self {
             buildings: RwLock::new(self.buildings.read().unwrap().clone()),
             districts: RwLock::new(self.districts.read().unwrap().clone()),
+            construction_plots: RwLock::new(self.construction_plots.read().unwrap().clone()),
             observed_plots: PlotBitmap::default(),
             short_sight: None,
             sight_coverage: Default::default(),
@@ -337,9 +394,40 @@ impl GameBookkeeping {
             game.districts.revision(),
             game.cities.revision(),
         ));
+        *game.bookkeeping.construction_plots.get_mut().unwrap() = ConstructionPlotInputs::new(game)
+            .map(|inputs| {
+                let mut construction = ConstructionPlotCache::new(inputs);
+                for city in game.cities.ids() {
+                    construction.add(game, city);
+                }
+                construction
+            });
         game.bookkeeping
             .observed_plots
             .resize(game.board.plots.len());
+    }
+
+    pub(crate) fn construction_plots(
+        &self,
+        game: &Game,
+        city: CityId,
+    ) -> Option<Shared<ObservedConstructionPlots>> {
+        let inputs = ConstructionPlotInputs::new(game)?;
+        let current = self.construction_plots.read().unwrap();
+        if let Some(plots) = current
+            .as_ref()
+            .filter(|cache| cache.inputs == inputs)
+            .and_then(|cache| cache.cities.get(&city))
+        {
+            return Some(plots.clone());
+        }
+        drop(current);
+        let mut current = self.construction_plots.write().unwrap();
+        let cache = current.get_or_insert_with(|| ConstructionPlotCache::new(inputs));
+        if cache.inputs != inputs {
+            *cache = ConstructionPlotCache::new(inputs);
+        }
+        cache.add(game, city)
     }
 
     pub(super) fn contains_building(
