@@ -149,7 +149,7 @@ impl ResearchKind {
 }
 
 /// Exact research work in units of 1/6400 Science or Culture. Both stock Q8
-/// work and authored hundredths lie on this lattice.
+/// work and the existing hundredths wire format lie on this lattice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResearchWork(i64);
 
@@ -253,7 +253,7 @@ pub struct ResearchTrack {
     /// The endpoint of the current destination order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<ResearchKey>,
-    /// Scheduled tasks after `selected`. Absent for a direct selection or an authored route.
+    /// Scheduled tasks after `selected`. Absent for a direct selection or an older saved route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<Vec<ResearchKey>>,
     pub investments: ResearchInvestments,
@@ -305,10 +305,6 @@ impl ResearchTrack {
             key.unbind();
         }
         self.investments.unbind();
-    }
-
-    pub(crate) fn is_new_destination(&self, destination: &str) -> bool {
-        self.destination.as_deref() != Some(destination)
     }
 
     pub(crate) fn clear_completed(&mut self, key: &str) {
@@ -504,23 +500,19 @@ impl SelectionPlan {
         compiled: Option<&Compiled>,
     ) -> Option<Self> {
         let track = kind.track(player);
-        let planning::Schedule { mut items, stock } =
-            planning::selection_items(rules, game, player, kind, destination, compiled)?;
-        if if stock && track.queue.is_some() {
-            track.scheduled().eq(&items)
-        } else {
-            !track.is_new_destination(destination)
-        } {
+        let mut items =
+            planning::selection_items(rules, game, player, kind, destination, compiled)?.items;
+        if track.queue.is_some() && track.scheduled().eq(&items) {
             return None;
         }
         let key = items.remove(0);
         Some(Self {
             kind,
             change: SelectionChange::Select {
-                start: !stock || track.selected.as_ref() != Some(&key),
+                start: track.selected.as_ref() != Some(&key),
                 key,
                 destination: Some(track.key(destination)),
-                queue: stock.then_some(items),
+                queue: Some(items),
             },
         })
     }

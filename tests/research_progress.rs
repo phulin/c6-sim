@@ -287,7 +287,7 @@ fn research_tree_prunes_unreachable_custom_research_and_preserves_prerequisite_o
         .research_destination_quote(Technology, "z_root")
         .unwrap();
     assert_eq!(root.steps.len(), 1);
-    assert_eq!(root.steps[0].remaining_cost, 246 - 33);
+    assert_eq!(root.steps[0].remaining_cost, 200 - 33);
 
     let plan = view.research_destination_quote(Technology, "goal").unwrap();
     assert!(
@@ -296,7 +296,7 @@ fn research_tree_prunes_unreachable_custom_research_and_preserves_prerequisite_o
             .map(|step| step.key.as_str())
             .eq(["m_root", "a_branch", "z_root", "goal"]),
     );
-    assert_eq!(plan.remaining_ordinary_cost, 4 * 246 - 33 - 281);
+    assert_eq!(plan.remaining_ordinary_cost, 4 * 200 - 33 - 281);
     let mut managed = sim.decision_session();
     assert_eq!(
         managed
@@ -317,8 +317,9 @@ fn research_tree_prunes_unreachable_custom_research_and_preserves_prerequisite_o
         .execute(actor, destination(Technology, "goal"))
         .unwrap();
     let player = managed.game().players.get(actor).unwrap();
-    assert!(player.technologies.contains("m_root"));
-    assert_eq!(player.research.selected.as_deref(), Some("a_branch"));
+    assert!(!player.technologies.contains("m_root"));
+    assert_eq!(player.research.selected.as_deref(), Some("m_root"));
+    assert_eq!(player.research.overflow.hundredths(), 281);
 }
 
 #[test]
@@ -1257,7 +1258,7 @@ fn late_stock_boosts_use_the_live_price_and_their_stock_rows() {
 }
 
 #[test]
-fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
+fn explicit_grant_for_a_custom_item_uses_its_whole_price() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
     let key = "custom_research";
@@ -1269,7 +1270,7 @@ fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
     assert!(research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap());
     let player = sim.game.players.get(actor).unwrap();
     assert!(Technology.boosted(player, key));
-    assert_eq!(player.research.invested(key), 2019);
+    assert_eq!(player.research.invested(key), 2000);
 }
 
 #[test]

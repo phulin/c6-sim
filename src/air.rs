@@ -1216,22 +1216,6 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         });
         let damage = rolled_damage.against_unit();
         let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
-        let location = match target {
-            Target::City(_) => crate::diplomacy::BattleLocation::CityCenter {
-                target_plot: plot,
-                city_owner: defender_owner,
-            },
-            _ => crate::diplomacy::BattleLocation::Plot(plot),
-        };
-        crate::diplomacy::record_battle(
-            rules,
-            game,
-            actor,
-            defender_owner,
-            location,
-            false,
-            defender_lost,
-        );
         let defender_damage = match target {
             Target::Unit(id) => {
                 let defender = game.units.get_mut(id).unwrap();

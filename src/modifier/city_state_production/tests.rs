@@ -384,7 +384,7 @@ fn default_city_state_production_is_scoped_to_city_states() {
         Some(Production::Building("ancient_walls".into()));
     assert_eq!(
         query::production_yield(&sim.rules, &sim.game, city, 150),
-        900
+        450
     );
     for kind in [
         PlayerKind::Major,

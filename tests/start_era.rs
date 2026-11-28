@@ -1,4 +1,7 @@
 use c6_sim::model::DistrictKind;
+#[path = "support/city_state_opening.rs"]
+mod city_state_opening;
+
 use c6_sim::{
     Command, Simulator,
     civilization::CivilizationSelection,
@@ -277,21 +280,28 @@ fn stock_starting_faith_floors_speed_scaled_grants_for_majors_and_city_states() 
 }
 
 #[test]
-fn authored_ancient_opening_leaves_civic_selection_to_the_major() {
-    let mut rules = Ruleset::stock();
+fn ancient_opening_selects_code_of_laws_before_the_first_city() {
+    let rules = Ruleset::stock();
     let game = fixture(&rules, GameConfig::default(), ("rome", "trajan")).unwrap();
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
     let view = sim.player_view().unwrap();
-    assert!(view.research_queue(ResearchKind::Civic).is_empty());
+    assert_eq!(
+        view.research_queue(ResearchKind::Civic)
+            .iter()
+            .map(|key| key.as_str())
+            .collect::<Vec<_>>(),
+        ["code_of_laws"]
+    );
     assert!(
-        view.obligations()
+        !view
+            .obligations()
             .contains(&c6_sim::engine::Obligation::Civic)
     );
 }
 
 #[test]
-fn authored_ancient_city_states_still_start_with_their_capitals() {
-    let mut rules = Ruleset::stock();
+fn ancient_city_states_find_their_capital_on_the_first_activation() {
+    let rules = Arc::new(Ruleset::stock());
     let game = new_game_with_roster(
         &rules,
         GameConfig {
@@ -307,19 +317,15 @@ fn authored_ancient_city_states_still_start_with_their_capitals() {
         }],
     )
     .unwrap();
-    let player = game.players.get(PlayerId(1)).unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let actor = PlayerId(1);
+    assert!(sim.game.players.get(actor).unwrap().capital.is_none());
+    city_state_opening::found_city_state_capital(&mut sim, actor);
+    let player = sim.game.players.get(actor).unwrap();
     let capital = player.capital.unwrap();
     assert_eq!(player.cities, [capital]);
-    let city = game.cities.get(capital).unwrap();
+    let city = sim.game.cities.get(capital).unwrap();
     assert_eq!((city.name.as_str(), city.founded_turn), ("Geneva", 1));
-    assert_eq!(player.units.len(), 2);
-    assert!(
-        player
-            .units
-            .iter()
-            .all(|&unit| game.units.get(unit).unwrap().kind == "warrior")
-    );
-    Simulator::new(Arc::new(rules), game).unwrap();
 }
 
 #[test]

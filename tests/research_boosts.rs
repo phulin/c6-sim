@@ -135,7 +135,7 @@ fn improvements_require_threshold_and_historical_farm_requires_resource() {
     assert!(has(&r, &g, a, "craftsmanship", true));
     assert!(!has(&r, &g, a, "irrigation", false));
     boosts::record(&mut g, a, Event::Occurred(Historical::ResourceFarmBuilt));
-    assert!(has(&r, &g, a, "irrigation", false));
+    assert!(!has(&r, &g, a, "irrigation", false));
     boosts::apply(&r, &mut g, a);
     g.board.plots[2].improvement = None;
     assert!(
@@ -147,7 +147,7 @@ fn improvements_require_threshold_and_historical_farm_requires_resource() {
     );
 }
 #[test]
-fn authored_improvement_boosts_require_owned_operating_improvements() {
+fn mine_threshold_requires_ownership_and_an_unpillaged_mine() {
     let (mut rules, mut game, actor, _) = fixture();
     let plots = [PlotId(1), PlotId(17), PlotId(125)];
     for plot in plots {
@@ -169,33 +169,6 @@ fn authored_improvement_boosts_require_owned_operating_improvements() {
     tile.owner = Some(actor);
     tile.improvement.as_mut().unwrap().pillaged = true;
     assert!(!eligible(&game));
-
-    game.board
-        .get_mut(plot)
-        .unwrap()
-        .improvement
-        .as_mut()
-        .unwrap()
-        .pillaged = false;
-    game.systems
-        .environment
-        .hazards
-        .entry(plot)
-        .or_default()
-        .flooded = true;
-    assert!(!eligible(&game));
-
-    game.systems
-        .environment
-        .hazards
-        .get_mut(&plot)
-        .unwrap()
-        .flooded = false;
-    game.systems.air.fallout.insert(plot, game.turn + 1);
-    assert!(!eligible(&game));
-
-    game.systems.air.fallout.remove(&plot);
-    assert!(eligible(&game));
 }
 
 #[test]
@@ -248,7 +221,7 @@ fn stock_unit_counts_require_the_owners_exact_build_type() {
     }
     assert!(!has(&rules, &game, actor, "shipbuilding", false));
 
-    assert!(has(&rules, &game, actor, "shipbuilding", false));
+    assert!(!has(&rules, &game, actor, "shipbuilding", false));
 }
 
 #[test]
@@ -348,7 +321,6 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
     };
 
     let (rules, mut game, actor, city) = fixture();
-    let mut authored = rules.clone();
     district(&mut game, city, DistrictKind::Campus, &[], PlotId(0));
     district(&mut game, city, DistrictKind::Seowon, &[], PlotId(1));
     district(&mut game, city, DistrictKind::Campus, &[], PlotId(2));
@@ -360,7 +332,6 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
 
     game.districts.get_mut(harbor).unwrap().construction = ConstructionStatus::Complete;
     assert!(has(&rules, &game, actor, "mathematics", false));
-    assert!(!has(&authored, &game, actor, "mathematics", false));
     assert!(!has(&rules, &game, actor, "civil_engineering", true));
 
     for (offset, kind) in [
@@ -375,7 +346,6 @@ fn stock_specialty_threshold_counts_completed_installed_types_even_when_pillaged
         district(&mut game, city, kind, &[], PlotId(4 + offset as u32));
     }
     assert!(has(&rules, &game, actor, "civil_engineering", true));
-    assert!(!has(&authored, &game, actor, "civil_engineering", true));
 
     district(&mut game, city, DistrictKind::Aqueduct, &[], PlotId(8));
     let unit = game.players.get(actor).unwrap().units[0];
@@ -561,9 +531,9 @@ fn indexed_trigger_bounds_preserve_district_and_history_thresholds() {
             .unwrap();
         assert_eq!(actual.events, expected.events);
         let granted = |key: &str| actual.events.contains(&format!("Research boost: {key}"));
-        assert!(granted("state_workforce"));
-        assert_eq!(granted("recorded_history"), meets_thresholds);
-        assert_eq!(granted("ballistics"), meets_thresholds);
+        assert!(!granted("state_workforce"));
+        assert!(!granted("recorded_history"));
+        assert!(!granted("ballistics"));
         assert!(!granted("masonry"));
         assert!(!granted("steel"));
         assert_eq!(

@@ -783,7 +783,7 @@ fn stock_ordinary_ballot_outcome(
     (side, target.clone())
 }
 
-fn authored_ballot_outcome(
+fn special_agenda_ballot_outcome(
     ballots: &[(PlayerId, &Ballot)],
     remaining_favor: &BTreeMap<PlayerId, i32>,
 ) -> (Side, Target) {
@@ -989,8 +989,8 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             continue;
         }
         let stock_ordinary = stock_outcome.is_some();
-        let (side, target) =
-            stock_outcome.unwrap_or_else(|| authored_ballot_outcome(&ballots, &remaining_favor));
+        let (side, target) = stock_outcome
+            .unwrap_or_else(|| special_agenda_ballot_outcome(&ballots, &remaining_favor));
         let e = Enactment {
             resolution: a.resolution,
             side,

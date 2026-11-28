@@ -906,35 +906,21 @@ fn stock_alliance_tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> Tour
     TourismPressure::from_q8(nominal * share_q8)
 }
 
-pub(super) enum PressureSources {
-    Stock {
-        cities: Vec<NominalCityTourism>,
-        alliance: TourismPressure,
-    },
-    Authored(AuthoredPressureSources),
-}
-
-pub(super) struct AuthoredPressureSources {
-    empire: TourismOutput,
-    adjacency: i64,
-    film: OnceCell<TourismOutput>,
+pub(super) struct PressureSources {
+    cities: Vec<NominalCityTourism>,
+    alliance: TourismPressure,
 }
 
 impl PressureSources {
     fn new(rules: &Ruleset, game: &Game, actor: PlayerId, include_adjacency: bool) -> Self {
-        {
-            Self::Stock {
-                cities: stock_city_tourism(rules, game, actor, include_adjacency),
-                alliance: stock_alliance_tourism(rules, game, actor),
-            }
+        Self {
+            cities: stock_city_tourism(rules, game, actor, include_adjacency),
+            alliance: stock_alliance_tourism(rules, game, actor),
         }
     }
 
     fn has_religious_tourism(&self) -> bool {
-        match self {
-            Self::Stock { cities, .. } => cities.iter().any(|city| city.religious > 0),
-            Self::Authored(sources) => !sources.empire.religious_by_city.is_empty(),
-        }
+        self.cities.iter().any(|city| city.religious > 0)
     }
 }
 
@@ -986,70 +972,29 @@ pub(super) fn tourism_pressure(
     }
     let percent = percent.max(0);
     let qualifying_era = q.era >= Era::Modern;
-    match sources {
-        PressureSources::Stock { cities, alliance } => {
-            let nominal: i128 = cities
-                .iter()
-                .map(|city| {
-                    let mut religious = city.religious;
-                    if religious > 0 {
-                        if reduced_by_enlightenment {
-                            religious /= 2;
-                        }
-                        if has_mismatch {
-                            religious /= 2;
-                        }
-                    }
-                    let total = i128::from((city.secular + religious).max(0));
-                    if qualifying_era && city.film_studio {
-                        total * 2
-                    } else {
-                        total
-                    }
-                })
-                .sum();
-            let own = TourismPressure::apply_stock_percent(nominal, percent);
-            TourismPressure(own.0.saturating_add(alliance.0))
-        }
-        PressureSources::Authored(sources) => {
-            let film = qualifying_era.then(|| {
-                sources.film.get_or_init(|| {
-                    let mut bonus_output = TourismOutput::default();
-                    for &city in &p.cities {
-                        if building_operational(game, city, "film_studio") {
-                            let bonus = tourism_sources_in_city(rules, game, actor, city);
-                            bonus_output.secular += bonus.secular;
-                            bonus_output.religious_by_city.insert(city, bonus.religious);
-                        }
-                    }
-                    bonus_output
-                })
-            });
-            let secular = sources.empire.secular + film.map_or(0, |bonus| bonus.secular);
-            let religious: i64 = sources
-                .empire
-                .religious_by_city
-                .iter()
-                .map(|(&city, &base)| {
-                    let bonus = film
-                        .and_then(|bonus| bonus.religious_by_city.get(&city))
-                        .copied()
-                        .unwrap_or(0);
-                    let mut local = base + bonus;
-                    if has_mismatch {
-                        local /= 2;
-                    }
-                    if reduced_by_enlightenment {
-                        local /= 2;
-                    }
-                    local
-                })
-                .sum();
-            TourismPressure::from_hundredths(
-                ((secular + religious) * percent / 100).max(0) + sources.adjacency * percent / 100,
-            )
-        }
-    }
+    let nominal: i128 = sources
+        .cities
+        .iter()
+        .map(|city| {
+            let mut religious = city.religious;
+            if religious > 0 {
+                if reduced_by_enlightenment {
+                    religious /= 2;
+                }
+                if has_mismatch {
+                    religious /= 2;
+                }
+            }
+            let total = i128::from((city.secular + religious).max(0));
+            if qualifying_era && city.film_studio {
+                total * 2
+            } else {
+                total
+            }
+        })
+        .sum();
+    let own = TourismPressure::apply_stock_percent(nominal, percent);
+    TourismPressure(own.0.saturating_add(sources.alliance.0))
 }
 /// Accumulated civic investment, including fractions below one hundredth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

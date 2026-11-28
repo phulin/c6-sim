@@ -562,20 +562,21 @@ fn stock_theological_combat_records_the_primary_target_even_without_a_defeat() {
 }
 
 #[test]
-fn authored_battles_keep_the_casualty_plot_and_killer_first() {
-    let mut rules = Ruleset::stock();
-    let mut sim = flat_match_with_rules(rules);
+fn battle_history_leaves_the_legacy_keyed_sites_untouched() {
+    let mut sim = flat_match();
+    let legacy = sim.game.systems.culture.site_history.clone();
     let from = PlotId(100);
-    fight(&mut sim, from, PlotId(101), "warrior", true);
-    assert!(sim.game.systems.culture.stock_site_history.is_empty());
-    let history = &sim.game.systems.culture.site_history;
-    assert_eq!(history.len(), 1);
+    let to = PlotId(101);
+    fight(&mut sim, from, to, "warrior", true);
+    assert_eq!(sim.game.systems.culture.site_history, legacy);
+    assert_eq!(sim.game.systems.culture.stock_site_history.len(), 1);
+    assert_eq!(sim.game.systems.culture.stock_site_history[0].0, to);
     assert_eq!(
-        history[&from].source,
+        sim.game.systems.culture.stock_site_history[0].1.source,
         SiteHistorySource::Battle {
             kind: SiteKind::Antiquity,
-            participants: [RIVAL, ACTOR],
-        }
+            participants: [ACTOR, RIVAL]
+        },
     );
 }
 

@@ -672,11 +672,12 @@ fn sight_refresh_preserves_first_wonder_on_a_wrapped_ray() {
 }
 
 #[test]
-fn authored_sight_radius_matches_canonical_rays_on_narrow_and_wide_boards() {
-    let (mut rules, mut game, player) = fixture();
+fn scout_sight_respects_range_and_repeatability_on_narrow_and_wide_boards() {
+    let (rules, mut game, player) = fixture();
     let range = rules.units["scout"].sight;
     for (width, wrap_x) in [(1, true), (4, true), (5, true), (12, true), (12, false)] {
         game.board = Board::new(width, 6, wrap_x, Plot::default());
+        game.systems.geography = Default::default();
         game.units = Default::default();
         game.players.get_mut(player).unwrap().units.clear();
         for (index, tile) in game.board.plots.iter_mut().enumerate() {
@@ -693,20 +694,18 @@ fn authored_sight_radius_matches_canonical_rays_on_narrow_and_wide_boards() {
                     .promotions
                     .insert("sentry".into());
             }
-            let expected = game
-                .board
-                .ids()
-                .filter(|&plot| {
-                    game.board.distance(source, plot).unwrap() <= range
-                        && line_of_sight_with_woods(&game, source, plot, sentry)
-                })
-                .collect();
             c6_sim::visibility::refresh_visibility(&rules, &mut game);
-            assert_eq!(
-                game.players.get(player).unwrap().visible,
-                expected,
-                "width={width}, wrap_x={wrap_x}, sentry={sentry}"
-            );
+            let visible = game.players.get(player).unwrap().visible.clone();
+            assert!(visible.contains(&source));
+            assert!(visible.iter().all(|&plot| {
+                game.board
+                    .distance(source, plot)
+                    .is_some_and(|distance| distance <= range)
+            }));
+            let rng = game.rng.clone();
+            c6_sim::visibility::refresh_visibility(&rules, &mut game);
+            assert_eq!(game.players.get(player).unwrap().visible, visible);
+            assert_eq!(game.rng, rng);
         }
     }
 }

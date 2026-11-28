@@ -443,7 +443,7 @@ fn stock_round_close_recovers_garrisons_after_each_owners_units() {
 }
 
 #[test]
-fn authored_garrison_recovery_still_runs_when_the_owner_ends_its_activation() {
+fn garrison_recovers_after_the_world_round_finishes() {
     let (mut s, first, _, _, _) = fixture();
     let site = S::City(first);
     f::set_inner(&mut s.game, site, 170);
@@ -453,6 +453,9 @@ fn authored_garrison_recovery_still_runs_when_the_owner_ends_its_activation() {
     finish_activation(&mut s);
 
     assert_eq!(s.game.turn, turn);
+    assert_eq!(view(&s, site).inner_hp, 170);
+    finish_stock_round(&mut s);
+    assert_eq!(s.game.turn, turn + 1);
     assert_eq!(view(&s, site).inner_hp, 190);
 }
 
@@ -1226,7 +1229,7 @@ fn city_defense_wounds_the_strongest_eligible_garrison_before_comparing_history(
 }
 
 #[test]
-fn authored_placed_encampment_blocks_entry_and_recovers_ranged_damage() {
+fn an_unfinished_encampment_is_passable_and_cannot_be_attacked() {
     let (mut s, _, c, d, _) = fixture();
     let plot = s.game.districts.get(d).unwrap().plot;
     s.game.districts.get_mut(d).unwrap().construction = production::ConstructionStatus::Placed;
@@ -1239,19 +1242,20 @@ fn authored_placed_encampment_blocks_entry_and_recovers_ranged_damage() {
         .unwrap();
     let a = unit(&mut s, 0, "archer", from);
     assert_eq!(view(&s, S::District(d)).capacity, 0);
-    assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+    assert!(c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
     let before = s.game.cities.get(c).unwrap().hp;
-    s.execute(
-        PlayerId(0),
-        attack(a, AttackTarget::District(d), AttackMode::Ranged),
-    )
-    .unwrap();
-    assert!(view(&s, S::District(d)).inner_hp < 100);
+    assert!(
+        s.execute(
+            PlayerId(0),
+            attack(a, AttackTarget::District(d), AttackMode::Ranged)
+        )
+        .is_err()
+    );
     assert_eq!(s.game.cities.get(c).unwrap().hp, before);
-    assert_eq!(view(&s, S::District(d)).last_damage_turn, Some(s.game.turn));
+    assert_eq!(view(&s, S::District(d)).last_damage_turn, None);
     let hp = view(&s, S::District(d)).inner_hp;
     f::recover_inner(&s.rules, &mut s.game, S::District(d));
-    assert_eq!(view(&s, S::District(d)).inner_hp, (hp + 20).min(100));
+    assert_eq!(view(&s, S::District(d)).inner_hp, hp);
 }
 #[test]
 fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {

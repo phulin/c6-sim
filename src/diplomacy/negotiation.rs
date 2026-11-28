@@ -779,18 +779,6 @@ pub fn visibility_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -
 }
 pub(crate) enum WearinessSource {
     Combat { lost: bool },
-    CityCenterCombat,
-    NuclearLaunch,
-    NuclearCasualty,
-}
-
-pub(crate) enum BattleLocation {
-    Plot(PlotId),
-    CityCenter {
-        /// Where the attack lands, including when the City Center fires on a unit.
-        target_plot: PlotId,
-        city_owner: PlayerId,
-    },
 }
 
 pub(crate) enum BattleParticipant {
@@ -912,33 +900,6 @@ fn stock_leader_weariness_modifier(game: &Game, actor: PlayerId, opponent: Playe
     100 * (i64::from(has_leader(opponent, "gandhi")) - i64::from(has_leader(actor, "alexander")))
 }
 
-pub(crate) fn record_battle(
-    _rules: &Ruleset,
-    _game: &mut Game,
-    _attacker: PlayerId,
-    _defender: PlayerId,
-    _location: BattleLocation,
-    _attacker_lost: bool,
-    _defender_lost: bool,
-) {
-    {
-        return;
-    }
-}
-
-pub(crate) fn record_weariness_at(
-    _rules: &Ruleset,
-    _game: &mut Game,
-    _actor: PlayerId,
-    _opponent: PlayerId,
-    _plot: PlotId,
-    _source: WearinessSource,
-) {
-    {
-        return;
-    }
-}
-
 pub fn record_combat(
     rules: &Ruleset,
     game: &mut Game,
@@ -996,10 +957,6 @@ fn record_weariness(
     let territory_factor = if foreign { 2 } else { 1 };
     let factor = match source {
         WearinessSource::Combat { lost } => territory_factor + if lost { 3 } else { 0 },
-        WearinessSource::CityCenterCombat => 2,
-        WearinessSource::NuclearLaunch => 12,
-        // The Civilopedia describes heavier losses without giving a numeric bonus.
-        WearinessSource::NuclearCasualty => territory_factor + 4,
     };
     let points = base
         * factor

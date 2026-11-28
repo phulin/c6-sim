@@ -188,11 +188,6 @@ fn ordinary_stock_adjacency_counts_operating_districts_from_the_same_owner() {
         DistrictKind::CommercialHub,
     );
     check_science(&game, 0);
-    let mut authored = rules.clone();
-    assert_eq!(
-        query::district_adjacency(&authored, &game, campus, DistrictKind::Campus).science,
-        100
-    );
 
     game.districts.get_mut(source).unwrap().kind = DistrictKind::GovernmentPlaza;
     check_science(&game, 100);

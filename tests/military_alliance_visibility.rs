@@ -237,22 +237,6 @@ fn stock_setup_reserves_configured_team_ids_before_filling_unset_seats() {
             (PlayerKind::Barbarian, Some(7)),
         ]
     );
-
-    let mut authored_rules = rules;
-    let authored_game = new_game(&authored_rules, config).unwrap();
-    assert_eq!(
-        teams(&authored_game),
-        [
-            (PlayerKind::Major, None),
-            (PlayerKind::Major, Some(0)),
-            (PlayerKind::Major, None),
-            (PlayerKind::Major, Some(2)),
-            (PlayerKind::Major, Some(0)),
-            (PlayerKind::CityState, None),
-            (PlayerKind::CityState, None),
-            (PlayerKind::Barbarian, None),
-        ]
-    );
 }
 
 #[test]

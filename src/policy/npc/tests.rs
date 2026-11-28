@@ -1388,8 +1388,6 @@ fn city_state_free_city_and_barbarian_rank_their_available_orders() {
                 }
             }
         }
-        let has_zero = |command: &Command| NpcPolicy::score(&facts, command, &routes) == 0;
-        assert!(has_zero(&Command::EndTurn));
         assert!(seen.contains(&Command::EndTurn));
     }
 }

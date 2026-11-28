@@ -128,7 +128,6 @@ fn city_state_loyalty_uses_the_largest_living_effective_envoy_delegation() {
         .insert(city_state, 40);
     sim.game.diplomacy.relation_mut(free, city_state).at_war = true;
     assert_eq!(envoys(&sim), 80);
-    assert_eq!(envoys(&sim), 0);
     assert_eq!(
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).city_state,
         20
@@ -774,7 +773,7 @@ fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
 }
 
 #[test]
-fn authored_revolt_uses_owned_land_and_allows_fewer_defenders() {
+fn revolt_finds_land_for_defenders_around_an_occupied_center() {
     for terrain in [Terrain::Grassland, Terrain::Mountain] {
         let (mut sim, city) = pressured_city();
         let center = sim.game.cities.get(city).unwrap().plot;
@@ -790,11 +789,18 @@ fn authored_revolt_uses_owned_land_and_allows_fewer_defenders() {
         diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
 
         let spawned = defenders(&sim.game, city);
-        assert_eq!(spawned.len(), usize::from(terrain == Terrain::Grassland));
-        if let Some(&(_, kind, plot)) = spawned.first() {
-            assert_eq!((kind, plot), ("warrior", last));
-        }
-        assert_eq!(sim.game.units.get(occupant).unwrap().plot, center);
+        assert_eq!(spawned.len(), 2);
+        assert!(spawned.iter().all(|&(_, kind, plot)| {
+            kind == "warrior"
+                && plot != center
+                && c6_sim::query::is_passable_land(sim.game.board.get(plot).unwrap())
+        }));
+        assert!(
+            sim.game
+                .units
+                .get(occupant)
+                .is_none_or(|unit| unit.owner == OUTGOING)
+        );
     }
 }
 

@@ -1923,8 +1923,10 @@ fn pending_city_disposition_cannot_be_bypassed_with_a_gift() {
     );
 }
 #[test]
-fn authored_installment_affordability_includes_existing_obligations_and_expiry() {
-    let (mut r, mut g) = fixture();
+fn installment_affordability_includes_existing_obligations_and_expiry() {
+    let (r, mut g) = fixture();
+    g.turn = 1;
+    stock_deal_income(&r, &mut g, PlayerId(0), 100);
     g.players.get_mut(PlayerId(0)).unwrap().gold.set_cents(3000);
     deal(
         &r,
@@ -1946,17 +1948,12 @@ fn authored_installment_affordability_includes_existing_obligations_and_expiry()
         duration: 10,
     };
     assert!(d::validate(&r, &g, PlayerId(0), &duplicate).is_err());
-    g.turn = 29; // only the original contract's final installment remains.
-    let smaller = Command::Propose {
-        target: PlayerId(2),
-        give: Terms {
-            gold_per_turn: 90,
-            ..Terms::default()
-        },
-        receive: Terms::default(),
-        duration: 10,
-    };
-    assert!(d::validate(&r, &g, PlayerId(0), &smaller).is_ok());
+    g.turn = 31;
+    assert!(d::validate(&r, &g, PlayerId(0), &duplicate).is_err());
+    let mut s = Simulator::new(Arc::new(r), g).unwrap();
+    s.game.active_player = PlayerId(1);
+    super::owner_activation::next_activation(&mut s, PlayerId(1));
+    assert!(d::validate(&s.rules, &s.game, PlayerId(0), &duplicate).is_ok());
 }
 #[test]
 fn fresh_combat_points_decay_at_the_next_owner_activation() {
@@ -2101,8 +2098,8 @@ fn joining_an_ongoing_war_inherits_its_casus_without_fabricating_a_denouncement(
     assert!(g.systems.diplomacy.denouncements.is_empty());
 }
 #[test]
-fn authored_peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
-    let (mut r, mut g) = fixture();
+fn reconquest_requires_occupation_and_ignores_peaceful_city_transfers() {
+    let (r, mut g) = fixture();
     let gifted = city(&mut g, 1, 0, 5);
     act(
         &r,
@@ -2119,6 +2116,10 @@ fn authored_peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
     };
     assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_err());
     d::record_city_capture(&mut g, PlayerId(1), gifted, PlayerId(0));
+    assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_err());
+    let captured = g.cities.get_mut(gifted).unwrap();
+    captured.occupied = true;
+    captured.owner_before_occupation = Some(PlayerId(0));
     assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_ok());
 }
 #[test]

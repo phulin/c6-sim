@@ -917,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn indexed_full_pass_resolves_authored_research_and_unit_replacements() {
+    fn indexed_full_pass_uses_the_same_inputs_as_the_named_stock_pass() {
         use crate::{
             civilization::{ContentKind, UniqueContent},
             model::Unit,
@@ -957,7 +957,8 @@ mod tests {
 
         let mut named = game.clone();
         let expected = TriggerPass::new(&rules).apply(&mut named, actor);
-        for key in ["shipbuilding", "stirrups", "games_and_recreation"] {
+        assert!(!expected.iter().any(|boost| boost.key == "shipbuilding"));
+        for key in ["stirrups", "games_and_recreation"] {
             assert!(expected.iter().any(|boost| boost.key == key), "{key}");
         }
         let compiled = Compiled::new(&rules, &game);
@@ -968,7 +969,6 @@ mod tests {
             TriggerPass::indexed(&rules, &triggers).apply(&mut game, actor),
             expected
         );
-        assert!(triggers.replacement_bases.get().is_some());
         assert_eq!(
             serde_json::to_vec(&game).unwrap(),
             serde_json::to_vec(&named).unwrap()

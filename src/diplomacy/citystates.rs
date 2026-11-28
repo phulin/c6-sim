@@ -440,7 +440,6 @@ impl LevyPlan {
         let Self { mut levy, duration } = self;
         let actor = levy.controller;
         let city_state = levy.city_state;
-        let stock = levy.stock_turns_remaining.is_some();
         let near_enemy = game.cities.iter().any(|(_, city)| {
             city.owner == city_state
                 && game.cities.iter().any(|(_, enemy)| {
@@ -453,68 +452,38 @@ impl LevyPlan {
                             .is_some_and(|distance| distance <= 6)
                 })
         });
-        if stock {
-            game.players
-                .get_mut(actor)
-                .unwrap()
-                .gold
-                .spend_cents(levy.paid);
-        }
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .gold
+            .spend_cents(levy.paid);
         let units = std::mem::take(&mut levy.units);
         let mut acquired = Vec::new();
         for id in units {
-            if stock {
-                if !transfer_stock_levied_unit(rules, game, id, actor) {
-                    continue;
-                }
-            } else {
-                crate::lifecycle::transfer_unit(
-                    rules,
-                    game,
-                    id,
-                    actor,
-                    crate::lifecycle::UnitTransfer::Levy,
-                )
-                .expect("validated levy players and units exist");
+            if !transfer_stock_levied_unit(rules, game, id, actor) {
+                continue;
             }
             levy.units.push(id);
             if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
-                if stock {
-                    acquired.push(kind);
-                } else {
-                    on_unit_acquired(rules, game, actor, &kind);
-                }
+                acquired.push(kind);
             }
         }
-        let scheduled_duration = if stock && !is_living_city_state(game, city_state) {
+        let scheduled_duration = if is_living_city_state(game, city_state) {
+            Some(duration)
+        } else {
             levy.stock_turns_remaining = Some(0);
             None
-        } else {
-            Some(duration)
         };
-        let authored_levy = if stock {
-            game.systems.diplomacy.levies.push(levy);
-            for kind in acquired {
-                on_unit_acquired(rules, game, actor, &kind);
-            }
-            None
-        } else {
-            game.players
-                .get_mut(actor)
-                .unwrap()
-                .gold
-                .spend_cents(levy.paid);
-            Some(levy)
-        };
+        game.systems.diplomacy.levies.push(levy);
+        for kind in acquired {
+            on_unit_acquired(rules, game, actor, &kind);
+        }
         if game
             .players
             .get(actor)
             .is_some_and(|p| p.leader == "matthias_corvinus")
         {
             grant_envoys(rules, game, actor, city_state, 2);
-        }
-        if let Some(levy) = authored_levy {
-            game.systems.diplomacy.levies.push(levy);
         }
         historic_moment(
             game,

@@ -600,7 +600,7 @@ mod tests {
             .revealed_resources
             .remove(&actor);
         let options = eligible_rewards(&rules, &game, actor, None, plot);
-        assert!(!options.contains_key(&RewardCategory::Military));
+        assert!(!options.get(&RewardCategory::Military).into_iter().flatten().any(|(_, grant)| matches!(grant, Grant::Fixed(Reward::Resource { kind, .. }) if kind == "oil")));
     }
 
     #[test]

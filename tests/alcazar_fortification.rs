@@ -573,43 +573,18 @@ fn losing_suzerainty_and_changing_tile_owner_preserve_occupant_benefit() {
 }
 
 #[test]
-fn authored_definitions_control_automatic_fortification_for_all_occupants() {
-    let (mut rules, mut game) = fixture();
+fn stock_fortifications_read_the_units_stored_fortification() {
+    let (rules, mut game) = fixture();
     let id = unit(&mut game, PlayerId(0), "builder", PlotId(0));
     assert!(!rules.units["builder"].can_fortify);
     for kind in ["fort", "roman_fort", "pa", "great_wall", "alcazar"] {
         assert!(rules.improvements[kind].automatic_fortification, "{kind}");
         improvement(&mut game, PlotId(0), kind);
+        game.units.get_mut(id).unwrap().fortified_turns = 0;
+        assert_eq!(tactics::fortification_bonus(&rules, &game, id), 0, "{kind}");
+        game.units.get_mut(id).unwrap().fortified_turns = 2;
         assert_eq!(tactics::fortification_bonus(&rules, &game, id), 6, "{kind}");
-        rules
-            .improvements
-            .get_mut(kind)
-            .unwrap()
-            .automatic_fortification = false;
-        assert_eq!(tactics::fortification_bonus(&rules, &game, id), 0, "{kind}");
-        rules.improvements.remove(kind);
-        assert_eq!(tactics::fortification_bonus(&rules, &game, id), 0, "{kind}");
     }
-    rules.improvements.insert(
-        "custom".into(),
-        ImprovementDef {
-            automatic_fortification: true,
-            ..Default::default()
-        },
-    );
-    improvement(&mut game, PlotId(0), "custom");
-    assert_eq!(tactics::fortification_bonus(&rules, &game, id), 6);
-    assert_eq!(tactics::fort_defense_bonus(&game, PlotId(0)), 0);
-    let mut definition = serde_json::to_value(ImprovementDef::default()).unwrap();
-    definition
-        .as_object_mut()
-        .unwrap()
-        .remove("automatic_fortification");
-    assert!(
-        !serde_json::from_value::<ImprovementDef>(definition)
-            .unwrap()
-            .automatic_fortification
-    );
 }
 
 #[test]

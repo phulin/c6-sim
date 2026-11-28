@@ -1,7 +1,6 @@
 use super::*;
 use crate::diplomacy::{
-    BattleParticipant, WearinessSource, enact_nuclear_wars, nuclear_war_protected,
-    record_stock_battle, record_weariness_at,
+    BattleParticipant, enact_nuclear_wars, nuclear_war_protected, record_stock_battle,
 };
 use crate::hex::{Board, Hex};
 use crate::model::DistrictKind;
@@ -183,7 +182,6 @@ pub(crate) struct LaunchPlan {
     plot: PlotId,
     tiles: Vec<PlotId>,
     victims: BTreeSet<PlayerId>,
-    opponent: Option<PlayerId>,
 }
 
 pub(crate) fn prepare_launch(
@@ -257,19 +255,6 @@ pub(crate) fn prepare_launch(
     {
         return Err("nuclear blast would violate protected diplomatic relationship".into());
     }
-    // Authored rules prefer the target's owner and can charge a splash war.
-    let opponent = game
-        .board
-        .get(plot)
-        .and_then(|p| p.owner)
-        .filter(|&owner| {
-            foreign_major(game, actor, owner) && !nuclear_war_protected(game, actor, owner)
-        })
-        .or_else(|| {
-            victims.iter().copied().find(|&owner| {
-                foreign_major(game, actor, owner) && !nuclear_war_protected(game, actor, owner)
-            })
-        });
     Ok(LaunchPlan {
         actor,
         launcher,
@@ -277,7 +262,6 @@ pub(crate) fn prepare_launch(
         plot,
         tiles,
         victims,
-        opponent,
     })
 }
 
@@ -354,14 +338,6 @@ fn blast_units_at(rules: &Ruleset, game: &Game, plot: PlotId) -> Vec<UnitId> {
         (unit.hp > 0 && crate::espionage::deployed_plot(game, id) == Some(plot)).then_some(id)
     }));
     layers.into_iter().flatten().collect()
-}
-
-fn foreign_major(game: &Game, actor: PlayerId, owner: PlayerId) -> bool {
-    owner != actor
-        && game
-            .players
-            .get(owner)
-            .is_some_and(|p| p.kind == PlayerKind::Major)
 }
 
 fn silo_strength(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
@@ -469,7 +445,6 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
         plot,
         tiles,
         victims,
-        opponent,
     } = plan;
     let a = game.systems.air.arsenals.get_mut(&actor).unwrap();
     match device {
@@ -542,16 +517,6 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             );
         }
     };
-    if let Some(opponent) = opponent {
-        record_weariness_at(
-            rules,
-            game,
-            actor,
-            opponent,
-            plot,
-            WearinessSource::NuclearLaunch,
-        );
-    }
     if intercepted {
         record_result(game);
         return;
@@ -785,16 +750,6 @@ fn damage_blast_unit(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: Unit
         unit.recovery_eligible = Some(false);
         unit.resume_attention();
         return;
-    }
-    if foreign_major(game, actor, owner) {
-        record_weariness_at(
-            rules,
-            game,
-            owner,
-            actor,
-            plot,
-            WearinessSource::NuclearCasualty,
-        );
     }
     remove_unit(rules, game, id);
 }

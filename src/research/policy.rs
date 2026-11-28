@@ -345,7 +345,7 @@ mod tests {
         sim.execute(actor, custom_destination.clone()).unwrap();
         let queued = assert_research_admission(&sim);
         assert!(!queued.contains(&custom_destination));
-        assert!(!queued.contains(&custom_direct));
+        assert!(queued.contains(&custom_direct));
         assert!(queued.contains(&cancel));
 
         let player = sim.game.players.get_mut(actor).unwrap();

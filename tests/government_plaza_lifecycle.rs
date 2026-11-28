@@ -370,8 +370,8 @@ fn transfer_locks_every_owned_legacy_of_destroyed_building_tiers() {
 }
 
 #[test]
-fn authored_profile_retains_lifetime_tier_rewards_after_transfer() {
-    let mut rules = Ruleset::stock();
+fn rebuilt_plaza_grants_the_current_governments_card_and_another_title() {
+    let rules = Ruleset::stock();
     let (mut s, city, plot) = fixture(rules);
     adopt(&mut s, "oligarchy");
     plaza(&mut s, city, plot);
@@ -379,7 +379,7 @@ fn authored_profile_retains_lifetime_tier_rewards_after_transfer() {
     for recipient in [PlayerId(1), ACTOR] {
         engine::transfer_city(&s.rules, &mut s.game, city, recipient).unwrap();
     }
-    assert_eq!(cards(&s), ["gov_oligarchy"]);
+    assert!(cards(&s).is_empty());
     flush(&mut s, city);
     adopt(&mut s, "autocracy");
     plaza(&mut s, city, plot);
@@ -388,7 +388,7 @@ fn authored_profile_retains_lifetime_tier_rewards_after_transfer() {
         city,
         Production::Building("audience_chamber".into()),
     );
-    assert_eq!(cards(&s), ["gov_oligarchy"]);
+    assert_eq!(cards(&s), ["gov_autocracy"]);
     assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 2);
     assert_roundtrip(&s);
 }

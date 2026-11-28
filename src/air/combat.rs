@@ -1162,15 +1162,6 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
     game.units.get_mut(attacker).unwrap().hp -= retaliation;
     let killed_d = d.hp <= damage;
     let killed_a = a.hp <= retaliation;
-    crate::diplomacy::record_battle(
-        rules,
-        game,
-        a.owner,
-        d.owner,
-        crate::diplomacy::BattleLocation::Plot(d.plot),
-        killed_a,
-        killed_d,
-    );
     if fighter {
         let attack_strength = crate::tactics::unit_experience_strength(
             game,

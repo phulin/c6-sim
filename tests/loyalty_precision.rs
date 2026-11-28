@@ -215,13 +215,13 @@ fn dracones_loyalty_compares_missing_continents_and_requires_a_capital() {
 }
 
 #[test]
-fn dracones_loyalty_in_authored_rules_uses_the_exploration_home_continent() {
+fn dracones_loyalty_requires_a_current_capital() {
     let (mut sim, home, overseas) = dracones_fixture(Age::Golden);
     let owner = PlayerId(1);
     sim.game.players.get_mut(owner).unwrap().capital = None;
 
     let view = sim.player_view().unwrap();
-    assert_eq!(view.city_loyalty(home).unwrap().policy, 2);
+    assert_eq!(view.city_loyalty(home).unwrap().policy, 0);
     assert_eq!(view.city_loyalty(overseas).unwrap().policy, 0);
 }
 
@@ -438,17 +438,6 @@ fn stock_free_city_credits_emissary_and_great_works_at_ten_tiles() {
         diplomacy::citizen_pressure(rules, game, target),
         [(free, 256)].into()
     );
-    let mut authored = rules.as_ref().clone();
-    let mut authored_game = game.clone();
-    diplomacy::settle_city_loyalty(&authored, &mut authored_game, target);
-    assert!(
-        authored_game
-            .systems
-            .diplomacy
-            .free_city_pressure_units
-            .is_empty()
-    );
-
     diplomacy::settle_city_loyalty(rules, game, target);
     game.systems
         .diplomacy

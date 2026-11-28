@@ -569,26 +569,23 @@ fn stock_railroad_on_a_mountain_tunnel_preserves_its_escorts_raw_movement() {
 }
 
 #[test]
-fn authored_engineers_can_choose_road_or_railroad_after_steam_power() {
+fn steam_power_replaces_the_military_engineers_road_order() {
     let mut sim = fixture(false);
     let tile = plot(&sim.game, 5, 4);
     let engineer = unit(&mut sim.game, A, "military_engineer", tile);
     refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(route_orders(&sim, engineer), [EngineerWork::Railroad]);
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(A, work(engineer, EngineerWork::Road)).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.execute(A, work(engineer, EngineerWork::Railroad))
+        .unwrap();
     assert_eq!(
-        route_orders(&sim, engineer),
-        [EngineerWork::Road, EngineerWork::Railroad]
-    );
-    let era = sim.game.players.get(A).unwrap().era;
-    sim.execute(A, work(engineer, EngineerWork::Road)).unwrap();
-    assert_eq!(
-        sim.game.board.get(tile).unwrap().road,
-        RouteTier::for_era(era)
+        sim.game.board.get(tile).unwrap().operational_route(),
+        RouteTier::Railroad
     );
     assert_eq!(
         sim.game.players.get(A).unwrap().available_resource("iron"),
-        10
+        9
     );
-    assert!(!sim.game.units.contains(engineer));
-    let units = serde_json::to_value(&sim.game.units).unwrap();
-    assert!(units["owner_rosters"]["0"]["slots"][0].is_null());
 }

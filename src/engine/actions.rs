@@ -158,7 +158,6 @@ pub(super) enum PreparedAction<'r, C> {
     Trade(crate::trade::Plan),
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
-    CaptureCivilian(crate::tactics::CivilianCapturePlan),
     Infrastructure(crate::tactics::InfrastructurePlan),
     FormFormation(crate::tactics::FormationPlan),
     Escort(crate::tactics::EscortPlan),
@@ -802,15 +801,11 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             unit,
             target,
         })) => {
-            use crate::tactics::CivilianCapturePlan;
             let plan =
                 crate::tactics::prepare_civilian_capture(rules, game, actor, *unit, *target)?;
-            return Ok(match plan {
-                CivilianCapturePlan::Stock { attempt, step } => PreparedAction::Move {
-                    attempt,
-                    plan: step,
-                },
-                plan @ CivilianCapturePlan::Authored(_) => PreparedAction::CaptureCivilian(plan),
+            return Ok(PreparedAction::Move {
+                attempt: plan.attempt,
+                plan: plan.step,
             });
         }
         Command::System(SystemCommand::Tactics(
@@ -1551,9 +1546,6 @@ pub(super) fn apply(
         }
         PreparedAction::CoastalRaid(plan) => {
             events.extend(plan.apply(rules, game));
-        }
-        PreparedAction::CaptureCivilian(plan) => {
-            events.extend(plan.apply(rules, game, actor));
         }
         PreparedAction::Infrastructure(plan) => {
             events.extend(plan.apply(rules, game));
@@ -2772,22 +2764,6 @@ fn combat(
         AttackTarget::Unit(t) => game.units.get(t).is_some_and(|u| u.hp <= damage),
         _ => false,
     };
-    let location = match target {
-        AttackTarget::City(_) => crate::diplomacy::BattleLocation::CityCenter {
-            target_plot: plot,
-            city_owner: owner,
-        },
-        _ => crate::diplomacy::BattleLocation::Plot(plot),
-    };
-    crate::diplomacy::record_battle(
-        rules,
-        game,
-        attacker.owner,
-        owner,
-        location,
-        attacker.hp <= retaliation,
-        victim_lost,
-    );
     let shared_attacker = crate::civilization::enkidu::recipient(rules, game, id, owner);
     let shared_defender = opponent.and_then(|other| {
         crate::civilization::enkidu::recipient(rules, game, other, attacker.owner)

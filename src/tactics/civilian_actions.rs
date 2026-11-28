@@ -4,19 +4,9 @@ use crate::{
     query::movement::{self, StepPlan},
 };
 
-pub(crate) enum CapturePlan {
-    Stock {
-        attempt: MovementAttempt,
-        step: StepPlan,
-    },
-    Authored(AuthoredCapture),
-}
-
-pub(crate) struct AuthoredCapture {
-    actor: PlayerId,
-    unit: UnitId,
-    target: UnitId,
-    plot: PlotId,
+pub(crate) struct CapturePlan {
+    pub(crate) attempt: MovementAttempt,
+    pub(crate) step: StepPlan,
 }
 
 pub(crate) fn prepare_capture(
@@ -59,21 +49,16 @@ impl CapturePlan {
         {
             return None;
         }
-        Some(Self::Stock {
+        Some(Self {
             attempt: MovementAttempt::new(unit, attacker.plot, victim.plot),
             step: movement::prepare_step(rules, game, unit, victim.plot).ok()?,
         })
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-        match self {
-            Self::Stock { attempt, step } => {
-                let mut events = Vec::new();
-                apply_move(rules, game, actor, &attempt, step, &mut events);
-                events
-            }
-            Self::Authored(plan) => plan.apply(rules, game),
-        }
+        let mut events = Vec::new();
+        apply_move(rules, game, actor, &self.attempt, self.step, &mut events);
+        events
     }
 }
 
@@ -148,34 +133,4 @@ pub(crate) fn stock_replacement_slot_open(
             && occupancy_blocks(civilian, other, unit.owner == recipient, unit.kind == "spy")
     }) && !great_person_occupants(game, |plot| plot == victim.plot)
         .any(|person| person.blocks(civilian, recipient, surface))
-}
-
-impl AuthoredCapture {
-    fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
-        let mut events = Vec::new();
-        resolve_hostile_civilian_loss(
-            rules,
-            game,
-            self.target,
-            Some((self.actor, self.unit)),
-            &mut events,
-        );
-        let captor = game.units.get_mut(self.unit).unwrap();
-        if captor.plot == self.plot {
-            captor.preserve_legacy_recovery_eligibility();
-        } else {
-            update_recovery_after_action(game, self.unit);
-        }
-        move_escort(
-            rules,
-            game,
-            self.unit,
-            self.plot,
-            crate::MovementPoints::ZERO,
-        );
-        events.extend(on_unit_enter(rules, game, self.unit));
-        cleanup(game);
-        events.push("tactical action completed".into());
-        events
-    }
 }

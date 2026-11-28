@@ -435,13 +435,7 @@ mod tests {
                 .iter()
                 .map(|boost| boost.key.as_str())
                 .collect::<Vec<_>>(),
-            [
-                "astrology",
-                "buttress",
-                "flight",
-                "drama_and_poetry",
-                "military_tradition"
-            ]
+            ["astrology", "military_tradition"]
         );
         assert_eq!(actual, expected);
         assert_eq!(next_dirty_actor(&game, None), None);
@@ -462,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn triggered_improvement_bonuses_use_changed_tile_owner_and_operational_state() {
+    fn plot_owner_refresh_does_not_dispatch_improvement_creation_boosts() {
         let (rules, mut game) = fixture();
         let actor = PlayerId(1);
         let plots = [PlotId(1), PlotId(15), PlotId(42)];
@@ -482,14 +476,15 @@ mod tests {
         game.systems.air.fallout.insert(plot, game.turn + 1);
         plot_changed(&mut game, plot);
         assert!(improvement_index(&game).is_none());
-        assert_eq!(next_dirty_actor(&game, None), Some(actor));
+        assert_eq!(next_dirty_actor(&game, None), None);
         assert!(apply_dirty(&rules, &mut game, actor).is_empty());
-        assert_eq!(
-            improvement_index(&game)
+        assert!(
+            !game
+                .players
+                .get(actor)
                 .unwrap()
-                .plots(actor)
-                .collect::<Vec<_>>(),
-            plots
+                .boosted_techs
+                .contains("apprenticeship")
         );
 
         crate::lifecycle::set_plot_owner(&mut game, plot, None);
@@ -497,25 +492,23 @@ mod tests {
         game.board.get_mut(replacement).unwrap().improvement =
             game.board.get(plot).unwrap().improvement.clone();
         crate::lifecycle::set_plot_owner(&mut game, replacement, Some(actor));
-        assert_eq!(
-            improvement_index(&game)
+        assert!(apply_dirty(&rules, &mut game, actor).is_empty());
+        assert!(
+            !game
+                .players
+                .get(actor)
                 .unwrap()
-                .plots(actor)
-                .collect::<Vec<_>>(),
-            [plots[0], plots[1], replacement]
+                .boosted_techs
+                .contains("apprenticeship")
         );
-        game.systems.air.fallout.remove(&plot);
-        let mut full = game.clone();
-        let actual = apply_dirty(&rules, &mut game, actor);
-        assert_eq!(actual, TriggerPass::new(&rules).apply(&mut full, actor));
-        assert_eq!(
-            actual
-                .iter()
-                .map(|boost| boost.key.as_str())
-                .collect::<Vec<_>>(),
-            ["apprenticeship", "craftsmanship"]
+        crate::research_boosts::improvement_created(&rules, &mut game, replacement);
+        assert!(
+            game.players
+                .get(actor)
+                .unwrap()
+                .boosted_techs
+                .contains("apprenticeship")
         );
-        assert_eq!(next_dirty_actor(&game, None), None);
     }
 
     #[test]

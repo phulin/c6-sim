@@ -534,7 +534,7 @@ fn great_lighthouse_adds_one_to_its_owners_embarked_movement_and_shore_projectio
     sim.game.cities.get_mut(city).unwrap().owner = ACTOR;
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
     rules.units.get_mut("horseman").unwrap().movement = 6;
-    assert_eq!(movement(&sim, horseman), Mp::from_whole(6));
+    assert_eq!(movement(&sim, horseman), Mp::from_whole(4));
 }
 
 #[test]

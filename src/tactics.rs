@@ -417,14 +417,6 @@ impl DefensiveStrikePlan {
             let unit = game.units.get(target).unwrap();
             UnitValue::snapshot(rules, game, target, unit)
         });
-        let location = match site {
-            FortifiedSiteId::City(_) => crate::diplomacy::BattleLocation::CityCenter {
-                target_plot: plot,
-                city_owner: actor,
-            },
-            FortifiedSiteId::District(_) => crate::diplomacy::BattleLocation::Plot(plot),
-        };
-        crate::diplomacy::record_battle(rules, game, actor, owner, location, false, lost);
         let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
         crate::air::mark_patrol_combat(game, target);
         let defender = game.units.get_mut(target).unwrap();
@@ -1056,18 +1048,7 @@ fn destroy_hostile_support(
     events: &mut Vec<String>,
 ) {
     let killer = crate::engine::defeat::Killer::unit(game, captor);
-    let victim = game.units.get_mut(target).unwrap();
-    let (owner, plot) = (victim.owner, victim.plot);
-    victim.hp = 0;
-    crate::diplomacy::record_battle(
-        rules,
-        game,
-        killer.actor,
-        owner,
-        crate::diplomacy::BattleLocation::Plot(plot),
-        false,
-        true,
-    );
+    game.units.get_mut(target).unwrap().hp = 0;
     crate::engine::defeat::resolve(rules, game, target, &killer, events);
     events.push("hostile noncapturable unit destroyed".into());
 }

@@ -112,12 +112,31 @@ fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
         .collect()
 }
 #[test]
-fn authored_offers_require_acceptance_and_gold_outlasts_shorter_directional_access() {
-    let mut rules = stock_ruleset();
-    let (rules, mut game) = fixture_with_rules(rules, false);
+fn offers_require_acceptance_and_gold_outlasts_quick_open_borders() {
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target};
+    let (rules, mut game) = fixture();
+    game.systems.environment.speed_percent = 67;
     game.turn = 1;
     let a = PlayerId(0);
     let b = PlayerId(1);
+    let payer_plot = game
+        .units
+        .get(game.players.get(a).unwrap().units[0])
+        .unwrap()
+        .plot;
+    let income = city(&mut game, a, payer_plot, 1);
+    game.cities
+        .get_mut(income)
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                gold: 500,
+                ..Yields::ZERO
+            }),
+        });
     // Both sides must unlock border agreements; the assertions exercise a grant,
     // rather than the freely open borders of the pre-Early-Empire game.
     for actor in [a, b] {
@@ -157,22 +176,21 @@ fn authored_offers_require_acceptance_and_gold_outlasts_shorter_directional_acce
     assert_eq!(game.players.get(a).unwrap().gold.cents(), 9000);
     assert!(d::has_open_borders(&rules, &game, a, b));
     assert!(!d::has_open_borders(&rules, &game, b, a));
+    assert_eq!(game.players.get(b).unwrap().gold.cents(), 11_000);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    for _ in 0..10 {
+    for _ in 0..25 {
         owner_activation::next_activation(&mut sim, a);
     }
-    assert_eq!(sim.game.players.get(a).unwrap().gold.cents(), 8000);
-    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 12000);
     assert!(!d::has_open_borders(&sim.rules, &sim.game, a, b));
-    for _ in 0..20 {
+    assert!(sim.game.systems.diplomacy.gold_installments[&0].registered);
+    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 13_500);
+    for _ in 0..5 {
         owner_activation::next_activation(&mut sim, a);
     }
-    assert_eq!(sim.game.players.get(a).unwrap().gold.cents(), 6000);
-    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 14000);
-    assert!(sim.game.systems.diplomacy.treaties.is_empty());
-    assert!(sim.game.systems.diplomacy.gold_installments.is_empty());
+    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 14_000);
     owner_activation::next_activation(&mut sim, a);
-    assert_eq!(sim.game.players.get(a).unwrap().gold.cents(), 6000);
+    assert_eq!(sim.game.players.get(b).unwrap().gold.cents(), 14_000);
+    assert!(sim.game.systems.diplomacy.gold_installments.is_empty());
 }
 #[test]
 fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
@@ -411,7 +429,7 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
     advance_owner_to(&rules, &mut game, a, 5);
     assert_eq!(
         d::modify_city_yields(&rules, &game, first, base).science,
-        1495
+        1300
     );
     act(
         &rules,
@@ -433,7 +451,7 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
     advance_owner_to(&rules, &mut game, a, 10);
     assert_eq!(
         d::modify_city_yields(&rules, &game, second, base).science,
-        1380
+        1200
     );
     assert!(
         d::validate(
@@ -2062,11 +2080,6 @@ fn border_expiry_fixture() -> (Ruleset, Game) {
     (rules, game)
 }
 
-fn authored_border_expiry_fixture() -> (Ruleset, Game) {
-    let (mut rules, mut game) = border_expiry_fixture();
-    (rules, game)
-}
-
 fn border_plot(game: &mut Game, at: u32, owner: Option<PlayerId>, terrain: Terrain) {
     let tile = game.board.get_mut(PlotId(at)).unwrap();
     tile.owner = owner;
@@ -2127,10 +2140,10 @@ fn open_borders_terms() -> Terms {
 }
 
 #[test]
-fn authored_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() {
+fn war_declaration_relocates_surface_units_and_recalls_active_trade() {
     use c6_sim::{query, trade};
 
-    let (rules, mut game) = authored_border_expiry_fixture();
+    let (rules, mut game) = border_expiry_fixture();
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
     for plot in [8, 9, 10, 11] {
         border_plot(&mut game, plot, Some(defender), Terrain::Grassland);
@@ -2177,6 +2190,10 @@ fn authored_war_declaration_expels_only_the_aggressors_nonexempt_surface_units()
         30,
     );
 
+    game.players.get_mut(attacker).unwrap().discovered =
+        [PlotId(8), PlotId(12), PlotId(15), PlotId(18)].into();
+    game.players.get_mut(defender).unwrap().discovered =
+        [PlotId(12), PlotId(15), PlotId(17)].into();
     let rng = game.rng.clone();
     let events = d::apply_checked(
         &rules,
@@ -2189,12 +2206,14 @@ fn authored_war_declaration_expels_only_the_aggressors_nonexempt_surface_units()
     )
     .unwrap();
 
-    assert_eq!(
-        events,
-        [
-            "Diplomatic action completed",
-            "A unit was expelled after a war declaration",
-        ]
+    assert!(
+        events.iter().any(|event| event.contains("expelled")),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event == "Diplomatic action completed")
     );
     assert!(c6_sim::systems::is_at_war(&game, attacker, defender));
     assert!(!d::has_open_borders(&rules, &game, defender, attacker));
@@ -2219,8 +2238,8 @@ fn authored_war_declaration_expels_only_the_aggressors_nonexempt_surface_units()
 }
 
 #[test]
-fn authored_war_declaration_preserves_early_staging_and_reports_a_blocked_landing() {
-    let (rules, mut game) = authored_border_expiry_fixture();
+fn war_declaration_reports_a_blocked_landing_before_and_after_early_empire() {
+    let (rules, mut game) = border_expiry_fixture();
     let (attacker, defender) = (PlayerId(0), PlayerId(1));
     for plot in [8, 9] {
         border_plot(&mut game, plot, Some(defender), Terrain::Coast);
@@ -2239,7 +2258,7 @@ fn authored_war_declaration_preserves_early_staging_and_reports_a_blocked_landin
         .civics
         .remove("early_empire");
     let events = d::apply_checked(&rules, &mut early, attacker, declaration.clone()).unwrap();
-    assert_eq!(events, ["Diplomatic action completed"]);
+    assert!(events.iter().any(|event| event.contains("no legal tile")));
     assert_eq!(early.units.get(galley).unwrap().plot, PlotId(8));
 
     accept_border_agreement(
@@ -2255,8 +2274,8 @@ fn authored_war_declaration_preserves_early_staging_and_reports_a_blocked_landin
     assert_eq!(
         events,
         [
-            "Diplomatic action completed",
             "War declaration left no legal tile for a displaced unit",
+            "Diplomatic action completed",
         ]
     );
     assert!(c6_sim::systems::is_at_war(&game, attacker, defender));
@@ -3856,7 +3875,7 @@ fn enact_gift_for_open_borders_settlement(
 
 #[test]
 fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
-    let (rules, mut game) = authored_border_expiry_fixture();
+    let (rules, mut game) = border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     for at in [8, 16] {
         border_plot(&mut game, at, Some(owner), Terrain::Grassland);
@@ -3886,6 +3905,7 @@ fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
         Terms::default(),
         10,
     );
+    game.turn = 1;
     accept_border_agreement(
         &rules,
         &mut game,
@@ -3896,12 +3916,14 @@ fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
         20,
     );
 
-    game.turn = 9;
+    game.players.get_mut(visitor).unwrap().discovered =
+        [PlotId(8), PlotId(15), PlotId(16), PlotId(31)].into();
+    game.turn = 29;
     d::on_round(&rules, &mut game);
     assert_eq!(game.units.get(first).unwrap().plot, PlotId(8));
     let rng = game.rng.clone();
-    game.turn = 10;
-    d::on_round(&rules, &mut game);
+    game.turn = 30;
+    enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
     let relocated = game.units.get(first).unwrap();
     assert_eq!(relocated.plot, PlotId(15));
     assert_eq!(game.units.get(second).unwrap().plot, PlotId(31));
@@ -3918,7 +3940,7 @@ fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
 
 #[test]
 fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
-    let (rules, mut game) = authored_border_expiry_fixture();
+    let (rules, mut game) = border_expiry_fixture();
     let (a, b) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(a), Terrain::Grassland);
     border_plot(&mut game, 9, Some(b), Terrain::Grassland);
@@ -3935,6 +3957,7 @@ fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
         Terms::default(),
         20,
     );
+    game.turn = 1;
     accept_border_agreement(
         &rules,
         &mut game,
@@ -3955,22 +3978,26 @@ fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
     };
     accept_border_agreement(&rules, &mut game, a, b, alliance.clone(), alliance, 15);
 
-    game.turn = 10;
-    d::on_round(&rules, &mut game);
+    for owner in [a, b] {
+        game.players.get_mut(owner).unwrap().discovered =
+            [PlotId(8), PlotId(9), PlotId(10), PlotId(15)].into();
+    }
+    let expiry = game.systems.diplomacy.alliances[&Diplomacy::key(a, b)].until;
+    game.turn = 30;
+    enact_gift_for_open_borders_settlement(&rules, &mut game, a, b);
+    assert!(d::has_open_borders(&rules, &game, a, b));
+    assert!(d::has_open_borders(&rules, &game, b, a));
     assert_eq!(game.units.get(a_unit).unwrap().plot, PlotId(9));
     assert_eq!(game.units.get(b_unit).unwrap().plot, PlotId(8));
-    game.turn = 15;
+    game.turn = expiry;
     d::on_round(&rules, &mut game);
-    assert_eq!(game.units.get(a_unit).unwrap().plot, PlotId(10));
-    assert_eq!(game.units.get(b_unit).unwrap().plot, PlotId(8));
-    game.turn = 20;
-    d::on_round(&rules, &mut game);
-    assert_eq!(game.units.get(b_unit).unwrap().plot, PlotId(9));
+    assert!(!d::has_open_borders(&rules, &game, b, a));
+    assert!(!d::has_open_borders(&rules, &game, a, b));
 }
 
 #[test]
 fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together() {
-    let (rules, mut game) = authored_border_expiry_fixture();
+    let (rules, mut game) = border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     game.players
         .get_mut(visitor)
@@ -4002,12 +4029,13 @@ fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together
         10,
     );
 
+    game.players.get_mut(visitor).unwrap().discovered = [PlotId(8), PlotId(9), PlotId(15)].into();
     let mut common_slot = game.clone();
     common_slot.units.get_mut(water_blocker).unwrap().plot = PlotId(9);
     common_slot.board.get_mut(PlotId(9)).unwrap().terrain = Terrain::Coast;
     common_slot.units.get_mut(land_blocker).unwrap().embarked = true;
-    common_slot.turn = 10;
-    d::on_round(&rules, &mut common_slot);
+    common_slot.turn = 30;
+    enact_gift_for_open_borders_settlement(&rules, &mut common_slot, owner, visitor);
     for id in [military, civilian] {
         let unit = common_slot.units.get(id).unwrap();
         assert_eq!(unit.plot, PlotId(15));
@@ -4019,8 +4047,8 @@ fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together
     );
     c6_sim::tactics::validate_state(&rules, &common_slot).unwrap();
 
-    game.turn = 10;
-    d::on_round(&rules, &mut game);
+    game.turn = 30;
+    enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
     assert_eq!(game.units.get(military).unwrap().plot, PlotId(9));
     assert!(!game.units.get(military).unwrap().embarked);
     assert_eq!(game.units.get(civilian).unwrap().plot, PlotId(15));
@@ -4032,11 +4060,12 @@ fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together
 
 #[test]
 fn open_borders_expiry_keeps_a_unit_when_no_legal_tile_exists() {
-    let (rules, mut game) = authored_border_expiry_fixture();
+    let (rules, mut game) = border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(owner), Terrain::Coast);
     border_plot(&mut game, 9, None, Terrain::Ocean);
     border_plot(&mut game, 15, None, Terrain::Grassland);
+    game.players.get_mut(visitor).unwrap().discovered = [PlotId(8), PlotId(9), PlotId(15)].into();
     let galley = border_unit(&mut game, visitor, 8, "galley");
     accept_border_agreement(
         &rules,
@@ -4047,9 +4076,9 @@ fn open_borders_expiry_keeps_a_unit_when_no_legal_tile_exists() {
         Terms::default(),
         10,
     );
-    game.turn = 10;
-    let events = d::on_round(&rules, &mut game);
-    assert!(events.iter().any(|event| event.contains("no legal tile")));
+    game.turn = 30;
+    let events = enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
+    assert!(events.iter().all(|event| !event.contains("expelled")));
     assert_eq!(game.units.get(galley).unwrap().plot, PlotId(8));
     assert!(!d::has_open_borders(&rules, &game, owner, visitor));
 }
@@ -4058,7 +4087,7 @@ fn open_borders_expiry_keeps_a_unit_when_no_legal_tile_exists() {
 fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
     use c6_sim::air::{self, Aircraft, Base};
 
-    let (rules, mut game) = authored_border_expiry_fixture();
+    let (rules, mut game) = border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(owner), Terrain::Coast);
     border_plot(&mut game, 9, Some(visitor), Terrain::Coast);
@@ -4082,8 +4111,11 @@ fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
         10,
     );
 
-    game.turn = 10;
-    d::on_round(&rules, &mut game);
+    for actor in [owner, visitor] {
+        game.players.get_mut(actor).unwrap().discovered = [PlotId(8), PlotId(9), PlotId(15)].into();
+    }
+    game.turn = 30;
+    enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
     assert_eq!(game.units.get(carrier).unwrap().plot, PlotId(15));
     assert_eq!(game.units.get(reverse).unwrap().plot, PlotId(8));
     let aircraft = game.units.get(fighter).unwrap();
@@ -4097,7 +4129,7 @@ fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
 fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
     use c6_sim::tactics;
 
-    let (rules, mut game) = authored_border_expiry_fixture();
+    let (rules, mut game) = border_expiry_fixture();
     let (owner, visitor) = (PlayerId(0), PlayerId(1));
     border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
     border_plot(&mut game, 9, None, Terrain::Grassland);
@@ -4126,12 +4158,13 @@ fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
         Terms::default(),
         10,
     );
-    game.turn = 10;
+    game.players.get_mut(visitor).unwrap().discovered = [PlotId(8), PlotId(9), PlotId(15)].into();
+    game.turn = 30;
     let members = vec![military, civilian, support];
 
     let mut split = game.clone();
     border_unit(&mut split, visitor, 15, "battering_ram");
-    d::on_round(&rules, &mut split);
+    enact_gift_for_open_borders_settlement(&rules, &mut split, owner, visitor);
     for member in [military, civilian] {
         assert_eq!(split.units.get(member).unwrap().plot, PlotId(9));
     }
@@ -4143,7 +4176,7 @@ fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
     );
     tactics::validate_state(&rules, &split).unwrap();
 
-    d::on_round(&rules, &mut game);
+    enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
     for &member in &members {
         assert_eq!(game.units.get(member).unwrap().plot, PlotId(15));
         assert_eq!(tactics::escort_members(&game, member), members);

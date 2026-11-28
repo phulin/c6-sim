@@ -2429,7 +2429,21 @@ mod tests {
 
         let builder = Production::Unit("builder".into());
         let monument = Production::Building("monument".into());
-        for (gold, faith) in [(0, 0), (24, 4), (25, 4), (24, 5), (25, 5)] {
+        let gold_quote =
+            crate::query::purchase_cost(&sim.rules, &sim.game, actor, city, &builder, false)
+                .unwrap();
+        let gold_required = (gold_quote / 100 + i32::from(gold_quote % 100 != 0)) * 100;
+        let faith_required =
+            crate::query::purchase_cost(&sim.rules, &sim.game, actor, city, &builder, true)
+                .unwrap();
+        assert!(gold_required > 0 && faith_required > 0);
+        for (gold, faith) in [
+            (0, 0),
+            (gold_required - 1, faith_required - 1),
+            (gold_required, faith_required - 1),
+            (gold_required - 1, faith_required),
+            (gold_required, faith_required),
+        ] {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.gold.set_cents(gold);
             player.faith = faith.into();
@@ -2464,7 +2478,10 @@ mod tests {
                             .map(|(item, _)| item)
                             .collect::<Vec<_>>()
                     );
-                    if kind == ConstructionCategory::Units && gold >= 25 && faith >= 5 {
+                    if kind == ConstructionCategory::Units
+                        && gold >= gold_required
+                        && faith >= faith_required
+                    {
                         let gold_index = combined
                             .iter()
                             .position(|(item, currency)| {
@@ -2478,8 +2495,8 @@ mod tests {
                         assert_eq!(
                             offers(&builder),
                             match currency {
-                                Currency::Gold => gold >= 25,
-                                Currency::Faith => faith >= 5,
+                                Currency::Gold => gold >= gold_required,
+                                Currency::Faith => faith >= faith_required,
                             }
                         );
                     } else if currency == Currency::Gold {

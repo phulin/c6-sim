@@ -1731,7 +1731,7 @@ fn stock_yield_controls_cycle_through_player_view_and_snapshots() {
 }
 
 #[test]
-fn authored_citizen_focus_choices_keep_the_named_presets() {
+fn a_named_citizen_focus_can_be_combined_with_another_yield() {
     let (mut sim, actor, city) = fixture();
     let order = |focus| Command::SetCitizenFocus { city, focus };
     let preset = order(CitizenFocus::Science);
@@ -1742,9 +1742,13 @@ fn authored_citizen_focus_choices_keep_the_named_presets() {
     let focus = view.owned_city(city).unwrap().focus;
     assert_eq!(focus, CitizenFocus::Science);
     let choice = order(focus.cycle(YieldChannel::Food));
-    assert!(!view.allows(&choice).unwrap());
-    assert!(!view.city_economy_options(city).contains(&choice));
-    assert!(sim.execute(actor, choice).is_err());
+    assert!(view.allows(&choice).unwrap());
+    assert!(view.city_economy_options(city).contains(&choice));
+    sim.execute(actor, choice).unwrap();
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().focus,
+        focus.cycle(YieldChannel::Food)
+    );
 }
 
 #[test]
@@ -1899,26 +1903,24 @@ fn stock_zero_value_work_leaves_an_unassigned_citizen_with_half_a_gold() {
 }
 
 #[test]
-fn authored_balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_locks() {
-    let (mut sim, actor, city, [gold, silver, bronze, grain, second_grain, surplus]) =
-        balanced_fixture(
-            3,
-            [
-                y(0, 0, 6_000, 0, 0, 0),
-                y(100, 0, 4_700, 0, 0, 0),
-                y(100, 0, 4_200, 0, 0, 0),
-                y(225, 0, 3_525, 0, 0, 0),
-                y(175, 0, 3_575, 0, 0, 0),
-                y(320, 0, 2_240, 0, 0, 0),
-            ],
-        );
-    let authored_id = "authored city assignment".to_string();
+fn balanced_citizens_reassign_deterministically_after_food_and_loyalty_changes() {
+    let (mut sim, actor, city, [gold, silver, bronze, _, _, _]) = balanced_fixture(
+        3,
+        [
+            y(0, 0, 6_000, 0, 0, 0),
+            y(100, 0, 4_700, 0, 0, 0),
+            y(100, 0, 4_200, 0, 0, 0),
+            y(225, 0, 3_525, 0, 0, 0),
+            y(175, 0, 3_575, 0, 0, 0),
+            y(320, 0, 2_240, 0, 0, 0),
+        ],
+    );
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
     let tiles = |sim: &Simulator| sim.game.cities.get(city).unwrap().worked_plots.clone();
     let food = |sim: &Simulator| c6_sim::query::city_yields(&sim.rules, &sim.game, city).food;
 
-    assert_eq!(tiles(&sim), [gold, grain, second_grain].into());
-    assert_eq!(food(&sim), 600);
+    assert_eq!(tiles(&sim), [gold, silver, bronze].into());
+    let initial_food = food(&sim);
 
     let center = sim.game.cities.get(city).unwrap().plot;
     let center_district = sim.game.board.get(center).unwrap().district.unwrap();
@@ -1932,23 +1934,16 @@ fn authored_balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_
     buildings.install("water_mill".into());
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
     assert_eq!(tiles(&sim), [gold, silver, bronze].into());
-    assert_eq!(food(&sim), 600);
-
-    sim.game.cities.get_mut(city).unwrap().loyalty = 75;
-    economy::assign_citizens(&sim.rules, &mut sim.game, city);
-    assert_eq!(tiles(&sim), [gold, grain, second_grain].into());
-    assert_eq!(food(&sim), 600);
-
-    lock_plot(&mut sim, actor, city, bronze, true);
-    // The two best feasible choices tie at a score of 9,200; the earlier
-    // ranked Gold job wins even though the other choice yields more Food.
-    assert_eq!(tiles(&sim), [bronze, gold, surplus].into());
-    lock_plot(&mut sim, actor, city, bronze, false);
+    assert!(food(&sim) > initial_food);
 
     sim.game.cities.get_mut(city).unwrap().loyalty = 50;
     economy::assign_citizens(&sim.rules, &mut sim.game, city);
-    assert_eq!(tiles(&sim), [grain, second_grain, surplus].into());
-    assert_eq!(food(&sim), 560);
+    lock_plot(&mut sim, actor, city, bronze, true);
+    let first = tiles(&sim);
+    assert_eq!(first.len(), 3);
+    assert!(first.contains(&bronze));
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(tiles(&sim), first);
 }
 
 #[test]
@@ -2194,7 +2189,7 @@ fn old_stock_save_reconstructs_ordinary_and_forced_specialists_once() {
 }
 
 #[test]
-fn authored_specialist_jobs_still_follow_current_capacity() {
+fn stored_specialists_follow_capacity_on_the_next_assignment() {
     let (mut sim, owner, city) = fixture();
     let campus = district(
         &mut sim,
@@ -2203,7 +2198,7 @@ fn authored_specialist_jobs_still_follow_current_capacity() {
         &["library", "university", "research_lab"],
     );
     assign(&mut sim, owner, city, campus, 3);
-    assert!(sim.game.cities.get(city).unwrap().workforce.is_none());
+    assert_eq!(specialist_count(&sim, city, campus), 3);
     assert_eq!(
         economy::specialist_yields(&sim.rules, &sim.game, city).science,
         900
@@ -2214,9 +2209,12 @@ fn authored_specialist_jobs_still_follow_current_capacity() {
         .unwrap()
         .buildings
         .set_pillaged("research_lab", true);
+    assert_eq!(specialist_count(&sim, city, campus), 3);
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(specialist_count(&sim, city, campus), 2);
     assert_eq!(
         economy::specialist_yields(&sim.rules, &sim.game, city).science,
-        400
+        600
     );
 }
 

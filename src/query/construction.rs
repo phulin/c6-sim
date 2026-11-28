@@ -72,23 +72,11 @@ pub struct PurchasePrices {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct DistrictPurchaseTerms {
     currency: Currency,
-    governor_percent: i32,
     city_percent: i32,
-    #[serde(default)]
-    speed_percent: u32,
 }
 
 impl DistrictPurchaseTerms {
-    fn speed(self) -> u32 {
-        // Legacy imported facts omit speed, matching Standard speed.
-        if self.speed_percent == 0 {
-            100
-        } else {
-            self.speed_percent
-        }
-    }
-
-    fn stock_cost(self, production: i32, currency: Currency) -> Option<i32> {
+    fn cost(self, production: i32, currency: Currency) -> Option<i32> {
         if self.currency != currency {
             return None;
         }
@@ -100,31 +88,6 @@ impl DistrictPurchaseTerms {
                 basis.district_faith_purchase(100i32.saturating_sub(self.city_percent))
             }
         })
-    }
-
-    fn cost(
-        self,
-        construction_cost: i32,
-        currency: Currency,
-        start_era: crate::setup::StartEra,
-    ) -> Option<i32> {
-        if self.currency != currency {
-            return None;
-        }
-        if crate::district_pricing::uses_late_start_prices(start_era) {
-            return Some(0);
-        }
-        let multiplier = match currency {
-            Currency::Gold => 4,
-            Currency::Faith => 2,
-        };
-        let base = construction_cost
-            .saturating_mul(multiplier)
-            .saturating_mul(self.governor_percent)
-            / 100;
-        let city_cost =
-            (i64::from(base) * i64::from(self.city_percent) / 100).clamp(0, i64::from(i32::MAX));
-        Some((city_cost * i64::from(self.speed()) / 100).clamp(0, i64::from(i32::MAX)) as i32)
     }
 }
 
@@ -162,8 +125,6 @@ fn district_purchase_terms(
     );
     Some(DistrictPurchaseTerms {
         currency,
-        speed_percent: crate::environment::speed_percent(game),
-        governor_percent: crate::diplomacy::district_purchase_cost_percent(game, city),
         city_percent: { retained },
     })
 }
@@ -181,7 +142,7 @@ pub(super) fn truth_district_purchase_cost(
     let terms = district_purchase_terms(rules, game, city)?;
     {
         let price = crate::district_pricing::cost(rules, game, city, *kind, true)?;
-        return terms.stock_cost(price, currency);
+        return terms.cost(price, currency);
     }
 }
 
@@ -2045,7 +2006,7 @@ fn assess_district_purchase(
             construction_cost,
         )
     };
-    let currency_cost = { terms.stock_cost(construction_cost, currency) }
+    let currency_cost = { terms.cost(construction_cost, currency) }
         .ok_or("item cannot be purchased with this currency")?;
     Ok(DistrictPurchasePlan {
         site,
@@ -5495,7 +5456,7 @@ mod tests {
             (matched, child, Complete, false, [true; 4]),
             (matched, sibling, Complete, false, [false; 4]),
             (matched, child, Complete, true, [false, false, true, true]),
-            (matched, child, Placed, false, [false, true, false, false]),
+            (matched, child, Placed, false, [false; 4]),
             (matched, child, Placed, true, [false; 4]),
             (missing, undefined, Complete, false, [false; 4]),
             (unrestricted, undefined, Complete, false, [true; 4]),
@@ -5934,47 +5895,21 @@ mod tests {
     }
 
     #[test]
-    fn district_quote_scales_after_existing_rates_and_preserves_legacy_terms() {
-        for currency in [Currency::Gold, Currency::Faith] {
-            let legacy = serde_json::json!({
-                "currency": currency,
-                "governor_percent": 73,
-                "city_percent": 80,
-            });
-            let standard: DistrictPurchaseTerms = serde_json::from_value(legacy).unwrap();
-            let multiplier = if currency == Currency::Gold { 4 } else { 2 };
-            let existing = (10_001 * multiplier * 73 / 100) * 80 / 100;
-            assert_eq!(
-                standard.cost(10_001, currency, StartEra::Ancient),
-                Some(existing)
-            );
-            for speed in [50, 67, 100, 150, 300] {
-                let terms = DistrictPurchaseTerms {
-                    speed_percent: speed,
-                    ..standard
-                };
-                assert_eq!(
-                    terms.cost(10_001, currency, StartEra::Ancient),
-                    Some(existing * speed as i32 / 100)
-                );
-                assert_eq!(
-                    DistrictPurchaseTerms {
-                        city_percent: 0,
-                        ..terms
-                    }
-                    .cost(10_001, currency, StartEra::Ancient),
-                    Some(0)
-                );
-            }
-            assert_eq!(
-                DistrictPurchaseTerms {
-                    speed_percent: 300,
-                    city_percent: i32::MAX,
-                    ..standard
-                }
-                .cost(i32::MAX, currency, StartEra::Ancient),
-                Some(i32::MAX)
-            );
-        }
+    fn district_purchase_rounds_scaled_cost_in_the_governors_currency() {
+        let legacy = serde_json::json!({
+            "currency": Currency::Gold,
+            "governor_percent": 73,
+            "city_percent": 100,
+            "speed_percent": 300,
+        });
+        let gold: DistrictPurchaseTerms = serde_json::from_value(legacy).unwrap();
+        assert_eq!(gold.cost(10_001, Currency::Gold), Some(40_000));
+        assert_eq!(gold.cost(10_001, Currency::Faith), None);
+        let faith = DistrictPurchaseTerms {
+            currency: Currency::Faith,
+            city_percent: 100,
+        };
+        assert_eq!(faith.cost(10_001, Currency::Faith), Some(20_000));
+        assert_eq!(faith.cost(10_001, Currency::Gold), None);
     }
 }

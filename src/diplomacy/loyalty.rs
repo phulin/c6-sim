@@ -13,7 +13,7 @@ use crate::{
     query::{self, CityYieldFacts, city_yield_facts},
     rules::{AttackMode, Domain, UnitAcquisition, UnitClass},
 };
-use std::{cell::OnceCell, cmp::Reverse, collections::BTreeSet};
+use std::{cell::OnceCell, cmp::Reverse};
 
 const LOYALTY_SCALE: i32 = City::LOYALTY_SCALE;
 const MAX_LOYALTY: i32 = City::MAX_LOYALTY_UNITS;
@@ -757,43 +757,6 @@ pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: 
     }) {
         crate::lifecycle::eliminate_player(rules, game, owner);
     }
-}
-
-fn authored_revolt_plots(rules: &Ruleset, game: &Game, city: CityId, state: &City) -> Vec<PlotId> {
-    let owner = state.owner;
-    let blocked: BTreeSet<_> = game
-        .units
-        .iter()
-        .filter(|(id, unit)| {
-            state.territory.contains(&unit.plot)
-                && query::occupancy_blocks(
-                    query::OccupancyLayer::LandCombat,
-                    query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked),
-                    unit.owner == owner,
-                    crate::espionage::is_covert_unit(game, *id),
-                )
-        })
-        .map(|(_, unit)| unit.plot)
-        .collect();
-    let mut slots: Vec<_> = state
-        .territory
-        .iter()
-        .copied()
-        .filter_map(|plot| {
-            let tile = game.board.get(plot)?;
-            let distance = game.board.distance(state.plot, plot)?;
-            (distance <= 3
-                && tile.owner == Some(owner)
-                && tile.city.is_none_or(|other| other == city)
-                && query::is_passable_land(tile)
-                && crate::geography::passable(game, plot)
-                && !crate::fortifications::blocks_entry(game, owner, plot)
-                && !blocked.contains(&plot))
-            .then_some((distance, plot))
-        })
-        .collect();
-    slots.sort_unstable();
-    slots.into_iter().take(2).map(|(_, plot)| plot).collect()
 }
 
 enum LoyaltyTransfer {

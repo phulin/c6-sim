@@ -95,8 +95,7 @@ fn science_percent(rules: &Ruleset, game: &Game, actor: PlayerId, definitions: i
         + i64::from(crate::diplomacy::alliance_science_percent(game, actor))
         + i64::from(ordinary_content::policy_empire_science_percent(
             rules, game, actor,
-        ))
-        + i64::from(authored_difficulty_percent(rules, game, actor)))
+        )))
     .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
@@ -120,15 +119,8 @@ fn culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId, definitions: i
     (definitions
         + i64::from(ordinary_content::policy_empire_culture_percent(
             rules, game, actor,
-        ))
-        + i64::from(authored_difficulty_percent(rules, game, actor)))
+        )))
     .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
-fn authored_difficulty_percent(_rules: &Ruleset, _game: &Game, _actor: PlayerId) -> i32 {
-    {
-        return 0;
-    }
 }
 
 /// Clamp aggregate hundredths, apply the national factor once, truncate, then saturate.

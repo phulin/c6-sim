@@ -8,7 +8,6 @@ pub(crate) struct Plan {
 }
 
 enum ChargeUse {
-    Authored,
     SpendMovement,
     KeepMovement,
     Retire,
@@ -88,11 +87,6 @@ pub(crate) fn prepare(
 pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {
     clear_fallout(game, plan.plot);
     crate::resources::reconcile_luxury_amenities(rules, game);
-    if matches!(plan.charge_use, ChargeUse::Authored) {
-        workers::consume_charge(rules, game, plan.unit);
-        return complete_operation(rules, game, Vec::new());
-    }
-
     let unit = game.units.get_mut(plan.unit).unwrap();
     unit.charges -= 1;
     unit.resume_attention();
@@ -102,7 +96,6 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String>
         ChargeUse::Retire => {
             crate::lifecycle::retire_stock_worker(rules, game, plan.unit);
         }
-        ChargeUse::Authored => unreachable!("authored charge use settled separately"),
     }
     let mut events = vec!["Cleared contamination".into()];
     events.extend(reconcile(rules, game));

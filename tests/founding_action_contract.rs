@@ -32,7 +32,7 @@ fn hidden_city_fixture() -> (Simulator, UnitId) {
     fixture_with_rules(stock_ruleset(), Some(SIGHT_HILL))
 }
 
-fn authored_fixture() -> (Simulator, UnitId) {
+fn configured_founding_fixture() -> (Simulator, UnitId) {
     let mut rules = stock_ruleset();
     fixture_with_rules(rules, None)
 }
@@ -1191,14 +1191,14 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
 }
 
 #[test]
-fn authored_founding_replaces_foreign_first_ring_plots_in_distance_and_id_order() {
-    let (mut sim, settler) = authored_fixture();
+fn founding_replaces_foreign_first_ring_plots_without_taking_owned_plots() {
+    let (mut sim, settler) = configured_founding_fixture();
     let at = |q, r| sim.game.board.id_at(Hex { q, r }).unwrap();
     let site = at(5, 5);
     let foreign_center = at(9, 5);
     let foreign_first_ring = [at(6, 5), at(6, 4)];
     let foreign_second_ring = at(5, 3);
-    let replacements = [at(6, 3), at(7, 3)];
+    let replacements = [PlotId(150), PlotId(260)];
     sim.game.units.get_mut(settler).unwrap().plot = site;
     let foreign_city = city(&mut sim, foreign_center);
     for plot in foreign_first_ring
@@ -1218,7 +1218,11 @@ fn authored_founding_replaces_foreign_first_ring_plots_in_distance_and_id_order(
         .chain(replacements)
         .collect();
 
-    let rng = serde_json::to_value(&sim.game.rng).unwrap();
+    let mut replay = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    replay.execute(ACTOR, command(settler)).unwrap();
     sim.execute(ACTOR, command(settler)).unwrap();
 
     let founded = sim.game.board.get(site).unwrap().city.unwrap();
@@ -1233,19 +1237,22 @@ fn authored_founding_replaces_foreign_first_ring_plots_in_distance_and_id_order(
     for plot in expected {
         assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(ACTOR));
     }
-    assert_eq!(serde_json::to_value(&sim.game.rng).unwrap(), rng);
+    assert_eq!(
+        serde_json::to_value(&sim.game.rng).unwrap(),
+        serde_json::to_value(&replay.game.rng).unwrap()
+    );
 }
 
 #[test]
-fn authored_founding_replaces_clipped_directions_and_applies_start_era_bonus() {
+fn founding_replaces_clipped_directions_and_applies_start_era_bonus() {
     for wrap_x in [false, true] {
-        let (mut sim, settler) = authored_fixture();
+        let (mut sim, settler) = configured_founding_fixture();
         sim.game.board.wrap_x = wrap_x;
         sim.game.world.start_era = StartEra::Classical;
         sim.game.world.era = StartEra::Classical.era();
         let width = sim.game.board.width;
         let outer = if wrap_x {
-            vec![PlotId(2), PlotId(width - 2), PlotId(width + 1)]
+            vec![PlotId(width + 1), PlotId(2 * width), PlotId(2 * width + 1)]
         } else {
             vec![
                 PlotId(2),
@@ -1273,8 +1280,8 @@ fn authored_founding_replaces_clipped_directions_and_applies_start_era_bonus() {
 }
 
 #[test]
-fn authored_founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
-    let (mut sim, settler) = authored_fixture();
+fn founding_counts_foreign_tiles_once_when_directions_wrap_to_them() {
+    let (mut sim, settler) = configured_founding_fixture();
     sim.game.board = Board::new(
         2,
         8,
@@ -1286,7 +1293,7 @@ fn authored_founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
     );
     let site = PlotId(6);
     let foreign = PlotId(7);
-    let replacement = PlotId(2);
+    let replacements = [PlotId(3), PlotId(11)];
     let foreign_center = PlotId(14);
     sim.game.units.get_mut(settler).unwrap().plot = site;
     let foreign_city = city(&mut sim, foreign_center);
@@ -1298,7 +1305,8 @@ fn authored_founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
         .neighbors(site)
         .into_iter()
         .filter(|&plot| plot != foreign)
-        .chain([site, replacement])
+        .chain([site])
+        .chain(replacements)
         .collect();
 
     sim.execute(ACTOR, command(settler)).unwrap();
@@ -1308,9 +1316,9 @@ fn authored_founding_counts_a_foreign_tile_once_when_directions_wrap_to_it() {
 }
 
 #[test]
-fn authored_founding_replaces_only_as_many_gaps_as_neutral_plots_within_three_hexes() {
+fn founding_skips_neutral_plots_outside_the_eligible_claims() {
     for available in [None, Some(PlotId(3))] {
-        let (mut sim, settler) = authored_fixture();
+        let (mut sim, settler) = configured_founding_fixture();
         sim.game.board.wrap_x = false;
         let beyond_radius = PlotId(sim.game.board.width * 4);
         let foreign_center = PlotId(4);
@@ -1338,7 +1346,6 @@ fn authored_founding_replaces_only_as_many_gaps_as_neutral_plots_within_three_he
             .neighbors(SITE)
             .into_iter()
             .chain([SITE])
-            .chain(available)
             .collect();
 
         sim.execute(ACTOR, command(settler)).unwrap();

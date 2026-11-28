@@ -331,13 +331,14 @@ fn stock_anarchy_spends_research_overflow_without_fresh_city_income() {
 }
 
 #[test]
-fn authored_cultural_alliance_shares_the_partner_city_subtotal() {
+fn cultural_alliance_adds_to_recurring_culture_without_changing_local_yields() {
     let (mut sim, recipient) = fixture();
     let donor_cities = [partner_city(&mut sim.game), partner_city(&mut sim.game)];
     sim.game.world.difficulty = Some(DifficultySettings {
         level: GameDifficulty::Deity,
         human_player: C,
     });
+    let recurring_at_level_one = recurring_culture(&sim, A);
     alliance(&mut sim.game).experience = 24_000;
 
     let local = query::city_yields(&sim.rules, &sim.game, recipient).culture;
@@ -346,9 +347,10 @@ fn authored_cultural_alliance_shares_the_partner_city_subtotal() {
         .into_iter()
         .sum::<i32>();
     assert!(donor_culture > 0);
+    assert!(recurring_culture(&sim, A) > recurring_at_level_one);
     assert_eq!(
-        recurring_culture(&sim, A),
-        (local + donor_culture / 10) * 140 / 100
+        query::city_yields(&sim.rules, &sim.game, recipient).culture,
+        local
     );
 }
 
