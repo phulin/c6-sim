@@ -192,12 +192,16 @@ fn stock_raze_grievances_follow_free_city_ownership_independently_of_the_founder
 }
 #[test]
 fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
+    let (mut origin, _, c, d1, d2) = fixture();
+    origin.game.systems.npc.villages.clear();
     for old_steel in [false, true] {
         for new_steel in [false, true] {
             for tier in 0..=4 {
                 for depleted in [false, true] {
-                    let (mut s, _, c, d1, d2) = fixture();
-                    s.game.systems.npc.villages.clear();
+                    let mut s = Simulator {
+                        rules: origin.rules.clone(),
+                        game: origin.game.clone(),
+                    };
                     walls(&mut s.game, c, tier);
                     // Tsikhe is normalized using the real owner/replacement graph during transfer.
                     if tier == 4 {

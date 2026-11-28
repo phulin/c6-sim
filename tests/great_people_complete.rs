@@ -842,11 +842,12 @@ fn every_official_roster_entry_has_nonempty_executable_ability() {
 }
 #[test]
 fn every_noncreator_can_activate_its_real_effect_family() {
+    let (r, origin, c) = fixture();
     for d in culture::roster()
         .iter()
         .filter(|d| matches!(d.ability, Ability::Effects(_)))
     {
-        let (r, mut g, c) = fixture();
+        let mut g = origin.clone();
         let mut target = Target::City(c);
         let mut plot = PlotId(65);
         let Ability::Effects(effects) = &d.ability else {
