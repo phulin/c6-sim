@@ -273,10 +273,6 @@ fn era_freebies_and_saved_completions_preserve_existing_reward_totals() {
 #[test]
 fn editable_rewards_are_scoped_to_their_research_tree() {
     let mut rules = Ruleset::stock();
-    rules.technologies.insert(
-        ResearchKey::Civic(CivicId::Mysticism),
-        rules.civics[&ResearchKey::Civic(CivicId::Mysticism)].clone(),
-    );
     rules.research_completion_rewards.civics.insert(
         ResearchKey::Civic(CivicId::Mysticism),
         ResearchCompletionReward {
@@ -285,13 +281,23 @@ fn editable_rewards_are_scoped_to_their_research_tree() {
         },
     );
     let mut game = game(&rules, StartEra::Ancient);
+    assert_eq!(
+        grant_research(
+            &rules,
+            &mut game,
+            ACTOR,
+            &ResearchKey::Civic(CivicId::Mysticism),
+            false,
+        ),
+        Err("research belongs to the other tree".into())
+    );
 
     assert!(
         grant_research(
             &rules,
             &mut game,
             ACTOR,
-            &ResearchKey::Civic(CivicId::Mysticism),
+            &ResearchKey::Technology(TechnologyId::Pottery),
             false
         )
         .unwrap()
