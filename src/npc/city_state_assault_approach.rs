@@ -1,7 +1,8 @@
 //! Arrival and deadline for the City-State City Assault Approach phase.
 
 use super::city_state_assault::{
-    ApproachHold, AssaultTeam, CityAssault, begin_approach_evaluation, finish_approach_evaluation,
+    ApproachHold, AssaultStage, AssaultTeam, CityAssault, begin_approach_evaluation,
+    finish_approach_evaluation, store_rally_hold,
 };
 use crate::{
     content::STOCK_RULESET_ID,
@@ -40,6 +41,70 @@ pub(crate) struct ApproachTeam<'a> {
     pub(crate) ready: bool,
     pub(crate) eligible: &'a [UnitId],
     pub(crate) new_units: &'a [UnitId],
+}
+
+pub(super) fn evaluate_rally(
+    game: &mut Game,
+    owner: PlayerId,
+    new_units: &[UnitId],
+) -> Option<bool> {
+    let assault = game.systems.npc.city_state_assaults.active(owner)?;
+    if assault.stage != AssaultStage::Preparing || !assault.rally.is_owned_city(game, owner) {
+        return None;
+    }
+    let target = assault.rally.plot;
+    let roster = &assault.land_members;
+    let locate = |id| locate_member(game, owner, roster, id, target);
+    let mut held = assault
+        .rally_hold
+        .as_ref()
+        .filter(|hold| hold.target == target)
+        .map_or_else(Vec::new, |hold| hold.units.clone());
+    held.extend(new_units.iter().copied().filter(|id| roster.contains(id)));
+    let mut active = roster
+        .iter()
+        .copied()
+        .filter(|id| !held.contains(id))
+        .filter_map(locate)
+        .collect::<Vec<_>>();
+    active.sort_by_key(|unit| unit.distance);
+    if active.first().is_none_or(|unit| !unit.in_range())
+        && let Some((entry, promoted)) = held
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(entry, id)| Some((entry, locate(id)?)))
+            .filter(|(_, unit)| active.is_empty() || unit.in_range())
+            .min_by_key(|(_, unit)| unit.distance)
+    {
+        held.remove(entry);
+        active.insert(0, promoted);
+    }
+
+    let cluster = approach_cluster(game, &active, true);
+    let mut arrived = !cluster.is_empty() && active.len() - cluster.len() < cluster.len();
+    held.retain(|&id| {
+        let Some(unit) = locate(id) else {
+            return false;
+        };
+        if cluster
+            .iter()
+            .any(|member| nearby(game, member.plot, unit.plot))
+        {
+            return false;
+        }
+        arrived |= unit.in_range();
+        true
+    });
+    store_rally_hold(
+        game,
+        owner,
+        (!held.is_empty()).then_some(ApproachHold {
+            target,
+            units: held,
+        }),
+    );
+    Some(arrived)
 }
 
 /// Evaluate once per controller pass, before executing any orders for that pass.

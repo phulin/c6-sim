@@ -63,6 +63,8 @@ pub(super) fn advance_activation(
         return;
     }
     let actor = game.active_player;
+    let assault_members =
+        crate::npc::city_state_assault_behavior::controlled_land_members(rules, game, actor);
     let mut units: Vec<_> = game
         .players
         .get(actor)
@@ -73,6 +75,7 @@ pub(super) fn advance_activation(
                 .get(id)
                 .is_some_and(|u| u.standing_order.automates_movement())
                 && !game.systems.npc.city_state_defenses.contains_member(id)
+                && !assault_members.contains(&id)
         })
         .collect();
     units.sort_unstable();
@@ -86,6 +89,19 @@ pub(super) fn execute_city_defense_order(
     game: &mut Game,
     actor: PlayerId,
     command: Command,
+    events: &mut Vec<String>,
+    publication: &mut PublicationState,
+) -> bool {
+    // The nearby attack node handles combat for City Defense.
+    execute_operation_order(rules, game, actor, command, false, events, publication)
+}
+
+pub(super) fn execute_operation_order(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    command: Command,
+    allow_route_attack: bool,
     events: &mut Vec<String>,
     publication: &mut PublicationState,
 ) -> bool {
@@ -113,10 +129,9 @@ pub(super) fn execute_city_defense_order(
     publication.start(game, &changes);
     events.extend(actions::apply(rules, game, actor, action, None).events);
     if let Some((unit, destination)) = route {
-        // The nearby attack node handles combat for City Defense.
         game.units.get_mut(unit).unwrap().standing_order = StandingOrder::MoveTo {
             destination,
-            allow_attack: false,
+            allow_attack: allow_route_attack,
         };
         advance(rules, game, unit, events, publication);
     }
@@ -621,4 +636,78 @@ fn stop(game: &mut Game, id: UnitId, reason: &str, events: &mut Vec<String>) {
     };
     unit.resume_attention();
     events.push(message);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        model::{PlayerKind, Unit},
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn checked_operation_orders_set_attack_intent_even_when_movement_is_exhausted() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game
+            .players
+            .iter()
+            .find_map(|(id, player)| (player.kind == PlayerKind::CityState).then_some(id))
+            .unwrap();
+        game.active_player = actor;
+        let (start, destination) = game
+            .board
+            .ids()
+            .find_map(|plot| {
+                if !crate::query::is_passable_land(game.board.get(plot)?) {
+                    return None;
+                }
+                let next = game.board.neighbors(plot).into_iter().find(|&neighbor| {
+                    game.board
+                        .get(neighbor)
+                        .is_some_and(crate::query::is_passable_land)
+                })?;
+                Some((plot, next))
+            })
+            .unwrap();
+        let tile = game.board.get(destination).unwrap().clone();
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .known_plots
+            .insert(destination, tile);
+        let unit = crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: actor,
+                kind: "warrior".into(),
+                hp: 100,
+                plot: start,
+                movement: crate::MovementPoints::ZERO,
+                ..Unit::default()
+            },
+        );
+        let mut events = Vec::new();
+        let mut publication = PublicationState::default();
+        for allow_attack in [false, true] {
+            assert!(execute_operation_order(
+                &rules,
+                &mut game,
+                actor,
+                Command::MoveTo { unit, destination },
+                allow_attack,
+                &mut events,
+                &mut publication,
+            ));
+            assert_eq!(game.units.get(unit).unwrap().plot, start);
+            assert_eq!(
+                game.units.get(unit).unwrap().standing_order,
+                StandingOrder::MoveTo {
+                    destination,
+                    allow_attack
+                }
+            );
+        }
+    }
 }

@@ -372,9 +372,9 @@ fn begin_activation(
     compiled: Option<ActivationRules<'_, '_>>,
 ) -> bool {
     use crate::npc::{
-        city_state_assault_activation as assault, city_state_assault_knowledge as knowledge,
-        city_state_assault_trade as trade, city_state_assault_war_score as war_score,
-        city_state_defense as defense,
+        city_state_assault_activation as assault, city_state_assault_behavior as assault_behavior,
+        city_state_assault_knowledge as knowledge, city_state_assault_trade as trade,
+        city_state_assault_war_score as war_score, city_state_defense as defense,
     };
 
     if finish_after_pending_stock_victory(game) {
@@ -428,6 +428,7 @@ fn begin_activation(
     // Military and CityBuild read the earlier Targets knowledge after owner
     // Production has delivered its completion notifications.
     let assault_candidate = assault::freeze_candidate(rules, game, actor);
+    let possible_assault_backup = assault_behavior::possible_backup(game, actor, assault_candidate);
     crate::npc::opening_combat::freeze_city_build(rules, game, actor);
     // Economic publishes its Gold bonus after Military has read the previous one.
     if let Some(StockTreasuryIncomeQ8(income_q8)) = stock_treasury_income {
@@ -481,6 +482,8 @@ fn begin_activation(
             settle_city_state_improvements(rules, game, actor, events, compiled);
             defense::start_from_city_build(rules, game, actor);
             assault::start_from_candidate(game, actor, assault_candidate);
+            let assault_activation =
+                assault_behavior::read_activation(rules, game, actor, possible_assault_backup);
             if defense::has_active_operation(game, actor) {
                 let mut publication = super::events::PublicationState::default();
                 defense::run_behavior(rules, game, actor, |game, command| {
@@ -493,6 +496,26 @@ fn begin_activation(
                         &mut publication,
                     )
                 });
+            }
+            let mut publication = super::events::PublicationState::default();
+            if let Err(reason) = assault_behavior::run_behavior(
+                rules,
+                game,
+                actor,
+                assault_activation,
+                |game, command, allow_route_attack| {
+                    super::routes::execute_operation_order(
+                        rules,
+                        game,
+                        actor,
+                        command,
+                        allow_route_attack,
+                        events,
+                        &mut publication,
+                    )
+                },
+            ) {
+                events.push(format!("City-State City Assault: {reason}"));
             }
         }
     }

@@ -512,6 +512,8 @@ mod tests {
             }
             game.systems.tactics.strongest_melee.insert(OWNER, 20);
             game.systems.tactics.strongest_melee.insert(ENEMY, 20);
+            // Exercise startup against an empty target without a Palace defense bonus.
+            game.players.get_mut(ENEMY).unwrap().palace_pillaged = true;
             game.players.get_mut(OWNER).unwrap().met.insert(ENEMY);
             game.players.get_mut(ENEMY).unwrap().met.insert(OWNER);
             let mut sim = Simulator::new(rules, game).unwrap();
@@ -673,7 +675,7 @@ mod tests {
         assert_eq!(expected.rally.city, f.origin);
         assert_eq!(expected.enemy, ENEMY);
         assert_eq!(expected.trigger_value, candidate.capture_value_q8 >> 8);
-        assert!(expected.land_members.is_empty());
+        assert_eq!(expected.land_members.len(), 3);
         f.reload();
         assert_eq!(f.active(), Some(&expected));
     }

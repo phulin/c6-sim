@@ -23,7 +23,7 @@ pub(crate) fn execute(
     owner: PlayerId,
     decision: ApproachDecision,
     ready_without_leader_tag: bool,
-    mut execute_order: impl FnMut(&mut Game, Command) -> bool,
+    execute_order: impl FnMut(&mut Game, Command) -> bool,
 ) {
     use ApproachReason::{Actual, Deadline, InvalidTarget, Predicted, StillApproaching};
 
@@ -47,7 +47,29 @@ pub(crate) fn execute(
     let target = assault.target.plot;
     let land = assault.land_members.clone();
     let naval = assault.naval_members.clone();
-    for &id in land.iter().chain(naval.iter().flatten()) {
+    execute_move(
+        rules,
+        game,
+        owner,
+        target,
+        &land,
+        naval.as_deref().unwrap_or_default(),
+        decision.reason == Actual && ready_without_leader_tag,
+        execute_order,
+    );
+}
+
+pub(super) fn execute_move(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    target: PlotId,
+    land: &[UnitId],
+    naval: &[UnitId],
+    suppress_movement: bool,
+    mut execute_order: impl FnMut(&mut Game, Command) -> bool,
+) {
+    for &id in land.iter().chain(naval) {
         if let Some(unit) = game.units.get_mut(id)
             && unit.owner == owner
             && unit.standing_order.automates_movement()
@@ -55,12 +77,13 @@ pub(crate) fn execute(
             unit.resume_attention();
         }
     }
-    if decision.reason == Actual && ready_without_leader_tag {
+    if suppress_movement {
         return;
     }
 
     let mut movers: Vec<_> = land
-        .into_iter()
+        .iter()
+        .copied()
         .filter_map(|id| {
             let unit = game.units.get(id)?;
             let def = rules.units.get_kind(&unit.kind)?;
@@ -187,8 +210,8 @@ fn move_destination(
             best = Some((rank, plot));
         }
     });
-    best.map(|(_, plot)| plot)
-        .filter(|&plot| plot != mover.plot)
+    let destination = best.map_or(target, |(_, plot)| plot);
+    (destination != mover.plot).then_some(destination)
 }
 
 #[cfg(test)]

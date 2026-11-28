@@ -26,6 +26,8 @@ pub(crate) struct CityAssault {
     /// Stock uses the absolute turn and treats zero as uninitialized.
     #[serde(default)]
     approach_started_turn: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rally_hold: Option<ApproachHold>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) approach_holds: BTreeMap<AssaultTeam, ApproachHold>,
     pub(crate) land_members: Vec<UnitId>,
@@ -39,7 +41,7 @@ pub(crate) enum AssaultTeam {
     Naval,
 }
 
-/// Held members retained by the Approach control node for one target.
+/// Held members retained by a Move control node for one target.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct ApproachHold {
     pub(crate) target: PlotId,
@@ -147,6 +149,7 @@ pub(crate) fn register(game: &mut Game, owner: PlayerId, candidate: AssaultCandi
             stage: AssaultStage::Preparing,
             trigger_value: candidate.capture_value_q8 >> 8,
             approach_started_turn: 0,
+            rally_hold: None,
             approach_holds: BTreeMap::new(),
             land_members: Vec::new(),
             naval_members,
@@ -160,7 +163,22 @@ pub(crate) fn set_stage(game: &mut Game, owner: PlayerId, stage: AssaultStage) -
         return false;
     };
     assault.stage = stage;
+    if stage != AssaultStage::Preparing {
+        assault.rally_hold = None;
+    }
     true
+}
+
+pub(crate) fn store_rally_hold(game: &mut Game, owner: PlayerId, hold: Option<ApproachHold>) {
+    let assault = game
+        .systems
+        .npc
+        .city_state_assaults
+        .0
+        .get_mut(&owner)
+        .unwrap();
+    debug_assert_eq!(assault.stage, AssaultStage::Preparing);
+    assault.rally_hold = hold;
 }
 
 pub(crate) fn begin_approach_evaluation(game: &mut Game, owner: PlayerId) -> Option<u32> {
@@ -312,6 +330,9 @@ pub(super) fn valid(game: &Game) -> bool {
         .all(|(&owner, assault)| {
             valid_opponents(game, owner, assault.enemy)
                 && assault.approach_started_turn <= game.turn
+                && assault.rally_hold.as_ref().is_none_or(|hold| {
+                    assault.stage == AssaultStage::Preparing && hold.target == assault.rally.plot
+                })
                 && assault.approach_holds.iter().all(|(&team, hold)| {
                     assault.members(team).is_some() && game.board.get(hold.target).is_some()
                 })
