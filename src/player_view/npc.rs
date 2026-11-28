@@ -55,6 +55,16 @@ impl PlayerView<'_> {
             && workers::capabilities(self.rules, unit).repair
     }
 
+    pub(crate) fn npc_assigned_city_defender(&self, unit: UnitId) -> bool {
+        self.kind() == PlayerKind::CityState
+            && self
+                .game
+                .systems
+                .npc
+                .city_state_defenses
+                .contains_member(unit)
+    }
+
     /// Whether the plot currently shows a Tribal Village.
     pub fn visible_tribal_village(&self, plot: PlotId) -> bool {
         self.movement_facts().visible_village(plot)

@@ -436,7 +436,23 @@ fn begin_activation(
             compiled.map(|(research, _)| research),
         );
         if game.world.winner.is_none() {
+            use crate::npc::city_state_defense as defense;
+
             settle_city_state_improvements(rules, game, actor, events, compiled);
+            defense::start_from_city_build(rules, game, actor);
+            if defense::has_active_operation(game, actor) {
+                let mut publication = super::events::PublicationState::default();
+                defense::run_behavior(rules, game, actor, |game, command| {
+                    super::routes::execute_city_defense_order(
+                        rules,
+                        game,
+                        actor,
+                        command,
+                        events,
+                        &mut publication,
+                    )
+                });
+            }
         }
     }
     if stock {

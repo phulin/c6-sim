@@ -70,12 +70,46 @@ pub(super) fn advance_activation(
             game.units
                 .get(id)
                 .is_some_and(|u| u.standing_order.automates_movement())
+                && !game.systems.npc.city_state_defenses.contains_member(id)
         })
         .collect();
     units.sort_unstable();
     for unit in units {
         advance(rules, game, unit, events, publication);
     }
+}
+
+pub(super) fn execute_city_defense_order(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    command: Command,
+    events: &mut Vec<String>,
+    publication: &mut PublicationState,
+) -> bool {
+    if blocked(rules, game) {
+        return false;
+    }
+    let changes = publication.command(rules, game, actor, &command);
+    let route = match command {
+        Command::MoveTo { unit, destination } => Some((unit, destination)),
+        _ => None,
+    };
+    let Ok(action) = actions::prepare(rules, game, actor, command, None) else {
+        return false;
+    };
+    publication.start(game, &changes);
+    events.extend(actions::apply(rules, game, actor, action, None).events);
+    if let Some((unit, destination)) = route {
+        // The nearby attack node handles combat for City Defense.
+        game.units.get_mut(unit).unwrap().standing_order = StandingOrder::MoveTo {
+            destination,
+            allow_attack: false,
+        };
+        advance(rules, game, unit, events, publication);
+    }
+    publication.publish(rules, game, events, None, changes);
+    true
 }
 
 pub(super) fn advance(

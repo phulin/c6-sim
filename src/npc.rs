@@ -2,6 +2,7 @@
 mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
+pub(crate) mod city_state_defense;
 pub(crate) mod city_state_improvements;
 pub(crate) mod city_state_threat;
 pub(crate) mod free_cities;
@@ -26,6 +27,7 @@ pub(crate) use camps::{
     seed_villages,
 };
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub use city_state_defense::CityStateDefenses;
 pub use city_state_threat::CityStateThreats;
 pub use opening_combat::OpeningCombatKnowledge;
 pub(crate) use operations::on_pillage;
@@ -179,6 +181,8 @@ pub struct State {
     /// Threat decisions published by the last CityBuild activation.
     #[serde(default, skip_serializing_if = "CityStateThreats::is_empty")]
     pub city_state_threats: CityStateThreats,
+    #[serde(default, skip_serializing_if = "CityStateDefenses::is_empty")]
+    pub city_state_defenses: CityStateDefenses,
 }
 
 impl State {
@@ -285,6 +289,7 @@ pub(crate) fn reconcile_with_mission_validation(
             });
         }
     }
+    city_state_defense::reconcile(game);
     operations::reconcile(game);
     scout_reports::reconcile(game);
 }
@@ -298,6 +303,9 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
     }
     if !game.systems.npc.city_state_improvements.valid(game) {
         return Err("invalid City-State improvement plan".into());
+    }
+    if !city_state_defense::valid(game) {
+        return Err("invalid City-State City Defense operation".into());
     }
     let land = |plot| {
         game.board

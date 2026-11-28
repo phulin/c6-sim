@@ -85,6 +85,7 @@ impl NpcPolicy {
                     && unit_ready(&facts, id)
                     && !view.npc_assigned_builder(id)
                     && !view.npc_spent_free_city_defender(id)
+                    && !view.npc_assigned_city_defender(id)
             })
             .collect();
         units.sort_unstable_by_key(|(id, _)| *id);
