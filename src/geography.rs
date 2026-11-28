@@ -1731,6 +1731,7 @@ pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
         None,
         &BTreeSet::new(),
         &BTreeSet::new(),
+        None,
     );
 }
 
@@ -1811,6 +1812,10 @@ fn visible_continents<'a>(
     })
 }
 
+/// Sight already checked against the continent stamps in an exclusive decision
+/// session. The stamps are assigned during map setup.
+pub(crate) type SurveyedContinentSight = BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>;
+
 pub(crate) fn refresh_discoveries_with_passage(
     rules: &Ruleset,
     game: &mut Game,
@@ -1818,6 +1823,7 @@ pub(crate) fn refresh_discoveries_with_passage(
     passage: Option<&crate::visibility::PassageSight>,
     passage_players: &BTreeSet<PlayerId>,
     journey_sight: &BTreeSet<PlotId>,
+    mut surveyed: Option<&mut SurveyedContinentSight>,
 ) {
     refresh_city_effects(game);
     let sources = UnitGiftSources::new(game);
@@ -1890,22 +1896,47 @@ pub(crate) fn refresh_discoveries_with_passage(
             .saturating_sub(knowledge.continents.len());
         if needs_home || remaining > 0 {
             let mut first_seen = None;
-            let seen = std::iter::once(&*p.visible)
-                .chain(journey)
-                .flat_map(|plots| visible_continents(&geography.continents, plots));
-            for id in seen {
+            // An ocean start can still need the lowest visible continent as
+            // home. A journey also checks its observed plots in full.
+            let previous = surveyed
+                .as_deref()
+                .filter(|_| !needs_home && journey.is_none())
+                .and_then(|surveyed| surveyed.get(&actor));
+            let same_sight =
+                previous.is_some_and(|previous| std::ptr::eq(&**previous, &*p.visible));
+            let mut discover = |id| {
                 if needs_home && first_seen.is_none_or(|first| id < first) {
                     first_seen = Some(id);
                 }
-                if !knowledge.continents.contains(&id) {
-                    new_continents.insert(id);
-                    if !needs_home && new_continents.len() == remaining {
-                        break;
-                    }
+                !knowledge.continents.contains(&id)
+                    && new_continents.insert(id)
+                    && !needs_home
+                    && new_continents.len() == remaining
+            };
+            if let Some(previous) = previous {
+                if !same_sight {
+                    p.visible
+                        .difference(previous)
+                        .filter_map(|plot| geography.continents.get(plot).copied())
+                        .any(discover);
                 }
+            } else {
+                std::iter::once(&*p.visible)
+                    .chain(journey)
+                    .flat_map(|plots| visible_continents(&geography.continents, plots))
+                    .any(&mut discover);
             }
             // Ocean starts may first see a continent without standing on land.
             knowledge.home_continent = knowledge.home_continent.or(first_seen);
+            // Only remember a complete survey. A scan can stop as soon as
+            // it accounts for every remaining continent.
+            if !same_sight
+                && knowledge.home_continent.is_some()
+                && new_continents.len() < remaining
+                && let Some(surveyed) = surveyed.as_deref_mut()
+            {
+                surveyed.insert(actor, p.visible.clone());
+            }
         }
         let home = knowledge.home_continent;
         for id in new_continents {
@@ -2341,6 +2372,72 @@ mod tests {
                 .next()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn surveyed_sight_preserves_home_journey_and_new_continent_discoveries() {
+        let rules = Ruleset::stock();
+        let mut managed = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = managed.active_player;
+        managed.units = UnitStore::new();
+        managed.cities = Default::default();
+        for (_, player) in managed.players.iter_mut() {
+            player.units.clear();
+            player.cities.clear();
+            player.capital = None;
+        }
+        managed.systems.geography = State {
+            continents: BTreeMap::from([
+                (PlotId(1), ContinentId(2)),
+                (PlotId(2), ContinentId(1)),
+                (PlotId(3), ContinentId(3)),
+                (PlotId(4), ContinentId(4)),
+                (PlotId(5), ContinentId(5)),
+            ]),
+            continent_names: (1..=5)
+                .map(|id| (ContinentId(id), id.to_string()))
+                .collect(),
+            ..State::default()
+        };
+        let mut oracle = managed.clone();
+        let mut surveyed = SurveyedContinentSight::new();
+        for (visible, journey) in [
+            (&[1, 2][..], &[][..]),
+            (&[1, 2, 4][..], &[][..]),
+            (&[1, 2, 4][..], &[][..]),
+            (&[2, 4][..], &[3][..]),
+            (&[2, 4, 5][..], &[][..]),
+        ] {
+            let plots: BTreeSet<_> = visible.iter().copied().map(PlotId).collect();
+            let passage_players = if journey.is_empty() {
+                BTreeSet::new()
+            } else {
+                BTreeSet::from([actor])
+            };
+            let journey = journey.iter().copied().map(PlotId).collect();
+            for (game, cache) in [(&mut managed, Some(&mut surveyed)), (&mut oracle, None)] {
+                let player = game.players.get_mut(actor).unwrap();
+                if *player.visible != plots {
+                    player.visible = plots.clone().into();
+                }
+                refresh_discoveries_with_passage(
+                    &rules,
+                    game,
+                    vec![actor],
+                    None,
+                    &passage_players,
+                    &journey,
+                    cache,
+                );
+            }
+            assert_eq!(
+                serde_json::to_vec(&managed).unwrap(),
+                serde_json::to_vec(&oracle).unwrap()
+            );
+        }
+        let knowledge = &managed.systems.geography.knowledge[&actor];
+        assert_eq!(knowledge.home_continent, Some(ContinentId(1)));
+        assert_eq!(knowledge.continents.len(), 5);
     }
 
     #[test]

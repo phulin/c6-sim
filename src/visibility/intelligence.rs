@@ -362,6 +362,7 @@ pub(crate) struct Sites {
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
     ground_sight: Option<crate::geography::GroundSight>,
     published_cliffs: Option<PublishedCliffTopology>,
+    pub(super) surveyed_continents: Option<Box<crate::geography::SurveyedContinentSight>>,
     pub(super) tracks_plot_changes: bool,
 }
 

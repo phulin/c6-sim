@@ -1173,6 +1173,15 @@ fn refresh(
     if encountered_major {
         crate::culture::settle_authored_dominance(game);
     }
+    let surveyed_continents = (sites.tracks_plot_changes
+        && rules.id == crate::content::STOCK_RULESET_ID
+        && game.systems.geography.continent_names.len() > 1)
+        .then(|| {
+            sites
+                .surveyed_continents
+                .get_or_insert_with(Box::default)
+                .as_mut()
+        });
     crate::geography::refresh_discoveries_with_passage(
         rules,
         game,
@@ -1180,6 +1189,7 @@ fn refresh(
         passage,
         &passage_players,
         &journey_sight,
+        surveyed_continents,
     );
 }
 
