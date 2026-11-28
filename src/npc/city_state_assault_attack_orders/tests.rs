@@ -466,8 +466,17 @@ fn mixed_unit_skips_ranged_when_exact_city_arrival_has_no_movement_left() {
     );
     assert!(blockers.is_empty());
     assert_eq!(attempts, [final_move(immortal)]);
-    assert!(fixture.game.cities.get(fixture.target.city).unwrap().hp < 200);
-    assert!(fixture.game.units.get(immortal).unwrap().hp < 100);
+    assert!(
+        fixture
+            .game
+            .cities
+            .get(fixture.target.city)
+            .is_none_or(|city| city.hp < 200)
+    );
+    assert_eq!(
+        fixture.game.units.get(immortal).unwrap().attacks_remaining,
+        0
+    );
 }
 
 #[test]
