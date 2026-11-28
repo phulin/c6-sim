@@ -21,8 +21,12 @@ use crate::{
 use std::{borrow::Borrow, collections::BTreeSet};
 
 mod armed_advance;
+#[allow(dead_code, reason = "the City Assault planner will consume the forecast")]
+mod city_attack_forecast;
 mod combat_placement;
 mod forced_retreat;
+
+pub(crate) use city_attack_forecast::city_attack_forecast;
 
 pub(crate) fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
@@ -2530,6 +2534,70 @@ fn finish_direct_noncombat_melee(
     }
 }
 
+fn physical_attack_strength(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    stats: &query::UnitStats,
+    context: &crate::tactics::CombatContext,
+    owner: PlayerId,
+) -> i32 {
+    let attacker = game.units.get(id).expect("checked physical attacker");
+    let attacker_def = &rules.units[attacker.kind.as_str()];
+    let method = context.method;
+    let ranged = method != crate::tactics::AttackMethod::Melee;
+    let target = context.opponent;
+    let opponent = context.unit();
+    let plot = context.to;
+    let mut attack = if ranged {
+        if method == crate::tactics::AttackMethod::Bombard {
+            stats.bombard
+        } else {
+            stats.ranged
+        }
+    } else {
+        stats.melee
+    } + crate::tactics::combat_modifier(rules, game, id, context)
+        + super::combat_context::adjacency_modifier(rules, game, id, context);
+    if !ranged && !crate::tactics::amphibious(game, id) {
+        if attacker.embarked {
+            attack -= 10 * i32::from(!attacker_def.can_fight_while_embarked);
+        } else if !matches!(target, Some(AttackTarget::City(_)))
+            && game.board.is_river_crossing(attacker.plot, plot)
+        {
+            attack -= 5;
+        }
+    }
+    if let Some(enemy) = opponent {
+        attack += super::combat_context::class_modifier(rules, game, id, enemy);
+    }
+    let defender_domain = opponent
+        .and_then(|other| game.units.get(other))
+        .map(|unit| rules.units[unit.kind.as_str()].domain);
+    if method == crate::tactics::AttackMethod::Ranged
+        && attacker_def.class == crate::rules::UnitClass::Ranged
+        && (matches!(
+            target,
+            Some(AttackTarget::City(_) | AttackTarget::District(_))
+        ) || (attacker_def.domain == Domain::Land && defender_domain == Some(Domain::Sea)))
+    {
+        attack -= 17;
+    }
+    if method == crate::tactics::AttackMethod::Bombard
+        && attacker_def.class == crate::rules::UnitClass::Siege
+        && attacker_def.domain == Domain::Land
+        && defender_domain == Some(Domain::Land)
+    {
+        attack -= 17;
+    }
+    attack
+        + crate::diplomacy::visibility_combat_bonus(game, attacker.owner, owner)
+        + crate::diplomacy::alliance_combat_bonus(game, attacker.owner, owner)
+        + crate::civilization::enkidu::strength(rules, game, attacker.owner, owner)
+        + crate::civilization::complete::strength(rules, game, id, opponent, true, plot)
+        + crate::geography::combat_bonus_at(game, id, plot)
+}
+
 fn combat(
     rules: &Ruleset,
     game: &mut Game,
@@ -2594,7 +2662,7 @@ fn combat(
     let defender = defending_killer.unit.as_ref().map(|(_, u)| u.clone());
     let def = query::unit_stats(rules, game, id).unwrap();
     let ranged = method != crate::tactics::AttackMethod::Melee;
-    let (_, plot, _) = target_data(game, &target).unwrap();
+    let (owner, plot, _) = target_data(game, &target).unwrap();
     let melee_cost = if stock && !ranged {
         query::movement::melee_entry_cost(rules, game, id, plot)
             .expect("checked melee attack has a terrain entry cost")
@@ -2621,52 +2689,7 @@ fn combat(
         from: attacker.plot,
         to: plot,
     };
-    let mut attack = if ranged {
-        if method == crate::tactics::AttackMethod::Bombard {
-            def.bombard
-        } else {
-            def.ranged
-        }
-    } else {
-        def.melee
-    } + crate::tactics::combat_modifier(rules, game, id, &attack_ctx)
-        + super::combat_context::adjacency_modifier(rules, game, id, &attack_ctx);
-    if !ranged && !crate::tactics::amphibious(game, id) {
-        if attacker.embarked {
-            attack -= 10 * i32::from(!attacker_def.can_fight_while_embarked);
-        } else if !matches!(target, AttackTarget::City(_))
-            && game.board.is_river_crossing(attacker.plot, plot)
-        {
-            attack -= 5;
-        }
-    }
-    if let Some(enemy) = opponent {
-        attack += super::combat_context::class_modifier(rules, game, id, enemy);
-    }
-    let defender_domain = defender
-        .as_ref()
-        .map(|unit| rules.units[unit.kind.as_str()].domain);
-    if method == crate::tactics::AttackMethod::Ranged
-        && attacker_def.class == crate::rules::UnitClass::Ranged
-        && (matches!(target, AttackTarget::City(_) | AttackTarget::District(_))
-            || (attacker_def.domain == Domain::Land && defender_domain == Some(Domain::Sea)))
-    {
-        attack -= 17;
-    }
-    if method == crate::tactics::AttackMethod::Bombard
-        && attacker_def.class == crate::rules::UnitClass::Siege
-        && attacker_def.domain == Domain::Land
-        && defender_domain == Some(Domain::Land)
-    {
-        attack -= 17;
-    }
-    let (owner, plot, _) = target_data(game, &target).unwrap();
-    let attack = attack
-        + crate::diplomacy::visibility_combat_bonus(game, attacker.owner, owner)
-        + crate::diplomacy::alliance_combat_bonus(game, attacker.owner, owner)
-        + crate::civilization::enkidu::strength(rules, game, attacker.owner, owner)
-        + crate::civilization::complete::strength(rules, game, id, opponent, true, plot)
-        + crate::geography::combat_bonus_at(game, id, plot);
+    let attack = physical_attack_strength(rules, game, id, &def, &attack_ctx, owner);
     let defense = match &target {
         AttackTarget::Unit(t) => {
             let u = game.units.get(*t).unwrap();

@@ -5,6 +5,11 @@ pub(crate) mod defeat;
 mod harvest;
 pub(crate) mod workers;
 pub(crate) use crate::lifecycle::remove_unit;
+#[allow(
+    unused_imports,
+    reason = "the City Assault planner will consume the forecast"
+)]
+pub(crate) use actions::city_attack_forecast;
 pub(crate) use actions::{
     MovementAttempt, apply_move, blocking_obligations, blocking_obligations_with_rules,
     check_action_gate, obligations as observed_obligations, own_unit, replace_captured_civilian,

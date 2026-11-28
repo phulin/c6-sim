@@ -261,14 +261,20 @@ impl RolledDamagePlan {
         }
     }
 
+    /// Signed Garrison damage before applying the City's HP floor.
+    pub(crate) fn raw_inner_damage(&self) -> i32 {
+        self.inner_damage
+    }
+
     pub(crate) fn apply(self, game: &mut Game) -> RolledDamageResult {
+        let inner_damage = self.raw_inner_damage();
         RolledDamageResult {
-            inner_damage: self.inner_damage,
+            inner_damage,
             reduced_to_zero: apply_site_damage(
                 game,
                 &self.site,
                 self.outer_damage,
-                self.inner_damage,
+                inner_damage,
                 self.minimum_inner_hp,
             ),
         }
