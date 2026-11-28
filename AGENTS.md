@@ -10,4 +10,8 @@ All player decisions belong to external policies. NPC policies are explicit simu
 
 Root is sole coordinator and publisher. Use one fresh gpt-6.2-sol agent at medium reasoning effort with `fork_turns: "none"` for each implementation or research task. Give explicit owned files and coordinate schema changes. Root assigns each implementation subagent a checkout from the reusable worktree slots. Run Cargo in the assigned checkout and retain its target directory for incremental builds. Investigations can proceed without a worktree slot. Check git status before edits and commits, preserve concurrent edits, and commit only explicit owned paths with `git commit --only -m "message" -- paths...`. Do not stage or restore broadly. Root integrates changes on main and remains the sole publisher. Do not rewrite shared history.
 
+Set every poll and wait timeout to at least five minutes (300 seconds). Let the call return early when the operation completes or a relevant update arrives.
+
+Set `max_output_tokens` or `max_tokens`, whichever the tool supports for limiting returned output, to 10,000.
+
 Never run cargo fmt across the workspace. Format owned files only with `rustfmt --edition 2024 --config skip_children=true path...`. Write and run focused tests for the behavior you own from your assigned slot. Reuse its Cargo target directory and keep generated test files there. Root coordinates broader checks when needed. Avoid dependencies beyond serde and serde_json without concrete need. Keep deterministic ordering, checked command validation and serializable stable IDs. Rust model fields are public to implementation modules; engine commands validate caller inputs.
