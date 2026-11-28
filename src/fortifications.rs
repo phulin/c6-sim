@@ -238,6 +238,50 @@ pub(crate) fn damage_rolled(
     attacker: Option<(PlayerId, AttackMethod)>,
     hit: Damage<Option<CombatDamageRoll>>,
 ) -> RolledDamageResult {
+    let site = site(rules, game, id).expect("validated site");
+    plan_rolled_damage(rules, game, site, attacker, hit).apply(game)
+}
+
+pub(crate) struct RolledDamagePlan {
+    pub(crate) site: FortifiedSite,
+    inner_damage: i32,
+    outer_damage: u32,
+    minimum_inner_hp: i32,
+}
+
+impl RolledDamagePlan {
+    pub(crate) fn resolve_mutual_lethality(&mut self, attacker_hp: i32, retaliation: &mut i32) {
+        if self.inner_damage >= self.site.inner_hp && *retaliation >= attacker_hp {
+            if *retaliation - attacker_hp > self.inner_damage - self.site.inner_hp {
+                // The signed delta restores an already exhausted Garrison to 1 HP.
+                self.inner_damage = self.site.inner_hp - 1;
+            } else {
+                *retaliation = attacker_hp - 1;
+            }
+        }
+    }
+
+    pub(crate) fn apply(self, game: &mut Game) -> RolledDamageResult {
+        RolledDamageResult {
+            inner_damage: self.inner_damage,
+            reduced_to_zero: apply_site_damage(
+                game,
+                &self.site,
+                self.outer_damage,
+                self.inner_damage,
+                self.minimum_inner_hp,
+            ),
+        }
+    }
+}
+
+pub(crate) fn plan_rolled_damage(
+    rules: &Ruleset,
+    game: &Game,
+    s: FortifiedSite,
+    attacker: Option<(PlayerId, AttackMethod)>,
+    hit: Damage<Option<CombatDamageRoll>>,
+) -> RolledDamagePlan {
     let Damage {
         inner_amount,
         wall_amount,
@@ -246,7 +290,6 @@ pub(crate) fn damage_rolled(
         full_inner,
         melee,
     } = hit;
-    let s = site(rules, game, id).expect("validated site");
     let has_wall_layer = s.remaining > 0 && !bypass;
     let wall_protection = if has_wall_layer && !full_inner {
         (256 * u64::from(s.remaining) / u64::from(s.capacity)) as u32
@@ -266,7 +309,7 @@ pub(crate) fn damage_rolled(
             .get(owner)
             .map(|player| (owner, player.kind, method))
     });
-    let minimum_inner_hp = match (id, attacker) {
+    let minimum_inner_hp = match (s.id, attacker) {
         (FortifiedSiteId::City(city), Some((owner, kind, _))) => i32::from(
             kind != PlayerKind::Major
                 && crate::lifecycle::city_protected_from_nonmajor(game, city, owner),
@@ -277,9 +320,11 @@ pub(crate) fn damage_rolled(
         ) if rules.id == STOCK_RULESET_ID => 0,
         _ => i32::from(!melee),
     };
-    RolledDamageResult {
+    RolledDamagePlan {
+        site: s,
         inner_damage: inner,
-        reduced_to_zero: apply_site_damage(game, &s, outer, inner, minimum_inner_hp),
+        outer_damage: outer,
+        minimum_inner_hp,
     }
 }
 pub fn apply_layers(

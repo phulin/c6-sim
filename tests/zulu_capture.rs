@@ -268,8 +268,15 @@ fn snapshot_continuation_exposes_award_and_disposition_does_not_repeat_it() {
 fn attacker_killed_in_city_combat_does_not_capture_or_award() {
     let (mut s, id, city) = scenario(false, 1, &["mercenaries", "nationalism"]);
     s.game.units.get_mut(id).unwrap().hp = 1;
+    s.game
+        .systems
+        .tactics
+        .strongest_melee
+        .insert(PlayerId(1), 100);
     capture(&mut s, id, city);
-    assert_eq!(s.game.cities.get(city).unwrap().owner, PlayerId(1));
+    let center = s.game.cities.get(city).unwrap();
+    assert_eq!((center.owner, center.hp), (PlayerId(1), 1));
+    assert!(s.game.systems.pending_captures.is_empty());
     assert!(!s.game.units.contains(id));
     assert!(!s.game.systems.tactics.units.contains_key(&id));
 }

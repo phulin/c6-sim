@@ -2962,7 +2962,7 @@ fn simultaneous_lethal_district_attack_cannot_finish_or_expose_occupants() {
     assert_eq!(s.game.rng.gameplay, expected);
 }
 #[test]
-fn simultaneous_lethal_city_stays_melee_target_and_round_close_recovers_inner() {
+fn city_center_wins_double_lethal_melee_and_can_be_attacked_again() {
     let (mut s, _, c, _, _) = fixture();
     let plot = s.game.cities.get(c).unwrap().plot;
     let from = s
@@ -2986,7 +2986,7 @@ fn simultaneous_lethal_city_stays_melee_target_and_round_close_recovers_inner() 
     )
     .unwrap();
     assert!(!s.game.units.contains(attacker));
-    assert_eq!(s.game.cities.get(c).unwrap().hp, 0);
+    assert_eq!(s.game.cities.get(c).unwrap().hp, 1);
     assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
     assert!(!s.game.systems.pending_captures.contains_key(&c));
     let next = unit(&mut s, 0, "tank", from);
@@ -2998,7 +2998,7 @@ fn simultaneous_lethal_city_stays_melee_target_and_round_close_recovers_inner() 
         )
         .is_ok()
     );
-    assert!(!f::protects(&s.game, PlayerId(1), plot));
+    assert!(f::protects(&s.game, PlayerId(1), plot));
     let saved = s.snapshot_json().unwrap();
     let mut capture = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
     capture
@@ -3009,12 +3009,11 @@ fn simultaneous_lethal_city_stays_melee_target_and_round_close_recovers_inner() 
         .unwrap();
     assert_eq!(capture.game.cities.get(c).unwrap().owner, PlayerId(0));
     assert!(capture.game.systems.pending_captures.contains_key(&c));
-    // The alternate continuation is the owner's ordinary settlement healing the
-    // unclaimed City Center; zero HP never prevents a subsequent melee capture.
+    // Round close heals the surviving Garrison by 20 HP.
     s.game.units.get_mut(next).unwrap().plot = PlotId(10);
     s.game.active_player = PlayerId(1);
     finish_stock_round(&mut s);
-    assert_eq!(s.game.cities.get(c).unwrap().hp, 20);
+    assert_eq!(s.game.cities.get(c).unwrap().hp, 21);
     assert!(f::protects(&s.game, PlayerId(1), plot));
 }
 #[test]
@@ -3712,7 +3711,7 @@ fn nonmajor_city_defeat_removes_the_garrison_only_when_the_attacker_survives() {
 
         if attacker_hp == 1 {
             assert!(!sim.game.units.contains(attacker));
-            assert_eq!(view(&sim, site).inner_hp, 0);
+            assert_eq!(view(&sim, site).inner_hp, 1);
             assert_eq!(view(&sim, site).owner, defender);
             assert_eq!(sim.game.units.get(garrison).unwrap().plot, plot);
         } else {

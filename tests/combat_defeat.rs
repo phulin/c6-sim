@@ -243,6 +243,213 @@ fn stock_double_lethal_melee_keeps_the_lower_excess_at_one_hp() {
     }
 }
 
+fn city_melee_fixture(
+    seed: u64,
+    attacker_hp: i32,
+    inner_hp: i32,
+    walls: bool,
+) -> (Simulator, UnitId, CityId, PlotId) {
+    let (rules, mut game) = fixture();
+    game.board.clear_rivers();
+    // A full first ring avoids random border picks when the City Center changes hands.
+    let from = PlotId(game.board.width * 3 + 3);
+    let to = game.board.neighbors(from)[0];
+    let target = city(&mut game, 1, to);
+    let far_city = PlotId(game.board.width * (game.board.height - 3) + 3);
+    city(&mut game, 1, far_city);
+    let center = game.cities.get_mut(target).unwrap();
+    center.hp = inner_hp;
+    if !walls {
+        center.outer_defense.damage = 100;
+    }
+    game.systems.tactics.strongest_melee.insert(PlayerId(1), 31);
+    let attacker = unit(&mut game, 0, "warrior", from, attacker_hp);
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(seed);
+    (sim(rules, game), attacker, target, to)
+}
+
+#[test]
+fn stock_city_melee_uses_overkill_and_awards_ties_to_the_attacker() {
+    for (seed, retaliation, garrison_hit, attacker_survives) in
+        [(0, 24, 33, true), (2, 30, 28, false), (34, 32, 32, true)]
+    {
+        let (mut sim, attacker, target, plot) = city_melee_fixture(seed, 20, 20, false);
+        // Both have about 12 strength, so the rounded hits equal the base rolls.
+        let mut expected_rng = sim.game.rng.clone();
+        assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), retaliation);
+        assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), garrison_hit);
+        expected_rng.gameplay.below(12);
+        let guard = unit(&mut sim.game, 1, "medic", plot, 100);
+        let command = Command::Attack {
+            attacker,
+            mode: c6_sim::engine::AttackMode::Melee,
+            target: AttackTarget::Plot(plot),
+        };
+        sim.validate(PlayerId(0), &command).unwrap();
+        execute(&mut sim, command);
+
+        let center = sim.game.cities.get(target).unwrap();
+        if attacker_survives {
+            let warrior = sim.game.units.get(attacker).unwrap();
+            assert_eq!((warrior.hp, warrior.plot), (1, plot));
+            assert!(warrior.experience > 0);
+            assert_eq!(center.owner, PlayerId(0));
+            assert!(sim.game.systems.pending_captures.contains_key(&target));
+            assert_clean(&sim.game, guard);
+        } else {
+            assert_clean(&sim.game, attacker);
+            assert_eq!((center.hp, center.owner), (1, PlayerId(1)));
+            assert!(!sim.game.systems.pending_captures.contains_key(&target));
+            assert!(sim.game.units.contains(guard));
+        }
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
+fn stock_city_melee_uses_wall_attenuation_and_applies_outer_damage() {
+    let (mut sim, attacker, target, _) = city_melee_fixture(0, 10, 1, true);
+    // Half the Outer Defenses are intact. The attenuated Garrison hit is
+    // still lethal, but its overkill is smaller than the retaliation's.
+    sim.game
+        .cities
+        .get_mut(target)
+        .unwrap()
+        .outer_defense
+        .damage = 50;
+    let mut expected_rng = sim.game.rng.clone();
+    for _ in 0..3 {
+        expected_rng.gameplay.below(12);
+    }
+    execute(
+        &mut sim,
+        Command::Attack {
+            attacker,
+            mode: c6_sim::engine::AttackMode::Melee,
+            target: AttackTarget::City(target),
+        },
+    );
+
+    assert_clean(&sim.game, attacker);
+    let center = sim.game.cities.get(target).unwrap();
+    assert_eq!((center.hp, center.owner), (1, PlayerId(1)));
+    assert_eq!(center.outer_defense.damage, 54);
+    assert_eq!(center.outer_defense.last_damage_turn, Some(sim.game.turn));
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
+fn stock_city_melee_can_leave_a_previously_exhausted_garrison_at_one_hp() {
+    let (mut sim, attacker, target, _) = city_melee_fixture(2, 1, 0, false);
+    let mut expected_rng = sim.game.rng.clone();
+    for _ in 0..3 {
+        expected_rng.gameplay.below(12);
+    }
+    execute(
+        &mut sim,
+        Command::Attack {
+            attacker,
+            mode: c6_sim::engine::AttackMode::Melee,
+            target: AttackTarget::City(target),
+        },
+    );
+
+    assert_clean(&sim.game, attacker);
+    let center = sim.game.cities.get(target).unwrap();
+    assert_eq!((center.hp, center.owner), (1, PlayerId(1)));
+    assert!(!sim.game.systems.pending_captures.contains_key(&target));
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
+fn stock_city_melee_checks_protection_after_choosing_the_survivor() {
+    let (mut sim, attacker, target, plot) = city_melee_fixture(34, 20, 20, false);
+    let from = sim.game.units.get(attacker).unwrap().plot;
+    sim.game.players.get_mut(PlayerId(0)).unwrap().kind = PlayerKind::CityState;
+    sim.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .capital_identity = Some(c6_sim::capital::CapitalIdentity {
+        first_founded_plot: plot,
+        domination_city: target,
+    });
+    let mut expected_rng = sim.game.rng.clone();
+    for _ in 0..3 {
+        expected_rng.gameplay.below(12);
+    }
+    execute(
+        &mut sim,
+        Command::Attack {
+            attacker,
+            mode: c6_sim::engine::AttackMode::Melee,
+            target: AttackTarget::City(target),
+        },
+    );
+
+    let center = sim.game.cities.get(target).unwrap();
+    assert_eq!((center.hp, center.owner), (1, PlayerId(1)));
+    assert!(!sim.game.systems.pending_captures.contains_key(&target));
+    let warrior = sim.game.units.get(attacker).unwrap();
+    assert_eq!((warrior.hp, warrior.plot), (1, from));
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
+fn stock_district_melee_winner_pillages_the_encampment_and_keeps_its_city() {
+    let (rules, mut game) = fixture();
+    game.board.clear_rivers();
+    let from = PlotId(0);
+    let plot = game.board.neighbors(from)[0];
+    let parent_city = city(&mut game, 1, PlotId(100));
+    let district = game.districts.insert(District {
+        city: parent_city,
+        kind: "encampment".into(),
+        plot,
+        fortification: Some(c6_sim::fortifications::DistrictFortification {
+            inner_hp: 10,
+            outer: c6_sim::fortifications::OuterDefense {
+                damage: 100,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let parent = game.cities.get_mut(parent_city).unwrap();
+    parent.districts.push(district);
+    parent.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(PlayerId(1));
+    tile.district = Some(district);
+    game.systems.tactics.strongest_melee.insert(PlayerId(1), 30);
+    let attacker = unit(&mut game, 0, "warrior", from, 10);
+    let guard = unit(&mut game, 1, "warrior", plot, 100);
+    game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(34);
+    let mut expected_rng = game.rng.clone();
+    assert_eq!(expected_rng.gameplay.below(12), Some(8));
+    assert_eq!(expected_rng.gameplay.below(12), Some(8));
+    let mut sim = sim(rules, game);
+    execute(
+        &mut sim,
+        Command::Attack {
+            attacker,
+            mode: c6_sim::engine::AttackMode::Melee,
+            target: AttackTarget::District(district),
+        },
+    );
+
+    let warrior = sim.game.units.get(attacker).unwrap();
+    assert_eq!((warrior.hp, warrior.plot), (1, plot));
+    let encampment = sim.game.districts.get(district).unwrap();
+    assert!(encampment.pillaged);
+    assert_eq!(encampment.fortification.as_ref().unwrap().inner_hp, 0);
+    assert_clean(&sim.game, guard);
+    assert_eq!(sim.game.cities.get(parent_city).unwrap().owner, PlayerId(1));
+    assert!(sim.game.systems.pending_captures.is_empty());
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
 #[test]
 fn city_bombardment_death_and_survivor_xp() {
     for hp in [1, 100] {

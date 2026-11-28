@@ -2528,6 +2528,8 @@ fn combat(
     city_defeat: Option<CityDefeat>,
     events: &mut Vec<String>,
 ) {
+    use crate::fortifications::{self, FortifiedSiteId};
+
     let (method, priority_target) = match resolution {
         AttackResolution::Ordinary(method) => (method, false),
         AttackResolution::PriorityTarget(method) => (method, true),
@@ -2699,6 +2701,11 @@ fn combat(
     let nonpositive_defender_base = defender.as_ref().is_some_and(|unit| {
         query::unit_base_melee_defense(game, unit, &rules.units[unit.kind.as_str()]) <= 0
     });
+    let fortified_target = match target {
+        AttackTarget::City(city) => Some(FortifiedSiteId::City(city)),
+        AttackTarget::District(district) => Some(FortifiedSiteId::District(district)),
+        _ => None,
+    };
     let city_melee = !ranged && matches!(target, AttackTarget::City(_));
     // City Center melee consumes all three rolls even if there are no Outer Defenses.
     let mut roll = || crate::tactics::roll_damage_base(&mut game.rng.gameplay);
@@ -2730,6 +2737,49 @@ fn combat(
             retaliation = attacker.hp - 1;
         }
     }
+    let plan_site_damage = |game: &mut Game, site_id, melee| {
+        let facts = fortifications::site(rules, game, site_id).expect("validated site");
+        let is_city = matches!(site_id, FortifiedSiteId::City(_));
+        let tower = crate::tactics::bypasses_site_walls(rules, game, id, site_id, method);
+        let wall_percent = crate::tactics::site_wall_multiplier(rules, game, id, site_id, method);
+        // At a City Center the Siege Tower removes only the protection of the Garrison.
+        let bypass = tower && !is_city;
+        let full_damage = is_city
+            && method == crate::tactics::AttackMethod::Melee
+            && crate::civilization::complete::full_city_damage(rules, game, id, facts.city);
+        let wall_amount = if facts.remaining > 0 && !bypass {
+            let roll = city_wall_roll
+                .unwrap_or_else(|| crate::tactics::roll_damage_base(&mut game.rng.gameplay));
+            Some(CombatDamageRoll::from_fixed_strengths(
+                attack.into(),
+                defense,
+                roll,
+            ))
+        } else {
+            None
+        };
+        fortifications::plan_rolled_damage(
+            rules,
+            game,
+            facts,
+            Some((attacker.owner, method)),
+            fortifications::Damage {
+                inner_amount: Some(rolled_damage),
+                wall_amount,
+                wall_percent,
+                bypass,
+                full_inner: tower || full_damage,
+                melee,
+            },
+        )
+    };
+    let stock_site_melee = fortified_target
+        .filter(|_| stock && !ranged)
+        .map(|site_id| {
+            let mut plan = plan_site_damage(game, site_id, true);
+            plan.resolve_mutual_lethality(attacker.hp, &mut retaliation);
+            plan
+        });
     let knockback = opponent
         .filter(|_| !stock)
         .map_or(crate::tactics::Knockback::None, |other| {
@@ -2851,6 +2901,7 @@ fn combat(
     crate::tactics::award_experience(game, id, attacker_xp);
     let mut advance = false;
     let mut defender_killed = false;
+    let mut final_damage = damage;
     let defender_damage = match target {
         AttackTarget::Unit(t) => {
             let damage_result = CombatResultDamage::unit(defender.as_ref().unwrap().hp, damage);
@@ -2876,50 +2927,17 @@ fn combat(
         }
         AttackTarget::Plot(_) => unreachable!("plot targets are resolved before combat"),
         AttackTarget::City(_) | AttackTarget::District(_) => {
-            let site_id = match target {
-                AttackTarget::City(id) => crate::fortifications::FortifiedSiteId::City(id),
-                AttackTarget::District(id) => crate::fortifications::FortifiedSiteId::District(id),
-                _ => unreachable!(),
-            };
-            let facts = crate::fortifications::site(rules, game, site_id).unwrap();
-            let c = facts.city;
-            let already_zero = facts.inner_hp <= 0;
-            let is_city = matches!(target, AttackTarget::City(_));
-            let tower = crate::tactics::bypasses_site_walls(rules, game, id, site_id, method);
-            let wall_percent =
-                crate::tactics::site_wall_multiplier(rules, game, id, site_id, method);
-            // At a City Center the Siege Tower removes only the protection of the Garrison.
-            let bypass = tower && !is_city;
-            let full_damage = is_city
-                && method == crate::tactics::AttackMethod::Melee
-                && crate::civilization::complete::full_city_damage(rules, game, id, c);
-            let wall_amount = if facts.remaining > 0 && !bypass {
-                let roll = city_wall_roll
-                    .unwrap_or_else(|| crate::tactics::roll_damage_base(&mut game.rng.gameplay));
-                Some(CombatDamageRoll::from_fixed_strengths(
-                    attack.into(),
-                    defense,
-                    roll,
-                ))
-            } else {
-                None
-            };
-            // District defeat requires a surviving melee attacker.
-            let can_defeat_district = !ranged && game.units.get(id).is_some_and(|u| u.hp > 0);
-            let result = crate::fortifications::damage_rolled(
-                rules,
-                game,
-                site_id,
-                Some((attacker.owner, method)),
-                crate::fortifications::Damage {
-                    inner_amount: Some(rolled_damage),
-                    wall_amount,
-                    wall_percent,
-                    bypass,
-                    full_inner: tower || full_damage,
-                    melee: can_defeat_district,
-                },
-            );
+            let plan = stock_site_melee.unwrap_or_else(|| {
+                let melee = !ranged && game.units.get(id).is_some_and(|u| u.hp > 0);
+                plan_site_damage(game, fortified_target.unwrap(), melee)
+            });
+            let facts = &plan.site;
+            let (c, inner_max, inner_hp) = (facts.city, facts.inner_max, facts.inner_hp);
+            let already_zero = inner_hp <= 0;
+            let result = plan.apply(game);
+            if stock && !ranged {
+                final_damage = result.inner_damage.max(0);
+            }
             let reduced_to_zero = result.reduced_to_zero;
             let context = crate::tactics::Experience::CityAttack {
                 reduced_to_zero: !ranged && reduced_to_zero,
@@ -3032,7 +3050,7 @@ fn combat(
                     events.push(format!("Captured city {}", c.0));
                 }
             }
-            CombatResultDamage::inner(facts.inner_max, facts.inner_hp, result.inner_damage)
+            CombatResultDamage::inner(inner_max, inner_hp, result.inner_damage)
         }
     };
     let attacker_killed = if !game.units.contains(id) {
@@ -3073,7 +3091,6 @@ fn combat(
         }
         false
     };
-    let mut final_damage = damage;
     if stock_armed_melee
         && attacker_def.knockback
         && damage > retaliation
