@@ -156,7 +156,7 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
     use std::sync::Arc;
 
     let (rules, mut game, actor) = fixture();
-    put(&mut game, NaturalWonder::Lysefjord);
+    let wonder = put(&mut game, NaturalWonder::Lysefjord);
     let outside = at(&game, 1, 3);
     let adjacent = at(&game, 2, 3);
     let tile = game.board.get_mut(outside).unwrap();
@@ -217,10 +217,108 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
         assert_eq!(tactics::free_promotion_count(&sim.game, ship), 0);
         if level == 1 {
             sail_to(&mut sim, ship, outside);
+            let old_ship = ship;
             ship = upgrade_replacement::upgrade(&mut sim, actor, ship);
             assert_eq!(sim.game.units.get(ship).unwrap().kind, UnitKind::Caravel);
+            assert!(
+                !sim.game
+                    .systems
+                    .geography
+                    .fjord_visits
+                    .contains_key(&old_ship)
+            );
+            assert_eq!(
+                sim.game.systems.geography.fjord_visits[&ship],
+                BTreeSet::from([FjordVisit {
+                    wonder,
+                    kind: UnitKind::Galley
+                }])
+            );
         }
     }
+    assert_eq!(
+        sim.game.systems.geography.fjord_visits[&ship],
+        BTreeSet::from([
+            FjordVisit {
+                wonder,
+                kind: UnitKind::Galley
+            },
+            FjordVisit {
+                wonder,
+                kind: UnitKind::Caravel
+            },
+        ])
+    );
+}
+
+#[test]
+fn lysefjord_legacy_visit_keys_round_trip_in_lexical_order() {
+    let empty = serde_json::to_string(&State::default()).unwrap();
+    let saved = empty.replace(
+        r#""fjord_visits":{}"#,
+        r#""fjord_visits":{"2":["10:caravel","10:galley","1:galley","2:galley"],"10":[]}"#,
+    );
+    let restored: State = serde_json::from_str(&saved).unwrap();
+    assert_eq!(restored.fjord_visits[&UnitId(2)].len(), 4);
+    assert!(restored.fjord_visits[&UnitId(2)].contains(&FjordVisit {
+        wonder: WonderId(10),
+        kind: UnitKind::Caravel,
+    }));
+    assert_eq!(serde_json::to_string(&restored).unwrap(), saved);
+}
+
+#[test]
+fn lysefjord_visit_history_tracks_fjord_identity_and_formation_survivor() {
+    let (rules, mut game, actor) = fixture();
+    let old_fjord = put(&mut game, NaturalWonder::Lysefjord);
+    game.board.get_mut(at(&game, 2, 3)).unwrap().terrain = Terrain::Coast;
+    game.board.get_mut(at(&game, 1, 3)).unwrap().terrain = Terrain::Coast;
+    let consumed = unit(&mut game, actor, UnitKind::Galley, (2, 3));
+    let survivor = unit(&mut game, actor, UnitKind::Galley, (1, 3));
+    refresh_discoveries(&rules, &mut game);
+    let old_visit = FjordVisit {
+        wonder: old_fjord,
+        kind: UnitKind::Galley,
+    };
+    assert_eq!(
+        game.systems.geography.fjord_visits[&consumed],
+        BTreeSet::from([old_visit])
+    );
+    merge_unit_effects(&mut game, survivor, consumed);
+    assert!(game.systems.geography.fjord_visits.is_empty());
+    game.units.remove(consumed);
+
+    let adjacent = at(&game, 2, 3);
+    game.units.get_mut(survivor).unwrap().plot = adjacent;
+    refresh_discoveries(&rules, &mut game);
+    let geography = &mut game.systems.geography;
+    let old_site = geography.wonders.remove(&old_fjord).unwrap();
+    geography.retired_wonders.insert(
+        old_fjord,
+        RetiredWonder {
+            instance: old_site,
+            remembered: Default::default(),
+        },
+    );
+    assert_eq!(
+        geography.fjord_visits[&survivor],
+        BTreeSet::from([old_visit])
+    );
+    validate_state(&rules, &game).unwrap();
+
+    let new_fjord = put(&mut game, NaturalWonder::Lysefjord);
+    assert_ne!(new_fjord, old_fjord);
+    refresh_discoveries(&rules, &mut game);
+    assert_eq!(
+        game.systems.geography.fjord_visits[&survivor],
+        BTreeSet::from([
+            old_visit,
+            FjordVisit {
+                wonder: new_fjord,
+                kind: UnitKind::Galley
+            }
+        ])
+    );
 }
 
 #[test]

@@ -208,6 +208,28 @@ impl SnapshotFixture {
 }
 
 #[test]
+fn snapshot_rejects_invalid_lysefjord_visit_keys() {
+    let sim = simulator();
+    let unit = sim.game.units.ids().next().unwrap();
+    let fixture = SnapshotFixture {
+        valid: serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap(),
+        rules: sim.rules,
+    };
+    for (key, expected) in [
+        ("0:invented_ship", "unknown unit invented_ship"),
+        ("00:galley", "invalid Lysefjord visit"),
+        ("galley", "invalid Lysefjord visit"),
+        ("4294967295:galley", "invalid Lysefjord visit wonder"),
+    ] {
+        let error = fixture.reject(|snapshot| {
+            snapshot["game"]["systems"]["geography"]["fjord_visits"][unit.0.to_string()] =
+                serde_json::json!([key]);
+        });
+        assert!(matches!(error, Error::Snapshot(reason) if reason.contains(expected)));
+    }
+}
+
+#[test]
 fn malformed_board_and_schema_rejected_without_panicking() {
     let fixture = SnapshotFixture::new();
     fixture.reject(|v| v["game"]["board"]["width"] = 0.into());

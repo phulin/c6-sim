@@ -81,6 +81,61 @@ pub enum Gift {
     WaterOfLife,
     MysteriousCurrents,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FjordVisit {
+    pub wonder: WonderId,
+    pub kind: UnitKind,
+}
+
+mod fjord_visit_keys {
+    use super::{BTreeMap, BTreeSet, FjordVisit, UnitId, WonderId};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error, ser::SerializeMap};
+
+    pub(super) fn serialize<S: Serializer>(
+        visits: &BTreeMap<UnitId, BTreeSet<FjordVisit>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(visits.len()))?;
+        for (unit, keys) in visits {
+            // Legacy saves order the decimal wonder ID and unit key as one string.
+            let keys: BTreeSet<_> = keys
+                .iter()
+                .map(|visit| format!("{}:{}", visit.wonder.0, visit.kind))
+                .collect();
+            map.serialize_entry(unit, &keys)?;
+        }
+        map.end()
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<UnitId, BTreeSet<FjordVisit>>, D::Error> {
+        let visits = BTreeMap::<UnitId, BTreeSet<String>>::deserialize(deserializer)?;
+        visits
+            .into_iter()
+            .map(|(unit, keys)| {
+                let visits = keys
+                    .into_iter()
+                    .map(|key| {
+                        let invalid = || D::Error::custom(format!("invalid Lysefjord visit {key}"));
+                        let (id, kind) = key.split_once(':').ok_or_else(invalid)?;
+                        let number: u32 = id.parse().map_err(|_| invalid())?;
+                        if number.to_string() != id {
+                            return Err(invalid());
+                        }
+                        Ok(FjordVisit {
+                            wonder: WonderId(number),
+                            kind: kind.parse().map_err(D::Error::custom)?,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok((unit, visits))
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     #[serde(default)]
@@ -111,7 +166,8 @@ pub struct State {
     pub discoveries: Vec<Discovery>,
     pub unit_gifts: BTreeMap<UnitId, BTreeSet<Gift>>,
     /// Once-per-unit, once-per-fjord promotion grants for each unit type.
-    pub fjord_visits: BTreeMap<UnitId, BTreeSet<String>>,
+    #[serde(with = "fjord_visit_keys")]
+    pub fjord_visits: BTreeMap<UnitId, BTreeSet<FjordVisit>>,
 }
 pub fn natural_wonder_at(game: &Game, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
     wonder_on_plot(&game.systems.geography.wonders, plot)
@@ -1600,7 +1656,10 @@ fn grant_lysefjord_promotion(rules: &Ruleset, game: &mut Game, unit: UnitId, won
     let Some(ship) = game.units.get(unit) else {
         return;
     };
-    let visit = format!("{}:{}", wonder.0, ship.kind);
+    let visit = FjordVisit {
+        wonder,
+        kind: ship.kind,
+    };
     if game
         .systems
         .geography
@@ -2179,6 +2238,14 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             .any(|(c, n)| game.cities.get(*c).is_none() || !(1..=2).contains(n))
     {
         return Err("orphan geography effect reference".into());
+    }
+    if s.fjord_visits.values().flatten().any(|visit| {
+        s.wonders
+            .get(&visit.wonder)
+            .or_else(|| s.retired_wonders.get(&visit.wonder).map(|w| &w.instance))
+            .is_none_or(|wonder| wonder.kind != NaturalWonder::Lysefjord)
+    }) {
+        return Err("invalid Lysefjord visit wonder".into());
     }
     Ok(())
 }
