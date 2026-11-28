@@ -69,6 +69,18 @@ struct UnpillagedImprovementCounts<'a> {
     total: u32,
 }
 
+#[derive(Default)]
+struct OperatingBuildings<'a> {
+    by_kind: HashMap<&'a str, BuildingDistrictCount>,
+    power_plant_districts: u32,
+    university_plots: Vec<PlotId>,
+}
+
+struct BuildingDistrictCount {
+    count: u32,
+    last_district: usize,
+}
+
 struct OwnedUnit<'a> {
     kind: &'a UnitKind,
     base_kind: &'a str,
@@ -175,6 +187,7 @@ pub(super) struct Evaluation<'a> {
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     district_slots: OnceCell<usize>,
     districts: OnceCell<Vec<&'a District>>,
+    buildings: OnceCell<OperatingBuildings<'a>>,
     units: OnceCell<Vec<OwnedUnit<'a>>>,
     improvement_sources: PlotSources<'a>,
     improvements: OnceCell<Vec<ImprovedPlot<'a>>>,
@@ -200,6 +213,7 @@ impl<'a> Evaluation<'a> {
             cities: OnceCell::new(),
             district_slots: OnceCell::new(),
             districts: OnceCell::new(),
+            buildings: OnceCell::new(),
             units: OnceCell::new(),
             improvement_sources,
             improvements: OnceCell::new(),
@@ -255,10 +269,60 @@ impl<'a> Evaluation<'a> {
         }
     }
 
-    fn has_building(&self, district: &'a District, key: &str) -> bool {
-        district
-            .operating_buildings()
-            .any(|building| self.base(building) == key)
+    fn operating_buildings(&self) -> &OperatingBuildings<'a> {
+        self.buildings.get_or_init(|| {
+            let mut buildings = OperatingBuildings::default();
+            for (index, district) in self.districts().iter().enumerate() {
+                let mut has_power_plant = false;
+                for building in district.buildings.unpillaged() {
+                    let kind = self.base(building);
+                    let tally = buildings
+                        .by_kind
+                        .entry(kind)
+                        .or_insert(BuildingDistrictCount {
+                            count: 0,
+                            last_district: usize::MAX,
+                        });
+                    // A base building and any of its replacements count as one in this district.
+                    if tally.last_district == index {
+                        continue;
+                    }
+                    tally.count += 1;
+                    tally.last_district = index;
+                    match kind {
+                        "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant" => {
+                            has_power_plant = true;
+                        }
+                        "university" => buildings.university_plots.push(district.plot),
+                        _ => {}
+                    }
+                }
+                buildings.power_plant_districts += u32::from(has_power_plant);
+            }
+            buildings
+        })
+    }
+
+    fn university_by_mountain(&self) -> bool {
+        let by_mountain = |plot| {
+            self.game.board.neighbors(plot).iter().any(|neighbor| {
+                self.game
+                    .board
+                    .get(*neighbor)
+                    .is_some_and(|tile| tile.terrain == Terrain::Mountain)
+            })
+        };
+        if let Some(buildings) = self.buildings.get() {
+            return buildings.university_plots.iter().copied().any(by_mountain);
+        }
+        // This check can succeed before the rest of the player's buildings need to be read.
+        self.districts().iter().any(|district| {
+            district
+                .buildings
+                .unpillaged()
+                .any(|building| self.base(building) == "university")
+                && by_mountain(district.plot)
+        })
     }
 
     fn cities(&self) -> &[(CityId, &'a City)] {
@@ -457,10 +521,10 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .filter(|unit| unit.base_kind == *key)
             .count() as u32,
         Buildings(key) => evaluation
-            .districts()
-            .iter()
-            .filter(|district| evaluation.has_building(district, key))
-            .count() as u32,
+            .operating_buildings()
+            .by_kind
+            .get(key)
+            .map_or(0, |tally| tally.count),
         Districts(key) => evaluation
             .districts()
             .iter()
@@ -626,15 +690,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                 person.owner == actor && person.definition().is_some_and(|d| d.class == *class)
             })
             .count() as u32,
-        PowerPlants => evaluation
-            .districts()
-            .iter()
-            .filter(|district| {
-                ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"]
-                    .iter()
-                    .any(|key| evaluation.has_building(district, key))
-            })
-            .count() as u32,
+        PowerPlants => evaluation.operating_buildings().power_plant_districts,
         GovernmentSlots => rules
             .governments
             .get(p.government.as_str())
@@ -700,7 +756,7 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
         ..
     } = *evaluation;
     match condition {
-        Condition::AtLeast(metric, n) => count(evaluation, metric) >= *n,
+        Condition::AtLeast(metric, n) => *n == 0 || count(evaluation, metric) >= *n,
         Condition::Technology(key) => p.technologies.contains(*key),
         Condition::Civic(key) => p.civics.contains(*key),
         Condition::Pantheon => p.pantheon.is_some(),
@@ -732,14 +788,7 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
         Condition::CompletedSpecialtyDistrict => evaluation
             .owned_districts()
             .any(|d| crate::production::district_completed(d) && evaluation.is_specialty(d)),
-        Condition::UniversityByMountain => evaluation.districts().iter().any(|d| {
-            evaluation.has_building(d, "university")
-                && game.board.neighbors(d.plot).iter().any(|p| {
-                    game.board
-                        .get(*p)
-                        .is_some_and(|p| p.terrain == Terrain::Mountain)
-                })
-        }),
+        Condition::UniversityByMountain => evaluation.university_by_mountain(),
         Condition::ForeignContinentAirfield => game
             .systems
             .geography
@@ -758,5 +807,119 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
         Condition::ResourceImprovementEvent { .. }
         | Condition::ExternalOnly(_)
         | Condition::Unavailable(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        civilization::UniqueContent,
+        content::stock_ruleset,
+        production::ConstructionStatus,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn operating_buildings_count_districts_and_share_university_candidates() {
+        let mut rules = stock_ruleset();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        rules.id = "authored".into();
+        game.ruleset_id = rules.id.clone();
+        for (key, replaces) in [
+            ("authored_university", "university"),
+            ("installed_university", "authored_university"),
+        ] {
+            rules.unique_content.insert(
+                key.into(),
+                UniqueContent {
+                    constructible: true,
+                    kind: ContentKind::Building,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(replaces.into()),
+                },
+            );
+            rules
+                .buildings
+                .insert(key.into(), rules.buildings["university"].clone());
+        }
+
+        let actor = PlayerId(0);
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let mountain = game.board.neighbors(PlotId(0))[0];
+        game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+        let mut district = District {
+            city,
+            ..District::default()
+        };
+        for building in [
+            "university",
+            "authored_university",
+            "installed_university",
+            "coal_power_plant",
+            "oil_power_plant",
+        ] {
+            district.buildings.install(building.into());
+        }
+        district.buildings.set_pillaged("university", true);
+        let districts = [
+            (ConstructionStatus::Complete, false),
+            (ConstructionStatus::Placed, false),
+            (ConstructionStatus::Complete, true),
+        ]
+        .map(|(construction, pillaged)| {
+            game.districts.insert(District {
+                construction,
+                pillaged,
+                ..district.clone()
+            })
+        });
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .extend(districts);
+
+        let mut damaged = District {
+            city,
+            ..District::default()
+        };
+        damaged.buildings.install("nuclear_power_plant".into());
+        damaged.buildings.set_pillaged("nuclear_power_plant", true);
+        let damaged = game.districts.insert(damaged);
+        game.cities.get_mut(city).unwrap().districts.push(damaged);
+
+        let encoded = serde_json::to_string(&game).unwrap();
+        let named: Game = serde_json::from_str(&encoded).unwrap();
+        game.bind_building_types(&rules);
+        let bases = ReplacementBases::new(&rules);
+        for (game, bases) in [(&named, None), (&game, Some(&bases))] {
+            let evaluation = Evaluation::new(
+                &rules,
+                game,
+                actor,
+                game.players.get(actor).unwrap(),
+                PlotSources::Board,
+                bases,
+            );
+            let threshold =
+                |metric, amount| matches(&evaluation, &Condition::AtLeast(metric, amount));
+            assert!(threshold(Metric::Buildings("university"), 0));
+            assert!(evaluation.districts.get().is_none());
+            assert!(matches(&evaluation, &Condition::UniversityByMountain));
+            assert!(evaluation.buildings.get().is_none());
+
+            assert!(threshold(Metric::Buildings("university"), 1));
+            assert!(!threshold(Metric::Buildings("university"), 2));
+            assert!(!threshold(Metric::Buildings("installed_university"), 1));
+            assert!(threshold(Metric::PowerPlants, 1));
+            assert!(!threshold(Metric::PowerPlants, 2));
+            assert!(matches(&evaluation, &Condition::UniversityByMountain));
+        }
     }
 }
