@@ -650,6 +650,7 @@ impl<'a> TriggerPass<'a> {
         }
     }
 
+    #[inline(always)]
     pub(crate) fn apply(&self, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
         let sources = PlotSources::FullPass(&self.improvements);
         let boosts = match &self.automatic {
