@@ -5,6 +5,7 @@ use super::{
     compiled_wonders::WonderType,
 };
 use crate::{
+    civilization::infrastructure::CompiledBuildingAdmission,
     feature_removal,
     ids::{Id, PlayerId},
     model::{BuildingKind, DistrictKind, Era, Feature, Player, ProjectKind, UnitKind, WonderKind},
@@ -514,8 +515,28 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         kind: &BuildingKind,
     ) -> Option<(&'r BuildingDef, AcquisitionPrerequisites<'_, 'r>)> {
         let id = kind.id_for(&self.rules.building_names)?;
+        self.building_entry_by_id(id)
+    }
+
+    fn building_entry_by_id(
+        &self,
+        id: BuildingTypeId,
+    ) -> Option<(&'r BuildingDef, AcquisitionPrerequisites<'_, 'r>)> {
         let (def, requirements) = self.rules.construction.buildings.get(id.index())?;
         Some((*def, self.installed_requirements(requirements)))
+    }
+
+    pub(crate) fn building_admission_entry(
+        &self,
+        kind: &BuildingKind,
+    ) -> Option<(
+        &'r BuildingDef,
+        AcquisitionPrerequisites<'_, 'r>,
+        CompiledBuildingAdmission<'a>,
+    )> {
+        let id = kind.id_for(&self.rules.building_names)?;
+        let (def, requirements) = self.building_entry_by_id(id)?;
+        Some((def, requirements, self.infrastructure().building(id)))
     }
 
     pub(crate) fn district_definition(&self, kind: &DistrictKind) -> Option<&'r DistrictDef> {

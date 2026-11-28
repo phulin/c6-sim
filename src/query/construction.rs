@@ -2766,27 +2766,35 @@ fn eligibility(
             None
         }
         Production::Building(k) => {
-            let (d, requirements) = match context.catalog {
-                Some(catalog) => catalog.building_entry(k),
-                None => rules
-                    .buildings
-                    .get(k.as_str())
-                    .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
+            let (d, requirements, compiled) = match context.catalog {
+                Some(catalog) => catalog
+                    .building_admission_entry(k)
+                    .map(|(d, requirements, admission)| (d, requirements, Some(admission))),
+                None => rules.buildings.get(k.as_str()).map(|def| {
+                    (
+                        def,
+                        AcquisitionPrerequisites::Named(&def.requirements),
+                        None,
+                    )
+                }),
             }
             .ok_or("unknown building")?;
+            let compiled = compiled.as_ref();
             let status = |buildings: &BuildingInventory| buildings.status_kind(k);
             gate(cf.building_restrictions.get(k), unknown)?;
-            if !context.catalog.map_or_else(
+            if !compiled.map_or_else(
                 || content.available(ContentKind::Building, k),
-                |catalog| catalog.infrastructure().building_available(player, k),
+                |entry| entry.available(player),
             ) {
                 return Err("building unavailable to this civilization".into());
             }
-            if k.as_str() == "hydroelectric_dam"
-                && map
-                    .districts
-                    .values()
-                    .any(|d| d.city == city && d.buildings.is_some_and(|b| status(b).is_some()))
+            if compiled.map_or_else(
+                || k.as_str() == "hydroelectric_dam",
+                |entry| entry.hydroelectric_dam(),
+            ) && map
+                .districts
+                .values()
+                .any(|d| d.city == city && d.buildings.is_some_and(|b| status(b).is_some()))
             {
                 return Err("Hydroelectric Dam already present in city".into());
             }
@@ -2796,11 +2804,16 @@ fn eligibility(
                 .find(|district| {
                     district.city == city
                         && working_or_scheduled(district)
-                        && civilization::is_kind(
-                            rules,
-                            ContentKind::District,
-                            district.kind,
-                            &d.district,
+                        && compiled.map_or_else(
+                            || {
+                                civilization::is_kind(
+                                    rules,
+                                    ContentKind::District,
+                                    district.kind,
+                                    &d.district,
+                                )
+                            },
+                            |entry| entry.matches_district(district.kind),
                         )
                 })
                 .ok_or("building district missing")?;
@@ -2810,19 +2823,24 @@ fn eligibility(
             let buildings = district.buildings.ok_or("own building state unavailable")?;
             let scheduled_buildings = || {
                 scheduled().filter_map(|order| match order {
-                    Production::Building(key) => Some(key.as_str()),
+                    Production::Building(key) => Some(key),
                     _ => None,
                 })
             };
-            if buildings.installed().any(|actual| {
-                actual != k.as_str()
-                    && civilization::infrastructure::same_family(
-                        rules,
-                        ContentKind::Building,
-                        actual,
-                        k,
-                    )
-            }) {
+            if compiled.map_or_else(
+                || {
+                    buildings.installed().any(|actual| {
+                        actual != k.as_str()
+                            && civilization::infrastructure::same_family(
+                                rules,
+                                ContentKind::Building,
+                                actual,
+                                k,
+                            )
+                    })
+                },
+                |entry| entry.has_other_family_member(buildings),
+            ) {
                 return Err("building replacement family already present".into());
             }
             match status(buildings) {
@@ -2837,33 +2855,48 @@ fn eligibility(
                     buildings
                         .unpillaged()
                         .map(String::as_str)
-                        .chain(scheduled_buildings())
+                        .chain(scheduled_buildings().map(BuildingKind::as_str))
                         .any(|actual| {
                             civilization::is_kind(rules, ContentKind::Building, actual, base)
                         })
                 };
-                if d.prerequisite_building
-                    .as_deref()
-                    .is_some_and(|base| !has_prerequisite(base))
-                {
+                if compiled.map_or_else(
+                    || {
+                        d.prerequisite_building
+                            .as_deref()
+                            .is_some_and(|base| !has_prerequisite(base))
+                    },
+                    |entry| entry.missing_prerequisite(buildings, scheduled_buildings()),
+                ) {
                     return Err("prerequisite building missing".into());
                 }
-                if !d.prerequisite_building_any.is_empty()
-                    && !d
-                        .prerequisite_building_any
-                        .iter()
-                        .any(|base| has_prerequisite(base))
-                {
+                if compiled.map_or_else(
+                    || {
+                        !d.prerequisite_building_any.is_empty()
+                            && !d
+                                .prerequisite_building_any
+                                .iter()
+                                .any(|base| has_prerequisite(base))
+                    },
+                    |entry| entry.missing_alternative(buildings, scheduled_buildings()),
+                ) {
                     return Err("alternative prerequisite building missing".into());
                 }
             }
-            if d.mutually_exclusive_buildings.iter().any(|base| {
-                buildings
-                    .installed()
-                    .map(String::as_str)
-                    .chain(scheduled_buildings())
-                    .any(|actual| civilization::is_kind(rules, ContentKind::Building, actual, base))
-            }) {
+            if compiled.map_or_else(
+                || {
+                    d.mutually_exclusive_buildings.iter().any(|base| {
+                        buildings
+                            .installed()
+                            .map(String::as_str)
+                            .chain(scheduled_buildings().map(BuildingKind::as_str))
+                            .any(|actual| {
+                                civilization::is_kind(rules, ContentKind::Building, actual, base)
+                            })
+                    })
+                },
+                |entry| entry.has_conflict(buildings, scheduled_buildings()),
+            ) {
                 return Err("mutually exclusive building already present".into());
             }
             Some(requirements)
@@ -5213,6 +5246,161 @@ mod tests {
                 .buildings
                 .is_unpillaged(custom)
         );
+    }
+
+    #[test]
+    fn managed_building_admission_matches_standalone_for_replacement_orders() {
+        use crate::civilization::UniqueContent;
+        use crate::engine::Error;
+
+        let mut rules = Ruleset::stock();
+        rules.id = "authored-building-admission".into();
+        for key in [
+            "required",
+            "descendant",
+            "sibling",
+            "alternative",
+            "candidate",
+        ] {
+            rules.buildings.insert(
+                key.into(),
+                BuildingDef {
+                    district: "city_center".into(),
+                    cost: 60,
+                    ..BuildingDef::default()
+                },
+            );
+        }
+        for (key, base) in [
+            ("required", "monument"),
+            ("descendant", "required"),
+            ("sibling", "monument"),
+        ] {
+            rules.unique_content.insert(
+                key.into(),
+                UniqueContent {
+                    kind: ContentKind::Building,
+                    civilization: None,
+                    leader: None,
+                    constructible: true,
+                    replaces: Some(base.into()),
+                },
+            );
+        }
+        let candidate = rules.buildings.get_mut("candidate").unwrap();
+        candidate.prerequisite_building = Some("required".into());
+        candidate.prerequisite_building_any = vec!["alternative".into()];
+        candidate.mutually_exclusive_buildings = vec!["sibling".into()];
+        let (sim, actor, city) = founded_city(rules);
+        let district = sim.game.cities.get(city).unwrap().districts[0];
+        let build = |key: &str| Production::Building(key.into());
+
+        let primary = "prerequisite building missing";
+        let alternative = "alternative prerequisite building missing";
+        let excluded = "mutually exclusive building already present";
+        for (installed, scheduled, item, queued, denial) in [
+            (
+                &[("descendant", false), ("alternative", false)][..],
+                &[][..],
+                "candidate",
+                false,
+                None,
+            ),
+            (
+                &[("sibling", false), ("alternative", false)],
+                &[],
+                "candidate",
+                false,
+                Some(primary),
+            ),
+            (
+                &[("descendant", true), ("sibling", false)],
+                &[],
+                "candidate",
+                false,
+                Some(primary),
+            ),
+            (
+                &[("descendant", false), ("sibling", true)],
+                &[],
+                "candidate",
+                false,
+                Some(alternative),
+            ),
+            (
+                &[
+                    ("descendant", false),
+                    ("alternative", false),
+                    ("sibling", true),
+                ],
+                &[],
+                "candidate",
+                false,
+                Some(excluded),
+            ),
+            (
+                &[("sibling", true)],
+                &[],
+                "descendant",
+                false,
+                Some("building replacement family already present"),
+            ),
+            (&[], &["descendant", "alternative"], "candidate", true, None),
+            (
+                &[],
+                &["descendant", "alternative", "sibling"],
+                "candidate",
+                true,
+                Some(excluded),
+            ),
+        ] {
+            let mut game = sim.game.clone();
+            let inventory = &mut game.districts.get_mut(district).unwrap().buildings;
+            for &(key, pillaged) in installed {
+                inventory.install(key.into());
+                inventory.set_pillaged(key, pillaged);
+            }
+            let state = game.cities.get_mut(city).unwrap();
+            if let Some((active, pending)) = scheduled.split_first() {
+                state.production = Some(build(active));
+                for key in pending {
+                    state.production_bank.queue.push(build(key));
+                }
+            }
+            game.unbind_building_types();
+            game.unbind_district_types();
+            let mut standalone = Simulator {
+                rules: Arc::clone(&sim.rules),
+                game: game.clone(),
+            };
+            let mut managed = Simulator {
+                rules: Arc::clone(&sim.rules),
+                game,
+            };
+            let command = if queued {
+                Command::EditProductionQueue {
+                    city,
+                    edit: QueueEdit::Append { item: build(item) },
+                }
+            } else {
+                select(city, build(item))
+            };
+            let expected = standalone.execute(actor, command.clone());
+            assert_eq!(
+                expected.as_ref().err(),
+                denial.map(|reason| Error::Invalid(reason.into())).as_ref(),
+                "{command:?}, {installed:?}, {scheduled:?}",
+            );
+            let actual = managed.decision_session().execute(actor, command);
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+            assert_eq!(
+                managed.snapshot_json().unwrap(),
+                standalone.snapshot_json().unwrap()
+            );
+        }
     }
 
     #[test]

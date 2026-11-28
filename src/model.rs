@@ -968,6 +968,33 @@ impl BuildingInventory {
         self.entries().map(|(key, _)| key)
     }
 
+    /// Installed definitions in key order, using the IDs from `names`.
+    pub(crate) fn installed_ids<'a>(
+        &'a self,
+        names: &'a Arc<BuildingNames>,
+    ) -> impl Iterator<Item = (BuildingTypeId, BuildingStatus)> + 'a {
+        let bound = match &self.0 {
+            InstalledBuildings::Bound {
+                names: current,
+                entries,
+            } if Arc::ptr_eq(current, names) => Some(entries),
+            _ => None,
+        };
+        bound
+            .into_iter()
+            .flatten()
+            .map(|&(id, entry)| (id, entry.status()))
+            .chain(
+                (bound.is_none())
+                    .then(|| {
+                        self.entries()
+                            .filter_map(|(key, entry)| Some((names.resolve(key)?, entry.status())))
+                    })
+                    .into_iter()
+                    .flatten(),
+            )
+    }
+
     pub fn unpillaged(&self) -> impl Iterator<Item = &Key> {
         self.with_status(BuildingStatus::Intact)
     }
