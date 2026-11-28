@@ -1141,12 +1141,7 @@ fn settle_cities(
                 .is_some_and(|item| !crate::production::continuous(rules, item))
             || unavailable_repair && opening_order.is_none()
         {
-            let percent = if stock && !recovering {
-                0
-            } else {
-                query::production_percent(rules, game, id)
-            };
-            crate::production::add_recurring(rules, game, id, build_production, percent)
+            crate::production::add_recurring(rules, game, id, build_production)
                 .expect("valid production bank");
         }
         let resolution = super::resolve_city_production(rules, game, id, true, events);

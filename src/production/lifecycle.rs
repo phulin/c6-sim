@@ -487,7 +487,27 @@ pub(crate) fn unavailable_building_repair(
 
 /// Credit fixed work already expressed in the selected item's progress units.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
-    add_credit(rules, game, city, amount.into(), None, false).map(|_| ())
+    add_credit(rules, game, city, amount.into(), None).map(|_| ())
+}
+
+#[derive(Clone, Copy)]
+struct ModifiedCredit {
+    overflow_eligible: ProductionWork,
+    quoted_percent: Option<i64>,
+}
+
+impl ModifiedCredit {
+    fn live(overflow_eligible: ProductionWork) -> Self {
+        Self {
+            overflow_eligible,
+            quoted_percent: None,
+        }
+    }
+
+    fn percent(self, rules: &Ruleset, game: &Game, city: CityId) -> i64 {
+        self.quoted_percent
+            .unwrap_or_else(|| crate::query::production_percent(rules, game, city))
+    }
 }
 
 /// Recurring Production can carry over up to the city's generic Production.
@@ -496,35 +516,59 @@ pub(crate) fn add_recurring(
     game: &mut Game,
     city: CityId,
     production: BuildProduction,
-    percent: i64,
 ) -> Result<i32, String> {
     add_credit(
         rules,
         game,
         city,
         production.category.max(ProductionWork::ZERO),
-        Some((production.generic.max(ProductionWork::ZERO), percent)),
-        rules.id == crate::content::STOCK_RULESET_ID,
+        Some(ModifiedCredit::live(
+            production.generic.max(ProductionWork::ZERO),
+        )),
     )
 }
 
 /// Direct work makes its full unmodified Production eligible to carry.
-pub(crate) fn add_direct(
-    rules: &Ruleset,
-    game: &mut Game,
-    city: CityId,
-    amount: i32,
-    percent: i64,
-) -> Result<i32, String> {
-    let amount = direct_input(rules, amount);
-    add_credit(
-        rules,
-        game,
-        city,
-        amount,
-        Some((amount, percent)),
-        rules.id == crate::content::STOCK_RULESET_ID,
-    )
+pub(crate) struct DirectCredit {
+    work: ModifiedCredit,
+}
+
+impl DirectCredit {
+    fn live(rules: &Ruleset, amount: i32) -> Self {
+        Self {
+            work: ModifiedCredit::live(direct_input(rules, amount)),
+        }
+    }
+
+    /// Preserve rates read before the worker changes the plot or spends a charge.
+    pub(crate) fn quote(rules: &Ruleset, game: &Game, city: CityId, amount: i32) -> Self {
+        let mut credit = Self::live(rules, amount);
+        if rules.id != crate::content::STOCK_RULESET_ID
+            || game
+                .cities
+                .get(city)
+                .and_then(|c| c.production.as_ref())
+                .is_some_and(|item| crate::fortifications::recovery(rules, item))
+        {
+            credit.work.quoted_percent = Some(crate::query::production_percent(rules, game, city));
+        }
+        credit
+    }
+
+    pub(crate) fn apply(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        city: CityId,
+    ) -> Result<i32, String> {
+        add_credit(
+            rules,
+            game,
+            city,
+            self.work.overflow_eligible,
+            Some(self.work),
+        )
+    }
 }
 
 /// Great Person production can finish the order, but earns no overflow.
@@ -537,14 +581,12 @@ pub(crate) fn add_great_person(
     if blocked_project_order(rules, game, city) {
         return Ok(());
     }
-    let percent = crate::query::production_percent(rules, game, city);
     add_credit(
         rules,
         game,
         city,
         direct_input(rules, amount),
-        Some((ProductionWork::ZERO, percent)),
-        rules.id == crate::content::STOCK_RULESET_ID,
+        Some(ModifiedCredit::live(ProductionWork::ZERO)),
     )
     .map(|_| ())
 }
@@ -554,8 +596,7 @@ fn add_credit(
     game: &mut Game,
     city: CityId,
     base: ProductionWork,
-    mut work: Option<(ProductionWork, i64)>,
-    credit_ready_order: bool,
+    mut work: Option<ModifiedCredit>,
 ) -> Result<i32, String> {
     if base < ProductionWork::ZERO {
         return Err("negative production credit".into());
@@ -567,7 +608,7 @@ fn add_credit(
     {
         retire_active(rules, game, city);
         super::advance_queue(rules, game, city);
-        work = work.map(|(raw, _)| (raw, crate::query::production_percent(rules, game, city)));
+        work = work.map(|work| ModifiedCredit::live(work.overflow_eligible));
         c = game.cities.get(city).unwrap();
     }
     if let Some(item) = c
@@ -586,9 +627,15 @@ fn add_credit(
         .production
         .as_ref()
         .filter(|item| !continuous(rules, item) && !blocked_project_order(rules, game, city));
-    let cost = selected
-        .filter(|_| work.is_some())
-        .and_then(|item| crate::query::production_cost_in_city(rules, game, city, item));
+    let priced_work = work.and_then(|work| {
+        let cost = crate::query::production_cost_in_city(rules, game, city, selected?)?;
+        Some((work, cost))
+    });
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    // Authored rates use the pre-debit state. Stock factors see the debit.
+    let authored_rate = priced_work
+        .filter(|_| !stock)
+        .map(|(work, _)| WorkRate::Authored(work.percent(rules, game, city)));
     let has_selected = selected.is_some();
     if let Some(item) = selected {
         let account = c
@@ -600,20 +647,20 @@ fn add_credit(
             debit_front_work(rules, game, city, &item);
         }
     }
-    let stock = rules.id == crate::content::STOCK_RULESET_ID;
-    let rate =
-        work.map(|(_, percent)| crate::query::production_work_rate(rules, game, city, percent));
+    let rated_work = priced_work.map(|(work, cost)| {
+        let rate = authored_rate
+            .unwrap_or_else(|| crate::query::stock_production_work_rate(rules, game, city));
+        (work, cost, rate)
+    });
     let c = game.cities.get_mut(city).unwrap();
-    let credited = if let (Some(item), Some(cost), Some((overflow_eligible, _)), Some(rate)) =
-        (&c.production, cost, work, rate)
-    {
+    let credited = if let (Some(item), Some((work, cost, rate))) = (&c.production, rated_work) {
         let (credited, raw) = c.production_bank.credit_work(
             item,
             cost.into(),
             base,
-            overflow_eligible,
+            work.overflow_eligible,
             rate,
-            credit_ready_order,
+            stock,
         )?;
         if stock && let Production::Project(key) = item {
             district_projects::accrue(
@@ -627,7 +674,7 @@ fn add_credit(
     } else {
         let selected = c.production.as_ref().filter(|_| has_selected);
         let credited = if stock && selected.is_none() {
-            work.map_or(base, |(eligible, _)| eligible)
+            work.map_or(base, |work| work.overflow_eligible)
         } else {
             base
         };
@@ -674,7 +721,7 @@ fn credit_outer_repair(
     city: CityId,
     item: Production,
     base: ProductionWork,
-    work: Option<(ProductionWork, i64)>,
+    work: Option<ModifiedCredit>,
 ) -> Result<i32, String> {
     use crate::fortifications;
 
@@ -686,12 +733,17 @@ fn credit_outer_repair(
         return Ok(0);
     }
     let cost = fortifications::remaining_work(rules, game, city);
-    let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
-    let invested = bank
+    let invested = game
+        .cities
+        .get(city)
+        .unwrap()
+        .production_bank
         .investment(&item)
         .ok_or("selected Outer Defenses repair has no investment")?
         .invested;
-    let (healed, credited, overflow_eligible) = if let Some((eligible, percent)) = work {
+    let (healed, credited, overflow_eligible) = if let Some(work) = work {
+        let percent = work.percent(rules, game, city);
+        let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
         let total = base.saturating_add(std::mem::take(&mut bank.overflow));
         let effective =
             fortifications::modified_repair_work_exact(rules, game, city, total, percent);
@@ -699,7 +751,7 @@ fn credit_outer_repair(
         (
             healed,
             fortifications::repair_work_hundredths(effective),
-            eligible,
+            work.overflow_eligible,
         )
     } else {
         // Authored grants are already effective work in hundredths.
@@ -998,8 +1050,9 @@ fn settle_wonder_loss(
         return;
     }
     if owner == game.active_player {
-        let percent = crate::query::production_percent(rules, game, city);
-        add_direct(rules, game, city, amount, percent).expect("valid production bank");
+        DirectCredit::live(rules, amount)
+            .apply(rules, game, city)
+            .expect("valid production bank");
         crate::engine::complete_city_production(rules, game, city, trace);
     } else {
         let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
@@ -1483,16 +1536,13 @@ mod tests {
         for direct in [true, false] {
             let mut game = game.clone();
             if direct {
-                assert_eq!(add_direct(&rules, &mut game, city, 2_000, 30), Ok(2_593));
+                assert_eq!(
+                    DirectCredit::quote(&rules, &game, city, 2_000).apply(&rules, &mut game, city),
+                    Ok(2_593)
+                );
             } else {
                 assert_eq!(
-                    add_recurring(
-                        &rules,
-                        &mut game,
-                        city,
-                        BuildProduction::authored(2_000),
-                        30
-                    ),
+                    add_recurring(&rules, &mut game, city, BuildProduction::authored(2_000)),
                     Ok(2_593)
                 );
             }
@@ -1546,7 +1596,9 @@ mod tests {
             started_turn: 0,
         });
         let cost = crate::query::production_cost_in_city(&rules, &game, city, &item).unwrap();
-        add_direct(&rules, &mut game, city, cost - 200, 0).unwrap();
+        DirectCredit::live(&rules, cost - 200)
+            .apply(&rules, &mut game, city)
+            .unwrap();
         let c = game.cities.get(city).unwrap();
         let cost_q8 = i64::from(cost) * 256 / 100;
         let converted = ProductionWork::from_raw_q8(cost_q8 * 38 / 256).hundredths();
@@ -1617,8 +1669,10 @@ mod tests {
         select(&rules, &mut game, city, item.clone()).unwrap();
         game.cities.get_mut(city).unwrap().production_bank.overflow = 100.into();
 
-        let percent = crate::query::production_percent(&rules, &game, city);
-        assert_eq!(percent, 35);
+        assert_eq!(
+            crate::query::production_yield(&rules, &game, city, 225),
+            305
+        );
         assert_eq!(
             add_recurring(
                 &rules,
@@ -1628,7 +1682,6 @@ mod tests {
                     category: ProductionWork::from_stock_source(125),
                     generic: ProductionWork::from_stock_source(100),
                 },
-                percent
             ),
             Ok(305)
         );
@@ -1652,7 +1705,6 @@ mod tests {
                     category: ProductionWork::from_stock_source(225),
                     generic: ProductionWork::from_raw_q8(538),
                 },
-                percent
             ),
             Ok(441)
         );

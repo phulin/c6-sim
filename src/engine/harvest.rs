@@ -17,10 +17,10 @@ pub(super) struct Plan<'r> {
     credit: Option<(CityId, Credit)>,
 }
 
-pub(super) struct Credit {
-    kind: HarvestYield,
-    amount: i32,
-    production_percent: i64,
+pub(super) enum Credit {
+    Food(i32),
+    Production(crate::production::DirectCredit),
+    Gold(i32),
 }
 
 impl Credit {
@@ -31,15 +31,20 @@ impl Credit {
         kind: HarvestYield,
         amount: i32,
     ) -> Self {
-        let production_percent = if kind == HarvestYield::Production {
-            crate::query::production_percent(rules, game, city)
-        } else {
-            0
-        };
-        Self {
-            kind,
-            amount,
-            production_percent,
+        match kind {
+            HarvestYield::Food => Self::Food(amount),
+            HarvestYield::Production => Self::Production(crate::production::DirectCredit::quote(
+                rules, game, city, amount,
+            )),
+            HarvestYield::Gold => Self::Gold(amount),
+        }
+    }
+
+    fn kind(&self) -> HarvestYield {
+        match self {
+            Self::Food(_) => HarvestYield::Food,
+            Self::Production(_) => HarvestYield::Production,
+            Self::Gold(_) => HarvestYield::Gold,
         }
     }
 }
@@ -423,7 +428,7 @@ impl Plan<'_> {
             super::actions::consume_charge(rules, game, self.builder);
         }
         if let Some((city, credit)) = self.credit {
-            let kind = credit.kind;
+            let kind = credit.kind();
             let amount = credit_yield(rules, game, actor, city, credit, events);
             crate::city_economy::assign_citizens(rules, game, city);
             events.push(format!(
@@ -466,13 +471,8 @@ pub(super) fn credit_yield(
     credit: Credit,
     events: &mut Vec<String>,
 ) -> i32 {
-    let Credit {
-        kind,
-        amount,
-        production_percent,
-    } = credit;
-    match kind {
-        HarvestYield::Food => {
+    match credit {
+        Credit::Food(amount) => {
             let population = game.cities.get(city).unwrap().population;
             events.extend(crate::city_economy::credit_harvest_food(
                 rules, game, city, amount,
@@ -482,17 +482,20 @@ pub(super) fn credit_yield(
             {
                 crate::religion::on_population_changed(game, city, population);
             }
+            amount
         }
-        HarvestYield::Production => {
-            let credited =
-                crate::production::add_direct(rules, game, city, amount, production_percent)
-                    .expect("validated production bank");
+        Credit::Production(work) => {
+            let credited = work
+                .apply(rules, game, city)
+                .expect("validated production bank");
             super::complete_city_production(rules, game, city, events);
-            return credited;
+            credited
         }
-        HarvestYield::Gold => credit_gold(rules, game, actor, amount),
+        Credit::Gold(amount) => {
+            credit_gold(rules, game, actor, amount);
+            amount
+        }
     }
-    amount
 }
 
 pub(super) fn credit_gold(rules: &Ruleset, game: &mut Game, actor: PlayerId, amount: i32) {

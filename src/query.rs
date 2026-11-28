@@ -3417,20 +3417,7 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
     }
 }
 
-pub(crate) fn production_work_rate(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    authored_percent: i64,
-) -> crate::production::WorkRate {
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        stock_production_work_rate(rules, game, city)
-    } else {
-        crate::production::WorkRate::Authored(authored_percent)
-    }
-}
-
-fn stock_production_work_rate(
+pub(crate) fn stock_production_work_rate(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
