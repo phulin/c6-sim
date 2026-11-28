@@ -26,7 +26,10 @@ use crate::{
     geography::Sight,
     government::{self, ConfigurationQuote},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
-    model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
+    model::{
+        City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit, UnitFormation,
+        UnplacedUnit,
+    },
     ordinary_content,
     query::construction::player::ConstructionView,
     query::movement::{self, Affordability, Navigation, StepAssessment},
@@ -51,6 +54,30 @@ pub use crate::visibility::KnownPlayer;
 pub use crate::tactics::local_actions::{TacticalAvailability, TacticalTarget};
 pub use culture::VisibleGreatPerson;
 pub use trade::{OwnedTradeRouteView, TradeRouteView};
+
+/// An owned unit registered without a map location.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnedUnplacedUnit<'g> {
+    pub kind: &'g str,
+    pub formation: UnitFormation,
+    pub hp: i32,
+    /// Remaining movement, once assigned at the start of an owner activation.
+    pub movement: Option<MovementPoints>,
+    /// Remaining attacks, once assigned at the start of an owner activation.
+    pub attacks_remaining: Option<u32>,
+}
+
+impl<'g> OwnedUnplacedUnit<'g> {
+    fn new(unit: &'g UnplacedUnit) -> Self {
+        Self {
+            kind: unit.kind.as_str(),
+            formation: unit.formation,
+            hp: unit.hp(),
+            movement: unit.readiness.map(|readiness| readiness.movement),
+            attacks_remaining: unit.readiness.map(|readiness| readiness.attacks_remaining),
+        }
+    }
+}
 
 /// Read-only access to the active player's own state, knowledge and choices.
 pub struct PlayerView<'g> {
@@ -171,6 +198,24 @@ impl<'g> PlayerView<'g> {
             .units
             .iter()
             .filter_map(|&id| self.owned_unit(id).map(|unit| (id, unit)))
+    }
+
+    pub fn owned_unplaced_unit(&self, id: UnitId) -> Option<OwnedUnplacedUnit<'g>> {
+        self.game
+            .units
+            .unplaced(id)
+            .filter(|unit| unit.owner == self.actor)
+            .map(OwnedUnplacedUnit::new)
+    }
+
+    /// Live unplaced units in owner-local slot order.
+    pub fn owned_unplaced_units(
+        &self,
+    ) -> impl Iterator<Item = (UnitId, OwnedUnplacedUnit<'g>)> + '_ {
+        self.game
+            .units
+            .unplaced_units_in_slot_order(self.actor)
+            .map(|(id, unit)| (id, OwnedUnplacedUnit::new(unit)))
     }
 
     pub(crate) fn has_ordinary_attack_modes(&self, unit: &Unit) -> bool {

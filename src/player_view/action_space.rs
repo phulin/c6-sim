@@ -101,7 +101,9 @@ fn add_primitives(
     let research = view.research_choices();
     let unit_orders = units
         .iter()
-        .flat_map(|&(id, _)| view.unit_order_options(id));
+        .map(|&(id, _)| id)
+        .chain(view.owned_unplaced_units().map(|(id, _)| id))
+        .flat_map(|id| view.unit_order_options(id));
     let citizen_orders = cities
         .iter()
         .filter_map(|&city| view.city_economy_choices(city))

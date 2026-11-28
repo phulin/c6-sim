@@ -27,7 +27,17 @@ pub(crate) fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit
     game.units
         .get(id)
         .filter(|u| u.owner == actor && !crate::trade::is_active_trader(game, id))
-        .ok_or_else(|| "unit is not owned".into())
+        .ok_or_else(|| {
+            if game
+                .units
+                .unplaced(id)
+                .is_some_and(|unit| unit.owner == actor)
+            {
+                "unit has no plot".into()
+            } else {
+                "unit is not owned".into()
+            }
+        })
 }
 fn own_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
     game.cities
@@ -354,6 +364,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 },
                 plan,
             });
+        }
+        Command::DisbandUnit { unit } if game.units.get(*unit).is_none() => {
+            return crate::unit_orders::Plan::prepare_unplaced_disband(rules, game, actor, *unit)
+                .map(PreparedAction::UnitOrder);
         }
         Command::SkipUnit { unit }
         | Command::SleepUnit { unit }

@@ -672,6 +672,15 @@ fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
     assert_eq!(unit["kind"], "man_at_arms");
     assert_eq!(unit["upgrade"]["upgrade_finished_moves"], true);
     assert!(unit.get("readiness").is_none());
+    let id = UnitId(replacement.parse().unwrap());
+    let disband = Command::DisbandUnit { unit: id };
+    assert!(
+        sim.validate(actor, &disband)
+            .unwrap_err()
+            .to_string()
+            .contains("disband requires full health")
+    );
+    assert!(!sim.player_view().unwrap().allows(&disband).unwrap());
 
     owner_activation::next_activation(&mut sim, actor);
     let after = serde_json::to_value(&sim.game).unwrap();
@@ -684,11 +693,16 @@ fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
         sim.rules.units["man_at_arms"].movement + 3
     );
     assert_eq!(unit["readiness"]["attacks_remaining"], 2);
-    assert!(
-        !sim.game
-            .units
-            .contains(UnitId(replacement.parse().unwrap()))
+    assert!(!sim.game.units.contains(id));
+    let view = sim.player_view().unwrap();
+    let visible = view.owned_unplaced_unit(id).unwrap();
+    assert_eq!(
+        visible.movement,
+        Some(MovementPoints::from_whole(
+            sim.rules.units["man_at_arms"].movement + 3
+        ))
     );
+    assert_eq!(visible.attacks_remaining, Some(2));
 
     let snapshot = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -696,6 +710,81 @@ fn stock_unplaced_upgrade_refreshes_on_its_owners_next_activation() {
         serde_json::to_value(&restored.game).unwrap()["units"]["unplaced"][replacement],
         *unit
     );
+}
+
+#[test]
+fn stock_unplaced_upgrade_can_be_disbanded_by_its_owner() {
+    let (mut sim, actor, warrior, settler) = unfounded_maori_upgrade_fixture();
+    sim.game.units.get_mut(warrior).unwrap().hp = 100;
+    let origin = prevent_upgrade_landing(&mut sim, actor, warrior);
+    sim.execute(actor, Command::UpgradeUnit { unit: warrior })
+        .unwrap();
+    let view = sim.player_view().unwrap();
+    let (replacement, unit) = view.owned_unplaced_units().next().unwrap();
+    let disband = Command::DisbandUnit { unit: replacement };
+    let step = Command::MoveUnit {
+        unit: replacement,
+        to: origin,
+    };
+    assert!(view.owned_unit(replacement).is_none());
+    assert_eq!(unit.kind, "man_at_arms");
+    assert_eq!(unit.hp, 100);
+    assert_eq!(view.owned_unplaced_units().count(), 1);
+    assert!(view.move_to_endpoints(replacement).next().is_none());
+    assert!(!view.allows(&step).unwrap());
+    assert!(
+        sim.validate(actor, &step)
+            .unwrap_err()
+            .to_string()
+            .contains("unit has no plot")
+    );
+    assert!(view.allows(&disband).unwrap());
+    assert_eq!(
+        view.unit_order_options(replacement).collect::<Vec<_>>(),
+        [disband.clone()]
+    );
+    assert!(
+        view.action_space()
+            .unwrap()
+            .representative_commands()
+            .contains(&disband)
+    );
+
+    let opponent = PlayerId(1);
+    let mut foreign = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    foreign.game.active_player = opponent;
+    let foreign_view = foreign.player_view().unwrap();
+    assert!(foreign_view.owned_unplaced_unit(replacement).is_none());
+    assert!(!foreign_view.allows(&disband).unwrap());
+    assert!(
+        foreign
+            .validate(opponent, &disband)
+            .unwrap_err()
+            .to_string()
+            .contains("unit is not owned")
+    );
+
+    // The unplaced successor is now the owner's final unit.
+    sim.execute(actor, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    assert!(sim.game.players.get(actor).unwrap().alive);
+    let saved = serde_json::to_value(&sim.game).unwrap();
+    let slots = saved["units"]["owner_rosters"][actor.0.to_string()]["slots"]
+        .as_array()
+        .unwrap();
+    let slot = slots
+        .iter()
+        .position(|id| *id == serde_json::json!(replacement.0))
+        .unwrap();
+    let report = sim.execute(actor, disband).unwrap();
+    assert!(!sim.game.players.get(actor).unwrap().alive);
+    assert_eq!(report.next_player, Some(opponent));
+    let saved = serde_json::to_value(&sim.game).unwrap();
+    assert!(saved["units"]["unplaced"][replacement.0.to_string()].is_null());
+    assert!(saved["units"]["owner_rosters"][actor.0.to_string()]["slots"][slot].is_null());
 }
 
 #[test]

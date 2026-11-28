@@ -64,14 +64,28 @@ impl<'g> Orders<'g> {
 
     pub(crate) fn options(self, id: UnitId, admitted: bool) -> impl Iterator<Item = Command> + 'g {
         let owned = admitted.then(|| self.eligible_unit(id)).flatten();
-        owned.into_iter().flat_map(move |unit| {
-            choices(id, unit).filter(move |command| self.allows_owned(id, unit, command))
-        })
+        let unplaced_disband = (admitted && owned.is_none() && self.allows_unplaced_disband(id))
+            .then_some(Command::DisbandUnit { unit: id });
+        owned
+            .into_iter()
+            .flat_map(move |unit| {
+                choices(id, unit).filter(move |command| self.allows_owned(id, unit, command))
+            })
+            .chain(unplaced_disband)
     }
 
     pub(crate) fn allows(&self, id: UnitId, command: &Command) -> bool {
-        self.eligible_unit(id)
-            .is_some_and(|unit| self.allows_owned(id, unit, command))
+        match self.eligible_unit(id) {
+            Some(unit) => self.allows_owned(id, unit, command),
+            None => {
+                matches!(command, Command::DisbandUnit { .. }) && self.allows_unplaced_disband(id)
+            }
+        }
+    }
+
+    fn allows_unplaced_disband(&self, id: UnitId) -> bool {
+        self.player.alive
+            && Plan::prepare_unplaced_disband(self.rules, self.game, self.actor, id).is_ok()
     }
 
     fn allows_owned(&self, id: UnitId, unit: &Unit, command: &Command) -> bool {

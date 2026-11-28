@@ -1370,6 +1370,10 @@ pub(crate) struct UnplacedUnitReadiness {
 }
 
 impl UnplacedUnit {
+    pub(crate) fn hp(&self) -> i32 {
+        self.upgrade.as_ref().map_or(100, |progress| progress.hp)
+    }
+
     pub(crate) fn reset_readiness(&mut self, readiness: UnplacedUnitReadiness) {
         self.readiness = Some(readiness);
         if let Some(progress) = &mut self.upgrade {

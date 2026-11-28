@@ -65,7 +65,7 @@ enum OrderEffect {
     Wait { order: StandingOrder, fortify: bool },
     Hold,
     Wake,
-    Disband,
+    Disband { owner: PlayerId },
     Route(StandingOrder),
 }
 
@@ -110,6 +110,28 @@ impl Plan {
         matches!(self.effect, OrderEffect::Route(_)).then_some(self.unit)
     }
 
+    pub(crate) fn prepare_unplaced_disband(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        id: UnitId,
+    ) -> Result<Self, String> {
+        let unit = game
+            .units
+            .unplaced(id)
+            .filter(|unit| rules.id == STOCK_RULESET_ID && unit.owner == actor)
+            .ok_or("unit is not owned")?;
+        if crate::trade::is_active_trader(game, id) {
+            return Err("unit is not owned".into());
+        }
+        if rules.units.get_kind(&unit.kind).is_none() {
+            return Err("missing unit definition".into());
+        }
+        check_attention_status(game, id)?;
+        let effect = prepare_disband(rules, game, id, unit.owner, unit.kind.as_str(), unit.hp())?;
+        Ok(Self { unit: id, effect })
+    }
+
     /// Returns the owner if disbanding eliminated their civilization.
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Option<PlayerId> {
         match self.effect {
@@ -131,8 +153,7 @@ impl Plan {
                 game.units.get_mut(self.unit).unwrap().standing_order = StandingOrder::Hold;
             }
             OrderEffect::Wake => game.units.get_mut(self.unit).unwrap().resume_attention(),
-            OrderEffect::Disband => {
-                let owner = game.units.get(self.unit).unwrap().owner;
+            OrderEffect::Disband { owner } => {
                 let defeated = crate::lifecycle::remove_unit_with_cargo(rules, game, self.unit);
                 if rules.id == STOCK_RULESET_ID {
                     return defeated.then_some(owner);
@@ -495,6 +516,58 @@ fn can_rest_and_repair(
         ) > 0
 }
 
+fn check_attention_status(game: &Game, id: UnitId) -> Result<(), String> {
+    if game
+        .systems
+        .espionage
+        .spies
+        .get(&id)
+        .is_some_and(|spy| !matches!(spy.status, crate::espionage::MissionState::Home))
+    {
+        return Err("ordinary orders unsupported during a spy mission".into());
+    }
+    if game
+        .systems
+        .air
+        .aircraft
+        .get(&id)
+        .is_some_and(|aircraft| aircraft.patrol.is_some())
+    {
+        return Err("deployed aircraft require an explicit air order".into());
+    }
+    Ok(())
+}
+
+fn prepare_disband(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    owner: PlayerId,
+    kind: &str,
+    hp: i32,
+) -> Result<OrderEffect, String> {
+    if game.systems.religion.promotion_choices.contains_key(&id)
+        || game
+            .systems
+            .espionage
+            .spies
+            .get(&id)
+            .is_some_and(|spy| spy.promotion_pending)
+    {
+        return Err("resolve the unit's pending promotion before disbanding".into());
+    }
+    if hp != 100 {
+        return Err("disband requires full health".into());
+    }
+    if rules.id == STOCK_RULESET_ID && kind == "great_prophet" {
+        return Err("Great Prophets cannot use Delete Unit".into());
+    }
+    if crate::diplomacy::is_levied_unit(game, id) {
+        return Err("cannot disband levied units".into());
+    }
+    Ok(OrderEffect::Disband { owner })
+}
+
 fn prepare_attention(
     rules: &Ruleset,
     game: &Game,
@@ -516,24 +589,7 @@ fn prepare_attention(
             Ok(OrderEffect::Wake)
         };
     }
-    if game
-        .systems
-        .espionage
-        .spies
-        .get(&id)
-        .is_some_and(|spy| !matches!(spy.status, crate::espionage::MissionState::Home))
-    {
-        return Err("ordinary orders unsupported during a spy mission".into());
-    }
-    if game
-        .systems
-        .air
-        .aircraft
-        .get(&id)
-        .is_some_and(|aircraft| aircraft.patrol.is_some())
-    {
-        return Err("deployed aircraft require an explicit air order".into());
-    }
+    check_attention_status(game, id)?;
     let can_fortify = definition.can_fortify && !unit.embarked;
     let stock = rules.id == STOCK_RULESET_ID;
     let combat = || crate::tactics::military_kind(rules, &unit.kind);
@@ -548,26 +604,7 @@ fn prepare_attention(
     };
     let (legacy_order, fortify, operation) = match command {
         Command::DisbandUnit { .. } => {
-            if game.systems.religion.promotion_choices.contains_key(&id)
-                || game
-                    .systems
-                    .espionage
-                    .spies
-                    .get(&id)
-                    .is_some_and(|spy| spy.promotion_pending)
-            {
-                return Err("resolve the unit's pending promotion before disbanding".into());
-            }
-            if unit.hp != 100 {
-                return Err("disband requires full health".into());
-            }
-            if stock && unit.kind == "great_prophet" {
-                return Err("Great Prophets cannot use Delete Unit".into());
-            }
-            if crate::diplomacy::is_levied_unit(game, id) {
-                return Err("cannot disband levied units".into());
-            }
-            return Ok(OrderEffect::Disband);
+            return prepare_disband(rules, game, id, unit.owner, unit.kind.as_str(), unit.hp);
         }
         Command::SleepUnit { .. } => {
             if stock && (unit.is_waiting() || land_combat()) {
