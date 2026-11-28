@@ -11,7 +11,7 @@ pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     game.units.get(id).is_some_and(|u| {
         rules
             .units
-            .get(u.kind.as_str())
+            .get_kind(&u.kind)
             .is_some_and(|d| d.class == UnitClass::NavalRaider)
             || u.promotions.contains_id(PromotionId::Camouflage)
             || u.promotions.contains_id(PromotionId::TwilightVeil)
@@ -96,6 +96,45 @@ mod tests {
             .into_iter()
             .map(|choice| choice.target)
             .collect()
+    }
+
+    #[test]
+    fn concealment_uses_the_active_catalog_and_accepts_named_kinds() {
+        let (_, mut game) = fixture();
+        let mut rules = Ruleset::default();
+        rules.units.insert(
+            "authored_raider".into(),
+            UnitDef {
+                class: UnitClass::NavalRaider,
+                ..UnitDef::default()
+            },
+        );
+        let raider = place(&mut game, RIVAL, "authored_raider", PlotId(2), false);
+        assert!(concealed(&rules, &game, raider));
+
+        game.units.bind_types(&rules);
+        assert!(concealed(&rules, &game, raider));
+
+        // Author a new, earlier key after the unit has bound its ordinal.
+        let mut changed = rules.clone();
+        changed.units.insert(
+            "aardvark".into(),
+            rules.units.get("authored_raider").unwrap().clone(),
+        );
+        changed.units.get_mut("authored_raider").unwrap().class = UnitClass::Melee;
+        assert!(!concealed(&changed, &game, raider));
+
+        let mut detached: Game =
+            serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        assert!(concealed(&rules, &detached, raider));
+        assert!(!concealed(&Ruleset::default(), &detached, raider));
+        detached
+            .units
+            .get_mut(raider)
+            .unwrap()
+            .promotions
+            .insert_id(PromotionId::Camouflage);
+        assert!(concealed(&Ruleset::default(), &detached, raider));
     }
 
     #[test]
