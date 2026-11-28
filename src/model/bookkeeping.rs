@@ -66,17 +66,21 @@ impl<I: Id> Bitmap<I> {
     }
 
     pub(crate) fn ids(&self) -> impl Iterator<Item = I> + '_ {
-        self.words.iter().enumerate().flat_map(|(index, &word)| {
-            let mut bits = word;
-            std::iter::from_fn(move || {
-                if bits == 0 {
-                    return None;
-                }
-                let bit = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                Some(I::from_index(index * 64 + bit))
+        self.words
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(_, word)| word != 0)
+            .flat_map(|(index, mut bits)| {
+                std::iter::from_fn(move || {
+                    if bits == 0 {
+                        return None;
+                    }
+                    let bit = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    Some(I::from_index(index * 64 + bit))
+                })
             })
-        })
     }
 }
 
