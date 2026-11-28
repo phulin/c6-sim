@@ -129,11 +129,11 @@ fn improvement_modifier(kind: ImprovementKind, value: Value) -> PolicyEffect {
     })
 }
 
-fn improved_resource_income(resources: [&str; 2]) -> PolicyEffect {
+fn improved_resource_income(resources: [ResourceKind; 2]) -> PolicyEffect {
     // The public card descriptions say improved resources, modeled here as deposits
     // with a working extracting improvement.
     StrategicResourceIncomeModifier(crate::modifier::StrategicResourceIncomeModifier {
-        resources: resources.into_iter().map(str::to_owned).collect(),
+        resources: resources.into(),
         source: StrategicResourceSource::ExtractingImprovement,
         operation: Add(Value::StrategicResourceIncome(1)),
     })
@@ -814,7 +814,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![improved_resource_income(["niter", "coal"])],
+            effects: vec![improved_resource_income([
+                ResourceKind::Niter,
+                ResourceKind::Coal,
+            ])],
         },
         PolicyRule {
             key: "ecommerce",
@@ -898,7 +901,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![improved_resource_income(["horses", "iron"])],
+            effects: vec![improved_resource_income([
+                ResourceKind::Horses,
+                ResourceKind::Iron,
+            ])],
         },
         PolicyRule {
             key: "exodus_of_the_evangelists",
@@ -2138,7 +2144,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: true,
             obsolete_by: &[],
             effects: vec![
-                ResourceAccumulation(vec!["aluminum".into(), "oil".into(), "uranium".into()], 2),
+                ResourceAccumulation(
+                    vec![
+                        ResourceKind::Aluminum,
+                        ResourceKind::Oil,
+                        ResourceKind::Uranium,
+                    ],
+                    2,
+                ),
                 combat_modifier(vec![], 5),
                 CombatRange(1),
             ],
@@ -2694,7 +2707,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![improved_resource_income(["aluminum", "oil"])],
+            effects: vec![improved_resource_income([
+                ResourceKind::Aluminum,
+                ResourceKind::Oil,
+            ])],
         },
         PolicyRule {
             key: "retainers",

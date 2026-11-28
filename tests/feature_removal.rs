@@ -1,4 +1,5 @@
 //! Feature clearing and charged worker operations.
+use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::ImprovementKind;
@@ -76,7 +77,7 @@ fn marsh_grows_rainforest_dual_credits_and_resource_rng_survive() {
     ] {
         let (mut sim, actor, city, builder, plot) = fixture(feature);
         research(&mut sim, actor, feature);
-        sim.game.board.get_mut(plot).unwrap().resource = Some("deer".into());
+        sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Deer);
         let threshold = c6_sim::city_economy::growth_threshold(1);
         sim.game.cities.get_mut(city).unwrap().food =
             FoodBank::from_raw_q8(FoodBank::from_hundredths(threshold).raw_q8() - 1);
@@ -93,8 +94,8 @@ fn marsh_grows_rainforest_dual_credits_and_resource_rng_survive() {
         );
         assert_eq!(c.production_bank.overflow, expected_production);
         assert_eq!(
-            sim.game.board.get(plot).unwrap().resource.as_deref(),
-            Some("deer")
+            sim.game.board.get(plot).unwrap().resource,
+            Some(ResourceKind::Deer)
         );
         assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
     }
@@ -362,7 +363,7 @@ fn destructive_districts_require_feature_and_resource_technology_without_reward(
     }
     let (mut sim, actor, city, _, plot) = fixture(Feature::Woods);
     research(&mut sim, actor, Feature::Woods);
-    sim.game.board.get_mut(plot).unwrap().resource = Some("stone".into());
+    sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Stone);
     sim.game
         .players
         .get_mut(actor)

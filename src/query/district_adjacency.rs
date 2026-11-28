@@ -47,7 +47,7 @@ impl Neighbor<'_> {
         game: &Game,
         owner: Option<PlayerId>,
     ) -> Option<&'a ResourceDef> {
-        let key = self.plot.resource.as_deref()?;
+        let key = self.plot.resource?;
         rules.resources.get(key).filter(|resource| {
             resource.acquisition == ResourceAcquisition::Map
                 && owner.map_or(resource.reveal_technology.is_none(), |actor| {

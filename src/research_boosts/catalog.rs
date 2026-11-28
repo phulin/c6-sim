@@ -1,4 +1,5 @@
 //! Conditions are data, never parsed from localized description strings.
+use crate::model::ResourceKind;
 use super::Historical as H;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
@@ -21,8 +22,8 @@ pub enum Metric {
     CompletedDistricts(DistrictKind),
     Improvements(ImprovementKind),
     ImprovementResources(ImprovementKind),
-    ResourceImproved(&'static str),
-    ImprovementOnResource(ImprovementKind, &'static str),
+    ResourceImproved(ResourceKind),
+    ImprovementOnResource(ImprovementKind, ResourceKind),
     /// Exact stock improvement type, or all ordinary improvements when absent.
     UnpillagedImprovements(Option<ImprovementKind>),
     SpecialtyKinds,
@@ -68,7 +69,7 @@ pub enum Condition {
     /// of the resource underneath an operating improvement that acquires it.
     ResourceImprovementEvent {
         improvement: ImprovementKind,
-        resource: &'static str,
+        resource: ResourceKind,
     },
     ThemedBuilding,
     All(Vec<Condition>),
@@ -145,7 +146,7 @@ pub(super) enum ImprovementSource {
     },
     ExactResource {
         improvement: ImprovementKind,
-        resource: &'static str,
+        resource: ResourceKind,
     },
 }
 
@@ -183,7 +184,7 @@ const fn counted(
 const fn exact_resource(
     research: (ResearchKind, &'static str),
     improvement: ImprovementKind,
-    resource: &'static str,
+    resource: ResourceKind,
 ) -> ImprovementTrigger {
     ImprovementTrigger {
         research,
@@ -227,7 +228,11 @@ pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
         1,
         Revealed,
     ),
-    exact_resource((Technology, "iron_working"), ImprovementKind::Mine, "iron"),
+    exact_resource(
+        (Technology, "iron_working"),
+        ImprovementKind::Mine,
+        ResourceKind::Iron,
+    ),
     counted(
         (Technology, "apprenticeship"),
         ImprovementKind::Mine,
@@ -246,13 +251,21 @@ pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
         2,
         Unrestricted,
     ),
-    exact_resource((Technology, "rifling"), ImprovementKind::Mine, "niter"),
+    exact_resource(
+        (Technology, "rifling"),
+        ImprovementKind::Mine,
+        ResourceKind::Niter,
+    ),
     creation((Technology, "steel")),
-    exact_resource((Technology, "plastics"), ImprovementKind::OilWell, "oil"),
+    exact_resource(
+        (Technology, "plastics"),
+        ImprovementKind::OilWell,
+        ResourceKind::Oil,
+    ),
     exact_resource(
         (Technology, "nanotechnology"),
         ImprovementKind::Mine,
-        "aluminum",
+        ResourceKind::Aluminum,
     ),
     counted(
         (Civic, "environmentalism"),
@@ -263,7 +276,7 @@ pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
     exact_resource(
         (Civic, "corporate_libertarianism"),
         ImprovementKind::Mine,
-        "uranium",
+        ResourceKind::Uranium,
     ),
 ];
 
@@ -469,7 +482,11 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         ("social_media", Technology("telecommunications")),
         at_least("digital_democracy", Units("rock_band"), 1),
         ("synthetic_technocracy", Technology("robotics")),
-        at_least("corporate_libertarianism", ResourceImproved("uranium"), 1),
+        at_least(
+            "corporate_libertarianism",
+            ResourceImproved(ResourceKind::Uranium),
+            1,
+        ),
         at_least("near_future_governance", GovernmentSlots, 10),
         ("code_of_laws", Unavailable("no ordinary Inspiration")),
         ("ideology", Unavailable("no ordinary Inspiration")),
@@ -514,7 +531,7 @@ fn installed_condition(
         Condition::All(vec![
             Condition::AtLeast(Metric::Units("ironclad"), 1),
             Condition::AtLeast(
-                Metric::ImprovementOnResource(ImprovementKind::Mine, "coal"),
+                Metric::ImprovementOnResource(ImprovementKind::Mine, ResourceKind::Coal),
                 1,
             ),
         ])

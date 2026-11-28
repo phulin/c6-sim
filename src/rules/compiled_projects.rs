@@ -102,11 +102,7 @@ impl<'r> CompiledProjects<'r> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        research::membership::Domains,
-        resources::ResourceTypeNames,
-        rules::rule_keys::RuleKey,
-    };
+    use crate::{research::membership::Domains, rules::rule_keys::RuleKey};
     use std::collections::{BTreeMap, HashMap};
 
     #[test]
@@ -157,11 +153,7 @@ mod tests {
         let compiled = CompiledProjects::with_names(
             &second,
             second_names,
-            &CompiledConstruction::new(
-                &second,
-                Domains::new(&second),
-                ResourceTypeNames::new(&second),
-            ),
+            &CompiledConstruction::new(&second, Domains::new(&second)),
         );
         assert!(std::ptr::eq(
             compiled.definition_for(&older).unwrap(),

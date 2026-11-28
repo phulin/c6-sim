@@ -1,5 +1,6 @@
 //! Original and planted vegetation. See `docs/environment.md#power-and-climate`.
 use crate::ids::{PlayerId, PlotId};
+use crate::model::ResourceKind;
 use crate::model::{Feature, Game, OriginalVegetation, Player, Plot, VegetationKind};
 use crate::store::Store;
 
@@ -75,7 +76,7 @@ pub(crate) fn planting(
     player: &crate::model::Player,
     unit: &crate::model::Unit,
     tile: &Plot,
-    resource: Option<&str>,
+    resource: Option<ResourceKind>,
     ready_site: bool,
 ) -> Result<(), String> {
     use crate::civilization::traits::{Trait, has};

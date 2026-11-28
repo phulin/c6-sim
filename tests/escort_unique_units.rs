@@ -1,5 +1,6 @@
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     MovementPoints as Mp, Simulator,
     content::stock_ruleset,
@@ -641,7 +642,7 @@ fn upgrade_removes_unique_budget_and_bonus_and_preserves_companion() {
     let p = s.game.players.get_mut(PlayerId(0)).unwrap();
     p.gold.set_cents(1_000_000);
     p.technologies.insert("refining".into());
-    p.resources.insert("coal".into(), 100);
+    p.resources.insert(ResourceKind::Coal, 100);
     let j = upgrade_replacement::upgrade(&mut s, PlayerId(0), j);
     assert_eq!(s.game.units.get(j).unwrap().kind, "battleship");
     assert_eq!(tactics::escort(&s.game, j), None);

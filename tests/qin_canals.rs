@@ -68,9 +68,10 @@ fn arena() -> (Ruleset, Game, PlayerId, CityId, PlotId, Production) {
     rules
         .civics
         .insert("custom_civic".into(), rules.civics["code_of_laws"].clone());
-    rules
-        .resources
-        .insert("custom_resource".into(), rules.resources["iron"].clone());
+    rules.resources.insert(
+        ResourceKind::Coal,
+        rules.resources[ResourceKind::Iron].clone(),
+    );
     let plot = at(&game, at(&game, game.cities.get(city).unwrap().plot, 0), 0);
     for direction in [1, 4] {
         let port = at(&game, plot, direction);
@@ -267,7 +268,7 @@ fn installed_custom_prerequisites_and_ability_removal_remain_authoritative() {
                     .get_mut(DistrictKind::Canal)
                     .unwrap()
                     .requirements
-                    .resource = Some("custom_resource".into())
+                    .resource = Some(ResourceKind::Coal)
             }
             "technology" => {
                 rules
@@ -417,7 +418,7 @@ fn compiled_canal_discovery_and_admission_match_named_research() {
         .unwrap()
         .requirements;
     requirements.civic = Some("custom_civic".into());
-    requirements.resource = Some("custom_resource".into());
+    requirements.resource = Some(ResourceKind::Coal);
     for (technology, civic, stock, expected) in [
         ("steam_power", true, 1, true),
         ("steam_power", false, 1, false),
@@ -436,7 +437,7 @@ fn compiled_canal_discovery_and_admission_match_named_research() {
         } else {
             player.civics.remove("custom_civic");
         }
-        player.resources.insert("custom_resource".into(), stock);
+        player.resources.insert(ResourceKind::Coal, stock);
         let mut managed = simulator_with_custom_catalog(rules.clone(), game.clone());
         let mut standalone = Simulator {
             rules: managed.rules.clone(),
@@ -486,10 +487,10 @@ fn masonry_route_still_requires_and_accepts_custom_civic_and_resource() {
         .unwrap()
         .requirements;
     requirements.civic = Some("custom_civic".into());
-    requirements.resource = Some("custom_resource".into());
+    requirements.resource = Some(ResourceKind::Coal);
     let player = game.players.get_mut(actor).unwrap();
     player.civics.insert("custom_civic".into());
-    player.resources.insert("custom_resource".into(), 1);
+    player.resources.insert(ResourceKind::Coal, 1);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     assert!(menu(&sim, city, &item));
     sim.execute(actor, command(city, &item)).unwrap();

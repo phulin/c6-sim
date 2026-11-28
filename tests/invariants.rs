@@ -2,6 +2,7 @@
 #[path = "support/founding.rs"]
 mod founding;
 use c6_sim::action_space::resolves;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     engine::{Command, Error, Simulator},
     ids::*,
@@ -250,7 +251,7 @@ fn player_view_and_queries_are_pure_and_hide_undiscovered_state() {
         game: sim.game.clone(),
     };
     let tile = alternate.game.board.get_mut(hidden).unwrap();
-    tile.resource = Some("secret_resource".into());
+    tile.resource = Some(ResourceKind::Uranium);
     tile.terrain = Terrain::Mountain;
     let hidden_unit = alternate
         .game

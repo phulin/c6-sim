@@ -1,3 +1,4 @@
+use crate::model::ResourceKind;
 use super::{
     Evaluation, PlotSources,
     catalog::{self, ImprovementSource, ResourceRequirement},
@@ -29,12 +30,12 @@ fn check_improvement_boosts(rules: &Ruleset, game: &mut Game, plot: PlotId, crea
         return;
     };
     let revealed_resource = || {
-        tile.resource.as_deref().filter(|&resource| {
+        tile.resource.filter(|&resource| {
             player.discovered.contains(&plot)
                 && player
                     .known_plots
                     .get(&plot)
-                    .is_some_and(|known| known.resource.as_deref() == Some(resource))
+                    .is_some_and(|known| known.resource == Some(resource))
                 && crate::resources::resource_revealed(rules, game, owner, resource)
         })
     };
@@ -72,7 +73,7 @@ pub(crate) fn resource_revealed_under_improvement(
     game: &mut Game,
     actor: PlayerId,
     plot: PlotId,
-    resource: &str,
+    resource: ResourceKind,
 ) {
     let Some(tile) = game
         .board
@@ -88,7 +89,7 @@ pub(crate) fn resource_revealed_under_improvement(
         || !rules
             .improvements
             .get(improvement.kind)
-            .is_some_and(|definition| definition.valid_resources.iter().any(|key| key == resource))
+            .is_some_and(|definition| definition.valid_resources.contains(&resource))
     {
         return;
     }

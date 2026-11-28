@@ -295,6 +295,7 @@ fn expected_game_turns(game: &Game, speed: GameSpeed, opening: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::{
         geography::NaturalWonder,
         hex::Board,
@@ -891,7 +892,13 @@ mod tests {
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         game.map_size = MapSize::Duel;
         let actor = living_majors(&game).next().unwrap().0;
-        record_carbon_use(&mut game, actor, "coal", 1000, CarbonUsage::Building);
+        record_carbon_use(
+            &mut game,
+            actor,
+            ResourceKind::Coal,
+            1000,
+            CarbonUsage::Building,
+        );
         assert_eq!(climate_phase_for_emissions(&game), 7);
         game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
         let volcano = game

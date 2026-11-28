@@ -1,5 +1,6 @@
 //! Public-documentation-based approximate charged worker operations.
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -141,8 +142,8 @@ fn rainforest_permission_does_not_override_ruleset_resource_or_feature_restricti
         if forbid_feature {
             def.forbidden_features.push(Feature::Rainforest);
         } else {
-            def.valid_resources = vec!["deer".into()];
-            sim.game.board.get_mut(plot).unwrap().resource = Some("bananas".into());
+            def.valid_resources = vec![ResourceKind::Deer];
+            sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Bananas);
         }
         choice(&mut sim, actor, command(unit, plot), false);
     }

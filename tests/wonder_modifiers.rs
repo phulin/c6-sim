@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::configuration_fixture;
@@ -526,7 +527,7 @@ fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
     assert_eq!(game.board.distance(plot(&game, 13, 4), plantation), Some(4));
     assert_eq!(game.board.distance(site, far), Some(5));
     rules.resources.insert(
-        "ceramics".into(),
+        ResourceKind::Jeans,
         ResourceDef {
             class: ResourceClass::Luxury,
             acquisition: ResourceAcquisition::Granted,
@@ -536,7 +537,7 @@ fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
     );
     let owner = game.players.get_mut(OWNER).unwrap();
     owner.technologies.insert("archery".into());
-    owner.resources.insert("ceramics".into(), 1);
+    owner.resources.insert(ResourceKind::Jeans, 1);
     game.cities.get_mut(host).unwrap().amenities_bonus = 2;
     game.cities.get_mut(friendly).unwrap().amenities_bonus = 3;
 

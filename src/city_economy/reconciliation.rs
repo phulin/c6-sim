@@ -78,7 +78,6 @@ impl CitizenChanges {
                     amenity_owners.extend(tile.owner);
                     let resource = tile
                         .resource
-                        .as_deref()
                         .and_then(|key| rules.resources.get(key))
                         .map(|resource| resource.class);
                     changed_luxuries |= resource == Some(ResourceClass::Luxury);
@@ -220,6 +219,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::ResourceKind;
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
@@ -516,12 +516,12 @@ mod tests {
     #[test]
     fn stock_city_ring_uses_the_wrapped_plot_before_a_lower_id_terrain_job() {
         let mut rules = Ruleset::stock();
-        let mut resource = rules.resources["rice"].clone();
+        let mut resource = rules.resources[ResourceKind::Rice].clone();
         resource.yields = Yields {
             science: 200,
             ..Yields::ZERO
         };
-        rules.resources.insert("test_science".into(), resource);
+        rules.resources.insert(ResourceKind::Rice, resource);
         let mut game = fixture(&rules);
         game.board = Board::new(
             2,
@@ -543,7 +543,7 @@ mod tests {
             &[terrain[0], terrain[1], campus_plot],
         );
         for plot in terrain {
-            game.board.get_mut(plot).unwrap().resource = Some("test_science".into());
+            game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Rice);
         }
         let campus = game.districts.insert(District {
             city,

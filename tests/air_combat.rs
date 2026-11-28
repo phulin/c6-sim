@@ -16,7 +16,7 @@ fn fixture() -> (Ruleset, Game) {
     let mut g = empty_board(&r, 3);
     for (_, p) in g.players.iter_mut() {
         p.visible.extend(g.board.ids());
-        p.resources.insert("uranium".into(), 100);
+        p.resources.insert(ResourceKind::Uranium, 100);
     }
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)

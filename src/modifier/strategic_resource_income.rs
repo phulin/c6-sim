@@ -1,7 +1,8 @@
 use super::{Operation, Value};
+use crate::model::ResourceKind;
 use crate::{
     ids::PlayerId,
-    model::{Game, Key},
+    model::Game,
     ordinary_content::{PolicyEffect, active_policy_effects},
     rules::{ResourceClass, Ruleset},
 };
@@ -19,7 +20,7 @@ pub enum StrategicResourceSource {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StrategicResourceIncomeModifier {
-    pub resources: Vec<Key>,
+    pub resources: Vec<ResourceKind>,
     pub source: StrategicResourceSource,
     pub operation: Operation,
 }
@@ -38,7 +39,7 @@ impl StrategicResourceIncomeModifier {
             && self.resources.iter().all(|key| {
                 rules
                     .resources
-                    .get(key)
+                    .get(*key)
                     .is_some_and(|resource| resource.class == ResourceClass::Strategic)
             })
     }
@@ -61,11 +62,11 @@ impl StrategicResourceIncomeRates {
     }
 }
 
-pub(crate) fn strategic_resource_policy_income<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
+pub(crate) fn strategic_resource_policy_income(
+    rules: &Ruleset,
+    game: &Game,
     actor: PlayerId,
-) -> BTreeMap<&'a str, StrategicResourceIncomeRates> {
+) -> BTreeMap<ResourceKind, StrategicResourceIncomeRates> {
     use StrategicResourceSource::{ConnectedDeposit, ExtractingImprovement};
 
     let mut rates = BTreeMap::<_, StrategicResourceIncomeRates>::new();
@@ -86,7 +87,7 @@ pub(crate) fn strategic_resource_policy_income<'a>(
             if resources[..index].contains(key) {
                 continue;
             }
-            let rate = rates.entry(key.as_str()).or_default();
+            let rate = rates.entry(*key).or_default();
             match source {
                 ConnectedDeposit => rate.connected += i64::from(amount),
                 ExtractingImprovement => rate.extracting += i64::from(amount),

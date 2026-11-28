@@ -92,7 +92,7 @@ fn rank_candidates(
 pub(super) fn accepts(kind: &ResourceKind, tile: &Plot) -> bool {
     match tile.feature {
         None => tile.terrain == Terrain::Coast,
-        Some(Feature::Reef) => kind.as_str() == "fish",
+        Some(Feature::Reef) => *kind == ResourceKind::Fish,
         _ => false,
     }
 }
@@ -159,16 +159,20 @@ mod tests {
         assert!(
             placed[..19]
                 .iter()
-                .all(|(_, kind)| kind.as_str() == "crabs")
+                .all(|(_, kind)| *kind == ResourceKind::Crabs)
         );
-        assert!(placed[19..].iter().all(|(_, kind)| kind.as_str() == "fish"));
+        assert!(
+            placed[19..]
+                .iter()
+                .all(|(_, kind)| *kind == ResourceKind::Fish)
+        );
         assert_eq!(rng, expected);
         assert_eq!(rng.state, 0xd05d_8115);
         assert_eq!(
             hash(placed.iter().flat_map(|(plot, kind)| {
-                let raw_index = match kind.as_str() {
-                    "crabs" => 3,
-                    "fish" => 5,
+                let raw_index = match *kind {
+                    ResourceKind::Crabs => 3,
+                    ResourceKind::Fish => 5,
                     _ => unreachable!(),
                 };
                 plot.0.to_le_bytes().into_iter().chain([raw_index])
@@ -179,11 +183,11 @@ mod tests {
         assert_eq!(
             remove_duplicates(&mut board),
             [
-                (PlotId(799), "fish".into()),
-                (PlotId(843), "fish".into()),
-                (PlotId(806), "rice".into()),
-                (PlotId(686), "wheat".into()),
-                (PlotId(740), "wheat".into()),
+                (PlotId(799), ResourceKind::Fish),
+                (PlotId(843), ResourceKind::Fish),
+                (PlotId(806), ResourceKind::Rice),
+                (PlotId(686), ResourceKind::Wheat),
+                (PlotId(740), ResourceKind::Wheat),
             ]
         );
         let resources: Vec<_> = board
@@ -207,7 +211,7 @@ mod tests {
             assert_eq!(
                 resources
                     .iter()
-                    .filter(|(_, kind)| rules.resources[kind.as_str()].class == class)
+                    .filter(|(_, kind)| rules.resources[**kind].class == class)
                     .count(),
                 count
             );

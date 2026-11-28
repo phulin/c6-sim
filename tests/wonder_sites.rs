@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::model::WonderKind;
@@ -96,15 +97,15 @@ fn select(rules: &Ruleset, game: &mut Game, city: CityId, item: Production) {
 #[test]
 fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
     for (resource, feature, tech) in [
-        (Some("diamonds"), None, None),
-        (Some("iron"), None, Some("bronze_working")),
-        (Some("wheat"), None, None),
+        (Some(ResourceKind::Diamonds), None, None),
+        (Some(ResourceKind::Iron), None, Some("bronze_working")),
+        (Some(ResourceKind::Wheat), None, None),
         (None, Some(Feature::Woods), None),
         (None, Some(Feature::Marsh), None),
     ] {
         let (rules, mut game, actor, city, plot) = fixture();
         let p = game.board.get_mut(plot).unwrap();
-        p.resource = resource.map(Into::into);
+        p.resource = resource;
         p.feature = feature;
         if let Some(tech) = tech {
             game.players
@@ -121,14 +122,14 @@ fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
         assert_eq!(state(&game), before);
     }
     let (rules, mut game, actor, city, plot) = fixture();
-    game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+    game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Iron);
     game.systems
         .culture
         .people_effects
         .revealed_resources
         .entry(actor)
         .or_default()
-        .insert("iron".into());
+        .insert(ResourceKind::Iron);
     assert!(
         production::select(&rules, &mut game, city, wonder(WonderKind::Pyramids, plot)).is_err()
     );
@@ -137,14 +138,17 @@ fn resource_and_clearance_rejections_are_atomic_including_special_reveal() {
 #[test]
 fn revealed_hidden_deposit_does_not_invalidate_site_and_connects_before_completion() {
     let (rules, mut game, actor, city, plot) = fixture();
-    game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+    game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Iron);
     let order = wonder(WonderKind::Pyramids, plot);
     select(&rules, &mut game, city, order.clone());
     assert_eq!(
-        game.board.get(plot).unwrap().resource.as_deref(),
-        Some("iron")
+        game.board.get(plot).unwrap().resource,
+        Some(ResourceKind::Iron)
     );
-    assert!(!c6_sim::unit_economy::resource_income(&rules, &game, actor).contains_key("iron"));
+    assert!(
+        !c6_sim::unit_economy::resource_income(&rules, &game, actor)
+            .contains_key(&ResourceKind::Iron)
+    );
     select(&rules, &mut game, city, Production::Unit("scout".into()));
     game.players
         .get_mut(actor)
@@ -153,7 +157,7 @@ fn revealed_hidden_deposit_does_not_invalidate_site_and_connects_before_completi
         .insert("bronze_working".into());
     select(&rules, &mut game, city, order);
     assert_eq!(
-        c6_sim::unit_economy::resource_income(&rules, &game, actor)["iron"],
+        c6_sim::unit_economy::resource_income(&rules, &game, actor)[&ResourceKind::Iron],
         2
     );
 }
@@ -397,7 +401,7 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
                     .any(|w| w.tiles.contains(&id))
         })
         .unwrap();
-    sim.game.board.get_mut(stone_plot).unwrap().resource = Some("stone".into());
+    sim.game.board.get_mut(stone_plot).unwrap().resource = Some(ResourceKind::Stone);
     let builder = sim.game.units.insert(Unit {
         owner: winner,
         kind: "builder".into(),

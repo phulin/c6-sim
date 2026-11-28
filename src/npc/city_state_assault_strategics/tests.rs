@@ -31,7 +31,7 @@ fn game(rules: &Ruleset) -> Game {
     .unwrap()
 }
 
-fn value(rules: &Ruleset, game: &Game, resource: &str) -> i32 {
+fn value(rules: &Ruleset, game: &Game, resource: ResourceKind) -> i32 {
     strategic_capture_value_q8(rules, game, OWNER, resource)
 }
 
@@ -76,7 +76,7 @@ fn forecast_is_sampled_after_research_and_promoted_only_at_deactivation() {
             .pending_research
             .contains("iron_working")
     );
-    assert_eq!(value(&rules, &sim.game, "iron"), 0);
+    assert_eq!(value(&rules, &sim.game, ResourceKind::Iron), 0);
 
     let saved = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(Arc::clone(&rules), &saved).unwrap();
@@ -84,12 +84,12 @@ fn forecast_is_sampled_after_research_and_promoted_only_at_deactivation() {
         resumed.game.systems.npc.city_state_assault_strategics,
         sim.game.systems.npc.city_state_assault_strategics,
     );
-    assert_eq!(value(&rules, &resumed.game, "iron"), 0);
+    assert_eq!(value(&rules, &resumed.game, ResourceKind::Iron), 0);
     advance(&mut resumed);
     let snapshot = &resumed.game.systems.npc.city_state_assault_strategics.0[&OWNER];
     assert!(snapshot.prior_research.contains("iron_working"));
     assert!(snapshot.pending_research.is_empty());
-    assert_eq!(value(&rules, &resumed.game, "iron"), 960);
+    assert_eq!(value(&rules, &resumed.game, ResourceKind::Iron), 960);
 
     let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
     legacy["game"]["systems"]["npc"]
@@ -187,7 +187,7 @@ fn production_boost_enters_forecast_at_deactivation() {
     crate::production::add(&rules, &mut game, city, cost).unwrap();
     sample_research(&rules, &mut game, OWNER);
     finish_activation(&mut game, OWNER);
-    assert_eq!(value(&rules, &game, "iron"), 0);
+    assert_eq!(value(&rules, &game, ResourceKind::Iron), 0);
 
     let rules = Arc::new(rules);
     let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
@@ -199,9 +199,9 @@ fn production_boost_enters_forecast_at_deactivation() {
     let snapshot = &sim.game.systems.npc.city_state_assault_strategics.0[&OWNER];
     assert!(!snapshot.prior_research.contains("test_goal"));
     assert!(snapshot.pending_research.contains("test_goal"));
-    assert_eq!(value(&rules, &sim.game, "iron"), 0);
+    assert_eq!(value(&rules, &sim.game, ResourceKind::Iron), 0);
     advance(&mut sim);
-    assert!(value(&rules, &sim.game, "iron") > 0);
+    assert!(value(&rules, &sim.game, ResourceKind::Iron) > 0);
 }
 
 #[test]
@@ -232,9 +232,9 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
         .technologies
         .insert_key("test_entry");
     sample_research(&rules, &mut game, OWNER);
-    assert_eq!(value(&rules, &game, "iron"), 0);
+    assert_eq!(value(&rules, &game, ResourceKind::Iron), 0);
     finish_activation(&mut game, OWNER);
-    assert_eq!(value(&rules, &game, "iron"), 960);
+    assert_eq!(value(&rules, &game, ResourceKind::Iron), 960);
 
     game.systems.npc.city_state_assault_strategics = StrategicSnapshots::default();
     game.players
@@ -242,32 +242,32 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
         .unwrap()
         .technologies
         .insert_key("test_goal");
-    assert_eq!(value(&rules, &game, "iron"), 960);
+    assert_eq!(value(&rules, &game, ResourceKind::Iron), 960);
     add_unit(&mut game, "swordsman", PlotId(0));
     game.players
         .get_mut(OWNER)
         .unwrap()
         .technologies
         .insert_key("replaceable_parts");
-    assert_eq!(value(&rules, &game, "iron"), 0);
+    assert_eq!(value(&rules, &game, ResourceKind::Iron), 0);
 }
 
 #[test]
 fn captures_use_current_spendable_stock_and_apply_project_value_after_doubling() {
     let rules = Ruleset::stock();
     let mut game = game(&rules);
-    assert_eq!(value(&rules, &game, "uranium"), 0);
+    assert_eq!(value(&rules, &game, ResourceKind::Uranium), 0);
     game.players
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .insert("uranium".into(), -1);
-    assert_eq!(value(&rules, &game, "uranium"), 0);
+        .insert(ResourceKind::Uranium, -1);
+    assert_eq!(value(&rules, &game, ResourceKind::Uranium), 0);
     game.systems
         .npc
         .city_state_assault_strategics
-        .set_demand(OWNER, [("uranium".into(), 2)].into());
-    assert_eq!(value(&rules, &game, "uranium"), 24_000);
+        .set_demand(OWNER, [(ResourceKind::Uranium, 2)].into());
+    assert_eq!(value(&rules, &game, ResourceKind::Uranium), 24_000);
     game.systems
         .npc
         .city_state_assault_strategics
@@ -276,29 +276,29 @@ fn captures_use_current_spendable_stock_and_apply_project_value_after_doubling()
     let player = game.players.get_mut(OWNER).unwrap();
     player.technologies.insert_key("robotics");
     player.era = Era::Ancient;
-    player.resources.insert("uranium".into(), 62);
-    assert_eq!(value(&rules, &game, "uranium"), 0);
+    player.resources.insert(ResourceKind::Uranium, 62);
+    assert_eq!(value(&rules, &game, ResourceKind::Uranium), 0);
     game.players
         .get_mut(OWNER)
         .unwrap()
         .reserved_resources
-        .insert("uranium".into(), 62);
-    assert_eq!(value(&rules, &game, "uranium"), 19_818);
+        .insert(ResourceKind::Uranium, 62);
+    assert_eq!(value(&rules, &game, ResourceKind::Uranium), 19_818);
 
     game.players
         .get_mut(OWNER)
         .unwrap()
         .reserved_resources
-        .insert("uranium".into(), 32);
-    assert_eq!(value(&rules, &game, "uranium"), 13_006);
+        .insert(ResourceKind::Uranium, 32);
+    assert_eq!(value(&rules, &game, ResourceKind::Uranium), 13_006);
     game.players
         .get_mut(OWNER)
         .unwrap()
         .reserved_resources
-        .insert("uranium".into(), 33);
-    assert_eq!(value(&rules, &game, "uranium"), 19_509);
+        .insert(ResourceKind::Uranium, 33);
+    assert_eq!(value(&rules, &game, ResourceKind::Uranium), 19_509);
     assert_eq!(
-        strategic_capture_value_q8(&rules, &game, MAJOR, "uranium"),
+        strategic_capture_value_q8(&rules, &game, MAJOR, ResourceKind::Uranium),
         0
     );
 }
@@ -309,20 +309,20 @@ fn shortfall_can_raise_the_unit_requirement_at_fractional_half_stock() {
     let mut game = game(&rules);
     let owner = game.players.get_mut(OWNER).unwrap();
     owner.technologies.insert_key("combustion");
-    owner.resources.insert("oil".into(), 5);
-    assert_eq!(value(&rules, &game, "oil"), 871);
+    owner.resources.insert(ResourceKind::Oil, 5);
+    assert_eq!(value(&rules, &game, ResourceKind::Oil), 871);
 
     let snapshots = &mut game.systems.npc.city_state_assault_strategics;
-    snapshots.set_demand(OWNER, [("oil".into(), 24)].into());
-    snapshots.set_accumulation(OWNER, [("oil".into(), 3 * ONE + ONE / 2)].into());
-    assert_eq!(value(&rules, &game, "oil"), 480);
+    snapshots.set_demand(OWNER, [(ResourceKind::Oil, 24)].into());
+    snapshots.set_accumulation(OWNER, [(ResourceKind::Oil, 3 * ONE + ONE / 2)].into());
+    assert_eq!(value(&rules, &game, ResourceKind::Oil), 480);
 
     game.players
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .insert("oil".into(), 6);
-    assert_eq!(value(&rules, &game, "oil"), 871);
+        .insert(ResourceKind::Oil, 6);
+    assert_eq!(value(&rules, &game, ResourceKind::Oil), 871);
 }
 
 #[test]
@@ -365,7 +365,7 @@ fn rate_samples_purchased_deposits_independently_of_other_income() {
         let tile = game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
         tile.owner = Some(OWNER);
-        tile.resource = Some("oil".into());
+        tile.resource = Some(ResourceKind::Oil);
     }
     for (plot, kind, pillaged) in [
         (center, DistrictKind::CityCenter, false),
@@ -401,14 +401,20 @@ fn rate_samples_purchased_deposits_independently_of_other_income() {
         .resource_income
         .entry(OWNER)
         .or_default()
-        .insert("oil".into(), 6);
+        .insert(ResourceKind::Oil, 6);
     game.systems.air.fallout.insert(improved, game.turn + 1);
 
     unit_economy::collect_resources(&rules, &mut game, OWNER);
     let snapshot = &game.systems.npc.city_state_assault_strategics.0[&OWNER];
-    assert_eq!(snapshot.accumulation_q8.get("oil"), Some(&(9 * ONE)));
     assert_eq!(
-        game.players.get(OWNER).unwrap().available_resource("oil"),
+        snapshot.accumulation_q8.get(&ResourceKind::Oil),
+        Some(&(9 * ONE))
+    );
+    assert_eq!(
+        game.players
+            .get(OWNER)
+            .unwrap()
+            .available_resource(ResourceKind::Oil),
         18
     );
 
@@ -420,7 +426,8 @@ fn rate_samples_purchased_deposits_independently_of_other_income() {
         .unwrap()
         .pillaged = true;
     assert_eq!(
-        game.systems.npc.city_state_assault_strategics.0[&OWNER].accumulation_q8["oil"],
+        game.systems.npc.city_state_assault_strategics.0[&OWNER].accumulation_q8
+            [&ResourceKind::Oil],
         9 * ONE
     );
 }
@@ -462,15 +469,18 @@ fn upkeep_snapshots_include_held_units_but_do_not_charge_city_states() {
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .insert("oil".into(), 10);
+        .insert(ResourceKind::Oil, 10);
 
     unit_economy::pay_upkeep(&rules, &mut game, OWNER);
     assert_eq!(
-        game.systems.npc.city_state_assault_strategics.0[&OWNER].demand["oil"],
+        game.systems.npc.city_state_assault_strategics.0[&OWNER].demand[&ResourceKind::Oil],
         40
     );
     assert_eq!(
-        game.players.get(OWNER).unwrap().available_resource("oil"),
+        game.players
+            .get(OWNER)
+            .unwrap()
+            .available_resource(ResourceKind::Oil),
         10
     );
     assert_eq!(unit_economy::shortage_strength(&rules, &game, tank), 0);
@@ -483,12 +493,12 @@ fn upkeep_snapshots_include_held_units_but_do_not_charge_city_states() {
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .insert("oil".into(), -1);
+        .insert(ResourceKind::Oil, -1);
     assert_eq!(
-        game.systems.npc.city_state_assault_strategics.0[&OWNER].demand["oil"],
+        game.systems.npc.city_state_assault_strategics.0[&OWNER].demand[&ResourceKind::Oil],
         40
     );
     // With no currently trainable Oil unit, only signed negative stock can open the
     // deficit override. The amount here comes from the sampled 40-unit demand.
-    assert_eq!(value(&rules, &game, "oil"), 240);
+    assert_eq!(value(&rules, &game, ResourceKind::Oil), 240);
 }

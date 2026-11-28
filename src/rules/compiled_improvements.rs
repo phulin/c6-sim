@@ -71,6 +71,7 @@ pub(crate) type CompiledImprovements =
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::rules::{ImprovementDef, Ruleset};
     use crate::{
         MovementPoints,
@@ -115,7 +116,7 @@ mod tests {
             Some("spain"),
         );
         assert_eq!(
-            restored.resources["wheat"].improvement,
+            restored.resources[ResourceKind::Wheat].improvement,
             Some(ImprovementKind::Farm)
         );
         assert_eq!(

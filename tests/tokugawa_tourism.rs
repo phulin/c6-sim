@@ -1,5 +1,6 @@
 //! Synthetic public-reference rules; no original-game parity claim.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     MovementPoints,
@@ -354,9 +355,9 @@ fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     // The callback is identity-agnostic; the project availability validator owns
     // Magnificence eligibility. Custom installed combinations retain that contract.
     let center = g.cities.get(a).unwrap().plot;
-    g.board.get_mut(center).unwrap().resource = Some("silk".into());
+    g.board.get_mut(center).unwrap().resource = Some(ResourceKind::Silk);
     district(&mut g, a, PlotId(64), DistrictKind::TheaterSquare, &[]);
-    g.board.get_mut(PlotId(64)).unwrap().resource = Some("silk".into());
+    g.board.get_mut(PlotId(64)).unwrap().resource = Some(ResourceKind::Silk);
     let before = g.systems.culture.tourism_by_target[&PlayerId(0)][&PlayerId(1)];
     c6_sim::civilization::complete::project_completed(&r, &mut g, PlayerId(0), a, "court_festival");
     assert_eq!(

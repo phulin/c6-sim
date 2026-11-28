@@ -71,7 +71,6 @@ pub(crate) fn plot_yields_for(
     }
     if has(Trait::Magnificences)
         && t.resource
-            .as_deref()
             .and_then(|k| r.resources.get(k))
             .is_some_and(|d| d.class == ResourceClass::Luxury)
         && t.improvement.as_ref().is_some_and(|i| !i.pillaged)
@@ -94,7 +93,7 @@ pub(crate) fn plot_yields_for(
         }
         if has(Trait::TaSeti)
             && i.kind == ImprovementKind::Mine
-            && let Some(d) = t.resource.as_deref().and_then(|k| r.resources.get(k))
+            && let Some(d) = t.resource.and_then(|k| r.resources.get(k))
         {
             out += match d.class {
                 ResourceClass::Strategic => y(0, 1, 0, 0, 0, 0),
@@ -210,7 +209,6 @@ pub(crate) fn plot_yields_for(
                 let bonus = neighbors()
                     .filter(|t| {
                         t.resource
-                            .as_deref()
                             .and_then(|k| r.resources.get(k))
                             .is_some_and(|d| d.class == ResourceClass::Bonus)
                     })
@@ -218,7 +216,6 @@ pub(crate) fn plot_yields_for(
                 let luxury = neighbors()
                     .filter(|t| {
                         t.resource
-                            .as_deref()
                             .and_then(|k| r.resources.get(k))
                             .is_some_and(|d| d.class == ResourceClass::Luxury)
                     })
@@ -441,9 +438,9 @@ pub(crate) fn city_yields_with_traits(traits: &CityYieldTraits<'_>) -> Yields {
         out += y(0, 0, 0, cities, 0, 0);
     }
     if traits.has(Trait::AksumiteLegacy) {
-        let mut copies = BTreeMap::<&str, i32>::new();
+        let mut copies = BTreeMap::<ResourceKind, i32>::new();
         for tile in c.territory.iter().filter_map(|id| g.board.get(*id)) {
-            if let Some(key) = tile.resource.as_deref()
+            if let Some(key) = tile.resource
                 && tile.improvement.as_ref().is_some_and(|i| {
                     !i.pillaged
                         && r.resources
@@ -897,7 +894,6 @@ pub(crate) fn district_adjacency_with_sources(
             .iter()
             .filter(|t| {
                 t.resource
-                    .as_deref()
                     .and_then(|k| r.resources.get(k))
                     .is_some_and(|d| d.class == ResourceClass::Strategic)
             })
@@ -1252,10 +1248,15 @@ pub fn improvement_tourism(g: &Game, id: PlotId) -> i32 {
         ImprovementKind::Kampung => ns
             .iter()
             .filter(|t| {
-                t.resource.as_deref().is_some_and(|key| {
+                t.resource.is_some_and(|key| {
                     matches!(
                         key,
-                        "fish" | "crabs" | "whales" | "pearls" | "turtles" | "amber"
+                        ResourceKind::Fish
+                            | ResourceKind::Crabs
+                            | ResourceKind::Whales
+                            | ResourceKind::Pearls
+                            | ResourceKind::Turtles
+                            | ResourceKind::Amber
                     )
                 })
             })
@@ -1269,7 +1270,7 @@ pub fn resource_accumulation_bonus(
     r: &Ruleset,
     g: &Game,
     actor: PlayerId,
-    key: &str,
+    key: ResourceKind,
     plot: PlotId,
     base: i32,
 ) -> i32 {
@@ -1277,7 +1278,7 @@ pub fn resource_accumulation_bonus(
         return 0;
     };
     let mut n = 0;
-    if has(r, p, Trait::WorkshopWorld) && matches!(key, "iron" | "coal") {
+    if has(r, p, Trait::WorkshopWorld) && matches!(key, ResourceKind::Iron | ResourceKind::Coal) {
         n += 2;
     }
     if has(r, p, Trait::LastBestWest)
@@ -1335,7 +1336,7 @@ mod tests {
         *game.board.get_mut(tile).unwrap() = Plot {
             owner: Some(owner),
             feature: Some(Feature::Floodplains),
-            resource: Some("wine".into()),
+            resource: Some(ResourceKind::Wine),
             improvement: Some(Improvement {
                 kind: ImprovementKind::Farm,
                 pillaged: false,

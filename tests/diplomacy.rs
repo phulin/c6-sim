@@ -216,7 +216,7 @@ fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
         .get_mut(a)
         .unwrap()
         .resources
-        .insert("iron".into(), 10);
+        .insert(ResourceKind::Iron, 10);
     act(
         &rules,
         &mut game,
@@ -225,7 +225,7 @@ fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
             target: b,
             give: Terms {
                 gold: 9000,
-                resources: [("iron".into(), 10)].into(),
+                resources: [(ResourceKind::Iron, 10)].into(),
                 ..Terms::default()
             },
             receive: Terms::default(),
@@ -237,7 +237,7 @@ fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
         .get_mut(b)
         .unwrap()
         .resources
-        .insert("iron".into(), cap);
+        .insert(ResourceKind::Iron, cap);
     let mut expected = game.clone();
     expected.systems.diplomacy.offers[0].resolved = true;
     expected.systems.diplomacy.offers[0].outcome = Some(d::OfferOutcome::Unavailable);
@@ -258,26 +258,23 @@ fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
 }
 
 #[test]
-fn authored_strategic_deal_settles_installed_and_named_balances() {
-    let mut rules = stock_ruleset();
-    let (mut rules, mut game) = fixture_with_rules(rules, false);
+fn strategic_deal_settles_authored_and_loaded_stock_balances() {
+    let rules = stock_ruleset();
+    let (rules, mut game) = fixture_with_rules(rules, false);
     let a = PlayerId(0);
     let b = PlayerId(1);
-    // Rules may add resources after the stored balance catalog was built.
-    let ore = rules.resources["iron"].clone();
-    rules.resources.insert("custom_ore".into(), ore);
     let seller = game.players.get_mut(a).unwrap();
-    seller.resources.insert("iron".into(), 10);
-    seller.resources.insert("custom_ore".into(), 8);
+    seller.resources.insert(ResourceKind::Iron, 10);
+    seller.resources.insert(ResourceKind::Aluminum, 8);
     let buyer = game.players.get_mut(b).unwrap();
     buyer.resources = serde_json::from_str(r#"{"niter":9}"#).unwrap();
 
     let give = Terms {
-        resources: [("iron".into(), 4), ("custom_ore".into(), 2)].into(),
+        resources: [(ResourceKind::Iron, 4), (ResourceKind::Aluminum, 2)].into(),
         ..Terms::default()
     };
     let receive = Terms {
-        resources: [("niter".into(), 3)].into(),
+        resources: [(ResourceKind::Niter, 3)].into(),
         ..Terms::default()
     };
     d::apply_checked(
@@ -306,11 +303,19 @@ fn authored_strategic_deal_settles_installed_and_named_balances() {
     let seller = &game.players.get(a).unwrap().resources;
     let buyer = &game.players.get(b).unwrap().resources;
     assert_eq!(
-        (seller["custom_ore"], seller["iron"], seller["niter"]),
+        (
+            seller[ResourceKind::Aluminum],
+            seller[ResourceKind::Iron],
+            seller[ResourceKind::Niter]
+        ),
         (6, 6, 3)
     );
     assert_eq!(
-        (buyer["custom_ore"], buyer["iron"], buyer["niter"]),
+        (
+            buyer[ResourceKind::Aluminum],
+            buyer[ResourceKind::Iron],
+            buyer[ResourceKind::Niter]
+        ),
         (2, 4, 6)
     );
     let offer = &game.systems.diplomacy.offers[0];
@@ -1445,7 +1450,7 @@ fn stock_war_expulsion_reveals_a_landing_for_the_next_owner_slot() {
     let first = border_unit(&mut game, attacker, first_origin, "warrior");
     let second = border_unit(&mut game, attacker, second_origin, "warrior");
     let (first_landing, second_landing) = (PlotId(first_landing), PlotId(second_landing));
-    game.board.get_mut(second_landing).unwrap().resource = Some("iron".into());
+    game.board.get_mut(second_landing).unwrap().resource = Some(ResourceKind::Iron);
     c6_sim::visibility::refresh_visibility(&rules, &mut game);
     let player = game.players.get(attacker).unwrap();
     assert!(player.discovered.contains(&first_landing));

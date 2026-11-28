@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -314,7 +315,7 @@ fn stock_city_center_keeps_fissures_and_resources_but_clears_improvements() {
     let (mut sim, settler) = fixture();
     let tile = sim.game.board.get_mut(SITE).unwrap();
     tile.feature = Some(Feature::Geothermal);
-    tile.resource = Some("iron".into());
+    tile.resource = Some(ResourceKind::Iron);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: false,
@@ -322,7 +323,7 @@ fn stock_city_center_keeps_fissures_and_resources_but_clears_improvements() {
     sim.execute(ACTOR, command(settler)).unwrap();
     let tile = sim.game.board.get(SITE).unwrap();
     assert_eq!(tile.feature, Some(Feature::Geothermal));
-    assert_eq!(tile.resource.as_deref(), Some("iron"));
+    assert_eq!(tile.resource, Some(ResourceKind::Iron));
     assert!(tile.improvement.is_none());
 }
 

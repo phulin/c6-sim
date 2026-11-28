@@ -187,11 +187,17 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     // additive stage. Their actual local instances are resolved by the adapter.
     for (resources, selector) in [
         (
-            &["citrus", "cotton", "ivory", "tobacco", "whales"][..],
+            &[
+                ResourceKind::Citrus,
+                ResourceKind::Cotton,
+                ResourceKind::Ivory,
+                ResourceKind::Tobacco,
+                ResourceKind::Whales,
+            ][..],
             military(),
         ),
         (
-            &["furs", "olives"][..],
+            &[ResourceKind::Furs, ResourceKind::Olives][..],
             classes(vec![
                 UnitClass::Civilian,
                 UnitClass::Religious,
@@ -201,23 +207,18 @@ pub fn compile(rules: &Ruleset) -> Vec<UnitProductionRule> {
     ] {
         for resource in resources {
             out.push(rule(
-                Source::Industry((*resource).into()),
+                Source::Industry(*resource),
                 selector.clone(),
                 30,
                 City,
             ));
             out.push(rule(
-                Source::Corporation((*resource).into()),
+                Source::Corporation(*resource),
                 selector.clone(),
                 60,
                 City,
             ));
-            out.push(rule(
-                Source::Product((*resource).into()),
-                selector.clone(),
-                30,
-                City,
-            ));
+            out.push(rule(Source::Product(*resource), selector.clone(), 30, City));
         }
     }
     for (index, declaration) in out.iter_mut().enumerate() {

@@ -1,4 +1,5 @@
 //! Independent approximate public-reference availability; no native parity claim.
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
@@ -399,7 +400,7 @@ fn superseded_waiting_unit_pops_at_front_and_banked_unit_stays_available_to_dire
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("iron".into(), amount);
+            .insert(ResourceKind::Iron, amount);
     };
     set_stock(&mut s, 19);
     production::select(&s.rules, &mut s.game, city, warrior.clone()).unwrap();
@@ -423,7 +424,10 @@ fn superseded_waiting_unit_pops_at_front_and_banked_unit_stays_available_to_dire
     assert!(offered(&s, actor, &resume));
     s.execute(actor, resume).unwrap();
     assert_eq!(production::progress(&s.game, city), 123);
-    assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 20);
+    assert_eq!(
+        s.game.players.get(actor).unwrap().resources[ResourceKind::Iron],
+        20
+    );
     assert!(query::can_purchase(&s.rules, &s.game, city, &warrior, false).is_err());
 }
 
@@ -447,7 +451,7 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
         },
     );
     let newer = rules.units.get_mut("man_at_arms").unwrap();
-    newer.resource_cost.as_mut().unwrap().resource = "niter".into();
+    newer.resource_cost.as_mut().unwrap().resource = ResourceKind::Niter;
     newer.gold_cost = 0;
     unlock(&mut s, actor, "swordsman");
     unlock(&mut s, actor, "man_at_arms");
@@ -465,8 +469,8 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
         .insert("feudalism".into());
     for (iron, niter, expected) in [(6, 19, &warrior), (7, 19, &replacement), (6, 20, &newer)] {
         let player = s.game.players.get_mut(actor).unwrap();
-        player.resources.insert("iron".into(), iron);
-        player.resources.insert("niter".into(), niter);
+        player.resources.insert(ResourceKind::Iron, iron);
+        player.resources.insert(ResourceKind::Niter, niter);
         for item in [&warrior, &replacement, &newer] {
             assert_eq!(
                 query::can_produce(&s.rules, &s.game, city, item).is_ok(),
@@ -539,7 +543,7 @@ fn ready_obsolete_front_can_deploy_when_successor_training_fails() {
     player
         .technologies
         .extend(["pottery".into(), "apprenticeship".into()]);
-    player.resources.insert("iron".into(), 19);
+    player.resources.insert(ResourceKind::Iron, 19);
 
     production::add(&s.rules, &mut s.game, city, 200).unwrap();
     assert_eq!(production::progress(&s.game, city), cost);
@@ -564,7 +568,10 @@ fn ready_obsolete_front_can_deploy_when_successor_training_fails() {
             .investment(&source)
             .is_none()
     );
-    assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 19);
+    assert_eq!(
+        s.game.players.get(actor).unwrap().resources[ResourceKind::Iron],
+        19
+    );
 }
 
 #[test]
@@ -633,7 +640,7 @@ fn successor_affordability_uses_city_resource_discounts_and_purchase_currency() 
     player.cities.push(second);
     player.gold.set_cents(spendable_gold);
     player.faith = 10_000_000.into();
-    player.resources.insert("iron".into(), stock);
+    player.resources.insert(ResourceKind::Iron, stock);
     player.governors.push(Governor {
         kind: "magnus".into(),
         promotions: ["black_marketeer".into()].into(),
@@ -679,14 +686,14 @@ fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
     player
         .technologies
         .extend(["apprenticeship".into(), "replaceable_parts".into()]);
-    player.resources.insert("iron".into(), 25);
+    player.resources.insert(ResourceKind::Iron, 25);
     let bank = &mut s.game.cities.get_mut(city).unwrap().production_bank;
     bank.overflow = 100.into();
     bank.investments.push(production::ProductionInvestment {
         item: next.clone(),
         invested: 999.into(),
         completion_overflow: None,
-        upfront_resources: [("iron".into(), 30)].into(),
+        upfront_resources: [(ResourceKind::Iron, 30)].into(),
         pending_unit_carbon_payer: None,
         started_turn: s.game.turn,
     });
@@ -700,9 +707,12 @@ fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
     assert!(source.upfront_resources.is_empty());
     let entry = c.production_bank.investment(&next).unwrap();
     assert_eq!(entry.invested, 423);
-    assert_eq!(entry.upfront_resources["iron"], 30);
+    assert_eq!(entry.upfront_resources[&ResourceKind::Iron], 30);
     assert_eq!(c.production_bank.overflow, 0);
-    assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 0);
+    assert_eq!(
+        s.game.players.get(actor).unwrap().resources[ResourceKind::Iron],
+        0
+    );
     let snapshot = s.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
@@ -758,8 +768,8 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
         } else {
             30
         };
-        player.resources.insert("niter".into(), niter);
-        let iron = player.resources["iron"];
+        player.resources.insert(ResourceKind::Niter, niter);
+        let iron = player.resources[ResourceKind::Iron];
         if case == Case::Cycle {
             Arc::make_mut(&mut s.rules)
                 .units
@@ -773,7 +783,7 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
                 item: next.clone(),
                 invested: 77.into(),
                 completion_overflow: None,
-                upfront_resources: [("niter".into(), 40)].into(),
+                upfront_resources: [(ResourceKind::Niter, 40)].into(),
                 pending_unit_carbon_payer: None,
                 started_turn: s.game.turn,
             });
@@ -785,7 +795,7 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
         let c = s.game.cities.get(city).unwrap();
         let bank = &c.production_bank;
         let stock = &s.game.players.get(actor).unwrap().resources;
-        assert_eq!(stock["iron"], iron, "{case:?}");
+        assert_eq!(stock[ResourceKind::Iron], iron, "{case:?}");
         assert!(bank.investment(&skipped).is_none(), "{case:?}");
         match case {
             Case::Funded | Case::AlreadyBanked | Case::InsufficientStock => {
@@ -800,11 +810,11 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
                     123 * 256 / 100,
                 );
                 if case == Case::AlreadyBanked {
-                    assert_eq!(investment.upfront_resources["niter"], 40);
+                    assert_eq!(investment.upfront_resources[&ResourceKind::Niter], 40);
                 } else {
                     assert!(investment.upfront_resources.is_empty());
                 }
-                assert_eq!(stock["niter"], 0);
+                assert_eq!(stock[ResourceKind::Niter], 0);
             }
             Case::MissingIntermediateUnlock | Case::Cycle => {
                 assert!(c.production.is_none(), "{case:?}");
@@ -813,7 +823,7 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
                     before,
                     "{case:?}"
                 );
-                assert_eq!(stock["niter"], niter, "{case:?}");
+                assert_eq!(stock[ResourceKind::Niter], niter, "{case:?}");
             }
         }
     }
@@ -1063,15 +1073,15 @@ fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
         .technologies
         .extend(["apprenticeship".into(), "replaceable_parts".into()]);
     // Thirty Iron belongs to the old Corps. Another city holds ten.
-    player.reserved_resources.insert("iron".into(), 40);
-    player.resources.insert("iron".into(), 59);
+    player.reserved_resources.insert(ResourceKind::Iron, 40);
+    player.resources.insert(ResourceKind::Iron, 59);
     production::add(&s.rules, &mut s.game, city, 100).unwrap();
     assert_eq!(
         s.game.cities.get(city).unwrap().production.as_ref(),
         Some(&old)
     );
     assert_eq!(
-        s.game.players.get(actor).unwrap().reserved_resources["iron"],
+        s.game.players.get(actor).unwrap().reserved_resources[ResourceKind::Iron],
         40
     );
 
@@ -1091,7 +1101,7 @@ fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("iron".into(), 60);
+            .insert(ResourceKind::Iron, 60);
         production::add(&rules, &mut game, city, 100).unwrap();
 
         let c = game.cities.get(city).unwrap();
@@ -1106,8 +1116,11 @@ fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
         assert_eq!(c.production_bank.invested(&old), -100);
         assert_eq!(c.production_bank.invested(&successor), 100);
         let p = game.players.get(actor).unwrap();
-        assert_eq!(p.resources["iron"], 30);
-        assert_eq!(p.reserved_resources["iron"], reserved_after_debit);
+        assert_eq!(p.resources[ResourceKind::Iron], 30);
+        assert_eq!(
+            p.reserved_resources[ResourceKind::Iron],
+            reserved_after_debit
+        );
     }
 }
 
@@ -1128,7 +1141,7 @@ fn later_production_credits_do_not_repeat_the_rollover_payment() {
         .resource_cost
         .as_mut()
         .unwrap()
-        .resource = "niter".into();
+        .resource = ResourceKind::Niter;
     let old = Production::Unit("swordsman".into());
     production::select(&s.rules, &mut s.game, city, old.clone()).unwrap();
     production::add(&s.rules, &mut s.game, city, 321).unwrap();
@@ -1149,7 +1162,10 @@ fn later_production_credits_do_not_repeat_the_rollover_payment() {
     let successor = c.production_bank.investment(&next).unwrap();
     assert_eq!(successor.invested, 621);
     assert!(successor.upfront_resources.is_empty());
-    assert_eq!(s.game.players.get(actor).unwrap().resources["niter"], 80);
+    assert_eq!(
+        s.game.players.get(actor).unwrap().resources[ResourceKind::Niter],
+        80
+    );
 }
 
 #[test]
@@ -1392,7 +1408,7 @@ fn support_supersession_needs_successor_stock_and_operating_local_building() {
     let drone = Arc::make_mut(&mut s.rules).units.get_mut("drone").unwrap();
     drone.required_local_building = Some(BuildingKind::Monument);
     drone.resource_cost = Some(unit_economy::UnitResourceCost {
-        resource: "aluminum".into(),
+        resource: ResourceKind::Aluminum,
         acquisition: 20,
         upkeep: 0,
     });
@@ -1415,7 +1431,7 @@ fn support_supersession_needs_successor_stock_and_operating_local_building() {
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("aluminum".into(), aluminum);
+            .insert(ResourceKind::Aluminum, aluminum);
         for (item, expected) in [(&balloon, !usable), (&drone, usable)] {
             assert_eq!(
                 query::can_produce(&s.rules, &s.game, city, item).is_ok(),

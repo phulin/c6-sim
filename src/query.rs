@@ -383,15 +383,14 @@ pub(crate) fn tile_yields_for_actor(
     tile_yields_inner(rules, game, plot, Some(actor), false, None)
 }
 
-pub(crate) fn revealed_tile_resource<'a>(
+pub(crate) fn revealed_tile_resource(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    tile: &'a Plot,
-) -> Option<&'a str> {
+    tile: &Plot,
+) -> Option<ResourceKind> {
     tile.resource
-        .as_deref()
-        .filter(|key| crate::resources::resource_revealed(rules, game, actor, key))
+        .filter(|key| crate::resources::resource_revealed(rules, game, actor, *key))
 }
 
 pub(crate) fn terrain_feature_yields(p: &Plot) -> Yields {
@@ -538,7 +537,7 @@ fn tile_yields_after_hazards(
         y = terrain_feature_yields(p);
         let key = match actor {
             Some(actor) => revealed_tile_resource(rules, game, actor, p),
-            None => p.resource.as_deref(),
+            None => p.resource,
         };
         if let Some(resource) = key.and_then(|key| rules.resources.get(key)) {
             y += resource.yields;
@@ -2829,13 +2828,10 @@ pub fn movement_cost(
     movement::truth_cost(rules, game, id, to)
 }
 pub fn requirements_met(player: &Player, r: &Requirements) -> bool {
-    research_requirements_met(player, r)
-        && r.resource
-            .as_deref()
-            .is_none_or(|key| has_resource(player, key))
+    research_requirements_met(player, r) && r.resource.is_none_or(|key| has_resource(player, key))
 }
 
-pub(crate) fn has_resource(player: &Player, key: &str) -> bool {
+pub(crate) fn has_resource(player: &Player, key: ResourceKind) -> bool {
     player.resources.get(key).is_some_and(|n| *n > 0)
 }
 
@@ -4834,7 +4830,7 @@ fn allocate_luxuries(
 ) -> LuxuryAllocation {
     let mut resources = crate::resources::luxury_availability_balances(rules, game, owner);
     for key in crate::diplomacy::amenity_resource_keys(rules, game, owner) {
-        if !resources.contains_key(&key) {
+        if !resources.contains_key(key) {
             resources.insert(key, 1);
         }
     }
@@ -4889,7 +4885,7 @@ fn allocate_luxuries(
 }
 
 struct LuxuryAward {
-    key: Key,
+    key: ResourceKind,
     points: u64,
     order: u32,
     wraps: bool,
@@ -4929,7 +4925,7 @@ fn luxury_awards(
                 0
             };
             (capacity > 0 && copies > 0).then(|| LuxuryAward {
-                key: key.clone(),
+                key,
                 points: capacity * copies.max(0) as u64 + extra,
                 order: definition.amenity_order.unwrap_or(u32::MAX),
                 wraps: copies > 1,
@@ -4981,20 +4977,20 @@ pub(crate) fn allocate_stock_luxuries(
         owner,
         crate::diplomacy::SuzerainAbility::Zanzibar,
     ) {
-        for key in ["cinnamon", "cloves"] {
-            let amount = resources.entry_by_name(key);
+        for key in [ResourceKind::Cinnamon, ResourceKind::Cloves] {
+            let amount = resources.amount_mut(key);
             *amount = amount.saturating_add(1);
         }
     }
     for (key, copies) in crate::diplomacy::city_state_luxury_imports(rules, game, owner) {
-        let count = resources.entry(key).or_default();
+        let count = resources.amount_mut(key);
         *count = count.saturating_add(copies);
     }
     // An import can qualify independently of the signed domestic supply. Only
     // Luxury Policy uses the signed total to scale the available Amenities.
     for (key, &copies) in owned.iter() {
         if copies > 0 || resources.contains_key(key) {
-            let count = resources.entry_by_name(key);
+            let count = resources.amount_mut(key);
             *count = count.saturating_add(copies);
         }
     }
@@ -5054,7 +5050,7 @@ pub(crate) fn allocate_stock_luxuries(
                 allocation
                     .entry(*id)
                     .or_default()
-                    .insert(award.key.clone(), assigned);
+                    .insert(award.key, assigned);
             }
         }
     }
@@ -5270,7 +5266,7 @@ mod tests {
             culture: 125,
             ..Yields::ZERO
         };
-        let iron = rules.resources.get_mut("iron").unwrap();
+        let iron = rules.resources.get_mut(ResourceKind::Iron).unwrap();
         iron.yields.science = 300;
         iron.reveal_technology = Some("bronze_working".into());
         rules.civilizations.get_mut("rome").unwrap().abilities.push(
@@ -5332,7 +5328,7 @@ mod tests {
         center_tile.district = Some(district);
         let worked = game.board.get_mut(plot).unwrap();
         worked.owner = Some(actor);
-        worked.resource = Some("iron".into());
+        worked.resource = Some(ResourceKind::Iron);
         worked.improvement = Some(Improvement {
             kind: ImprovementKind::Farm,
             pillaged: false,
@@ -5557,7 +5553,7 @@ mod tests {
             crate::ordinary_content::ordinary_building_amenities(&rules, &game, cities[1]),
             1,
         );
-        let capacity = rules.resources["diamonds"].amenity_cities as usize;
+        let capacity = rules.resources[ResourceKind::Diamonds].amenity_cities as usize;
         assert!((1..cities.len()).contains(&capacity));
         for losses in [
             &[][..],
@@ -5576,7 +5572,7 @@ mod tests {
                 .get_mut(owner)
                 .unwrap()
                 .resources
-                .insert("diamonds".into(), 1);
+                .insert(ResourceKind::Diamonds, 1);
             for (id, facts) in owner_city_yield_facts(&rules, &game, owner, &cities) {
                 let luxury = i32::from(recipients[..capacity].contains(&id));
                 let expected = balances[&id] + luxury;
@@ -5589,14 +5585,18 @@ mod tests {
                 .get_mut(owner)
                 .unwrap()
                 .resources
-                .remove("diamonds");
+                .remove(ResourceKind::Diamonds);
         }
     }
 
     #[test]
     fn owner_yield_facts_share_factory_power_and_amenities_for_live_city_owners() {
         let mut rules = Ruleset::stock();
-        rules.resources.get_mut("diamonds").unwrap().amenity_cities = 1;
+        rules
+            .resources
+            .get_mut(ResourceKind::Diamonds)
+            .unwrap()
+            .amenity_cities = 1;
         let mut game = new_game(
             &rules,
             GameConfig {
@@ -5689,7 +5689,7 @@ mod tests {
                     .get_mut(owner)
                     .unwrap()
                     .resources
-                    .insert("diamonds".into(), 1);
+                    .insert(ResourceKind::Diamonds, 1);
             }
             assert_eq!(environment::city_amenities(&rules, &game, first), 2);
             assert_eq!(environment::city_amenities(&rules, &game, second), 2);

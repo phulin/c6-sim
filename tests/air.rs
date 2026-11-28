@@ -57,7 +57,7 @@ fn fixture_with_city_states(major_players: u32, city_states: u32) -> (Ruleset, G
     g.systems.air = Default::default();
     for (_, p) in g.players.iter_mut() {
         p.units.clear();
-        p.resources.insert("uranium".into(), 100);
+        p.resources.insert(ResourceKind::Uranium, 100);
         p.cities.clear();
         p.capital = None;
         p.capital_identity = None;
@@ -554,7 +554,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let enemy_city = city(&mut g, 1, 3);
     let center = g.board.get_mut(PlotId(3)).unwrap();
     center.road = c6_sim::RouteTier::Ancient;
-    center.resource = Some("diamonds".into());
+    center.resource = Some(ResourceKind::Diamonds);
     let mine = g.board.get_mut(PlotId(4)).unwrap();
     mine.road = c6_sim::RouteTier::Ancient;
     mine.improvement = Some(Improvement {
@@ -562,7 +562,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
         pillaged: false,
     });
     let luxuries = |game: &Game| c6_sim::resources::connected_luxuries(&r, game, PlayerId(1));
-    assert_eq!(luxuries(&g)["diamonds"], 1);
+    assert_eq!(luxuries(&g)[&ResourceKind::Diamonds], 1);
     let religion = g.world.religions.insert(Religion::default());
     g.cities
         .get_mut(enemy_city)
@@ -615,7 +615,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     assert!(mine.improvement.as_ref().unwrap().pillaged);
     assert!(air::fallout_at(&g, PlotId(2)));
     assert!(!g.board.get(PlotId(2)).unwrap().route_pillaged);
-    assert!(!luxuries(&g).contains_key("diamonds"));
+    assert!(!luxuries(&g).contains_key(&ResourceKind::Diamonds));
     assert!(!air::fallout_at(&g, PlotId(5)));
     assert_eq!(diplomacy::grievances(&g, PlayerId(1), PlayerId(0)), 250);
     g.board.get_mut(PlotId(3)).unwrap().owner = Some(PlayerId(0));
@@ -626,7 +626,7 @@ fn nuclear_projects_stock_blast_radius_fallout_cleanup_and_decay() {
     let center = g.board.get_mut(PlotId(3)).unwrap();
     center.owner = Some(PlayerId(1));
     assert!(center.route_is_pillaged());
-    assert_eq!(luxuries(&g)["diamonds"], 1);
+    assert_eq!(luxuries(&g)[&ResourceKind::Diamonds], 1);
     assert_eq!(g.units.get(cleanup).unwrap().charges, 2);
     assert_eq!(g.rng, before);
     g.turn += 10;
@@ -810,7 +810,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
     ] {
         let tile = game.board.get_mut(plot).unwrap();
         tile.terrain = terrain;
-        tile.resource = Some("uranium".into());
+        tile.resource = Some(ResourceKind::Uranium);
         tile.road = c6_sim::RouteTier::Railroad;
         tile.improvement = Some(Improvement {
             kind: improvement,
@@ -831,7 +831,7 @@ fn nuclear_damage_preserves_deposits_and_orders_at_other_districts() {
     assert_eq!(c.production_bank.invested(&unit), 500);
     for (plot, pillaged) in [(water, true), (mountain, false)] {
         let tile = game.board.get(plot).unwrap();
-        assert_eq!(tile.resource.as_deref(), Some("uranium"));
+        assert_eq!(tile.resource, Some(ResourceKind::Uranium));
         assert!(tile.route_is_pillaged());
         assert_eq!(tile.improvement.as_ref().unwrap().pillaged, pillaged);
         assert_eq!(game.systems.air.fallout[&plot], game.turn + 10);
@@ -1845,7 +1845,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("uranium".into(), 100);
+        .insert(ResourceKind::Uranium, 100);
     sim.execute(
         actor,
         Core::SetProduction {
@@ -1863,7 +1863,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
     .unwrap();
     owner_activation::next_activation(&mut sim, actor);
     assert!(sim.game.systems.air.arsenals[&actor].manhattan);
-    let initial_uranium = sim.game.players.get(actor).unwrap().resources["uranium"];
+    let initial_uranium = sim.game.players.get(actor).unwrap().resources[ResourceKind::Uranium];
     sim.execute(
         actor,
         Core::SetProduction {
@@ -1882,7 +1882,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
     owner_activation::next_activation(&mut sim, actor);
     assert_eq!(sim.game.systems.air.arsenals[&actor].nuclear, 1);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().resources["uranium"],
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Uranium],
         initial_uranium - 10
     );
     let json = sim.snapshot_json().unwrap();
@@ -1912,11 +1912,14 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
         player
             .technologies
             .extend(["nuclear_fission".into(), "nuclear_fusion".into()]);
-        player.resources.insert("uranium".into(), total - 1);
+        player.resources.insert(ResourceKind::Uranium, total - 1);
         let mut sim = nuclear_sim(rules, game);
         let balances = |sim: &Simulator| {
             let p = sim.game.players.get(actor).unwrap();
-            (p.resources["uranium"], p.reserved_resources["uranium"])
+            (
+                p.resources[ResourceKind::Uranium],
+                p.reserved_resources[ResourceKind::Uranium],
+            )
         };
         let nuclear = Production::Project("build_nuclear_device".into());
         let thermonuclear = Production::Project("build_thermonuclear_device".into());
@@ -1970,7 +1973,7 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("uranium".into(), total);
+            .insert(ResourceKind::Uranium, total);
         assert!(lists_thermonuclear(&sim, second));
         assert!(
             sim.player_view()
@@ -2066,8 +2069,8 @@ fn recovery_fixture() -> (Simulator, CityId, CityId) {
     for (_, p) in game.players.iter_mut() {
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
-        p.resources.insert("oil".into(), 50);
-        p.resources.insert("aluminum".into(), 50);
+        p.resources.insert(ResourceKind::Oil, 50);
+        p.resources.insert(ResourceKind::Aluminum, 50);
         p.gold.set_cents(100_000);
     }
     for city in [home, enemy] {
@@ -2090,7 +2093,7 @@ fn unlock_aircraft_upgrade(sim: &mut Simulator, actor: PlayerId, target: &str) {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.extend(requirements.technology.clone());
     player.civics.extend(requirements.civic.clone());
-    player.resources.remove("aluminum");
+    player.resources.remove(ResourceKind::Aluminum);
     configuration_fixture::repair(sim, actor);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 }
@@ -2458,7 +2461,7 @@ fn recruitment_fixture() -> (Simulator, CityId, PlotId) {
         .unwrap();
     let p = game.players.get_mut(actor).unwrap();
     p.technologies.insert("flight".into());
-    p.resources.insert("oil".into(), 40);
+    p.resources.insert(ResourceKind::Oil, 40);
     p.gold.set_cents(2_000_000);
     p.research.selected = Some("pottery".into());
     p.civic_research.selected = Some("code_of_laws".into());
@@ -2621,7 +2624,7 @@ fn aircraft_training_drops_invalid_orders_on_production_update_and_keeps_banked_
     assert!(!recruitment_advertised(&sim, &append));
     assert!(sim.validate(actor, &append).is_err());
 
-    let before = sim.game.players.get(actor).unwrap().resources["oil"];
+    let before = sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil];
     assert_eq!(
         sim.game.cities.get(home).unwrap().production.as_ref(),
         Some(&item)
@@ -2641,7 +2644,7 @@ fn aircraft_training_drops_invalid_orders_on_production_update_and_keeps_banked_
     assert!(recruitment_advertised(&sim, &select));
     sim.execute(actor, select).unwrap();
     assert_eq!(
-        sim.game.players.get(actor).unwrap().resources["oil"],
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
         before
     );
     production::add(
@@ -2781,7 +2784,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
     .unwrap();
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, home, &item).unwrap();
     production::add(&sim.rules, &mut sim.game, home, cost - 100).unwrap();
-    let oil_after_credit = sim.game.players.get(actor).unwrap().resources["oil"];
+    let oil_after_credit = sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil];
     assert_eq!(oil_after_credit, 39);
 
     // A peaceful visitor and a full City Center do not prevent Aerodrome deployment.
@@ -2808,7 +2811,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
     let quarry = sim.game.board.neighbors(center)[0];
     let tile = sim.game.board.get_mut(quarry).unwrap();
     tile.owner = Some(actor);
-    tile.resource = Some("stone".into());
+    tile.resource = Some(ResourceKind::Stone);
     sim.game
         .cities
         .get_mut(home)
@@ -2845,7 +2848,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
         assert!(city.production_bank.overflow.hundredths() > 0);
         assert_eq!(completed.game.systems.air.aircraft.len(), 2);
         assert_eq!(
-            completed.game.players.get(actor).unwrap().resources["oil"],
+            completed.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
             oil_after_credit
         );
     }
@@ -2907,7 +2910,7 @@ fn builder_harvest_deploys_trained_aircraft_at_a_peacefully_occupied_aerodrome()
         Base::Aerodrome(district)
     );
     assert_eq!(
-        replay.game.players.get(actor).unwrap().resources["oil"],
+        replay.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
         oil_after_credit - 2
     );
 

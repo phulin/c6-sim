@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -557,7 +558,7 @@ fn raid_outpost(
     match kind {
         CampKind::Land => {}
         CampKind::Horse => {
-            sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some("horses".into());
+            sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some(ResourceKind::Horses);
         }
         CampKind::Naval => {
             for plot in &sim.game.board.neighbors(RAID_HOME)[..coastal_neighbors] {
@@ -957,9 +958,9 @@ fn outpost_type_uses_passable_horse_land_in_range_and_gives_coast_priority() {
     let shore = sim.game.board.neighbors(home)[0];
     assert_eq!(sim.game.board.distance(home, near), Some(6));
     assert_eq!(sim.game.board.distance(home, far), Some(7));
-    sim.game.board.get_mut(far).unwrap().resource = Some("horses".into());
+    sim.game.board.get_mut(far).unwrap().resource = Some(ResourceKind::Horses);
     let tile = sim.game.board.get_mut(near).unwrap();
-    tile.resource = Some("horses".into());
+    tile.resource = Some(ResourceKind::Horses);
     tile.terrain = Terrain::Mountain;
 
     npc::place_camp(&mut sim.game, home).unwrap();
@@ -1055,7 +1056,7 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
     let city_plot = PlotId(250);
     let city = found(&mut sim, city_plot);
     assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
-    sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some("horses".into());
+    sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some(ResourceKind::Horses);
     npc::place_camp(&mut sim.game, home).unwrap();
 
     for kind in ["barbarian_horseman", "barbarian_horse_archer"] {

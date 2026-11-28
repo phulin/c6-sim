@@ -287,7 +287,7 @@ impl<'a> Decisions<'a> {
         let Some(tile) = self.known_tile(plot) else {
             return false;
         };
-        let Some(key) = tile.resource.as_deref() else {
+        let Some(key) = tile.resource else {
             return false;
         };
         let Some((_, city)) = self
@@ -331,9 +331,7 @@ impl<'a> Decisions<'a> {
                 .is_some_and(|resource| resource.class == ResourceClass::Luxury)
             && corporations::control_count(self.rules, self.game, self.actor, key) >= 2
             && !self.player.known_plots.values().any(|tile| {
-                tile.owner == Some(self.actor)
-                    && tile.resource.as_deref() == Some(key)
-                    && is_industry(tile)
+                tile.owner == Some(self.actor) && tile.resource == Some(key) && is_industry(tile)
             })
             && !city
                 .territory
@@ -662,7 +660,7 @@ impl<'a> Decisions<'a> {
             && !movement.is_empty()
             && self.player.technologies.contains("economics")
             && tile.owner == Some(self.actor)
-            && tile.resource.as_deref().is_some_and(|key| {
+            && tile.resource.is_some_and(|key| {
                 corporations::control_count(self.rules, self.game, self.actor, key) >= 2
             })
             && tile

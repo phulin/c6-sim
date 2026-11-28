@@ -8,23 +8,20 @@ use crate::{
     civilization::infrastructure::CompiledBuildingAdmission,
     feature_removal,
     ids::{Id, PlayerId},
-    model::{BuildingKind, DistrictKind, Era, Feature, Player, ProjectKind, UnitKind, WonderKind},
+    model::{
+        BuildingKind, DistrictKind, Era, Feature, Player, ProjectKind, ResourceKind, UnitKind,
+        WonderKind,
+    },
     query::{self, construction::player::ConstructionCategory},
     research::membership::{
         CivicId, Domain, Domains, MembershipLookup, ResearchMembership, TechnologyId,
     },
-    resources::{ResourceTypeId, ResourceTypeNames},
 };
 use std::{
     cell::OnceCell,
     collections::BTreeMap,
     sync::{Arc, OnceLock, RwLock},
 };
-
-pub(super) enum ResourceRequirement<'r> {
-    Installed(ResourceTypeId),
-    Named(&'r str),
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResearchRequirement<'r, I> {
@@ -100,7 +97,7 @@ pub(super) struct ResearchCompletions<'a> {
 
 pub(super) struct Prerequisites<'r> {
     research: ResearchPrerequisites<'r>,
-    resource: Option<ResourceRequirement<'r>>,
+    resource: Option<ResourceKind>,
 }
 
 impl Prerequisites<'_> {
@@ -161,7 +158,6 @@ impl AcquisitionPrerequisites<'_, '_> {
                     .is_none_or(|key| player.civics.contains(key))
                     && requirements
                         .resource
-                        .as_deref()
                         .is_none_or(|key| query::has_resource(player, key))
             }
             Self::Installed(InstalledPrerequisites {
@@ -176,8 +172,9 @@ impl AcquisitionPrerequisites<'_, '_> {
                             && early_canal()
                             && construction.masonry.completed(&research.technologies)
                     })
-                    && construction
-                        .meets_resource_requirement(player, prerequisites.resource.as_ref())
+                    && prerequisites
+                        .resource
+                        .is_none_or(|kind| query::has_resource(player, kind))
             }
         }
     }
@@ -196,15 +193,11 @@ pub(super) struct CompiledConstruction<'r> {
 }
 
 impl<'r> CompiledConstruction<'r> {
-    pub(super) fn new(
-        rules: &'r Ruleset,
-        research: Domains,
-        resource_names: Arc<ResourceTypeNames>,
-    ) -> Self {
+    pub(super) fn new(rules: &'r Ruleset, research: Domains) -> Self {
         let mut compiled = Self {
             steam_power: ResearchRequirement::new(&research.technologies, "steam_power"),
             masonry: ResearchRequirement::new(&research.technologies, "masonry"),
-            resources: CompiledResources::new(rules, resource_names, &research.technologies),
+            resources: CompiledResources::new(rules, &research.technologies),
             feature_removal: feature_removal::DEFINITIONS.map(|(feature, removal)| {
                 (
                     feature,
@@ -232,17 +225,8 @@ impl<'r> CompiledConstruction<'r> {
                 requirements.technology.as_deref(),
                 requirements.civic.as_deref(),
             ),
-            resource: self.compile_resource(requirements.resource.as_deref()),
+            resource: requirements.resource,
         }
-    }
-
-    pub(super) fn compile_resource(&self, key: Option<&'r str>) -> Option<ResourceRequirement<'r>> {
-        key.map(|key| {
-            self.resources.names.resolve(key).map_or(
-                ResourceRequirement::Named(key),
-                ResourceRequirement::Installed,
-            )
-        })
     }
 
     pub(super) fn compile_research(
@@ -289,22 +273,9 @@ impl<'r> CompiledConstruction<'r> {
         research: &ResearchCompletions<'_>,
     ) -> bool {
         prerequisites.research.met(research)
-            && self.meets_resource_requirement(player, prerequisites.resource.as_ref())
-    }
-
-    pub(super) fn meets_resource_requirement(
-        &self,
-        player: &Player,
-        requirement: Option<&ResourceRequirement<'_>>,
-    ) -> bool {
-        match requirement {
-            Some(ResourceRequirement::Installed(id)) => player
-                .resources
-                .get_installed(&self.resources.names, *id)
-                .is_some_and(|amount| *amount > 0),
-            Some(ResourceRequirement::Named(key)) => query::has_resource(player, key),
-            None => true,
-        }
+            && prerequisites
+                .resource
+                .is_none_or(|kind| query::has_resource(player, kind))
     }
 }
 
@@ -434,9 +405,8 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                 .copied()
                 .filter(|&id| {
                     let unit = self.rules.units.get(id).expect("installed unit");
-                    self.rules
-                        .construction
-                        .meets_resource_requirement(player, unit.resource.as_ref())
+                    unit.resource
+                        .is_none_or(|kind| query::has_resource(player, kind))
                         && unit.available_to(id, player)
                 })
                 .collect()
@@ -479,8 +449,9 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                     .copied()
                     .filter(|id| {
                         let (_, prerequisites) = &construction.buildings[*id];
-                        construction
-                            .meets_resource_requirement(player, prerequisites.resource.as_ref())
+                        prerequisites
+                            .resource
+                            .is_none_or(|kind| query::has_resource(player, kind))
                     })
                     .collect()
             })
@@ -640,7 +611,9 @@ mod tests {
         rules
             .technologies
             .insert("obsolete".into(), ResearchDef::default());
-        rules.resources.insert("iron".into(), Default::default());
+        rules
+            .resources
+            .insert(ResourceKind::Iron, Default::default());
         for index in 0..130 {
             rules.units.insert(
                 format!("unit_{index:03}"),
@@ -648,7 +621,7 @@ mod tests {
                     requirements: Requirements {
                         technology: (index % 2 == 0).then(|| "unlock".into()),
                         civic: (index % 3 == 0).then(|| "named_civic".into()),
-                        resource: (index % 4 == 0).then(|| "iron".into()),
+                        resource: (index % 4 == 0).then_some(ResourceKind::Iron),
                     },
                     obsolete_technology: (index % 5 == 0).then(|| "obsolete".into()),
                     ..UnitDef::default()
@@ -656,12 +629,10 @@ mod tests {
             );
         }
         let domains = Domains::new(&rules);
-        let resources = ResourceTypeNames::new(&rules);
         let decision_rules = DecisionRules::new(
             &rules,
             UnitTypeNames::new(&rules),
             domains,
-            Arc::clone(&resources),
             crate::rules::compiled_projects::ProjectNames::new(&rules),
         );
         let check = |player: &Player| {
@@ -677,7 +648,6 @@ mod tests {
                             definition
                                 .requirements
                                 .resource
-                                .as_deref()
                                 .is_none_or(|key| query::has_resource(player, key))
                         },
                         || content.available(crate::civilization::ContentKind::Unit, key),
@@ -698,12 +668,11 @@ mod tests {
         player.technologies.insert("unlock".into());
         player.civics.insert("named_civic".into());
         check(&player);
-        player.resources.bind(&resources);
-        player.resources.insert("iron".into(), 1);
+        player.resources.insert(ResourceKind::Iron, 1);
         check(&player);
         player.technologies.insert("obsolete".into());
         check(&player);
-        player.resources.insert("iron".into(), 0);
+        player.resources.insert(ResourceKind::Iron, 0);
         check(&player);
     }
 }

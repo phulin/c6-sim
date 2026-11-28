@@ -87,10 +87,10 @@ impl KnownCaptureAssets {
             let Some(resource) = &tile.resource else {
                 continue;
             };
-            if !crate::resources::resource_revealed(rules, game, live.owner, resource.as_str()) {
+            if !crate::resources::resource_revealed(rules, game, live.owner, *resource) {
                 continue;
             }
-            match rules.resources[resource.as_str()].class {
+            match rules.resources[*resource].class {
                 ResourceClass::Luxury => {
                     assets.luxuries.insert(resource.clone());
                 }
@@ -434,18 +434,18 @@ mod tests {
         }
         f.game.systems.culture.destroyed_works.insert(1);
         for (plot, kind, pillaged, assigned) in [
-            (1, "diamonds", false, true),
-            (2, "diamonds", false, true),
-            (3, "coffee", true, true),
-            (5, "iron", false, true),
-            (6, "salt", false, false),
-            (7, "wheat", false, true),
-            (8, "spices", false, true),
+            (1, ResourceKind::Diamonds, false, true),
+            (2, ResourceKind::Diamonds, false, true),
+            (3, ResourceKind::Coffee, true, true),
+            (5, ResourceKind::Iron, false, true),
+            (6, ResourceKind::Salt, false, false),
+            (7, ResourceKind::Wheat, false, true),
+            (8, ResourceKind::Spices, false, true),
         ] {
             let plot = PlotId(plot);
             let tile = f.game.board.get_mut(plot).unwrap();
             tile.owner = Some(MAJOR);
-            tile.resource = Some(kind.into());
+            tile.resource = Some(kind);
             tile.improvement = Some(Improvement {
                 kind: ImprovementKind::Farm,
                 pillaged,
@@ -463,7 +463,7 @@ mod tests {
         f.reveal(4, false);
         let remembered = KnownCaptureAssets {
             great_works: vec![0],
-            luxuries: ["diamonds".into()].into(),
+            luxuries: [ResourceKind::Diamonds].into(),
             strategics: BTreeSet::new(),
         };
         assert_eq!(f.records()[0].capture_assets.as_ref(), Some(&remembered));
@@ -497,7 +497,7 @@ mod tests {
         let refreshed = KnownCaptureAssets {
             great_works: Vec::new(),
             luxuries: BTreeSet::new(),
-            strategics: ["iron".into()].into(),
+            strategics: [ResourceKind::Iron].into(),
         };
         assert_eq!(f.records()[0].population, population);
         assert_eq!(f.records()[0].capture_assets.as_ref(), Some(&refreshed));

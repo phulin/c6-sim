@@ -1,5 +1,6 @@
 //! Public-reference approximate Gathering Storm governments; no native parity claim.
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -726,14 +727,21 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
         .technologies
         .extend(["bronze_working".into(), "industrialization".into()]);
     // Two same-type deposits, one unconnected, one luxury, one hidden, one fuel.
-    for (i, key) in ["iron", "iron", "iron", "silk", "uranium", "coal"]
-        .iter()
-        .enumerate()
+    for (i, key) in [
+        ResourceKind::Iron,
+        ResourceKind::Iron,
+        ResourceKind::Iron,
+        ResourceKind::Silk,
+        ResourceKind::Uranium,
+        ResourceKind::Coal,
+    ]
+    .iter()
+    .enumerate()
     {
         let t = s.game.board.get_mut(p[i]).unwrap();
-        t.resource = Some((*key).into());
+        t.resource = Some(*key);
         t.improvement = Some(Improvement {
-            kind: if *key == "silk" {
+            kind: if *key == ResourceKind::Silk {
                 ImprovementKind::Plantation
             } else {
                 ImprovementKind::Mine
@@ -743,21 +751,21 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
     }
     adopt(&mut s, "corporate_libertarianism");
     let income = unit_economy::resource_income(&s.rules, &s.game, PlayerId(0));
-    assert_eq!(income["iron"], 6);
-    assert_eq!(income["coal"], 4);
-    assert!(!income.contains_key("silk"));
-    assert!(!income.contains_key("uranium"));
+    assert_eq!(income[&ResourceKind::Iron], 6);
+    assert_eq!(income[&ResourceKind::Coal], 4);
+    assert!(!income.contains_key(&ResourceKind::Silk));
+    assert!(!income.contains_key(&ResourceKind::Uranium));
     // A covered deposit remains connected but does not have an extracting improvement.
     s.game.board.get_mut(p[1]).unwrap().improvement = None;
     district(&mut s, c, p[1], DistrictKind::Campus);
     assert_eq!(
-        unit_economy::resource_income(&s.rules, &s.game, PlayerId(0))["iron"],
+        unit_economy::resource_income(&s.rules, &s.game, PlayerId(0))[&ResourceKind::Iron],
         5
     );
     // Government income arrives before resource upkeep, enough to fund four consumers.
     let mut rules = (*s.rules).clone();
     rules.units.get_mut("warrior").unwrap().resource_cost = Some(unit_economy::UnitResourceCost {
-        resource: "coal".into(),
+        resource: ResourceKind::Coal,
         acquisition: 0,
         upkeep: 1,
     });
@@ -787,16 +795,16 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
         end(sim);
     }
     assert_eq!(
-        s.game.players.get(PlayerId(0)).unwrap().resources["iron"],
+        s.game.players.get(PlayerId(0)).unwrap().resources[ResourceKind::Iron],
         5
     );
     assert_eq!(
-        s.game.players.get(PlayerId(0)).unwrap().resources["coal"],
+        s.game.players.get(PlayerId(0)).unwrap().resources[ResourceKind::Coal],
         0
     );
-    let fact = &s.game.systems.unit_economy.upkeep[&PlayerId(0)]["coal"];
+    let fact = &s.game.systems.unit_economy.upkeep[&PlayerId(0)][&ResourceKind::Coal];
     assert_eq!((fact.demand, fact.paid), (4, 4));
-    let fact = &control.game.systems.unit_economy.upkeep[&PlayerId(0)]["coal"];
+    let fact = &control.game.systems.unit_economy.upkeep[&PlayerId(0)][&ResourceKind::Coal];
     assert_eq!((fact.demand, fact.paid), (4, 3));
 }
 

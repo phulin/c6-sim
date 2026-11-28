@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use crate::city_state_opening::found_city_state_capital;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
@@ -601,7 +602,7 @@ fn granary_completion_and_growth_match_recorded_gathering_storm_activation() {
         } else {
             Default::default()
         };
-        tile.resource = (plot == first_worker).then(|| "copper".into());
+        tile.resource = (plot == first_worker).then_some(ResourceKind::Copper);
         tile.improvement = None;
     }
     assert!(sim.game.board.set_river(center, first_worker, true));
@@ -1133,8 +1134,8 @@ fn recorded_gathering_storm_opening_replays_capital_development() {
             Default::default()
         };
         tile.resource = match plot {
-            p if p == copper_plot => Some("copper".into()),
-            p if p == cocoa_plot => Some("cocoa".into()),
+            p if p == copper_plot => Some(ResourceKind::Copper),
+            p if p == cocoa_plot => Some(ResourceKind::Cocoa),
             _ => None,
         };
         tile.improvement = None;

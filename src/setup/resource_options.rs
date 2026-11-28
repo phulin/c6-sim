@@ -1,12 +1,10 @@
 use crate::{
-    ids::Id,
     model::{Feature, Plot, Terrain},
-    resources::{ResourceTypeId, ResourceTypeNames},
     rng::Rng,
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
-use std::{str::FromStr, sync::Arc};
+use std::str::FromStr;
 
 pub(super) mod stock_budgets;
 
@@ -78,13 +76,7 @@ impl ResourceDistribution {
         }
     }
 
-    pub(super) fn place(
-        &mut self,
-        plot: &mut Plot,
-        rules: &Ruleset,
-        names: &Arc<ResourceTypeNames>,
-        map: &mut Rng,
-    ) {
+    pub(super) fn place(&mut self, plot: &mut Plot, rules: &Ruleset, map: &mut Rng) {
         if plot.terrain == Terrain::Mountain
             || plot.feature == Some(Feature::Ice)
             || stock_feature_blocks_deposit(rules, plot.feature)
@@ -102,15 +94,14 @@ impl ResourceDistribution {
         };
         let options: Vec<_> = rules
             .resources
-            .values()
-            .enumerate()
+            .iter()
             .filter(|(_, resource)| resource.can_generate_on(plot))
-            .map(|(index, _)| ResourceTypeId::from_index(index))
+            .map(|(kind, _)| kind)
             .collect();
         if let Some(index) = choice_rng.below(options.len() as u32)
             && roll < self.chance
         {
-            plot.resource = Some(names.kind(options[index as usize]));
+            plot.resource = Some(options[index as usize]);
         }
     }
 }
@@ -122,7 +113,6 @@ mod tests {
     #[test]
     fn approximate_stock_distribution_skips_oases_and_geothermal_fissures() {
         let stock = Ruleset::stock();
-        let names = ResourceTypeNames::new(&stock);
         let seed = Rng::new(2);
         assert!(seed.clone().below(100).unwrap() < STANDARD_CHANCE);
 
@@ -137,12 +127,12 @@ mod tests {
             };
             let mut map = seed.clone();
             let mut distribution = ResourceDistribution::new(Resources::Standard, &map);
-            distribution.place(&mut plot, &stock, &names, &mut map);
+            distribution.place(&mut plot, &stock, &mut map);
             assert!(plot.resource.is_none());
             assert_eq!(map, seed);
 
             plot.feature = None;
-            distribution.place(&mut plot, &stock, &names, &mut map);
+            distribution.place(&mut plot, &stock, &mut map);
             assert!(plot.resource.is_some());
         }
     }

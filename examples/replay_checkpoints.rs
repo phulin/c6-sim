@@ -298,6 +298,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use c6_sim::model::ResourceKind;
     use c6_sim::{
         engine::{AttackMode, AttackTarget, Production},
         model::{BuildingKind, MapSize},
@@ -500,8 +501,8 @@ mod tests {
         assert_eq!(sim.game.units.get(settler).unwrap().plot, city_plot);
         assert_eq!(sim.game.board.get(city_plot).unwrap().resource, None);
         assert_eq!(
-            sim.game.board.get(worked_plot).unwrap().resource.as_deref(),
-            Some("copper")
+            sim.game.board.get(worked_plot).unwrap().resource,
+            Some(ResourceKind::Copper)
         );
         sim.execute(owner, capital).unwrap();
         let washington = sim.game.cities.get(city).unwrap();

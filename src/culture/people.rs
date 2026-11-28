@@ -106,7 +106,7 @@ pub enum PersonEffect {
     GovernorTitle,
     Envoys(u32),
     Resource {
-        key: String,
+        key: ResourceKind,
         copies: i32,
     },
     TileLuxury,
@@ -127,11 +127,11 @@ pub enum PersonEffect {
         value: i32,
     },
     ResourcePerTurn {
-        key: String,
+        key: ResourceKind,
         copies: i32,
     },
     TradeCapacity(u32),
-    Reveal(String),
+    Reveal(ResourceKind),
     Relic,
     /// Standard-speed recruitment credit in hundredths of a point.
     FreePeoplePoints(i32),
@@ -177,7 +177,7 @@ pub struct PeopleState {
     #[serde(default)]
     pub resource_income: BTreeMap<PlayerId, ResourceBalances>,
     #[serde(default)]
-    pub revealed_resources: BTreeMap<PlayerId, BTreeSet<String>>,
+    pub revealed_resources: BTreeMap<PlayerId, BTreeSet<ResourceKind>>,
     #[serde(default)]
     pub races: BTreeMap<Class, Race>,
     /// The opening stock draw has run, including for classes with no eligible individual.
@@ -1569,7 +1569,7 @@ impl EffectActivation {
                 game.players.get(owner).is_some_and(|p| p.cities.iter().all(|city|
                     crate::captured_infrastructure::prepare(rules, game, *city, actor).is_ok()))),
             PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
-            PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_deref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
+            PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
             PersonEffect::Building(base) => {
                 let key = civilization::building_for(
                     rules,
@@ -1997,20 +1997,18 @@ impl EffectActivation {
                         .get_mut(actor)
                         .unwrap()
                         .resources
-                        .entry(key)
-                        .or_default() += copies;
+                        .amount_mut(key) += copies;
                     crate::resources::note_resource_owner_change(game, actor);
                     crate::resources::reconcile_luxury_amenities(rules, game);
                 }
                 PersonEffect::TileLuxury => {
-                    let key = game.board.get(plot).unwrap().resource.as_deref().unwrap();
+                    let key = game.board.get(plot).unwrap().resource.unwrap();
                     *game
                         .players
                         .get_mut(actor)
                         .unwrap()
                         .resources
-                        .entry(key.to_owned())
-                        .or_default() += 1;
+                        .amount_mut(key) += 1;
                     crate::resources::note_resource_owner_change(game, actor);
                     crate::resources::reconcile_luxury_amenities(rules, game);
                 }
@@ -2088,7 +2086,6 @@ impl EffectActivation {
                 }
                 PersonEffect::EmpireBonus { key, value } => add_empire(game, actor, key, value),
                 PersonEffect::ResourcePerTurn { key, copies } => {
-                    let names = game.players.get(actor).and_then(|p| p.resources.names());
                     let grants = game
                         .systems
                         .culture
@@ -2096,10 +2093,7 @@ impl EffectActivation {
                         .resource_income
                         .entry(actor)
                         .or_default();
-                    if let Some(names) = names {
-                        grants.bind(names);
-                    }
-                    *grants.entry_by_name(&key) += copies;
+                    *grants.amount_mut(key) += copies;
                 }
                 PersonEffect::TradeCapacity(n) => {
                     *game
@@ -2119,7 +2113,7 @@ impl EffectActivation {
                         .or_default()
                         .insert(key.clone());
                     if granted {
-                        crate::resources::resolve_resource_revelation(rules, game, actor, &key);
+                        crate::resources::resolve_resource_revelation(rules, game, actor, key);
                     }
                 }
                 PersonEffect::Relic => {
@@ -2471,10 +2465,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             ..Yields::ZERO
         })
     };
-    let resources = |key: &str, copies| Resource {
-        key: key.into(),
-        copies,
-    };
+    let resources = |key, copies| Resource { key, copies };
     let wonder = |amount, early_double| WonderProduction {
         amount,
         early_double,
@@ -2656,7 +2647,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "yi_sun_sin" => vec![
             spawn("ironclad", true),
             ResourcePerTurn {
-                key: "coal".into(),
+                key: ResourceKind::Coal,
                 copies: 1,
             },
         ],
@@ -2688,11 +2679,11 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             ),
         ],
         "james_young" => vec![
-            Reveal("oil".into()),
+            Reveal(ResourceKind::Oil),
             random(2, Era::Industrial, Era::Modern),
         ],
         "john_jacob_astor" => vec![gold(50000), Envoys(2)],
-        "john_spilsbury" => vec![resources("toys", 1)],
+        "john_spilsbury" => vec![resources(ResourceKind::Toys, 1)],
         "laskarina_bouboulina" => vec![promote(50)],
         "napoleon_bonaparte" => vec![Formation(crate::tactics::Formation::ArmyOrArmada)],
         "rani_lakshmibai" => vec![spawn("cavalry", true)],
@@ -2713,7 +2704,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "franz_von_hipper" => vec![
             spawn("battleship", true),
             ResourcePerTurn {
-                key: "coal".into(),
+                key: ResourceKind::Coal,
                 copies: 1,
             },
         ],
@@ -2721,7 +2712,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "john_monash" => vec![promote(75)],
         "john_rockefeller" => vec![
             ResourcePerTurn {
-                key: "oil".into(),
+                key: ResourceKind::Oil,
                 copies: 3,
             },
             empire(EmpireBonusKind::TradeStrategicGold, 200),
@@ -2743,7 +2734,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "chester_nimitz" => vec![
             spawn("submarine", true),
             ResourcePerTurn {
-                key: "oil".into(),
+                key: ResourceKind::Oil,
                 copies: 1,
             },
             empire(EmpireBonusKind::NavalRaiderProduction, 20),
@@ -2751,7 +2742,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "douglas_macarthur" => vec![
             spawn("tank", true),
             ResourcePerTurn {
-                key: "oil".into(),
+                key: ResourceKind::Oil,
                 copies: 1,
             },
         ],
@@ -2765,14 +2756,14 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
             civic: false,
             complete: true,
         }],
-        "helena_rubinstein" => vec![resources("cosmetics", 2)],
+        "helena_rubinstein" => vec![resources(ResourceKind::Cosmetics, 2)],
         "janaki_ammal" => vec![AdjacentScience {
             feature: ScienceFeature::Rainforest,
             amount: 40000,
         }],
         "jane_drew" => vec![Housing(4), Amenities(3)],
         "john_a_roebling" => vec![Housing(2), Amenities(1)],
-        "levi_strauss" => vec![resources("jeans", 2)],
+        "levi_strauss" => vec![resources(ResourceKind::Jeans, 2)],
         "margaret_mead" => vec![Yield(Yields {
             science: 100000,
             culture: 100000,
@@ -2794,7 +2785,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "carl_sagan" => vec![ProjectProduction(300000)],
         "charles_correa" => vec![city(CityBonusKind::Appeal, 2)],
         "clancy_fernando" => vec![promote(200)],
-        "estee_lauder" => vec![resources("perfume", 2)],
+        "estee_lauder" => vec![resources(ResourceKind::Perfume, 2)],
         "jamsetji_tata" => vec![empire(EmpireBonusKind::CampusTourism, 1000)],
         "joseph_paxton" => vec![
             district(DistrictBonusKind::RegionalRange, 3),
@@ -2851,7 +2842,7 @@ pub fn person_trade_yields(
         .filter(|p| {
             game.board
                 .get(**p)
-                .and_then(|t| t.resource.as_deref())
+                .and_then(|t| t.resource)
                 .and_then(|k| rules.resources.get(k))
                 .is_some_and(|r| r.class == ResourceClass::Strategic)
         })
@@ -2859,13 +2850,13 @@ pub fn person_trade_yields(
     y.gold += strategic * empire_bonus(game, actor, EmpireBonusKind::TradeStrategicGold);
     y
 }
-pub fn resource_revealed(game: &Game, actor: PlayerId, key: &str) -> bool {
+pub fn resource_revealed(game: &Game, actor: PlayerId, key: ResourceKind) -> bool {
     game.systems
         .culture
         .people_effects
         .revealed_resources
         .get(&actor)
-        .is_some_and(|s| s.contains(key))
+        .is_some_and(|s| s.contains(&key))
 }
 
 pub(crate) fn all_people_sight_sources(
@@ -4074,13 +4065,13 @@ fn person_terrain_access(
 }
 pub fn install_people_rules(rules: &mut Ruleset) {
     for (key, name, capacity) in [
-        ("toys", "Toys", 4),
-        ("cosmetics", "Cosmetics", 4),
-        ("jeans", "Jeans", 4),
-        ("perfume", "Perfume", 6),
+        (ResourceKind::Toys, "Toys", 4),
+        (ResourceKind::Cosmetics, "Cosmetics", 4),
+        (ResourceKind::Jeans, "Jeans", 4),
+        (ResourceKind::Perfume, "Perfume", 6),
     ] {
         rules.resources.insert(
-            key.into(),
+            key,
             ResourceDef {
                 name: name.into(),
                 class: ResourceClass::Luxury,

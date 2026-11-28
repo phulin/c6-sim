@@ -1083,6 +1083,7 @@ fn city_name_constraint() -> NameConstraint {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::ResourceKind;
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
@@ -1671,7 +1672,7 @@ mod tests {
             let actor = sim.game.active_player;
             let resource_plot = PlotId(0);
             let feature_plot = sim.game.board.neighbors(resource_plot)[0];
-            work_tile(&mut sim, resource_plot).resource = Some("rice".into());
+            work_tile(&mut sim, resource_plot).resource = Some(ResourceKind::Rice);
             let woods = work_tile(&mut sim, feature_plot);
             woods.feature = Some(crate::model::Feature::Woods);
             woods.original_vegetation = crate::vegetation::initial(woods.feature);
@@ -1688,7 +1689,7 @@ mod tests {
             if authored {
                 rules.technologies.remove("mining").unwrap();
             }
-            let rice = rules.resources.get_mut("rice").unwrap();
+            let rice = rules.resources.get_mut(ResourceKind::Rice).unwrap();
             rice.harvest.as_mut().unwrap().technology = harvest_tech.into();
             rice.reveal_technology = Some("writing".into());
             remember_work_plot(&mut sim, resource_plot);
@@ -1711,7 +1712,7 @@ mod tests {
                         .revealed_resources
                         .entry(actor)
                         .or_default()
-                        .insert("rice".into());
+                        .insert(ResourceKind::Rice);
                 }
                 let orders = [
                     (harvester, &harvest, harvest_error),
@@ -2036,8 +2037,8 @@ mod tests {
             .into_iter()
             .map(str::to_owned),
         );
-        player.resources.insert("iron".into(), 10);
-        player.resources.insert("coal".into(), 10);
+        player.resources.insert(ResourceKind::Iron, 10);
+        player.resources.insert(ResourceKind::Coal, 10);
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         remember_work_plot(&mut sim, exit);
 
@@ -2185,7 +2186,7 @@ mod tests {
         let player = sim.game.players.get_mut(actor).unwrap();
         player.technologies.insert("iron_working".into());
         player.gold.set_cents(11_000);
-        player.resources.insert("iron".into(), 20);
+        player.resources.insert(ResourceKind::Iron, 20);
         (sim, actor, unit, plot)
     }
 
@@ -2220,7 +2221,7 @@ mod tests {
         assert_upgrade_option(&sim, unit, false);
         let player = sim.game.players.get_mut(actor).unwrap();
         player.gold.set_cents(11_000);
-        player.resources.insert("iron".into(), 19);
+        player.resources.insert(ResourceKind::Iron, 19);
         assert_upgrade_option(&sim, unit, false);
         let before = sim.snapshot_json().unwrap();
         assert!(sim.execute(actor, command.clone()).is_err());
@@ -2230,7 +2231,7 @@ mod tests {
         player.civilization = "hungary".into();
         player.leader = "matthias_corvinus".into();
         player.gold.set_cents(2_500);
-        player.resources.insert("iron".into(), 5);
+        player.resources.insert(ResourceKind::Iron, 5);
         sim.game
             .systems
             .diplomacy
@@ -2251,11 +2252,14 @@ mod tests {
         let plan = sim.player_view().unwrap().upgrade_option(unit).unwrap();
         assert_eq!(plan.quote.gold, 2_500);
         let resource = plan.quote.resource.unwrap();
-        assert_eq!((resource.resource.as_str(), resource.amount), ("iron", 5));
+        assert_eq!(
+            (resource.resource, resource.amount),
+            (ResourceKind::Iron, 5)
+        );
         sim.execute(actor, command).unwrap();
         let player = sim.game.players.get(actor).unwrap();
         assert_eq!(player.gold.cents(), 0);
-        assert_eq!(player.resources["iron"], 0);
+        assert_eq!(player.resources[ResourceKind::Iron], 0);
         assert_upgrade_option(&sim, unit, false);
     }
 

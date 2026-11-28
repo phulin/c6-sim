@@ -161,21 +161,21 @@ fn eligible(
         return false;
     }
     let bare_coast = tile.terrain == Terrain::Coast && tile.feature.is_none();
-    match resource.as_str() {
-        "pearls" | "oil" => bare_coast,
-        "whales" => {
+    match *resource {
+        ResourceKind::Pearls | ResourceKind::Oil => bare_coast,
+        ResourceKind::Whales => {
             bare_coast
                 && lake_from_water_knowledge(board.geometry(), plot, |id| {
                     Some(is_water(board.get(id).unwrap()))
                 }) == Some(false)
         }
-        "amber" => {
+        ResourceKind::Amber => {
             (bare_coast || matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)))
                 && neighbors
                     .iter()
                     .any(|&neighbor| !is_water(board.get(neighbor).unwrap()))
         }
-        "turtles" => tile.feature == Some(Feature::Reef),
+        ResourceKind::Turtles => tile.feature == Some(Feature::Reef),
         _ => unreachable!("unknown stock sea luxury or strategic"),
     }
 }
@@ -275,7 +275,7 @@ pub(super) mod tests {
         assert_eq!(placed.len(), 6);
         let [polarward, equatorial] = SeaResourceBand::ORDER;
         for (index, (plot, kind)) in placed.iter().enumerate() {
-            assert_eq!(kind.as_str(), "amber");
+            assert_eq!(*kind, ResourceKind::Amber);
             assert_eq!(board.get(*plot).unwrap().resource.as_ref(), Some(kind));
             let band = if index < 5 { polarward } else { equatorial };
             assert!(band.contains_row(plot.0 / board.width, board.height));
@@ -359,7 +359,7 @@ pub(super) mod tests {
         assert_eq!((15.0 * base + 300.0) as u16, 313);
         // One catalog shuffle, seven polarward scores and three equatorial scores.
         assert_draw_count(rng, 0x3565_13c6, 11);
-        let oil = ResourceKind::from("oil");
+        let oil = ResourceKind::Oil;
         assert_eq!(
             sea_strategics,
             [(PlotId(360), oil.clone()), (PlotId(619), oil.clone())]

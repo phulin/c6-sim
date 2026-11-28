@@ -295,7 +295,7 @@ fn acceptance_of_multiple_items_is_atomic_and_rechecks() {
         .get_mut(PlayerId(0))
         .unwrap()
         .resources
-        .insert("iron".into(), 10);
+        .insert(ResourceKind::Iron, 10);
     act(
         &r,
         &mut g,
@@ -304,7 +304,7 @@ fn acceptance_of_multiple_items_is_atomic_and_rechecks() {
             target: PlayerId(1),
             give: Terms {
                 gold: 1000,
-                resources: [("iron".into(), 10)].into(),
+                resources: [(ResourceKind::Iron, 10)].into(),
                 diplomatic_favor: 20,
                 ..Terms::default()
             },
@@ -1777,7 +1777,7 @@ fn diplomatic_options_ignore_undisclosed_counterpart_assets_and_civics() {
     let peer = sim.game.players.get_mut(PlayerId(1)).unwrap();
     peer.gold.set_cents(1);
     peer.diplomatic_favor = 0;
-    peer.resources.insert("iron".into(), 200);
+    peer.resources.insert(ResourceKind::Iron, 200);
     peer.civics.clear();
     let b = diplomatic_options(&sim.player_view().unwrap());
     assert_eq!(
@@ -2593,13 +2593,13 @@ fn quick_open_borders_expire_before_the_same_deals_luxury() {
         .get_mut(giver)
         .unwrap()
         .resources
-        .insert("silk".into(), 1);
+        .insert(ResourceKind::Silk, 1);
     deal(
         &rules,
         &mut game,
         Terms {
             open_borders: true,
-            luxuries: [("silk".into(), 1)].into(),
+            luxuries: [(ResourceKind::Silk, 1)].into(),
             ..Terms::default()
         },
         Terms::default(),
@@ -2612,13 +2612,15 @@ fn quick_open_borders_expire_before_the_same_deals_luxury() {
     assert_eq!(sim.game.turn, 26);
     assert!(!d::has_open_borders(&sim.rules, &sim.game, giver, receiver));
     assert_eq!(
-        luxury_availability(&sim.rules, &sim.game, receiver)["silk"],
+        luxury_availability(&sim.rules, &sim.game, receiver)[&ResourceKind::Silk],
         1
     );
     round_trip(&mut sim);
     sim.game.turn = 30;
     super::owner_activation::next_activation(&mut sim, giver);
-    assert!(!luxury_availability(&sim.rules, &sim.game, receiver).contains_key("silk"));
+    assert!(
+        !luxury_availability(&sim.rules, &sim.game, receiver).contains_key(&ResourceKind::Silk)
+    );
     assert!(sim.game.systems.diplomacy.treaties.is_empty());
 }
 
@@ -2635,12 +2637,12 @@ fn successful_stock_enactment_sweeps_an_expired_luxury_deal() {
         .get_mut(giver)
         .unwrap()
         .resources
-        .insert("silk".into(), 1);
+        .insert(ResourceKind::Silk, 1);
     deal(
         &rules,
         &mut game,
         Terms {
-            luxuries: [("silk".into(), 1)].into(),
+            luxuries: [(ResourceKind::Silk, 1)].into(),
             ..Terms::default()
         },
         Terms::default(),
@@ -2652,7 +2654,7 @@ fn successful_stock_enactment_sweeps_an_expired_luxury_deal() {
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     round_trip(&mut sim);
     assert_eq!(
-        luxury_availability(&sim.rules, &sim.game, receiver)["silk"],
+        luxury_availability(&sim.rules, &sim.game, receiver)[&ResourceKind::Silk],
         1
     );
     act(
@@ -2683,5 +2685,7 @@ fn successful_stock_enactment_sweeps_an_expired_luxury_deal() {
         100_100
     );
     assert!(sim.game.systems.diplomacy.treaties.is_empty());
-    assert!(!luxury_availability(&sim.rules, &sim.game, receiver).contains_key("silk"));
+    assert!(
+        !luxury_availability(&sim.rules, &sim.game, receiver).contains_key(&ResourceKind::Silk)
+    );
 }

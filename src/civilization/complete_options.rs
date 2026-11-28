@@ -334,7 +334,7 @@ impl<'a> Choices<'a> {
                 self.facts.player(),
                 unit,
                 tile,
-                tile.resource.as_deref(),
+                tile.resource,
                 self.facts.planting_site(self.actor, id),
             )
             .is_ok()

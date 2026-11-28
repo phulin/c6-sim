@@ -480,7 +480,7 @@ fn can_rest_and_repair(
                 || game
                     .players
                     .get(unit.owner)
-                    .and_then(|player| player.resources.get(&cost.resource))
+                    .and_then(|player| player.resources.get(cost.resource))
                     .is_some_and(|&stock| stock > 0)
         });
     resource_available

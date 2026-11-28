@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/fortified_sites.rs"]
@@ -826,7 +827,7 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
 
     // Reproduce the recorded frontier. Crabs rank first, then three Snow Hills
     // tie after that inherited Coast plot is annexed.
-    sim.game.board.get_mut(PlotId(27)).unwrap().resource = Some("crabs".into());
+    sim.game.board.get_mut(PlotId(27)).unwrap().resource = Some(ResourceKind::Crabs);
     for coast in [11, 15, 26, 27, 30, 43].map(PlotId) {
         sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
     }
@@ -835,7 +836,7 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
         tile.terrain = Terrain::Snow;
         tile.hills = true;
     }
-    sim.game.board.get_mut(origin).unwrap().resource = Some("copper".into());
+    sim.game.board.get_mut(origin).unwrap().resource = Some(ResourceKind::Copper);
     let nena = ContinentId(0);
     let geography = &mut sim.game.systems.geography;
     geography.continent_names.insert(nena, "Nena".into());

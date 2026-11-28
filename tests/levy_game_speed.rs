@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use super::city_state_opening::found_city_state_capital;
 use crate::owner_activation;
 use c6_sim::{
@@ -277,7 +278,7 @@ fn a_field_upgraded_levy_can_return_and_be_levied_again() {
         .get_mut(ACTOR)
         .unwrap()
         .resources
-        .insert("iron".into(), 50);
+        .insert(ResourceKind::Iron, 50);
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "iron_working", false)
         .unwrap();
     owner_activation::next_activation(&mut sim, ACTOR);
@@ -317,7 +318,7 @@ fn apply_failed_levied_upgrade(sim: &mut Simulator, warrior: UnitId) -> UnitId {
     tile.owner = Some(ACTOR);
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
     actor.discovered = [origin].into_iter().collect();
-    actor.resources.insert("iron".into(), 50);
+    actor.resources.insert(ResourceKind::Iron, 50);
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "iron_working", false)
         .unwrap();
 

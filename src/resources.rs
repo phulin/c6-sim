@@ -3,18 +3,13 @@
 use crate::model::ImprovementKind;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
-    model::{Game, Key, Plot},
+    model::{Game, Plot, ResourceKind},
     rules::{ResourceClass, ResourceDef, Ruleset},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 mod balances;
 mod luxury_amenities;
-pub(crate) use crate::rules::compiled_resources::{ResourceTypeId, ResourceTypeNames};
-pub(crate) use balances::BalanceKey;
 pub use balances::ResourceBalances;
 pub use luxury_amenities::LuxuryAmenitiesState;
 pub(crate) use luxury_amenities::{
@@ -25,7 +20,12 @@ pub(crate) use luxury_amenities::{
     settled_luxury_amenities, validate_luxury_amenities,
 };
 
-pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> bool {
+pub(crate) fn resource_revealed(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    key: ResourceKind,
+) -> bool {
     rules.resources.get(key).is_some_and(|def| {
         def.reveal_technology.as_ref().is_none_or(|tech| {
             game.players
@@ -41,7 +41,7 @@ pub(crate) fn reveal_technology_resources(
     actor: PlayerId,
     technology: &str,
 ) {
-    for (key, definition) in &rules.resources {
+    for (key, definition) in rules.resources.iter() {
         if definition.reveal_technology.as_deref() == Some(technology) {
             resolve_resource_revelation(rules, game, actor, key);
         }
@@ -54,7 +54,7 @@ pub(crate) fn resolve_resource_revelation(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    key: &str,
+    key: ResourceKind,
 ) {
     let Some(definition) = rules.resources.get(key) else {
         return;
@@ -72,7 +72,7 @@ pub(crate) fn resolve_resource_revelation(
         .filter(|&plot| {
             game.board
                 .get(plot)
-                .is_some_and(|tile| tile.resource.as_deref() == Some(key))
+                .is_some_and(|tile| tile.resource == Some(key))
         })
         .collect();
     for plot in matching_plots {
@@ -88,7 +88,7 @@ pub(crate) fn resolve_resource_revelation(
             known.resource.clone_from(&tile.resource);
         }
         if credit {
-            let stock = player.resources.entry(key.into()).or_default();
+            let stock = player.resources.amount_mut(key);
             *stock = stock.saturating_add(1);
         }
         crate::research_boosts::resource_revealed_under_improvement(rules, game, actor, plot, key);
@@ -130,15 +130,15 @@ fn revelation_district(game: &Game, actor: PlayerId, plot: PlotId, tile: &Plot) 
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct DepositConnection<'a> {
-    pub key: &'a str,
+pub(crate) struct DepositConnection {
+    pub key: ResourceKind,
     pub extracting_improvement: bool,
 }
 
 /// City Centers, districts and wonders connect covered deposits on revelation.
 /// A partially built district already occupies the tile and reserves the deposit.
-fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnection<'p>> {
-    let key = tile.resource.as_deref()?;
+fn connected_tile(rules: &Ruleset, tile: &Plot) -> Option<DepositConnection> {
+    let key = tile.resource?;
     let def = rules.resources.get(key)?;
     let covered = tile.city.is_some() || tile.district.is_some() || tile.wonder.is_some();
     if covered {
@@ -156,7 +156,7 @@ fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnecti
 pub(crate) fn extracting_improvement(
     rules: &Ruleset,
     tile: &Plot,
-    key: &str,
+    key: ResourceKind,
     def: &ResourceDef,
 ) -> bool {
     tile.improvement.as_ref().is_some_and(|improvement| {
@@ -175,27 +175,27 @@ pub(crate) fn extracting_improvement(
             i.valid_terrains.is_empty() || i.valid_terrains.contains(&tile.terrain)
         });
         terrain_allowed
-            && if key == "oil" && crate::query::is_water(tile) {
+            && if key == ResourceKind::Oil && crate::query::is_water(tile) {
                 improvement.kind == ImprovementKind::OffshoreOilRig
             } else {
                 Some(improvement.kind) == def.improvement
                     || rules
                         .improvements
                         .get(improvement.kind)
-                        .is_some_and(|i| i.valid_resources.iter().any(|k| k == key))
+                        .is_some_and(|i| i.valid_resources.contains(&key))
             }
     })
 }
 
-pub(crate) fn connected_tile_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&'p str> {
+pub(crate) fn connected_tile_deposit(rules: &Ruleset, tile: &Plot) -> Option<ResourceKind> {
     connected_tile(rules, tile).map(|deposit| deposit.key)
 }
 
-pub(crate) fn connected_deposit<'a>(
+pub(crate) fn connected_deposit(
     rules: &Ruleset,
-    game: &'a Game,
+    game: &Game,
     plot: PlotId,
-) -> Option<&'a str> {
+) -> Option<ResourceKind> {
     let key = connected_tile_deposit(rules, game.board.get(plot)?)?;
     deposit_accessible(game, plot).then_some(key)
 }
@@ -205,22 +205,22 @@ fn deposit_accessible(game: &Game, plot: PlotId) -> bool {
 }
 
 /// A valid reservation covers a hidden deposit even before construction finishes.
-pub(crate) fn connected_site_deposit<'a>(
-    rules: &Ruleset,
-    game: &'a Game,
-    plot: PlotId,
-) -> Option<&'a str> {
-    connected_site(rules, game, plot, game.board.get(plot)?).map(|deposit| deposit.key)
-}
-
-fn connected_site<'a>(
+pub(crate) fn connected_site_deposit(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
-    tile: &'a Plot,
-) -> Option<DepositConnection<'a>> {
+) -> Option<ResourceKind> {
+    connected_site(rules, game, plot, game.board.get(plot)?).map(|deposit| deposit.key)
+}
+
+fn connected_site(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+) -> Option<DepositConnection> {
     let deposit = connected_tile(rules, tile).or_else(|| {
-        let key = tile.resource.as_deref()?;
+        let key = tile.resource?;
         let site = game.world.wonder_sites.get(&plot)?;
         let city = game.cities.get(site.city)?;
         (tile.owner == Some(city.owner)
@@ -237,13 +237,13 @@ fn connected_site<'a>(
     deposit_accessible(game, plot).then_some(deposit)
 }
 
-pub(crate) fn owned_revealed_deposit<'a>(
+pub(crate) fn owned_revealed_deposit(
     rules: &Ruleset,
-    game: &'a Game,
+    game: &Game,
     owner: PlayerId,
     plot: PlotId,
     class: ResourceClass,
-) -> Option<DepositConnection<'a>> {
+) -> Option<DepositConnection> {
     let tile = game
         .board
         .get(plot)
@@ -262,7 +262,7 @@ pub fn city_connected_resource_types(
     game: &Game,
     city: CityId,
     class: ResourceClass,
-) -> BTreeSet<Key> {
+) -> BTreeSet<ResourceKind> {
     let Some(c) = game.cities.get(city) else {
         return BTreeSet::new();
     };
@@ -272,26 +272,28 @@ pub fn city_connected_resource_types(
     c.territory
         .iter()
         .filter_map(|&plot| owned_revealed_deposit(rules, game, c.owner, plot, class))
-        .map(|deposit| deposit.key.to_owned())
+        .map(|deposit| deposit.key)
         .collect()
 }
 
 /// Connected, revealed luxury deposits physically owned by this actor.
 /// Grants, imports and city-state access do not change physical source control.
-pub fn connected_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    let Some(player) = game.players.get(actor).filter(|p| p.alive) else {
-        return BTreeMap::new();
-    };
-    connected_luxury_balances(rules, game, actor, player.resources.names()).into_named()
-}
-
-fn connected_luxury_balances(
+pub fn connected_luxuries(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    names: Option<&Arc<ResourceTypeNames>>,
-) -> ResourceBalances {
-    let mut result = ResourceBalances::empty_with_names(names);
+) -> BTreeMap<ResourceKind, i32> {
+    if !game.players.get(actor).is_some_and(|player| player.alive) {
+        return BTreeMap::new();
+    }
+    connected_luxury_balances(rules, game, actor)
+        .iter()
+        .map(|(kind, &amount)| (kind, amount))
+        .collect()
+}
+
+fn connected_luxury_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> ResourceBalances {
+    let mut result = ResourceBalances::default();
     for plot in game.board.ids() {
         let Some(tile) = game
             .board
@@ -303,14 +305,10 @@ fn connected_luxury_balances(
         if let Some(kind) = &tile.resource
             && connected_tile(rules, tile).is_some()
             && deposit_accessible(game, plot)
-            && rules.resources[kind.as_str()].class == ResourceClass::Luxury
-            && resource_revealed(rules, game, actor, kind)
+            && rules.resources[*kind].class == ResourceClass::Luxury
+            && resource_revealed(rules, game, actor, *kind)
         {
-            let key = names
-                .and_then(|names| kind.id_for(names))
-                .map_or(BalanceKey::Named(kind), BalanceKey::Installed);
-            let amount = result.entry_resolved(key);
-            *amount = amount.saturating_add(1);
+            add(&mut result, *kind, 1);
         }
     }
     result
@@ -318,15 +316,22 @@ fn connected_luxury_balances(
 
 /// Domestic luxury copies are static connections plus explicit grants, never income.
 /// Imported and city-state amenities are excluded from this tradable source pool.
-pub fn domestic_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    domestic_luxury_balances(rules, game, actor).into_named()
+pub fn domestic_luxuries(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<ResourceKind, i32> {
+    domestic_luxury_balances(rules, game, actor)
+        .iter()
+        .map(|(kind, &amount)| (kind, amount))
+        .collect()
 }
 
 fn domestic_luxury_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> ResourceBalances {
     let Some(player) = game.players.get(actor).filter(|p| p.alive) else {
         return ResourceBalances::default();
     };
-    let mut result = connected_luxury_balances(rules, game, actor, player.resources.names());
+    let mut result = connected_luxury_balances(rules, game, actor);
     for (key, &amount) in player.resources.iter() {
         if rules
             .resources
@@ -341,8 +346,15 @@ fn domestic_luxury_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> Re
 
 /// Effective available copies for gameplay and the owner's observation.
 /// No reads mutate stock, contracts, or RNG, including after direct fixture edits.
-pub fn luxury_availability(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    luxury_availability_balances(rules, game, actor).into_named()
+pub fn luxury_availability(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<ResourceKind, i32> {
+    luxury_availability_balances(rules, game, actor)
+        .iter()
+        .map(|(kind, &amount)| (kind, amount))
+        .collect()
 }
 
 pub(crate) fn luxury_availability_balances(
@@ -365,16 +377,16 @@ pub(crate) fn luxury_supply(
     actor: PlayerId,
 ) -> (ResourceBalances, ResourceBalances) {
     let mut owned = domestic_luxury_balances(rules, game, actor);
-    let mut imported = ResourceBalances::empty_with_names(owned.names());
+    let mut imported = ResourceBalances::default();
     let account = |treaty: &crate::diplomacy::Treaty| {
         if treaty.from == actor {
-            for (key, &amount) in &treaty.terms.luxuries {
-                let supply = owned.entry_by_name(key);
+            for (&key, &amount) in &treaty.terms.luxuries {
+                let supply = owned.amount_mut(key);
                 *supply = supply.saturating_sub(amount);
             }
         }
         if treaty.to == actor {
-            for (key, &amount) in &treaty.terms.luxuries {
+            for (&key, &amount) in &treaty.terms.luxuries {
                 add(&mut imported, key, amount);
             }
         }
@@ -387,26 +399,29 @@ pub(crate) fn luxury_supply(
 
 /// Domestic copies available for a new commitment. Pending proposals reserve
 /// nothing; every complete basket is rechecked when the recipient accepts.
-pub fn luxury_export_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
+pub fn luxury_export_capacity(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<ResourceKind, i32> {
     let (owned, _) = luxury_supply(rules, game, actor);
-    let mut capacity = owned.into_named();
-    for quantity in capacity.values_mut() {
-        *quantity = (*quantity).max(0);
-    }
-    capacity
+    owned
+        .iter()
+        .map(|(kind, &amount)| (kind, amount.max(0)))
+        .collect()
 }
 
 pub(crate) fn can_export_luxuries(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    terms: &BTreeMap<Key, i32>,
+    terms: &BTreeMap<ResourceKind, i32>,
 ) -> bool {
     if terms.is_empty() {
         return true;
     }
     let (owned, _) = luxury_supply(rules, game, actor);
-    terms.iter().all(|(key, &amount)| {
+    terms.iter().all(|(&key, &amount)| {
         amount > 0
             && owned.get(key).copied().unwrap_or(0) >= amount
             && rules
@@ -416,9 +431,9 @@ pub(crate) fn can_export_luxuries(
     })
 }
 
-fn add(copies: &mut ResourceBalances, key: &str, amount: i32) {
+fn add(copies: &mut ResourceBalances, key: ResourceKind, amount: i32) {
     if amount > 0 {
-        let total = copies.entry_by_name(key);
+        let total = copies.amount_mut(key);
         *total = total.saturating_add(amount);
     }
 }

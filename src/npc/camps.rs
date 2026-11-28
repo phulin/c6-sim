@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::ResourceKind;
 use crate::{
     environment::HazardMetadata,
     hex::Hex,
@@ -472,7 +473,7 @@ pub(super) fn nearby_horses(
                     r: center.r + dr,
                 })
                 .and_then(|p| game.board.get(p))
-                .is_some_and(|p| p.resource.as_deref() == Some("horses") && allowed(p))
+                .is_some_and(|p| p.resource == Some(ResourceKind::Horses) && allowed(p))
         })
     })
 }
@@ -613,7 +614,7 @@ fn unit_for(
                         game.board
                             .plots
                             .iter()
-                            .any(|p| p.resource.as_deref() == Some(resource.as_str()))
+                            .any(|p| p.resource == Some(*resource))
                     })))
         })
         .max_by_key(|(key, d)| (d.era, d.melee.max(d.ranged), std::cmp::Reverse(*key)))

@@ -1,5 +1,6 @@
 //! Public-documentation-based identity and bounded abilities, not exact game parity.
 //! Registered identities explicitly list abilities this simulation does not implement.
+use crate::model::ResourceKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::{
@@ -48,7 +49,7 @@ pub enum StartBias {
         hills: Option<bool>,
     },
     Feature(Feature),
-    Resource(Key),
+    Resource(ResourceKind),
 }
 
 /// Numbered from the strongest bias to the weakest.

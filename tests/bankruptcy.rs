@@ -1,4 +1,5 @@
 //! Treasury bankruptcy exercised through real EndTurn settlement.
+use c6_sim::model::ResourceKind;
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
@@ -188,7 +189,7 @@ fn incoming_budget_counts_nuclear_maintenance_and_existing_debt() {
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .insert("uranium".into(), 20);
+        .insert(ResourceKind::Uranium, 20);
     c6_sim::air::on_project_completed(&mut sim.game, OWNER, "manhattan_project");
     c6_sim::air::on_project_completed(&mut sim.game, OWNER, "build_nuclear_device");
     c6_sim::air::on_project_completed(&mut sim.game, OWNER, "build_nuclear_device");
@@ -551,7 +552,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
             .get_mut(kind)
             .unwrap()
             .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
-            resource: "iron".into(),
+            resource: ResourceKind::Iron,
             acquisition: 0,
             upkeep,
         });
@@ -585,7 +586,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     );
     let player = sim.game.players.get_mut(OWNER).unwrap();
     player.gold.set_cents(0);
-    player.resources.insert("iron".into(), 2);
+    player.resources.insert(ResourceKind::Iron, 2);
     let mut funded = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
@@ -627,7 +628,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     assert!(funded.game.units.contains(carrier));
     assert!(funded.game.units.contains(military));
     assert_eq!(sim.game.rng, funded.game.rng);
-    let fact = &sim.game.systems.unit_economy.upkeep[&OWNER]["iron"];
+    let fact = &sim.game.systems.unit_economy.upkeep[&OWNER][&ResourceKind::Iron];
     assert_eq!(fact.units, [fighter, military].into());
     assert_eq!((fact.demand, fact.paid), (1, 1));
 }
@@ -646,7 +647,7 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
             .get_mut(kind)
             .unwrap()
             .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
-            resource: "iron".into(),
+            resource: ResourceKind::Iron,
             acquisition: 0,
             upkeep,
         });
@@ -655,7 +656,7 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
     let production = query::production_cost_in_city(&sim.rules, &sim.game, city, &order).unwrap();
     c6_sim::production::add(&sim.rules, &mut sim.game, city, production).unwrap();
     let player = sim.game.players.get_mut(OWNER).unwrap();
-    player.resources.insert("iron".into(), 6);
+    player.resources.insert(ResourceKind::Iron, 6);
     player.gold.set_cents(0);
 
     end(&mut sim);
@@ -666,8 +667,8 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
         panic!("the City Center should deploy the Scout into the vacated space");
     };
     assert_eq!(sim.game.units.get(trained).unwrap().kind, "scout");
-    assert_eq!(player.resources["iron"], 4);
-    let fact = &sim.game.systems.unit_economy.upkeep[&OWNER]["iron"];
+    assert_eq!(player.resources[ResourceKind::Iron], 4);
+    let fact = &sim.game.systems.unit_economy.upkeep[&OWNER][&ResourceKind::Iron];
     assert_eq!(fact.units, [disbanded].into());
     assert_eq!((fact.demand, fact.paid), (2, 2));
 
@@ -683,10 +684,13 @@ fn strategic_upkeep_counts_held_units_before_new_city_units() {
         )
         .unwrap();
         end(run);
-        let fact = &run.game.systems.unit_economy.upkeep[&OWNER]["iron"];
+        let fact = &run.game.systems.unit_economy.upkeep[&OWNER][&ResourceKind::Iron];
         assert_eq!(fact.units, [trained].into());
         assert_eq!((fact.demand, fact.paid), (3, 3));
-        assert_eq!(run.game.players.get(OWNER).unwrap().resources["iron"], 1);
+        assert_eq!(
+            run.game.players.get(OWNER).unwrap().resources[ResourceKind::Iron],
+            1
+        );
     }
     assert_eq!(
         sim.snapshot_json().unwrap(),
@@ -874,7 +878,7 @@ fn stock_barbarians_skip_gold_settlement_and_strategic_upkeep() {
         .get_mut("spearman")
         .unwrap()
         .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
-        resource: "iron".into(),
+        resource: ResourceKind::Iron,
         acquisition: 0,
         upkeep: 1,
     });
@@ -883,7 +887,7 @@ fn stock_barbarians_skip_gold_settlement_and_strategic_upkeep() {
         .get_mut(owner)
         .unwrap()
         .resources
-        .insert("iron".into(), 5);
+        .insert(ResourceKind::Iron, 5);
     let mut control = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
@@ -899,7 +903,10 @@ fn stock_barbarians_skip_gold_settlement_and_strategic_upkeep() {
         next_activation(&mut control, owner);
         assert!(sim.game.units.contains(unit));
         assert_eq!(sim.game.players.get(owner).unwrap().gold, treasury);
-        assert_eq!(sim.game.players.get(owner).unwrap().resources["iron"], 5);
+        assert_eq!(
+            sim.game.players.get(owner).unwrap().resources[ResourceKind::Iron],
+            5
+        );
         assert!(!sim.game.systems.unit_economy.upkeep.contains_key(&owner));
         assert_eq!(
             c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, owner),

@@ -1,9 +1,7 @@
 use super::*;
-use crate::{
-    action_space::{InstallmentCommitment, Quantity, TermsBudget},
-    resources::{BalanceKey, ResourceTypeId},
-};
-use std::{collections::BTreeSet, sync::Arc};
+use crate::action_space::{InstallmentCommitment, Quantity, TermsBudget};
+use crate::model::ResourceKind;
+use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CasusBelli {
     Surprise,
@@ -46,7 +44,7 @@ pub enum AllianceKind {
 pub struct Terms {
     pub diplomatic_favor: i32,
     /// Luxury copies loaned as ongoing terms. Strategic resources use resources.
-    pub luxuries: BTreeMap<String, i32>,
+    pub luxuries: BTreeMap<ResourceKind, i32>,
     pub cities: Vec<CityId>,
     /// Cities held by the other party that the former owner agrees to cede.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -63,7 +61,7 @@ pub struct Terms {
     /// Negotiated installments run for 30 turns at every Game Speed.
     pub gold_per_turn: i32,
     /// One-time strategic stock transfers.
-    pub resources: BTreeMap<String, i32>,
+    pub resources: BTreeMap<ResourceKind, i32>,
     /// Grants the receiving player access to the giver's territory only.
     pub open_borders: bool,
     pub friendship: bool,
@@ -534,57 +532,12 @@ fn strategic_offer_funded(rules: &Ruleset, game: &Game, seller: PlayerId, terms:
     }
     let player = game.players.get(seller).unwrap();
     let cap = crate::ordinary_content::resource_stockpile_capacity(rules, game, seller);
-    terms.resources.iter().all(|(key, &amount)| {
+    terms.resources.iter().all(|(&key, &amount)| {
         amount <= crate::unit_economy::strategic_offer_limit(player, key, cap)
     })
 }
 
-// Each ordinal belongs to the catalog of the balance it will mutate.
-struct StrategicTransfer {
-    debit: Option<ResourceTypeId>,
-    credit: Option<ResourceTypeId>,
-}
-
-impl StrategicTransfer {
-    fn resolve_basket(seller: &Player, buyer: &Player, terms: &Terms) -> Vec<Self> {
-        let seller_names = seller.resources.names();
-        let buyer_names = buyer.resources.names();
-        let shared_catalog = seller_names
-            .zip(buyer_names)
-            .is_some_and(|(seller, buyer)| Arc::ptr_eq(seller, buyer));
-        terms
-            .resources
-            .keys()
-            .map(|key| {
-                let debit = seller_names.and_then(|names| names.resolve(key));
-                let credit = if shared_catalog {
-                    debit
-                } else {
-                    buyer_names.and_then(|names| names.resolve(key))
-                };
-                Self { debit, credit }
-            })
-            .collect()
-    }
-
-    fn debit<'a>(&self, name: &'a str) -> BalanceKey<'a> {
-        self.debit
-            .map_or(BalanceKey::Named(name), BalanceKey::Installed)
-    }
-
-    fn credit<'a>(&self, name: &'a str) -> BalanceKey<'a> {
-        self.credit
-            .map_or(BalanceKey::Named(name), BalanceKey::Installed)
-    }
-}
-
-fn strategic_receipt_open(
-    rules: &Ruleset,
-    game: &Game,
-    buyer: PlayerId,
-    terms: &Terms,
-    transfers: &[StrategicTransfer],
-) -> bool {
+fn strategic_receipt_open(rules: &Ruleset, game: &Game, buyer: PlayerId, terms: &Terms) -> bool {
     if terms.resources.is_empty() {
         return true;
     }
@@ -593,27 +546,11 @@ fn strategic_receipt_open(
     terms
         .resources
         .keys()
-        .zip(transfers)
-        .all(|(name, transfer)| {
-            let stock = player.resources.get_resolved(transfer.credit(name));
-            let reserved = match transfer.credit {
-                Some(id) => player
-                    .reserved_resources
-                    .get_installed(player.resources.names().unwrap(), id),
-                None => player.reserved_resources.get(name),
-            };
-            stock
-                .copied()
-                .unwrap_or(0)
-                .saturating_sub(reserved.copied().unwrap_or(0))
-                < cap
-        })
+        .all(|&kind| player.available_resource(kind) < cap)
 }
 
 struct OfferAssessment {
     gold_costs: [i64; 2],
-    // Each vector follows the same lexical order as its Terms::resources map.
-    strategic_transfers: [Vec<StrategicTransfer>; 2],
 }
 
 pub(super) fn validate_proposal(
@@ -674,19 +611,9 @@ fn assess_offer(
     {
         return Err("invalid or unaffordable diplomatic terms".into());
     }
-    let strategic_transfers = if proposal {
-        Default::default()
-    } else {
-        let proposer = game.players.get(actor).unwrap();
-        let recipient = game.players.get(target).unwrap();
-        [
-            StrategicTransfer::resolve_basket(proposer, recipient, give),
-            StrategicTransfer::resolve_basket(recipient, proposer, receive),
-        ]
-    };
     if !proposal
-        && (!strategic_receipt_open(rules, game, target, give, &strategic_transfers[0])
-            || !strategic_receipt_open(rules, game, actor, receive, &strategic_transfers[1]))
+        && (!strategic_receipt_open(rules, game, target, give)
+            || !strategic_receipt_open(rules, game, actor, receive))
     {
         return Err("invalid or unaffordable diplomatic terms".into());
     }
@@ -708,12 +635,7 @@ fn assess_offer(
     if !proposal {
         validate_extended_terms(rules, game, target, actor, receive, &vacating, false)?;
     }
-    for (((from, to, t), _gold_cost), transfers) in
-        [(actor, target, give), (target, actor, receive)]
-            .into_iter()
-            .zip(gold_costs)
-            .zip(&strategic_transfers)
-    {
+    for (from, to, t) in [(actor, target, give), (target, actor, receive)] {
         if !proposal || from == actor {
             validate_installments(rules, game, from, t.gold_per_turn)?;
         }
@@ -726,19 +648,10 @@ fn assess_offer(
             .diplomatic_favor
             .checked_add(t.diplomatic_favor)
             .is_none()
-            || t.resources
-                .iter()
-                .enumerate()
-                .any(|(index, (name, &amount))| {
-                    let balance = if proposal {
-                        recipient.resources.get(name)
-                    } else {
-                        recipient
-                            .resources
-                            .get_resolved(transfers[index].credit(name))
-                    };
-                    balance.copied().unwrap_or(0).checked_add(amount).is_none()
-                })
+            || t.resources.iter().any(|(&kind, &amount)| {
+                let balance = recipient.resources.get(kind);
+                balance.copied().unwrap_or(0).checked_add(amount).is_none()
+            })
         {
             return Err("deal overflows recipient storage".into());
         }
@@ -899,10 +812,7 @@ fn assess_offer(
             return Err("open borders already granted".into());
         }
     }
-    Ok(OfferAssessment {
-        gold_costs,
-        strategic_transfers,
-    })
+    Ok(OfferAssessment { gold_costs })
 }
 pub fn has_open_borders(rules: &Ruleset, game: &Game, owner: PlayerId, visitor: PlayerId) -> bool {
     has_open_borders_with_enforcement(rules, game, owner, visitor, false)
@@ -994,7 +904,6 @@ pub(crate) fn has_explicit_open_borders(game: &Game, owner: PlayerId, visitor: P
 pub(super) struct AcceptedOffer {
     offer: Offer,
     gold_costs: [i32; 2],
-    strategic_transfers: [Vec<StrategicTransfer>; 2],
     declaration_exemptions: BTreeMap<(PlayerId, PlayerId), bool>,
     new_alliance: bool,
     until: u32,
@@ -1008,10 +917,7 @@ pub(super) fn prepare_acceptance(
     if !offer.has_valid_stored_duration(game) {
         return Err("invalid diplomatic offer duration".into());
     }
-    let OfferAssessment {
-        gold_costs,
-        strategic_transfers,
-    } = assess_offer(
+    let OfferAssessment { gold_costs } = assess_offer(
         rules,
         game,
         offer.proposer,
@@ -1043,7 +949,6 @@ pub(super) fn prepare_acceptance(
     Ok(AcceptedOffer {
         offer: offer.clone(),
         gold_costs,
-        strategic_transfers,
         declaration_exemptions,
         new_alliance,
         until: game.turn.saturating_add(offer.duration),
@@ -1117,7 +1022,6 @@ pub(super) fn accept_offer(
     let AcceptedOffer {
         offer,
         gold_costs,
-        strategic_transfers,
         declaration_exemptions,
         new_alliance,
         until,
@@ -1187,26 +1091,24 @@ pub(super) fn accept_offer(
             .insert(agreement, terms);
     }
     let mut declared_wars = BTreeSet::new();
-    for (((from, to, terms), gold_cost), transfers) in [
+    for ((from, to, terms), gold_cost) in [
         (offer.proposer, offer.target, offer.give),
         (offer.target, offer.proposer, offer.receive),
     ]
     .into_iter()
     .zip(gold_costs)
-    .zip(strategic_transfers)
     {
-        debug_assert_eq!(terms.resources.len(), transfers.len());
         let p = game.players.get_mut(from).unwrap();
         p.gold.spend_cents(gold_cost);
         p.diplomatic_favor -= terms.diplomatic_favor;
-        for ((name, &amount), transfer) in terms.resources.iter().zip(&transfers) {
-            p.resources.deduct_resolved(transfer.debit(name), amount);
+        for (&kind, &amount) in &terms.resources {
+            p.resources.deduct_clamped(kind, amount);
         }
         crate::congress::add_favor(game, to, terms.diplomatic_favor);
         let p = game.players.get_mut(to).unwrap();
         p.gold.add_cents(i64::from(terms.gold));
-        for ((name, &amount), transfer) in terms.resources.iter().zip(&transfers) {
-            let balance = p.resources.entry_resolved(transfer.credit(name));
+        for (&kind, &amount) in &terms.resources {
+            let balance = p.resources.amount_mut(kind);
             *balance = balance.saturating_add(amount);
         }
         declared_wars.extend(apply_extended_terms(
@@ -3614,7 +3516,7 @@ fn validate_terms_shape(rules: &Ruleset, t: &Terms) -> Result<(), String> {
     ] {
         if items
             .iter()
-            .any(|(k, n)| *n <= 0 || rules.resources.get(k).is_none_or(|r| r.class != class))
+            .any(|(k, n)| *n <= 0 || rules.resources.get(*k).is_none_or(|r| r.class != class))
         {
             return Err("invalid diplomatic resource kind or quantity".into());
         }

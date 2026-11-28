@@ -1,5 +1,6 @@
 //! Resource harvesting uses installed definitions and borrowed actor-known site facts.
 use super::*;
+use crate::model::ResourceKind;
 use crate::{
     civilization,
     model::{City, Player, Plot, Unit},
@@ -11,10 +12,10 @@ use crate::{
     },
 };
 
-pub(super) struct Plan<'r> {
+pub(super) struct Plan {
     builder: UnitId,
     plot: PlotId,
-    resource: &'r str,
+    resource: ResourceKind,
     credit: Option<(CityId, Credit)>,
 }
 
@@ -60,7 +61,7 @@ pub(super) struct Site<'a> {
 }
 
 struct SiteResource<'a, 'r> {
-    key: &'r str,
+    key: ResourceKind,
     definition: &'r ResourceDef,
     construction: ResourceConstruction<'r>,
     technologies: MembershipLookup<'a, TechnologyId>,
@@ -71,7 +72,7 @@ fn assess<'a, 'r>(
     rules: &'r Ruleset,
     site: Site<'a>,
     resource_at_site: impl FnOnce() -> Option<SiteResource<'a, 'r>>,
-) -> Result<(&'r str, &'r ResourceHarvest), &'static str> {
+) -> Result<(ResourceKind, &'r ResourceHarvest), &'static str> {
     let Site {
         actor,
         player,
@@ -267,7 +268,7 @@ pub(super) fn prepare<'r>(
     builder: UnitId,
     city: Option<CityId>,
     catalog: Option<&ConstructionCatalog<'_, 'r>>,
-) -> Result<Plan<'r>, String> {
+) -> Result<Plan, String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
     let unit = game
         .units
@@ -335,15 +336,15 @@ impl<'a> Site<'a> {
         rules: &'r Ruleset,
         catalog: Option<&ConstructionCatalog<'_, 'r>>,
     ) -> Option<SiteResource<'a, 'r>> {
-        let kind = self.tile.resource.as_ref()?;
-        let (key, definition) = rules.resources.get_key_value(kind.as_str())?;
+        let key = self.tile.resource?;
+        let definition = rules.resources.get(key)?;
         let (construction, technologies) = match catalog {
             Some(catalog) => (
-                catalog.resources().construction(kind)?,
+                catalog.resources().construction(key)?,
                 catalog.technology_completions(self.player),
             ),
             None => (
-                ResourceConstruction::by_name(definition),
+                ResourceConstruction::without_research_domain(definition),
                 MembershipLookup::ByName(&self.player.technologies),
             ),
         };
@@ -420,7 +421,7 @@ impl<'a> Site<'a> {
     }
 }
 
-impl Plan<'_> {
+impl Plan {
     pub(super) fn apply(
         self,
         rules: &Ruleset,

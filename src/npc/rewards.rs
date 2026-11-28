@@ -1,3 +1,4 @@
+use crate::model::ResourceKind;
 use super::*;
 use crate::ids::PlayerId;
 use crate::{
@@ -47,7 +48,7 @@ pub enum Reward {
     Unit { id: UnitId, kind: Key },
     Heal { unit: UnitId },
     Experience { unit: UnitId, amount: u32 },
-    Resource { kind: Key, amount: i32 },
+    Resource { kind: ResourceKind, amount: i32 },
     StrategicResources,
     Population { city: CityId },
 }
@@ -277,8 +278,8 @@ fn eligible_rewards(
         .resources
         .iter()
         .filter(|(key, d)| {
-            d.class == ResourceClass::Strategic && p.available_resource(key) < cap && {
-                crate::resources::resource_revealed(rules, game, actor, key)
+            d.class == ResourceClass::Strategic && p.available_resource(*key) < cap && {
+                crate::resources::resource_revealed(rules, game, actor, *key)
             }
         })
         // Lexical order gives the stock strategic tie winners, Oil and Iron.
@@ -433,7 +434,7 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
         Reward::Favor(amount) => crate::congress::add_favor(game, actor, *amount),
         Reward::GovernorTitle => p.grant_governor_titles(rules, 1),
         Reward::Resource { kind, amount } => {
-            let stock = p.resources.entry(kind.clone()).or_default();
+            let stock = p.resources.amount_mut(*kind);
             *stock = stock.saturating_add(*amount);
             crate::resources::note_resource_owner_change(game, actor);
         }
@@ -585,12 +586,12 @@ mod tests {
             .culture
             .people_effects
             .revealed_resources
-            .insert(actor, ["oil".into()].into());
+            .insert(actor, [ResourceKind::Oil].into());
 
         let options = eligible_rewards(&rules, &game, actor, None, plot);
         assert!(matches!(
             options[&RewardCategory::Military].as_slice(),
-            [(20, Grant::Fixed(Reward::Resource { kind, amount: 20 }))] if kind == "oil"
+            [(20, Grant::Fixed(Reward::Resource { kind, amount: 20 }))] if *kind == ResourceKind::Oil
         ));
 
         game.systems
@@ -599,7 +600,7 @@ mod tests {
             .revealed_resources
             .remove(&actor);
         let options = eligible_rewards(&rules, &game, actor, None, plot);
-        assert!(!options.get(&RewardCategory::Military).into_iter().flatten().any(|(_, grant)| matches!(grant, Grant::Fixed(Reward::Resource { kind, .. }) if kind == "oil")));
+        assert!(!options.get(&RewardCategory::Military).into_iter().flatten().any(|(_, grant)| matches!(grant, Grant::Fixed(Reward::Resource { kind, .. }) if *kind == ResourceKind::Oil)));
     }
 
     #[test]
@@ -644,9 +645,9 @@ mod tests {
         player
             .technologies
             .extend(["combined_arms".into(), "refining".into()]);
-        player.resources.insert("uranium".into(), cap);
-        player.resources.insert("oil".into(), cap + 2);
-        player.reserved_resources.insert("oil".into(), 3);
+        player.resources.insert(ResourceKind::Uranium, cap);
+        player.resources.insert(ResourceKind::Oil, cap + 2);
+        player.reserved_resources.insert(ResourceKind::Oil, 3);
 
         let options = eligible_rewards(&rules, &game, actor, None, PlotId(0));
         let resource = options[&RewardCategory::Military]
@@ -659,16 +660,16 @@ mod tests {
         assert_eq!(
             resource,
             &Reward::Resource {
-                kind: "oil".into(),
+                kind: ResourceKind::Oil,
                 amount: 13
             }
         );
         apply_fixed(&rules, &mut game, actor, resource);
         let player = game.players.get(actor).unwrap();
-        assert_eq!(player.available_resource("oil"), cap + 12);
+        assert_eq!(player.available_resource(ResourceKind::Oil), cap + 12);
         crate::unit_economy::trim_stockpile(&rules, &mut game, actor);
         let player = game.players.get(actor).unwrap();
-        assert_eq!(player.resources["oil"], cap + 3);
-        assert_eq!(player.reserved_resources["oil"], 3);
+        assert_eq!(player.resources[ResourceKind::Oil], cap + 3);
+        assert_eq!(player.reserved_resources[ResourceKind::Oil], 3);
     }
 }

@@ -1068,10 +1068,10 @@ pub fn resource_accumulation_bonus(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    key: &str,
+    key: ResourceKind,
 ) -> i32 {
     crate::modifier::strategic_resource_policy_income(rules, game, actor)
-        .get(key)
+        .get(&key)
         .map_or(0, |rate| {
             rate.bonus(true)
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32

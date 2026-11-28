@@ -1,4 +1,5 @@
 //! Combat and lifecycle regressions for fortified sites.
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -48,7 +49,7 @@ fn stock_nuclear_device(game: &mut Game) {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("uranium".into(), 10);
+        .insert(ResourceKind::Uranium, 10);
     air::on_project_completed(game, actor, "manhattan_project");
     air::validate_project(game, actor, "build_nuclear_device").unwrap();
     air::on_project_completed(game, actor, "build_nuclear_device");
@@ -1733,7 +1734,7 @@ fn stock_warrior_melee_matches_recorded_ancient_walls_combat() {
         tile.terrain = Terrain::Snow;
         tile.hills = true;
     }
-    sim.game.board.get_mut(origin).unwrap().resource = Some("copper".into());
+    sim.game.board.get_mut(origin).unwrap().resource = Some(ResourceKind::Copper);
     sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
     walls(&mut sim.game, city, 1);
     sim.game.systems.tactics.strongest_melee.insert(japan, 20);
@@ -2975,7 +2976,7 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
         .get_mut(PlayerId(1))
         .unwrap()
         .resources
-        .insert("coal".into(), 10);
+        .insert(ResourceKind::Coal, 10);
     s.game.districts.get_mut(d).unwrap().kind = DistrictKind::Oppidum;
     for key in [
         BuildingKind::Workshop,

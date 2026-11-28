@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
@@ -413,7 +414,7 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     let met = before.known_players().map(|(id, _)| id).collect::<Vec<_>>();
     let own_units = before.owned_units().map(|(id, _)| id).collect::<Vec<_>>();
     let sightings = before.entity_knowledge().map(|facts| facts.units.clone());
-    sim.game.board.get_mut(unseen).unwrap().resource = Some("aluminum".into());
+    sim.game.board.get_mut(unseen).unwrap().resource = Some(ResourceKind::Aluminum);
     sim.execute(actor, project_order(city, SpaceProject::EarthSatellite))
         .unwrap();
     complete(&mut sim, city);
@@ -1019,14 +1020,14 @@ fn standard_lagrange_expedition_replays_native_trajectory_after_snapshot() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), 40);
+        .insert(ResourceKind::Aluminum, 40);
     let aluminum = |sim: &Simulator| {
         let player = sim.game.players.get(actor).unwrap();
         (
-            player.resources["aluminum"],
+            player.resources[ResourceKind::Aluminum],
             player
                 .reserved_resources
-                .get("aluminum")
+                .get(ResourceKind::Aluminum)
                 .copied()
                 .unwrap_or(0),
         )
@@ -1195,7 +1196,7 @@ fn transferred_launch_and_lagrange_sources_stop_without_erasing_distance() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), 30);
+        .insert(ResourceKind::Aluminum, 30);
     sim.execute(actor, project_order(city, SpaceProject::LagrangeLaser))
         .unwrap();
     complete(&mut sim, city);
@@ -1260,8 +1261,8 @@ fn city_transfer_between_activations_stalls_only_the_former_owners_expedition() 
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civic_research.selected = None;
     player.technologies = technologies;
-    player.resources.insert("aluminum".into(), 60);
-    player.resources.insert("coal".into(), 12);
+    player.resources.insert(ResourceKind::Aluminum, 60);
+    player.resources.insert(ResourceKind::Coal, 12);
     for (from, to) in [(actor, rival), (rival, actor)] {
         if sim.game.players.get_mut(from).unwrap().met.insert(to) {
             diplomacy::on_players_met(&sim.rules, &mut sim.game, from, to);
@@ -1387,7 +1388,7 @@ fn unattributed_old_speed_is_preserved_when_new_city_sources_are_added() {
     };
     let player = sim.game.players.get_mut(actor).unwrap();
     player.space_race = SpaceRacePhase::Expedition(old_expedition);
-    player.resources.insert("aluminum".into(), 30);
+    player.resources.insert(ResourceKind::Aluminum, 30);
     let completed = &mut sim.game.cities.get_mut(city).unwrap().completed_projects;
     completed.insert(SpaceProject::ExoplanetExpedition.key().into(), 1);
     completed.insert(SpaceProject::LagrangeLaser.key().into(), 3);
@@ -1444,7 +1445,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), aluminum - 1);
+        .insert(ResourceKind::Aluminum, aluminum - 1);
     let before = sim.snapshot_json().unwrap();
     assert!(
         !sim.player_view()
@@ -1460,7 +1461,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), aluminum);
+        .insert(ResourceKind::Aluminum, aluminum);
     assert!(
         sim.player_view()
             .unwrap()
@@ -1470,13 +1471,13 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
     );
     sim.execute(actor, laser.clone()).unwrap();
     let player = sim.game.players.get(actor).unwrap();
-    assert_eq!(player.resources["aluminum"], aluminum);
-    assert_eq!(player.reserved_resources["aluminum"], aluminum);
+    assert_eq!(player.resources[ResourceKind::Aluminum], aluminum);
+    assert_eq!(player.reserved_resources[ResourceKind::Aluminum], aluminum);
 
     let with_receipt = |amount| {
         let mut game = sim.game.clone();
         let player = game.players.get_mut(actor).unwrap();
-        player.resources.insert("aluminum".into(), 0);
+        player.resources.insert(ResourceKind::Aluminum, 0);
         player.reserved_resources.clear();
         game.cities
             .get_mut(city)
@@ -1487,7 +1488,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
             .find(|investment| investment.item == item)
             .unwrap()
             .upfront_resources
-            .insert("aluminum".into(), amount);
+            .insert(ResourceKind::Aluminum, amount);
         Simulator::new(sim.rules.clone(), game)
     };
     assert!(with_receipt(aluminum - 1).is_err());
@@ -1510,11 +1511,11 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
             c.production_bank
                 .investment(&item)
                 .unwrap()
-                .upfront_resources["aluminum"],
+                .upfront_resources[&ResourceKind::Aluminum],
             30
         );
         assert_eq!(
-            legacy.game.players.get(actor).unwrap().resources["aluminum"],
+            legacy.game.players.get(actor).unwrap().resources[ResourceKind::Aluminum],
             0
         );
     }
@@ -1542,7 +1543,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), aluminum);
+        .insert(ResourceKind::Aluminum, aluminum);
     assert!(
         sim.player_view()
             .unwrap()
@@ -1553,13 +1554,13 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
     sim.execute(actor, laser.clone()).unwrap();
     assert_eq!(production::progress(&sim.game, city), 100);
     let player = sim.game.players.get(actor).unwrap();
-    assert_eq!(player.resources["aluminum"], aluminum);
-    assert_eq!(player.reserved_resources["aluminum"], aluminum);
+    assert_eq!(player.resources[ResourceKind::Aluminum], aluminum);
+    assert_eq!(player.reserved_resources[ResourceKind::Aluminum], aluminum);
     complete(&mut sim, city);
     let player = sim.game.players.get_mut(actor).unwrap();
-    assert_eq!(player.resources["aluminum"], aluminum);
-    assert_eq!(player.reserved_resources["aluminum"], 0);
-    player.resources.insert("aluminum".into(), 0);
+    assert_eq!(player.resources[ResourceKind::Aluminum], aluminum);
+    assert_eq!(player.reserved_resources[ResourceKind::Aluminum], 0);
+    player.resources.insert(ResourceKind::Aluminum, 0);
     assert_eq!(
         space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(2)
@@ -1577,11 +1578,11 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), aluminum);
+        .insert(ResourceKind::Aluminum, aluminum);
     sim.execute(actor, laser).unwrap();
     complete(&mut sim, city);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().resources["aluminum"],
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Aluminum],
         0
     );
     assert_eq!(
@@ -1618,7 +1619,7 @@ fn new_terrestrial_lasers_contribute_from_their_own_powered_cities() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("coal".into(), 2);
+        .insert(ResourceKind::Coal, 2);
 
     end_turn(&mut sim, actor);
     let rival = sim.game.active_player;
@@ -1716,7 +1717,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("coal".into(), 2);
+        .insert(ResourceKind::Coal, 2);
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
     let power = environment::effective_power(&sim.rules, &sim.game, city);
     assert_eq!((power.demand, power.supplied), (12, 8));
@@ -1744,7 +1745,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("coal".into(), 3);
+        .insert(ResourceKind::Coal, 3);
     end_turn(&mut sim, next);
     assert!(environment::effective_power(&sim.rules, &sim.game, city).is_powered());
     assert!(

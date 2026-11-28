@@ -630,22 +630,37 @@ mod tests {
         );
         game.systems.environment.climate_phase = 7;
         for (plot, terrain, feature, resource) in [
-            (woods, Terrain::Grassland, Some(Feature::Woods), "deer"),
-            (coast, Terrain::Coast, None, "fish"),
+            (
+                woods,
+                Terrain::Grassland,
+                Some(Feature::Woods),
+                ResourceKind::Deer,
+            ),
+            (coast, Terrain::Coast, None, ResourceKind::Fish),
             (
                 floodplain,
                 Terrain::Grassland,
                 Some(Feature::Floodplains),
-                "wheat",
+                ResourceKind::Wheat,
             ),
-            (soil, Terrain::Grassland, None, "diamonds"),
-            (oasis, Terrain::Desert, Some(Feature::Oasis), "wheat"),
-            (outer, Terrain::Desert, Some(Feature::Oasis), "wheat"),
+            (soil, Terrain::Grassland, None, ResourceKind::Diamonds),
+            (
+                oasis,
+                Terrain::Desert,
+                Some(Feature::Oasis),
+                ResourceKind::Wheat,
+            ),
+            (
+                outer,
+                Terrain::Desert,
+                Some(Feature::Oasis),
+                ResourceKind::Wheat,
+            ),
         ] {
             let tile = game.board.get_mut(plot).unwrap();
             tile.terrain = terrain;
             tile.feature = feature;
-            tile.resource = Some(resource.into());
+            tile.resource = Some(resource);
             tile.original_vegetation = crate::vegetation::initial(feature);
         }
         game.board.get_mut(woods).unwrap().improvement = Some(Improvement {
@@ -677,7 +692,7 @@ mod tests {
         assert_eq!(game.board.get(coast).unwrap().resource, None);
         for plot in [floodplain, oasis, outer] {
             let tile = game.board.get(plot).unwrap();
-            assert_eq!(tile.resource.as_deref(), Some("wheat"));
+            assert_eq!(tile.resource, Some(ResourceKind::Wheat));
             assert!(!game.systems.environment.hazards.contains_key(&plot));
         }
         let hazards = &game.systems.environment.hazards;
@@ -692,8 +707,8 @@ mod tests {
         assert_eq!(hazards[&soil].fertility.food, 600);
         assert_eq!(hazards[&soil].desertifiable_fertility.food, 100);
         assert_eq!(
-            game.board.get(soil).unwrap().resource.as_deref(),
-            Some("diamonds")
+            game.board.get(soil).unwrap().resource,
+            Some(ResourceKind::Diamonds)
         );
         assert!(!hazards[&ERUPTION_SOURCE].volcanic_soil);
     }
@@ -805,7 +820,7 @@ mod tests {
             let tile = game.board.get_mut(plot).unwrap();
             tile.terrain = Terrain::Desert;
             tile.feature = Some(Feature::Oasis);
-            tile.resource = Some("wheat".into());
+            tile.resource = Some(ResourceKind::Wheat);
         }
         let western = add_eruption_unit(&mut game, west, "warrior");
         let eastern = add_eruption_unit(&mut game, east, "warrior");
@@ -815,8 +830,8 @@ mod tests {
         assert_eq!(game.units.get(eastern).unwrap().hp, 100);
         for plot in [west, east] {
             assert_eq!(
-                game.board.get(plot).unwrap().resource.as_deref(),
-                Some("wheat")
+                game.board.get(plot).unwrap().resource,
+                Some(ResourceKind::Wheat)
             );
             assert!(!game.systems.environment.hazards.contains_key(&plot));
         }

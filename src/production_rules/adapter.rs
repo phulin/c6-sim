@@ -179,11 +179,11 @@ fn unit_production_total(
     if game.systems.culture.corporations.enabled {
         for plot in c.territory.iter().filter_map(|id| game.board.get(*id)) {
             if let Some(improvement) = plot.improvement.as_ref().filter(|i| !i.pillaged)
-                && let Some(resource) = plot.resource.as_deref()
+                && let Some(resource) = plot.resource
             {
                 let source = match improvement.kind {
-                    ImprovementKind::Industry => Some(Source::Industry(resource.to_owned())),
-                    ImprovementKind::Corporation => Some(Source::Corporation(resource.to_owned())),
+                    ImprovementKind::Industry => Some(Source::Industry(resource)),
+                    ImprovementKind::Corporation => Some(Source::Corporation(resource)),
                     _ => None,
                 };
                 if let Some(source) = source {
@@ -208,7 +208,7 @@ fn unit_production_total(
                     .get(&index)
             {
                 activated.push(ActivatedSource {
-                    source: Source::Product(resource.clone()),
+                    source: Source::Product(*resource),
                     city_plot: c.plot,
                     quantity: 1,
                 });

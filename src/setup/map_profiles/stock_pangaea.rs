@@ -211,9 +211,9 @@ pub(in crate::setup) fn can_place_start_resource(
         && tile.city.is_none()
         && tile.wonder.is_none()
         && wonder_allows_generated_resource(wonders, board, plot)
-        && match kind.as_str() {
-            "horses" | "iron" => land_strategics::accepts(kind, tile),
-            "crabs" | "fish" => sea_bonuses::accepts(kind, tile),
+        && match *kind {
+            ResourceKind::Horses | ResourceKind::Iron => land_strategics::accepts(kind, tile),
+            ResourceKind::Crabs | ResourceKind::Fish => sea_bonuses::accepts(kind, tile),
             _ => land_bonuses::accepts_kind(kind, tile),
         }
 }

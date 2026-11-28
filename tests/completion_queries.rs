@@ -231,7 +231,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     tile.owner = Some(defender);
     tile.hills = true;
     tile.road = RouteTier::Ancient;
-    tile.resource = Some("iron".into());
+    tile.resource = Some(ResourceKind::Iron);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: false,
@@ -244,7 +244,10 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
         .unwrap()
         .technologies
         .extend([
-            rules.resources["iron"].reveal_technology.clone().unwrap(),
+            rules.resources[ResourceKind::Iron]
+                .reveal_technology
+                .clone()
+                .unwrap(),
             "apprenticeship".into(),
         ]);
     game.diplomacy.relation_mut(attacker, defender).at_war = true;
@@ -280,7 +283,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     );
     assert_eq!(movement(&sim), MovementPoints::ONE);
     let full = economy(&sim);
-    assert_eq!(full.2["iron"], 2);
+    assert_eq!(full.2[&ResourceKind::Iron], 2);
 
     sim.execute(
         attacker,
@@ -313,7 +316,7 @@ fn route_pillage_and_repair_leave_a_worked_iron_mine_connected() {
     let damaged = economy(&sim);
     assert!(damaged.0.production < full.0.production);
     assert!(damaged.1 < full.1);
-    assert!(!damaged.2.contains_key("iron"));
+    assert!(!damaged.2.contains_key(&ResourceKind::Iron));
 
     sim.game.units.get_mut(warrior).unwrap().movement = MovementPoints::from_whole(2);
     sim.execute(
@@ -407,9 +410,13 @@ fn competing_luxuries_keep_owner_order_and_prior_score_ties() {
     game.cities.get_mut(cities[0]).unwrap().amenities_bonus = 1;
     let player = game.players.get_mut(owner).unwrap();
     player.cities = [cities[2], cities[0], cities[1]].into();
-    for key in ["amber", "diamonds", "perfume"] {
+    for key in [
+        ResourceKind::Amber,
+        ResourceKind::Diamonds,
+        ResourceKind::Perfume,
+    ] {
         rules.resources.get_mut(key).unwrap().amenity_cities = 1;
-        player.resources.insert(key.into(), 1);
+        player.resources.insert(key, 1);
     }
     let allocation = |game: &Game| cities.map(|id| query::luxury_amenities(&rules, game, id));
     assert_eq!(allocation(&game), [0, 2, 1]);
@@ -418,13 +425,13 @@ fn competing_luxuries_keep_owner_order_and_prior_score_ties() {
         .get_mut(owner)
         .unwrap()
         .resources
-        .remove("perfume");
+        .remove(ResourceKind::Perfume);
     assert_eq!(allocation(&game), [0, 1, 1]);
     game.players
         .get_mut(owner)
         .unwrap()
         .resources
-        .remove("diamonds");
+        .remove(ResourceKind::Diamonds);
     assert_eq!(allocation(&game), [0, 0, 1]);
 }
 
@@ -451,7 +458,7 @@ fn buenos_aires_supplies_one_amenity_per_distinct_bonus_resource() {
     player.envoys.insert(state, 3);
     player
         .resources
-        .extend([("wheat".into(), 2), ("rice".into(), 1)]);
+        .extend([(ResourceKind::Wheat, 2), (ResourceKind::Rice, 1)]);
 
     assert_eq!(
         cities.map(|id| query::luxury_amenities(&rules, &game, id)),
@@ -748,7 +755,7 @@ fn construction_is_hidden_state_equivalent_and_stale_placement_is_unconfirmed() 
     let foreign = sim.game.players.ids().find(|id| *id != actor).unwrap();
     let tile = sim.game.board.get_mut(target).unwrap();
     tile.owner = Some(foreign);
-    tile.resource = Some("uranium".into());
+    tile.resource = Some(ResourceKind::Uranium);
     tile.terrain = Terrain::Mountain;
     sim.game.units.insert(Unit {
         owner: foreign,

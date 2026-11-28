@@ -341,7 +341,7 @@ fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
             format!("unknown wonder {kind}"),
         )?;
     }
-    if let Some(k) = plot.resource.as_deref() {
+    if let Some(k) = plot.resource {
         require(
             rules
                 .resources
@@ -1644,7 +1644,7 @@ fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String
                 .is_none_or(|k| rules.civics.contains_key(k))
             && r.resource
                 .as_ref()
-                .is_none_or(|k| rules.resources.contains_key(k)),
+                .is_none_or(|k| rules.resources.contains_key(*k)),
         "unknown rules requirement",
     )
 }
@@ -1797,7 +1797,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         for k in &d.valid_resources {
             require(
-                rules.resources.contains_key(k),
+                rules.resources.contains_key(*k),
                 "unknown improvement resource",
             )?;
         }
@@ -1895,7 +1895,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     rules.districts.contains_key(*district)
                         && rules.buildings.contains_key(*building)
                 }
-                WonderPlacement::AdjacentResource(key) => rules.resources.contains_key(key),
+                WonderPlacement::AdjacentResource(key) => rules.resources.contains_key(*key),
                 WonderPlacement::AdjacentImprovement(key) => rules.improvements.contains_key(*key),
                 _ => true,
             };
@@ -1907,7 +1907,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 WonderEffect::ReligiousUnitPurchaseDiscount(key, _) => {
                     rules.units.contains_key(key)
                 }
-                WonderEffect::Resource(key, _) => rules.resources.contains_key(key),
+                WonderEffect::Resource(key, _) => rules.resources.contains_key(*key),
                 WonderEffect::PlotYields { improvement, .. } => improvement
                     .as_ref()
                     .is_none_or(|key| rules.improvements.contains_key(*key)),
@@ -1967,7 +1967,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     && payment.amount > 0
                     && rules
                         .resources
-                        .get(&payment.resource)
+                        .get(payment.resource)
                         .is_some_and(|def| def.class == crate::rules::ResourceClass::Strategic),
                 "invalid project strategic start payment",
             )?;

@@ -13,65 +13,68 @@ const LAND_LUXURY_TYPE_SLOTS: usize = 4;
 
 // Entries follow the stock resource catalog order within each pass, before shuffling.
 const LAND_LUXURIES: &[StockResource] = &[
-    StockResource("citrus", 2),
-    StockResource("cocoa", 2),
-    StockResource("coffee", 2),
-    StockResource("cotton", 2),
-    StockResource("diamonds", 2),
-    StockResource("dyes", 2),
-    StockResource("furs", 2),
-    StockResource("gypsum", 2),
-    StockResource("incense", 2),
-    StockResource("ivory", 2),
-    StockResource("jade", 2),
-    StockResource("marble", 2),
-    StockResource("mercury", 2),
-    StockResource("salt", 2),
-    StockResource("silk", 2),
-    StockResource("silver", 2),
-    StockResource("spices", 2),
-    StockResource("sugar", 2),
-    StockResource("tea", 2),
-    StockResource("tobacco", 2),
-    StockResource("truffles", 2),
-    StockResource("wine", 2),
-    StockResource("amber", 2),
-    StockResource("olives", 2),
+    StockResource(ResourceKind::Citrus, 2),
+    StockResource(ResourceKind::Cocoa, 2),
+    StockResource(ResourceKind::Coffee, 2),
+    StockResource(ResourceKind::Cotton, 2),
+    StockResource(ResourceKind::Diamonds, 2),
+    StockResource(ResourceKind::Dyes, 2),
+    StockResource(ResourceKind::Furs, 2),
+    StockResource(ResourceKind::Gypsum, 2),
+    StockResource(ResourceKind::Incense, 2),
+    StockResource(ResourceKind::Ivory, 2),
+    StockResource(ResourceKind::Jade, 2),
+    StockResource(ResourceKind::Marble, 2),
+    StockResource(ResourceKind::Mercury, 2),
+    StockResource(ResourceKind::Salt, 2),
+    StockResource(ResourceKind::Silk, 2),
+    StockResource(ResourceKind::Silver, 2),
+    StockResource(ResourceKind::Spices, 2),
+    StockResource(ResourceKind::Sugar, 2),
+    StockResource(ResourceKind::Tea, 2),
+    StockResource(ResourceKind::Tobacco, 2),
+    StockResource(ResourceKind::Truffles, 2),
+    StockResource(ResourceKind::Wine, 2),
+    StockResource(ResourceKind::Amber, 2),
+    StockResource(ResourceKind::Olives, 2),
 ];
 const SEA_LUXURIES: &[StockResource] = &[
-    StockResource("pearls", 1),
-    StockResource("whales", 1),
-    StockResource("amber", 1),
-    StockResource("turtles", 5),
+    StockResource(ResourceKind::Pearls, 1),
+    StockResource(ResourceKind::Whales, 1),
+    StockResource(ResourceKind::Amber, 1),
+    StockResource(ResourceKind::Turtles, 5),
 ];
 const LAND_STRATEGICS: &[StockResource] = &[
-    StockResource("aluminum", 7),
-    StockResource("coal", 10),
-    StockResource("horses", 11),
-    StockResource("iron", 10),
-    StockResource("niter", 10),
-    StockResource("oil", 10),
-    StockResource("uranium", 5),
+    StockResource(ResourceKind::Aluminum, 7),
+    StockResource(ResourceKind::Coal, 10),
+    StockResource(ResourceKind::Horses, 11),
+    StockResource(ResourceKind::Iron, 10),
+    StockResource(ResourceKind::Niter, 10),
+    StockResource(ResourceKind::Oil, 10),
+    StockResource(ResourceKind::Uranium, 5),
 ];
-const SEA_STRATEGICS: &[StockResource] = &[StockResource("oil", 8)];
+const SEA_STRATEGICS: &[StockResource] = &[StockResource(ResourceKind::Oil, 8)];
 const LAND_BONUSES: &[StockResource] = &[
-    StockResource("bananas", 4),
-    StockResource("cattle", 6),
-    StockResource("copper", 4),
-    StockResource("deer", 4),
-    StockResource("rice", 6),
-    StockResource("sheep", 4),
-    StockResource("stone", 10),
-    StockResource("wheat", 10),
+    StockResource(ResourceKind::Bananas, 4),
+    StockResource(ResourceKind::Cattle, 6),
+    StockResource(ResourceKind::Copper, 4),
+    StockResource(ResourceKind::Deer, 4),
+    StockResource(ResourceKind::Rice, 6),
+    StockResource(ResourceKind::Sheep, 4),
+    StockResource(ResourceKind::Stone, 10),
+    StockResource(ResourceKind::Wheat, 10),
 ];
-const SEA_BONUSES: &[StockResource] = &[StockResource("crabs", 17), StockResource("fish", 23)];
+const SEA_BONUSES: &[StockResource] = &[
+    StockResource(ResourceKind::Crabs, 17),
+    StockResource(ResourceKind::Fish, 23),
+];
 
 #[derive(Clone, Copy)]
-pub(in crate::setup) struct StockResource(&'static str, u32);
+pub(in crate::setup) struct StockResource(ResourceKind, u32);
 
 impl StockResource {
     pub(in crate::setup) fn kind(self) -> ResourceKind {
-        self.0.into()
+        self.0
     }
 
     pub(in crate::setup) fn frequency(self) -> f64 {
@@ -369,7 +372,7 @@ mod tests {
             assert_eq!(catalog.len(), count);
             assert_eq!(total_frequency(catalog), total);
             for resource in catalog.iter().map(|resource| resource.kind()) {
-                assert_eq!(rules.resources[resource.as_str()].class, class);
+                assert_eq!(rules.resources[resource].class, class);
             }
         }
     }

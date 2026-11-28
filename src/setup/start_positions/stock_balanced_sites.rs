@@ -1,9 +1,9 @@
 use super::stock_candidates::{StockMajorStartCandidates, axial_scan};
+use crate::model::ResourceKind;
 use crate::{
     geography::{ContinentStamp, WonderId, WonderInstance},
     hex::Board,
     ids::PlotId,
-    model::ResourceKind,
     rng::Rng,
     rules::Ruleset,
     setup::map_profiles::can_place_start_resource,
@@ -11,59 +11,57 @@ use crate::{
 use std::collections::BTreeMap;
 
 // Resource table order in the stock Gathering Storm catalog.
-const RESOURCE_ORDER: &[&str] = &[
-    "bananas",
-    "cattle",
-    "copper",
-    "crabs",
-    "deer",
-    "fish",
-    "rice",
-    "sheep",
-    "stone",
-    "wheat",
-    "citrus",
-    "cocoa",
-    "coffee",
-    "cotton",
-    "diamonds",
-    "dyes",
-    "furs",
-    "gypsum",
-    "incense",
-    "ivory",
-    "jade",
-    "marble",
-    "mercury",
-    "pearls",
-    "salt",
-    "silk",
-    "silver",
-    "spices",
-    "sugar",
-    "tea",
-    "tobacco",
-    "truffles",
-    "whales",
-    "wine",
-    "jeans",
-    "perfume",
-    "cosmetics",
-    "toys",
-    "cinnamon",
-    "cloves",
-    "aluminum",
-    "coal",
-    "horses",
-    "iron",
-    "niter",
-    "oil",
-    "uranium",
-    "antiquity_site",
-    "shipwreck",
-    "amber",
-    "olives",
-    "turtles",
+const RESOURCE_ORDER: &[ResourceKind] = &[
+    ResourceKind::Bananas,
+    ResourceKind::Cattle,
+    ResourceKind::Copper,
+    ResourceKind::Crabs,
+    ResourceKind::Deer,
+    ResourceKind::Fish,
+    ResourceKind::Rice,
+    ResourceKind::Sheep,
+    ResourceKind::Stone,
+    ResourceKind::Wheat,
+    ResourceKind::Citrus,
+    ResourceKind::Cocoa,
+    ResourceKind::Coffee,
+    ResourceKind::Cotton,
+    ResourceKind::Diamonds,
+    ResourceKind::Dyes,
+    ResourceKind::Furs,
+    ResourceKind::Gypsum,
+    ResourceKind::Incense,
+    ResourceKind::Ivory,
+    ResourceKind::Jade,
+    ResourceKind::Marble,
+    ResourceKind::Mercury,
+    ResourceKind::Pearls,
+    ResourceKind::Salt,
+    ResourceKind::Silk,
+    ResourceKind::Silver,
+    ResourceKind::Spices,
+    ResourceKind::Sugar,
+    ResourceKind::Tea,
+    ResourceKind::Tobacco,
+    ResourceKind::Truffles,
+    ResourceKind::Whales,
+    ResourceKind::Wine,
+    ResourceKind::Jeans,
+    ResourceKind::Perfume,
+    ResourceKind::Cosmetics,
+    ResourceKind::Toys,
+    ResourceKind::Cinnamon,
+    ResourceKind::Cloves,
+    ResourceKind::Aluminum,
+    ResourceKind::Coal,
+    ResourceKind::Horses,
+    ResourceKind::Iron,
+    ResourceKind::Niter,
+    ResourceKind::Oil,
+    ResourceKind::Uranium,
+    ResourceKind::Amber,
+    ResourceKind::Olives,
+    ResourceKind::Turtles,
 ];
 
 const STOCK_BONUS_COUNT: usize = 10;
@@ -83,7 +81,7 @@ pub(super) fn augment(
         remove_first_resource(board, site);
         // Ancient Era checks Horses and Iron. The stock presence scan compares
         // different kinds of resource identifiers, so both placement attempts run.
-        for kind in ["horses", "iron"] {
+        for kind in [ResourceKind::Horses, ResourceKind::Iron] {
             let center = board.hex(site).unwrap();
             let geometry = board.geometry();
             let plots = axial_scan(geometry, center, 2).chain(axial_scan(geometry, center, 3));
@@ -118,7 +116,7 @@ fn remove_first_resource(board: &mut Board, site: PlotId) {
     let first = RESOURCE_ORDER.iter().find_map(|&resource| {
         nearby
             .clone()
-            .find(|&plot| board.get(plot).unwrap().resource.as_deref() == Some(resource))
+            .find(|&plot| board.get(plot).unwrap().resource == Some(resource))
     });
     if let Some(plot) = first {
         board.get_mut(plot).unwrap().resource = None;
@@ -166,9 +164,8 @@ fn place_resource(
     wonders: &BTreeMap<WonderId, WonderInstance>,
     site: PlotId,
     mut plots: impl Iterator<Item = PlotId>,
-    kind: &str,
+    kind: ResourceKind,
 ) -> bool {
-    let kind = ResourceKind::from(kind);
     let Some(plot) =
         plots.find(|&plot| plot != site && can_place_start_resource(board, wonders, plot, &kind))
     else {
@@ -201,6 +198,9 @@ mod tests {
         let mut rng = Rng::stock_gameplay(7);
         assert!(place_bonus(&mut board, &BTreeMap::new(), site, &mut rng));
         assert_eq!(rng, Rng::stock_gameplay(0x80c5d925));
-        assert_eq!(board.get(first).unwrap().resource.as_deref(), Some("crabs"));
+        assert_eq!(
+            board.get(first).unwrap().resource,
+            Some(ResourceKind::Crabs)
+        );
     }
 }

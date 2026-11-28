@@ -1,5 +1,6 @@
 //! Public-reference approximate Flight conversion, through construction and settlement.
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     MovementPoints, Simulator, culture,
     diplomacy::CityStateIdentity,
@@ -142,7 +143,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
         .filter(|&id| s.game.board.get(id).unwrap().city.is_none())
         .collect();
     for &id in &neighbors[..2] {
-        s.game.board.get_mut(id).unwrap().resource = Some("wheat".into());
+        s.game.board.get_mut(id).unwrap().resource = Some(ResourceKind::Wheat);
     }
     flight(&mut s, a);
     assert_eq!(tourism(&s, a), 300);
@@ -214,7 +215,7 @@ fn constructed_unworked_improvements_convert_dynamic_yields() {
 fn range_definition_authority_intrinsic_exclusions_and_multipliers() {
     let (mut s, a, city, _, plot) = fixture(ImprovementKind::Alcazar);
     flight(&mut s, a);
-    s.game.board.get_mut(plot).unwrap().resource = Some("coffee".into());
+    s.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Coffee);
     assert_eq!(tourism(&s, a), 200, "intrinsic resource Culture excluded");
     s.game
         .players

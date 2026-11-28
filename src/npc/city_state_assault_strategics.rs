@@ -1,4 +1,5 @@
 //! Buyer-side Strategic Resource value for a remembered City Assault target.
+use crate::model::ResourceKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -22,9 +23,9 @@ pub struct StrategicSnapshots(BTreeMap<PlayerId, OwnerSnapshot>);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct OwnerSnapshot {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    accumulation_q8: BTreeMap<Key, i64>,
+    accumulation_q8: BTreeMap<ResourceKind, i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    demand: BTreeMap<Key, i64>,
+    demand: BTreeMap<ResourceKind, i64>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     prior_research: BTreeSet<Key>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -44,11 +45,15 @@ impl StrategicSnapshots {
         }
     }
 
-    pub(crate) fn set_accumulation(&mut self, owner: PlayerId, rates_q8: BTreeMap<Key, i64>) {
+    pub(crate) fn set_accumulation(
+        &mut self,
+        owner: PlayerId,
+        rates_q8: BTreeMap<ResourceKind, i64>,
+    ) {
         self.update(owner, |snapshot| snapshot.accumulation_q8 = rates_q8);
     }
 
-    pub(crate) fn set_demand(&mut self, owner: PlayerId, demand: BTreeMap<Key, i64>) {
+    pub(crate) fn set_demand(&mut self, owner: PlayerId, demand: BTreeMap<ResourceKind, i64>) {
         self.update(owner, |snapshot| snapshot.demand = demand);
     }
 }
@@ -118,7 +123,7 @@ fn unit_requirement(
     rules: &Ruleset,
     player: &Player,
     snapshot: Option<&OwnerSnapshot>,
-    resource: &str,
+    resource: ResourceKind,
 ) -> Option<i64> {
     let content = ContentAccess::new(rules, player);
     rules
@@ -156,7 +161,7 @@ pub(crate) fn strategic_capture_value_q8(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
-    resource: &str,
+    resource: ResourceKind,
 ) -> i32 {
     let Some(player) = city_state(rules, game, owner) else {
         return 0;
@@ -176,11 +181,15 @@ pub(crate) fn strategic_capture_value_q8(
     {
         let demand_q8 = snapshot
             .demand
-            .get(resource)
+            .get(&resource)
             .copied()
             .unwrap_or(0)
             .saturating_mul(ONE);
-        let accumulation_q8 = snapshot.accumulation_q8.get(resource).copied().unwrap_or(0);
+        let accumulation_q8 = snapshot
+            .accumulation_q8
+            .get(&resource)
+            .copied()
+            .unwrap_or(0);
         if accumulation_q8 < demand_q8 {
             let shortfall = demand_q8.saturating_sub(accumulation_q8) / ONE;
             requirement = Some(requirement.unwrap_or(0).max(shortfall));

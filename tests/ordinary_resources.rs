@@ -1,4 +1,5 @@
 //! Public-description catalog checks through ordinary simulator entry points.
+use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::ImprovementKind;
 use c6_sim::{
@@ -12,13 +13,13 @@ use c6_sim::{
     visibility,
 };
 use std::{collections::BTreeSet, sync::Arc};
-fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+fn fixture(resource: ResourceKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let (mut sim, actor, city, builder, plot) = adjacent_worker(
         "builder",
         3,
         Plot {
             terrain: Terrain::Grassland,
-            resource: Some(resource.into()),
+            resource: Some(resource),
             ..Default::default()
         },
     );
@@ -36,7 +37,7 @@ fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
 
 #[test]
 fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() {
-    let (mut sim, actor, city, builder, plot) = fixture("maize");
+    let (mut sim, actor, city, builder, plot) = fixture(ResourceKind::Maize);
     let base = query::worked_plot_yields(&sim.rules, &sim.game, city, plot);
     assert_eq!(base.gold, 200);
     sim.execute(
@@ -111,7 +112,7 @@ fn generated_resources_obey_definitions_after_start_balancing_and_include_additi
         .unwrap();
         for id in game.board.ids() {
             let tile = game.board.get(id).unwrap();
-            if let Some(key) = tile.resource.as_deref() {
+            if let Some(key) = tile.resource {
                 assert!(
                     rules.resources[key].can_generate_on(tile),
                     "{key} on {tile:?}"
@@ -121,19 +122,36 @@ fn generated_resources_obey_definitions_after_start_balancing_and_include_additi
         }
     }
     for key in [
-        "maize", "honey", "amber", "citrus", "cocoa", "dyes", "jade", "mercury", "olives", "salt",
-        "tobacco", "truffles", "turtles", "wine",
+        ResourceKind::Maize,
+        ResourceKind::Honey,
+        ResourceKind::Amber,
+        ResourceKind::Citrus,
+        ResourceKind::Cocoa,
+        ResourceKind::Dyes,
+        ResourceKind::Jade,
+        ResourceKind::Mercury,
+        ResourceKind::Olives,
+        ResourceKind::Salt,
+        ResourceKind::Tobacco,
+        ResourceKind::Truffles,
+        ResourceKind::Turtles,
+        ResourceKind::Wine,
     ] {
-        assert!(observed.contains(key), "never generated {key}");
+        assert!(observed.contains(&key), "never generated {key}");
     }
 }
 
 #[test]
 fn malformed_placement_metadata_rejects_at_the_rules_boundary() {
-    let (sim, _, _, _, _) = fixture("maize");
+    let (sim, _, _, _, _) = fixture(ResourceKind::Maize);
     for invalid in [vec![], vec![Terrain::Ocean]] {
         let mut rules = (*sim.rules).clone();
-        rules.resources.get_mut("maize").unwrap().placement[0].terrains = invalid;
+        rules
+            .resources
+            .get_mut(ResourceKind::Maize)
+            .unwrap()
+            .placement[0]
+            .terrains = invalid;
         assert!(Simulator::new(Arc::new(rules), sim.game.clone()).is_err());
     }
 }

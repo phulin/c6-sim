@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/city_state_opening.rs"]
 mod city_state_opening;
 #[path = "support/policy_configuration.rs"]
@@ -61,7 +62,7 @@ fn fixture() -> (Simulator, PlayerId, PlayerId, PlayerId, UnitId) {
     let p = sim.game.players.get_mut(actor).unwrap();
     p.met.extend([peer, cs]);
     p.gold.set_cents(100_000);
-    p.resources.insert("iron".into(), 100);
+    p.resources.insert(ResourceKind::Iron, 100);
     p.technologies.insert("iron_working".into());
     (sim, actor, peer, cs, unit)
 }

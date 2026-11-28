@@ -97,7 +97,6 @@ impl PolicyCatalog {
             .is_none_or(|key| player.civics.contains_with_hint(hints.civic, key))
             && requirements
                 .resource
-                .as_deref()
                 .is_none_or(|key| crate::query::has_resource(player, key))
     }
 

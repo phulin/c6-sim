@@ -211,7 +211,6 @@ fn remove_bonus_resource(rules: &Ruleset, game: &mut Game, plot: PlotId) -> bool
     let tile = game.board.get_mut(plot).unwrap();
     let bonus = tile
         .resource
-        .as_deref()
         .and_then(|key| rules.resources.get(key))
         .is_some_and(|resource| resource.class == ResourceClass::Bonus);
     if bonus {

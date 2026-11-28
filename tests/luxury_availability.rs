@@ -70,7 +70,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, UnitId, PlotId) {
         river,
         owner: Some(actor),
         terrain: Terrain::Grassland,
-        resource: Some("honey".into()),
+        resource: Some(ResourceKind::Honey),
         ..Default::default()
     };
     let builder = sim.game.units.insert(Unit {
@@ -101,15 +101,15 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, UnitId, PlotId) {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, city, builder, plot)
 }
-fn copies(sim: &Simulator, actor: u32, key: &str) -> i32 {
+fn copies(sim: &Simulator, actor: u32, key: ResourceKind) -> i32 {
     luxury_availability(&sim.rules, &sim.game, PlayerId(actor))
-        .get(key)
+        .get(&key)
         .copied()
         .unwrap_or(0)
 }
-fn lease(key: &str) -> Terms {
+fn lease(key: ResourceKind) -> Terms {
     Terms {
-        luxuries: [(key.into(), 1)].into(),
+        luxuries: [(key, 1)].into(),
         ..Default::default()
     }
 }
@@ -161,15 +161,15 @@ fn a_city_does_not_carry_its_luxury_awards_into_a_transfer() {
         .get_mut(PlayerId(0))
         .unwrap()
         .resources
-        .insert("toys".into(), 2);
-    let offer = propose(&mut sim, 2, lease("toys"), Terms::default());
+        .insert(ResourceKind::Toys, 2);
+    let offer = propose(&mut sim, 2, lease(ResourceKind::Toys), Terms::default());
     accept(&mut sim, 2, offer);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
 
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(1)).unwrap();
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 0);
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(0)).unwrap();
-    assert_eq!(copies(&sim, 0, "toys"), 1);
+    assert_eq!(copies(&sim, 0, ResourceKind::Toys), 1);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 0);
 }
 
@@ -215,13 +215,13 @@ fn losing_a_citys_resource_can_assign_a_luxury_award_to_the_departing_city() {
         .get_mut(owner)
         .unwrap()
         .resources
-        .insert("diamonds".into(), 1);
+        .insert(ResourceKind::Diamonds, 1);
     improve(&mut sim, builder);
-    assert_eq!(copies(&sim, owner.0, "honey"), 1);
+    assert_eq!(copies(&sim, owner.0, ResourceKind::Honey), 1);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, departing), 2);
 
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, departing, recipient).unwrap();
-    assert_eq!(copies(&sim, owner.0, "honey"), 0);
+    assert_eq!(copies(&sim, owner.0, ResourceKind::Honey), 0);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, departing), 1);
     let retained: i32 = survivors
         .into_iter()
@@ -237,48 +237,54 @@ fn metadata_terrain_pillage_capture_reveal_and_covered_sources() {
         kind: ImprovementKind::Farm,
         pillaged: false,
     });
-    assert_eq!(copies(&sim, 0, "honey"), 0);
+    assert_eq!(copies(&sim, 0, ResourceKind::Honey), 0);
     tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::Camp;
-    assert_eq!(copies(&sim, 0, "honey"), 1);
+    assert_eq!(copies(&sim, 0, ResourceKind::Honey), 1);
     let tile = tile_mut(&mut sim, plot);
     tile.road = c6_sim::RouteTier::Ancient;
     tile.route_pillaged = true;
-    assert_eq!(copies(&sim, 0, "honey"), 1);
+    assert_eq!(copies(&sim, 0, ResourceKind::Honey), 1);
     tile_mut(&mut sim, plot)
         .improvement
         .as_mut()
         .unwrap()
         .pillaged = true;
-    assert_eq!(copies(&sim, 0, "honey"), 0);
+    assert_eq!(copies(&sim, 0, ResourceKind::Honey), 0);
     tile_mut(&mut sim, plot)
         .improvement
         .as_mut()
         .unwrap()
         .pillaged = false;
     tile_mut(&mut sim, plot).owner = Some(PlayerId(1));
-    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (0, 1));
-    tile_mut(&mut sim, plot).resource = Some("amber".into());
+    assert_eq!(
+        (
+            copies(&sim, 0, ResourceKind::Honey),
+            copies(&sim, 1, ResourceKind::Honey)
+        ),
+        (0, 1)
+    );
+    tile_mut(&mut sim, plot).resource = Some(ResourceKind::Amber);
     tile_mut(&mut sim, plot).terrain = Terrain::Coast;
     tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::Mine;
-    assert_eq!(copies(&sim, 1, "amber"), 0);
+    assert_eq!(copies(&sim, 1, ResourceKind::Amber), 0);
     tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::FishingBoats;
-    assert_eq!(copies(&sim, 1, "amber"), 1);
+    assert_eq!(copies(&sim, 1, ResourceKind::Amber), 1);
     tile_mut(&mut sim, plot).improvement = None;
     tile_mut(&mut sim, plot).city = Some(city);
-    assert_eq!(copies(&sim, 1, "amber"), 1);
+    assert_eq!(copies(&sim, 1, ResourceKind::Amber), 1);
     Arc::make_mut(&mut sim.rules)
         .resources
-        .get_mut("amber")
+        .get_mut(ResourceKind::Amber)
         .unwrap()
         .reveal_technology = Some("radio".into());
-    assert_eq!(copies(&sim, 1, "amber"), 0);
+    assert_eq!(copies(&sim, 1, ResourceKind::Amber), 0);
     sim.game
         .players
         .get_mut(PlayerId(1))
         .unwrap()
         .technologies
         .insert("radio".into());
-    assert_eq!(copies(&sim, 1, "amber"), 1);
+    assert_eq!(copies(&sim, 1, ResourceKind::Amber), 1);
 }
 fn tile_mut(sim: &mut Simulator, plot: PlotId) -> &mut Plot {
     sim.game.board.get_mut(plot).unwrap()
@@ -324,13 +330,18 @@ fn manufactured_great_person_grant_is_independent_and_lease_safe() {
     };
     culture::validate(&sim.rules, &sim.game, PlayerId(0), &command).unwrap();
     culture::apply(&sim.rules, &mut sim.game, PlayerId(0), command);
-    assert_eq!(copies(&sim, 0, "cosmetics"), 2);
+    assert_eq!(copies(&sim, 0, ResourceKind::Cosmetics), 2);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
-    let id = propose(&mut sim, 1, lease("cosmetics"), Terms::default());
+    let id = propose(
+        &mut sim,
+        1,
+        lease(ResourceKind::Cosmetics),
+        Terms::default(),
+    );
     accept(&mut sim, 1, id);
-    assert_eq!(copies(&sim, 0, "cosmetics"), 1);
+    assert_eq!(copies(&sim, 0, ResourceKind::Cosmetics), 1);
     assert_eq!(
-        sim.game.players.get(PlayerId(0)).unwrap().resources["cosmetics"],
+        sim.game.players.get(PlayerId(0)).unwrap().resources[ResourceKind::Cosmetics],
         2
     );
     sim.game.districts.remove(district);
@@ -342,7 +353,7 @@ fn manufactured_great_person_grant_is_independent_and_lease_safe() {
         .retain(|&id| id != district);
     sim.game.turn += 29;
     super::owner_activation::next_activation(&mut sim, PlayerId(0));
-    assert_eq!(copies(&sim, 0, "cosmetics"), 2);
+    assert_eq!(copies(&sim, 0, ResourceKind::Cosmetics), 2);
 }
 
 #[test]
@@ -360,7 +371,10 @@ fn city_state_amenities_require_real_connection_and_do_not_create_export_stock()
         kind: ImprovementKind::Farm,
         pillaged: false,
     });
-    assert!(!d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
+    assert!(
+        !d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0))
+            .contains(&ResourceKind::Honey)
+    );
     tile_mut(&mut sim, plot).improvement.as_mut().unwrap().kind = ImprovementKind::Camp;
     sim.game
         .players
@@ -369,10 +383,12 @@ fn city_state_amenities_require_real_connection_and_do_not_create_export_stock()
         .envoys
         .remove(&cs);
     d::grant_envoys(&sim.rules, &mut sim.game, PlayerId(0), cs, 3);
-    assert!(d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
+    assert!(
+        d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains(&ResourceKind::Honey)
+    );
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, city), 1);
     assert_eq!(
-        luxury_export_capacity(&sim.rules, &sim.game, PlayerId(0)).get("honey"),
+        luxury_export_capacity(&sim.rules, &sim.game, PlayerId(0)).get(&ResourceKind::Honey),
         None
     );
     tile_mut(&mut sim, plot)
@@ -380,7 +396,10 @@ fn city_state_amenities_require_real_connection_and_do_not_create_export_stock()
         .as_mut()
         .unwrap()
         .pillaged = true;
-    assert!(!d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0)).contains("honey"));
+    assert!(
+        !d::amenity_resource_keys(&sim.rules, &sim.game, PlayerId(0))
+            .contains(&ResourceKind::Honey)
+    );
 }
 
 #[test]
@@ -399,7 +418,7 @@ fn own_projection_never_discloses_foreign_inventory_or_changes_from_hidden_stock
             })
             .unwrap();
         assert_eq!(
-            options.receive.luxuries["cosmetics"].maximum,
+            options.receive.luxuries[&ResourceKind::Cosmetics].maximum,
             c6_sim::action_space::Knowledge::Unknown
         );
         families
@@ -410,7 +429,7 @@ fn own_projection_never_discloses_foreign_inventory_or_changes_from_hidden_stock
         .get_mut(PlayerId(1))
         .unwrap()
         .resources
-        .insert("cosmetics".into(), 99);
+        .insert(ResourceKind::Cosmetics, 99);
     let after = serde_json::to_value(choices(&sim)).unwrap();
     assert_eq!(before, after);
 }
@@ -444,9 +463,9 @@ fn aztec_combat_uses_domestic_physical_types_independently_of_exports_and_grants
         .get_mut(PlayerId(0))
         .unwrap()
         .resources
-        .insert("cosmetics".into(), 2);
+        .insert(ResourceKind::Cosmetics, 2);
     assert_eq!(strength(&sim), connected);
-    let id = propose(&mut sim, 1, lease("honey"), Terms::default());
+    let id = propose(&mut sim, 1, lease(ResourceKind::Honey), Terms::default());
     accept(&mut sim, 1, id);
     assert_eq!(strength(&sim), connected);
     tile_mut(&mut sim, plot)
@@ -483,14 +502,14 @@ fn registered_leases_keep_acceptance_order_and_remain_active_after_source_loss()
     let tile = tile_mut(&mut sim, second);
     tile.terrain = Terrain::Grassland;
     tile.feature = None;
-    tile.resource = Some("honey".into());
+    tile.resource = Some(ResourceKind::Honey);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Camp,
         pillaged: false,
     });
-    assert_eq!(copies(&sim, 0, "honey"), 2);
-    let proposed_first = propose(&mut sim, 1, lease("honey"), Terms::default());
-    let proposed_second = propose(&mut sim, 2, lease("honey"), Terms::default());
+    assert_eq!(copies(&sim, 0, ResourceKind::Honey), 2);
+    let proposed_first = propose(&mut sim, 1, lease(ResourceKind::Honey), Terms::default());
+    let proposed_second = propose(&mut sim, 2, lease(ResourceKind::Honey), Terms::default());
     accept(&mut sim, 2, proposed_second);
     accept(&mut sim, 1, proposed_first);
     assert_eq!(
@@ -504,7 +523,13 @@ fn registered_leases_keep_acceptance_order_and_remain_active_after_source_loss()
         .as_mut()
         .unwrap()
         .pillaged = true;
-    assert_eq!((copies(&sim, 1, "honey"), copies(&sim, 2, "honey")), (1, 1));
+    assert_eq!(
+        (
+            copies(&sim, 1, ResourceKind::Honey),
+            copies(&sim, 2, ResourceKind::Honey)
+        ),
+        (1, 1)
+    );
     assert!(d::reconcile_luxury_leases(&sim.rules, &mut sim.game).is_empty());
     let treaties = &sim.game.systems.diplomacy.treaties;
     assert_eq!(treaties.len(), 4);
@@ -517,42 +542,42 @@ fn registered_leases_keep_acceptance_order_and_remain_active_after_source_loss()
 }
 
 #[test]
-fn reciprocal_luxury_leases_accept_mixed_catalogs_and_named_balances() {
+fn reciprocal_luxury_leases_accept_stock_and_loaded_balances() {
     let (mut sim, _, builder, plot) = fixture();
     improve(&mut sim, builder);
     let (owner, partner) = (PlayerId(0), PlayerId(1));
-    let custom = "authored_honey";
-    let honey = sim.rules.resources["honey"].clone();
+    let custom = ResourceKind::Olives;
+    let honey = sim.rules.resources[ResourceKind::Honey].clone();
     Arc::make_mut(&mut sim.rules)
         .resources
-        .insert(custom.into(), honey);
-    tile_mut(&mut sim, plot).resource = Some(custom.into());
+        .insert(custom, honey);
+    tile_mut(&mut sim, plot).resource = Some(custom);
     sim.game.players.get_mut(owner).unwrap().resources.extend([
-        (custom.into(), i32::MAX),
-        ("cosmetics".into(), 1),
-        ("honey".into(), -2),
+        (custom, i32::MAX),
+        (ResourceKind::Cosmetics, 1),
+        (ResourceKind::Honey, -2),
     ]);
     sim.game.players.get_mut(partner).unwrap().resources =
         serde_json::from_value(serde_json::json!({"honey": 1})).unwrap();
 
-    assert_eq!(connected_luxuries(&sim.rules, &sim.game, owner)[custom], 1);
+    assert_eq!(connected_luxuries(&sim.rules, &sim.game, owner)[&custom], 1);
     let domestic = domestic_luxuries(&sim.rules, &sim.game, owner);
-    assert_eq!(domestic[custom], i32::MAX);
-    assert!(!domestic.contains_key("honey"));
+    assert_eq!(domestic[&custom], i32::MAX);
+    assert!(!domestic.contains_key(&ResourceKind::Honey));
     let mut give = lease(custom);
-    give.luxuries.insert("cosmetics".into(), 1);
-    let agreement = propose(&mut sim, partner.0, give, lease("honey"));
+    give.luxuries.insert(ResourceKind::Cosmetics, 1);
+    let agreement = propose(&mut sim, partner.0, give, lease(ResourceKind::Honey));
     accept(&mut sim, partner.0, agreement);
     let check = |sim: &Simulator| {
-        assert_eq!(copies(sim, owner.0, "honey"), 1);
+        assert_eq!(copies(sim, owner.0, ResourceKind::Honey), 1);
         assert_eq!(copies(sim, partner.0, custom), 1);
-        assert_eq!(copies(sim, partner.0, "cosmetics"), 1);
+        assert_eq!(copies(sim, partner.0, ResourceKind::Cosmetics), 1);
         assert_eq!(
-            luxury_export_capacity(&sim.rules, &sim.game, owner)[custom],
+            luxury_export_capacity(&sim.rules, &sim.game, owner)[&custom],
             i32::MAX - 1
         );
         assert_eq!(
-            luxury_export_capacity(&sim.rules, &sim.game, partner)["honey"],
+            luxury_export_capacity(&sim.rules, &sim.game, partner)[&ResourceKind::Honey],
             0
         );
     };
@@ -562,7 +587,7 @@ fn reciprocal_luxury_leases_accept_mixed_catalogs_and_named_balances() {
         .get_mut(owner)
         .unwrap()
         .resources
-        .remove("honey");
+        .remove(ResourceKind::Honey);
     let snapshot = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     check(&restored);

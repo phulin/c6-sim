@@ -1,3 +1,4 @@
+use crate::model::ResourceKind;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -70,7 +71,7 @@ pub(crate) fn luxury_capture_value_q8<'a>(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
-    resource: &str,
+    resource: ResourceKind,
     snapshot: impl FnOnce() -> &'a CityBuildLuxuryYields,
     prior_gold_bonus: PriorEconomicGoldBonus,
 ) -> i32 {

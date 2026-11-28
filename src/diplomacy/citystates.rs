@@ -852,7 +852,7 @@ pub fn citystate_extra_city_yields(rules: &Ruleset, game: &Game, city: CityId) -
             .filter_map(|&id| game.board.get(id))
             .filter(|p| p.city.is_some() || p.improvement.as_ref().is_some_and(|i| !i.pillaged))
             .filter_map(|p| p.resource.as_ref())
-            .filter(|k| rules.resources.contains_key(k.as_str()))
+            .filter(|k| rules.resources.contains_key(**k))
             .collect();
         out.production += types.len() as i32
             * if game
@@ -940,7 +940,7 @@ pub fn citystate_science_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
         .filter(|k| {
             rules
                 .resources
-                .get(k.as_str())
+                .get(**k)
                 .is_some_and(|r| r.class == crate::rules::ResourceClass::Strategic)
         })
         .collect();
@@ -1152,8 +1152,8 @@ pub(crate) fn citystate_resource_income(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    has_domestic_deposit: impl Fn(&str) -> bool,
-) -> BTreeMap<Key, i32> {
+    has_domestic_deposit: impl Fn(ResourceKind) -> bool,
+) -> BTreeMap<ResourceKind, i32> {
     let mut additions = BTreeMap::new();
     if !game
         .players
@@ -1195,8 +1195,7 @@ pub(crate) fn citystate_resource_income(
                     && crate::resources::resource_revealed(rules, game, actor, key)
                     && seen.insert(plot)
                 {
-                    *additions.entry(key.into()).or_default() +=
-                        if sovereign && investor { 4 } else { 2 };
+                    *additions.entry(key).or_default() += if sovereign && investor { 4 } else { 2 };
                 }
             }
         }
@@ -1209,7 +1208,7 @@ pub(crate) fn citystate_resource_income(
                 if !has_domestic_deposit(key)
                     && crate::resources::resource_revealed(rules, game, actor, key)
                 {
-                    *additions.entry(key.clone()).or_default() += 2;
+                    *additions.entry(key).or_default() += 2;
                 }
             }
         }
@@ -1592,11 +1591,13 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
                 ..ImprovementDef::default()
             });
     }
-    for (key, name) in [("cinnamon", "Cinnamon"), ("cloves", "Cloves")] {
+    for (key, name) in [
+        (ResourceKind::Cinnamon, "Cinnamon"),
+        (ResourceKind::Cloves, "Cloves"),
+    ] {
         rules
             .resources
-            .entry(key.into())
-            .or_insert(crate::rules::ResourceDef {
+            .get_or_insert_with(key, || crate::rules::ResourceDef {
                 name: name.into(),
                 class: crate::rules::ResourceClass::Luxury,
                 acquisition: crate::rules::ResourceAcquisition::Granted,
@@ -1809,7 +1810,6 @@ pub fn special_improvement_yields(
             let count = neighbors()
                 .filter(|n| {
                     n.resource
-                        .as_deref()
                         .and_then(|k| rules.resources.get(k))
                         .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
                         || n.district
@@ -1841,7 +1841,6 @@ pub fn special_improvement_yields(
             y.gold += neighbors()
                 .filter(|n| {
                     n.resource
-                        .as_deref()
                         .and_then(|k| rules.resources.get(k))
                         .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
                 })
@@ -2247,11 +2246,11 @@ pub fn amenity_resource_keys(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-) -> std::collections::BTreeSet<String> {
+) -> std::collections::BTreeSet<ResourceKind> {
     let mut resources = bonus_amenity_resource_keys(rules, game, actor);
     resources.extend(city_state_luxury_imports(rules, game, actor).into_keys());
     if has_suzerain_ability(game, actor, SuzerainAbility::Zanzibar) {
-        resources.extend(["cinnamon".into(), "cloves".into()]);
+        resources.extend([ResourceKind::Cinnamon, ResourceKind::Cloves]);
     }
     resources
 }
@@ -2260,8 +2259,8 @@ pub(crate) fn city_state_luxury_imports(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-) -> BTreeMap<Key, i32> {
-    let mut resources = BTreeMap::<Key, i32>::new();
+) -> BTreeMap<ResourceKind, i32> {
+    let mut resources = BTreeMap::<ResourceKind, i32>::new();
     for &cs in game.systems.diplomacy.city_states.keys() {
         let sources = luxury_access_count(game, actor, cs, suzerain(game, cs));
         if sources == 0 {
@@ -2279,7 +2278,7 @@ pub(crate) fn bonus_amenity_resource_keys(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-) -> BTreeSet<Key> {
+) -> BTreeSet<ResourceKind> {
     let Some(p) = game.players.get(actor) else {
         return std::collections::BTreeSet::new();
     };
@@ -2292,7 +2291,7 @@ pub(crate) fn bonus_amenity_resource_keys(
                     .get(key)
                     .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
             {
-                resources.insert(key.clone());
+                resources.insert(key);
             }
         }
         for &id in &p.cities {
@@ -2301,13 +2300,13 @@ pub(crate) fn bonus_amenity_resource_keys(
                     if let Some(tile) = game.board.get(plot)
                         && crate::resources::connected_deposit(rules, game, plot).is_some()
                         && tile.owner == Some(actor)
-                        && let Some(key) = tile.resource.as_deref()
+                        && let Some(key) = tile.resource
                         && rules
                             .resources
                             .get(key)
                             .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
                     {
-                        resources.insert(key.to_owned());
+                        resources.insert(key);
                     }
                 }
             }

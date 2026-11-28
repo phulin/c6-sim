@@ -1,9 +1,7 @@
 //! Dense unit identities scoped to one installed ruleset.
 use super::{
     Ruleset, UnitDef,
-    compiled_construction::{
-        CompiledConstruction, ResearchCompletions, ResearchPrerequisites, ResourceRequirement,
-    },
+    compiled_construction::{CompiledConstruction, ResearchCompletions, ResearchPrerequisites},
     rule_catalog::{RuleCatalog, RuleEntry},
     rule_keys::rule_kind,
 };
@@ -51,7 +49,7 @@ pub(crate) struct CompiledUnits<'r> {
 
 pub(crate) struct UnitType<'r> {
     pub(crate) definition: &'r UnitDef,
-    pub(super) resource: Option<ResourceRequirement<'r>>,
+    pub(super) resource: Option<crate::model::ResourceKind>,
     research_group: usize,
     unique: Option<&'r UniqueContent>,
     replacements: Vec<UnitReplacement<'r>>,
@@ -67,7 +65,6 @@ enum UpgradeEdge<'r> {
 
 pub(crate) struct CompiledUnitAccess<'a, 'r, 'p> {
     units: &'a CompiledUnits<'r>,
-    construction: &'a CompiledConstruction<'r>,
     player: &'p Player,
     research: ResearchCompletions<'p>,
 }
@@ -107,8 +104,9 @@ impl<'r> CompiledUnitAccess<'_, 'r, '_> {
     }
 
     pub(crate) fn resource_requirement_met(&self, entry: &UnitType<'_>) -> bool {
-        self.construction
-            .meets_resource_requirement(self.player, entry.resource.as_ref())
+        entry
+            .resource
+            .is_none_or(|kind| crate::query::has_resource(self.player, kind))
     }
 }
 
@@ -175,8 +173,7 @@ impl<'r> CompiledUnits<'r> {
             };
             entries.push(UnitType {
                 definition,
-                resource: construction
-                    .compile_resource(definition.requirements.resource.as_deref()),
+                resource: definition.requirements.resource,
                 research_group,
                 unique: None,
                 replacements: Vec::new(),
@@ -233,7 +230,6 @@ impl<'r> CompiledUnits<'r> {
     ) -> CompiledUnitAccess<'a, 'r, 'p> {
         CompiledUnitAccess {
             units: self,
-            construction,
             player,
             research: construction.research_completions(player),
         }
@@ -293,7 +289,6 @@ mod tests {
     use crate::{
         model::{Unit, UnitStore},
         research::membership::Domains,
-        resources::ResourceTypeNames,
     };
     use std::{cmp::Ordering, collections::HashSet};
 
@@ -357,11 +352,7 @@ mod tests {
         let compiled = CompiledUnits::with_names(
             &second,
             second_names,
-            &CompiledConstruction::new(
-                &second,
-                Domains::new(&second),
-                ResourceTypeNames::new(&second),
-            ),
+            &CompiledConstruction::new(&second, Domains::new(&second)),
         );
         assert!(std::ptr::eq(
             compiled

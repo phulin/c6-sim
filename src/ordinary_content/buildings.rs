@@ -637,7 +637,6 @@ pub fn ordinary_building_plot_yields(
             }
             FarmBonusResourceFood(n)
                 if p.resource
-                    .as_deref()
                     .and_then(|k| rules.resources.get(k))
                     .is_some_and(|r| r.class == ResourceClass::Bonus)
                     && p.improvement

@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -444,7 +445,11 @@ fn artifacts_must_fill_museum_and_distinct_origins_theme() {
 #[test]
 fn park_amenities_refresh_at_activation_and_use_the_four_closest_cities_to_the_south_tip() {
     let mut rules = stock_ruleset();
-    rules.resources.get_mut("honey").unwrap().amenity_cities = 1;
+    rules
+        .resources
+        .get_mut(ResourceKind::Honey)
+        .unwrap()
+        .amenity_cities = 1;
     let mut game = new_game(
         &rules,
         GameConfig {
@@ -497,7 +502,7 @@ fn park_amenities_refresh_at_activation_and_use_the_four_closest_cities_to_the_s
         .get_mut(owner)
         .unwrap()
         .resources
-        .insert("honey".into(), 1);
+        .insert(ResourceKind::Honey, 1);
     game.systems
         .culture
         .parks

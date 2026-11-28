@@ -4,10 +4,8 @@
 //! another target's investment. Placed districts own their historical cost.
 //! A unit type shares its work across formation ranks. The selected order
 //! determines the resource quote, Production cost and deployed formation.
-use crate::{
-    ids::PlayerId,
-    model::{Key, Production},
-};
+use crate::model::ResourceKind;
+use crate::{ids::PlayerId, model::Production};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -199,7 +197,7 @@ pub struct ProductionInvestment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_overflow: Option<ProductionWork>,
     /// Historical payment from an authored investment using the previous lifecycle.
-    pub upfront_resources: BTreeMap<Key, i32>,
+    pub upfront_resources: BTreeMap<ResourceKind, i32>,
     /// The payer of historical unit fuel awaiting its first positive work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_unit_carbon_payer: Option<PlayerId>,
@@ -388,7 +386,7 @@ impl ProductionBank {
                         || !entry
                             .upfront_resources
                             .keys()
-                            .any(|key| crate::environment::is_carbon_fuel(key))))
+                            .any(|key| crate::environment::is_carbon_fuel(*key))))
             {
                 return Err("invalid production investment amount".into());
             }

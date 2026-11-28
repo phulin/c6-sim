@@ -74,7 +74,7 @@ fn luxury_requirement(rules: &Ruleset, requirements: &crate::rules::Requirements
     requirements
         .resource
         .as_ref()
-        .and_then(|key| rules.resources.get(key))
+        .and_then(|key| rules.resources.get(*key))
         .is_some_and(|resource| resource.class == crate::rules::ResourceClass::Luxury)
 }
 
@@ -1607,6 +1607,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::{
         engine::Simulator,
         setup::{GameConfig, new_game},
@@ -1882,11 +1883,11 @@ mod tests {
         let actor = sim.game.active_player;
         let player = sim.game.players.get(actor).unwrap();
         let rules = Arc::make_mut(&mut sim.rules);
-        let mut luxury = rules.resources["silk"].clone();
+        let mut luxury = rules.resources[ResourceKind::Silk].clone();
         luxury.reveal_technology = None;
-        rules.resources.insert("test_luxury".into(), luxury);
+        rules.resources.insert(ResourceKind::Silk, luxury);
         let mut scout = rules.units["scout"].clone();
-        scout.requirements.resource = Some("test_luxury".into());
+        scout.requirements.resource = Some(ResourceKind::Silk);
         rules.units.insert("authored_scout".into(), scout);
         rules.unique_content.items.insert(
             "authored_scout".into(),
@@ -1899,12 +1900,12 @@ mod tests {
             },
         );
         let plot = sim.game.cities.get(city).unwrap().plot;
-        sim.game.board.get_mut(plot).unwrap().resource = Some("test_luxury".into());
+        sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Silk);
         let check_projection = |view: ConstructionView<'_, '_>| {
             assert!(!view.replacements.is_initialized());
             let plain = view.content_for_category(ConstructionCategory::Repairs);
             assert!(view.luxury_player.get().is_none());
-            assert!(!plain.player.resources.contains_key("test_luxury"));
+            assert!(!plain.player.resources.contains_key(ResourceKind::Silk));
             assert!(!view.replacements.is_initialized());
 
             let candidates = view
@@ -1922,13 +1923,13 @@ mod tests {
             assert!(view.replacements.is_initialized());
 
             let units = view.content_for_category(ConstructionCategory::Units);
-            assert_eq!(units.player.resources.get("test_luxury"), Some(&1));
+            assert_eq!(units.player.resources.get(ResourceKind::Silk), Some(&1));
             assert_eq!(
                 units.replacement_for(ContentKind::Unit, "scout"),
                 "authored_scout"
             );
             let plain = view.content_for_category(ConstructionCategory::Repairs);
-            assert!(!plain.player.resources.contains_key("test_luxury"));
+            assert!(!plain.player.resources.contains_key(ResourceKind::Silk));
             assert_eq!(
                 plain.replacement_for(ContentKind::Unit, "scout"),
                 "authored_scout"
@@ -1951,7 +1952,7 @@ mod tests {
         let requirements = Requirements {
             technology: Some("legacy_technology".into()),
             civic: Some(civic_key.into()),
-            resource: Some("iron".into()),
+            resource: Some(ResourceKind::Iron),
         };
         let rules = Arc::make_mut(&mut sim.rules);
         rules
@@ -2023,7 +2024,7 @@ mod tests {
             } else {
                 player.civics.remove(civic_key);
             }
-            player.resources.insert("iron".into(), iron);
+            player.resources.insert(ResourceKind::Iron, iron);
             let available = technology && civic && iron > 0;
 
             // The wire round trip provides standalone named research and item keys.
@@ -2187,15 +2188,15 @@ mod tests {
         let (mut sim, [city_a, city_b], _) = fixture();
         let actor = sim.game.active_player;
         let rules = Arc::make_mut(&mut sim.rules);
-        let mut luxury = rules.resources["silk"].clone();
+        let mut luxury = rules.resources[ResourceKind::Silk].clone();
         luxury.reveal_technology = None;
-        rules.resources.insert("test_luxury".into(), luxury);
+        rules.resources.insert(ResourceKind::Silk, luxury);
         rules
             .buildings
             .get_mut(BuildingKind::Monument)
             .unwrap()
             .requirements
-            .resource = Some("test_luxury".into());
+            .resource = Some(ResourceKind::Silk);
 
         let city = sim.game.cities.get(city_a).unwrap();
         let plot = city.plot;
@@ -2209,7 +2210,7 @@ mod tests {
 
         for connected in [false, true] {
             sim.game.board.get_mut(plot).unwrap().resource =
-                connected.then(|| "test_luxury".into());
+                connected.then_some(ResourceKind::Silk);
             let cases = [(city_a, false), (city_b, connected)];
             let offers = |view: &ConstructionView<'_, '_>, city| {
                 let category = ConstructionCategory::Buildings;

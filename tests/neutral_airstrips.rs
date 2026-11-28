@@ -19,7 +19,7 @@ fn fixture() -> (Ruleset, Game) {
     let mut g = empty_board(&r, 2);
     for (_, p) in g.players.iter_mut() {
         p.visible.extend(g.board.ids());
-        p.resources.insert("uranium".into(), 100);
+        p.resources.insert(ResourceKind::Uranium, 100);
     }
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
@@ -260,7 +260,7 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
     let blocker = unit(&mut g, 1, "warrior", strip.0);
     let player = g.players.get_mut(actor).unwrap();
     player.technologies.insert("advanced_flight".into());
-    player.resources.insert("aluminum".into(), 100);
+    player.resources.insert(ResourceKind::Aluminum, 100);
     player.gold.set_cents(10_000);
 
     let assert_no_recruitment = |game: &Game| {

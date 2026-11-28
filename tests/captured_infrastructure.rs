@@ -1,7 +1,8 @@
 //! Ownership normalization is an approximate public-prose profile, not native parity.
-use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -579,7 +580,7 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
         inherited_improvement(&mut sim.game, city, mine, ImprovementKind::Mine, true);
         let tile = sim.game.board.get_mut(mine).unwrap();
         tile.hills = true;
-        tile.resource = Some("iron".into());
+        tile.resource = Some(ResourceKind::Iron);
         tile.road = c6_sim::RouteTier::Railroad;
         tile.route_pillaged = true;
         inherited_improvement(
@@ -635,7 +636,7 @@ fn resolving_raze_removes_only_stock_improvements_assigned_to_the_destroyed_city
                 !true
             );
             let tile = game.board.get(mine).unwrap();
-            assert_eq!(tile.resource.as_deref(), Some("iron"));
+            assert_eq!(tile.resource, Some(ResourceKind::Iron));
             assert_eq!(tile.road, c6_sim::RouteTier::Railroad);
             assert!(tile.route_is_pillaged());
             assert_eq!(game.board.get(mill).unwrap().feature, Some(Feature::Woods));
@@ -703,10 +704,10 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
         .unwrap()
         .can_pillage = false;
     let mine_tile = game.board.get_mut(mine).unwrap();
-    mine_tile.resource = Some("iron".into());
+    mine_tile.resource = Some(ResourceKind::Iron);
     mine_tile.road = c6_sim::RouteTier::Railroad;
     mine_tile.route_pillaged = true;
-    game.board.get_mut(farm).unwrap().resource = Some("wheat".into());
+    game.board.get_mut(farm).unwrap().resource = Some(ResourceKind::Wheat);
     let center = game.cities.get(city).unwrap().plot;
     game.cities.get_mut(city).unwrap().hp = 1;
     let attacker = game.units.insert(Unit {
@@ -783,7 +784,7 @@ fn stock_combat_recreates_owned_improvements_before_restoring_damage() {
             .contains_key(&foreign_strip)
     );
     let tile = sim.game.board.get(mine).unwrap();
-    assert_eq!(tile.resource.as_deref(), Some("iron"));
+    assert_eq!(tile.resource, Some(ResourceKind::Iron));
     assert_eq!(tile.road, c6_sim::RouteTier::Railroad);
     assert!(tile.route_is_pillaged());
     assert_eq!(sim.game.players.get(NEW).unwrap().resources, resources);

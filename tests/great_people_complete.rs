@@ -955,7 +955,10 @@ fn merchant_city_and_empire_bonuses_resources_and_governor_are_real() {
     );
     let p = person(&mut g, "john_spilsbury", PlotId(65));
     activate(&r, &mut g, p, Target::City(c));
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["toys"], 1);
+    assert_eq!(
+        g.players.get(PlayerId(0)).unwrap().resources[ResourceKind::Toys],
+        1
+    );
     assert_eq!(c6_sim::query::luxury_amenities(&r, &g, c), 1);
     let p = person(&mut g, "adam_smith", PlotId(65));
     let gold = g.players.get(PlayerId(0)).unwrap().gold.cents();
@@ -1210,7 +1213,7 @@ fn charge_used_merchant_cannot_be_turned_into_a_corporation() {
         .technologies
         .insert("economics".into());
     let tile = g.board.get_mut(PlotId(65)).unwrap();
-    tile.resource = Some("tea".into());
+    tile.resource = Some(ResourceKind::Tea);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Industry,
         pillaged: false,

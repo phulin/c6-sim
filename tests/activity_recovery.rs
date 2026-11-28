@@ -1,4 +1,5 @@
 //! Public-description coverage for this independent approximate simulator.
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
@@ -72,8 +73,8 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
         player.civic_research.selected = Some("code_of_laws".into());
         player.units.clear();
         player.gold.set_cents(100_000);
-        player.resources.insert("iron".into(), 100);
-        player.resources.insert("horses".into(), 100);
+        player.resources.insert(ResourceKind::Iron, 100);
+        player.resources.insert(ResourceKind::Horses, 100);
     }
     sim.game.units = Default::default();
     sim.game.systems.environment.hazards.clear();

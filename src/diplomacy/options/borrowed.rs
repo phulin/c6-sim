@@ -1,6 +1,7 @@
 //! Queries over participant-owned records and the actor's known contacts.
 
 use super::*;
+use crate::model::ResourceKind;
 use std::sync::OnceLock;
 
 /// One source of optional diplomatic decisions for the acting player.
@@ -562,10 +563,11 @@ impl<'a> BorrowedDiplomacy<'a> {
                     .chain(receive.resources.keys())
                     .chain(receive.luxuries.keys())
             })
+            .copied()
             .collect();
         let mut capacity = None;
         let mut exports = None;
-        let mut include = |key: &String, class| {
+        let mut include = |key: ResourceKind, class| {
             let capacity = (class == crate::rules::ResourceClass::Strategic).then(|| {
                 *capacity.get_or_insert_with(|| {
                     crate::ordinary_content::resource_stockpile_capacity(
@@ -575,7 +577,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             });
             let no_exports = BTreeMap::new();
             let exports = if class == crate::rules::ResourceClass::Luxury
-                && baskets.is_none_or(|(give, _)| give.luxuries.contains_key(key))
+                && baskets.is_none_or(|(give, _)| give.luxuries.contains_key(&key))
             {
                 exports.get_or_insert_with(|| {
                     crate::resources::luxury_export_capacity(self.rules, self.game, self.actor)
@@ -600,7 +602,7 @@ impl<'a> BorrowedDiplomacy<'a> {
                 }
             }
         } else {
-            for (key, resource) in resources {
+            for (key, resource) in resources.iter() {
                 include(key, resource.class);
             }
         }

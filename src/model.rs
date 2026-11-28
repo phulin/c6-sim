@@ -9,7 +9,7 @@ use crate::{
     hex::Board,
     ids::*,
     modifier::{Modifier, YieldChannel},
-    resources::{ResourceBalances, ResourceTypeNames},
+    resources::ResourceBalances,
     rng::RngStreams,
     rules::{
         PolicySlot, Ruleset, compiled_governments::GovernmentNames,
@@ -208,7 +208,7 @@ impl PlayerKind {
 }
 impl Player {
     /// Signed stock available for new commitments and other spending.
-    pub fn available_resource(&self, resource: &str) -> i32 {
+    pub fn available_resource(&self, resource: ResourceKind) -> i32 {
         self.resources
             .get(resource)
             .copied()
@@ -2586,57 +2586,6 @@ impl Game {
             for item in city.production_orders_mut() {
                 item.bind_project_kind(Some(names));
             }
-        }
-    }
-
-    fn resource_names(&self, rules: &Ruleset) -> Option<&Arc<ResourceTypeNames>> {
-        self.players
-            .iter()
-            .find_map(|(_, player)| player.resources.names())
-            .filter(|names| names.matches(rules))
-    }
-
-    pub(crate) fn bind_resource_types(&mut self, rules: &Ruleset) -> Arc<ResourceTypeNames> {
-        let names = self
-            .resource_names(rules)
-            .map_or_else(|| ResourceTypeNames::new(rules), Arc::clone);
-        for tile in &mut self.board.plots {
-            if let Some(resource) = &mut tile.resource {
-                resource.bind(&names);
-            }
-        }
-        for (_, player) in self.players.iter_mut() {
-            for tile in player.known_plots.values_mut() {
-                if let Some(resource) = &mut tile.resource {
-                    resource.bind(&names);
-                }
-            }
-        }
-        self.bind_resource_balances(&names);
-        names
-    }
-
-    pub(crate) fn ensure_resource_types(&mut self, rules: &Ruleset) -> Arc<ResourceTypeNames> {
-        let Some(names) = self.resource_names(rules).cloned() else {
-            return self.bind_resource_types(rules);
-        };
-        self.bind_resource_balances(&names);
-        names
-    }
-
-    pub(crate) fn bind_resource_balances(&mut self, names: &Arc<ResourceTypeNames>) {
-        for (_, player) in self.players.iter_mut() {
-            player.resources.bind(names);
-            player.reserved_resources.bind(names);
-        }
-        for grants in self
-            .systems
-            .culture
-            .people_effects
-            .resource_income
-            .values_mut()
-        {
-            grants.bind(names);
         }
     }
 }

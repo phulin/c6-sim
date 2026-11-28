@@ -5,9 +5,9 @@ use crate::model::ImprovementKind;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CorporationState {
     pub enabled: bool,
-    pub products_created: BTreeMap<String, u32>,
+    pub products_created: BTreeMap<ResourceKind, u32>,
     pub pending_products: BTreeMap<CityId, u32>,
-    pub product_resources: BTreeMap<u32, String>,
+    pub product_resources: BTreeMap<u32, ResourceKind>,
 }
 fn tile_city(game: &Game, plot: PlotId) -> Option<CityId> {
     game.cities
@@ -15,8 +15,8 @@ fn tile_city(game: &Game, plot: PlotId) -> Option<CityId> {
         .find(|(_, c)| c.territory.contains(&plot))
         .map(|(id, _)| id)
 }
-fn resource(game: &Game, plot: PlotId) -> Option<&str> {
-    game.board.get(plot)?.resource.as_deref()
+fn resource(game: &Game, plot: PlotId) -> Option<ResourceKind> {
+    game.board.get(plot)?.resource
 }
 fn controls_connected_deposit(
     rules: &Ruleset,
@@ -28,13 +28,18 @@ fn controls_connected_deposit(
     (owner == actor || crate::diplomacy::suzerain(game, owner) == Some(actor))
         && crate::resources::connected_deposit(rules, game, plot).is_some()
 }
-pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
+pub(super) fn control_count(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    key: ResourceKind,
+) -> usize {
     game.board
         .plots
         .iter()
         .enumerate()
         .filter(|&(index, tile)| {
-            tile.resource.as_deref() == Some(key)
+            tile.resource == Some(key)
                 && tile.owner.is_some_and(|owner| {
                     controls_connected_deposit(rules, game, actor, owner, PlotId(index as u32))
                 })
@@ -68,7 +73,7 @@ pub fn can_build_industry(
     let Some(tile) = game.board.get(plot) else {
         return false;
     };
-    let Some(key) = tile.resource.as_deref() else {
+    let Some(key) = tile.resource else {
         return false;
     };
     let Some(city) = tile_city(game, plot) else {
@@ -101,7 +106,7 @@ pub fn can_build_industry(
         && !city_has(game, city, ImprovementKind::Corporation)
         && !game.board.plots.iter().any(|t| {
             t.owner == Some(actor)
-                && t.resource.as_deref() == Some(key)
+                && t.resource == Some(key)
                 && t.improvement.as_ref().is_some_and(|i| {
                     i.kind == ImprovementKind::Industry || i.kind == ImprovementKind::Corporation
                 })
@@ -124,7 +129,7 @@ pub fn can_create_corporation(
         .board
         .plots
         .iter()
-        .filter(|t| t.resource.as_deref() == Some(key))
+        .filter(|t| t.resource == Some(key))
         .count();
     game.systems.culture.corporations.enabled
         && game
@@ -153,7 +158,7 @@ pub fn can_create_corporation(
         && control_count(rules, game, actor, key) >= map_count.min(3)
         && !city_has(game, city, ImprovementKind::Corporation)
         && !game.board.plots.iter().any(|t| {
-            t.resource.as_deref() == Some(key)
+            t.resource == Some(key)
                 && t.improvement
                     .as_ref()
                     .is_some_and(|i| i.kind == ImprovementKind::Corporation)
@@ -175,14 +180,14 @@ pub fn create_corporation(rules: &Ruleset, game: &mut Game, person: u32, plot: P
     people::retire_person(rules, game, person as usize);
     people::on_person_expenditure(rules, game, actor, plot);
 }
-pub fn corporation_resource(game: &Game, city: CityId) -> Option<&str> {
+pub fn corporation_resource(game: &Game, city: CityId) -> Option<ResourceKind> {
     let c = game.cities.get(city)?;
     c.territory.iter().find_map(|p| {
         let t = game.board.get(*p)?;
         t.improvement
             .as_ref()
             .filter(|i| i.kind == ImprovementKind::Corporation && !i.pillaged)?;
-        t.resource.as_deref()
+        t.resource
     })
 }
 pub fn product_project_available(game: &Game, city: CityId) -> bool {
@@ -192,7 +197,7 @@ pub fn product_project_available(game: &Game, city: CityId) -> bool {
                 .culture
                 .corporations
                 .products_created
-                .get(key)
+                .get(&key)
                 .copied()
                 .unwrap_or(0)
                 + game
@@ -233,7 +238,7 @@ pub fn can_place_product(game: &Game, actor: PlayerId, city: CityId, to: &Slot) 
         && free(game, to)
 }
 pub fn place_product(game: &mut Game, actor: PlayerId, city: CityId, to: Slot) {
-    let key = corporation_resource(game, city).unwrap().to_owned();
+    let key = corporation_resource(game, city).unwrap();
     let number = game
         .systems
         .culture
@@ -248,12 +253,12 @@ pub fn place_product(game: &mut Game, actor: PlayerId, city: CityId, to: Slot) {
         .culture
         .corporations
         .product_resources
-        .insert(id, key.clone());
+        .insert(id, key);
     game.systems
         .culture
         .corporations
         .products_created
-        .insert(key.clone(), number);
+        .insert(key, number);
     *game
         .systems
         .culture
@@ -305,14 +310,25 @@ pub enum IndustryBonus {
     Buildings,
     Science,
 }
-fn industry_bonus(key: &str) -> Option<(IndustryBonus, i32)> {
+fn industry_bonus(key: ResourceKind) -> Option<(IndustryBonus, i32)> {
     match key {
-        "amber" | "dyes" | "incense" | "pearls" => Some((IndustryBonus::Faith, 25)),
-        "cocoa" | "honey" | "salt" | "sugar" => Some((IndustryBonus::Growth, 20)),
-        "coffee" | "silk" | "spices" | "wine" => Some((IndustryBonus::Culture, 20)),
-        "diamonds" | "jade" | "silver" | "truffles" => Some((IndustryBonus::Gold, 25)),
-        "gypsum" | "marble" => Some((IndustryBonus::Buildings, 30)),
-        "mercury" | "tea" | "turtles" => Some((IndustryBonus::Science, 15)),
+        ResourceKind::Amber | ResourceKind::Dyes | ResourceKind::Incense | ResourceKind::Pearls => {
+            Some((IndustryBonus::Faith, 25))
+        }
+        ResourceKind::Cocoa | ResourceKind::Honey | ResourceKind::Salt | ResourceKind::Sugar => {
+            Some((IndustryBonus::Growth, 20))
+        }
+        ResourceKind::Coffee | ResourceKind::Silk | ResourceKind::Spices | ResourceKind::Wine => {
+            Some((IndustryBonus::Culture, 20))
+        }
+        ResourceKind::Diamonds
+        | ResourceKind::Jade
+        | ResourceKind::Silver
+        | ResourceKind::Truffles => Some((IndustryBonus::Gold, 25)),
+        ResourceKind::Gypsum | ResourceKind::Marble => Some((IndustryBonus::Buildings, 30)),
+        ResourceKind::Mercury | ResourceKind::Tea | ResourceKind::Turtles => {
+            Some((IndustryBonus::Science, 15))
+        }
         _ => None,
     }
 }
@@ -335,7 +351,7 @@ pub(crate) fn corporation_city_bonuses(
         .filter_map(move |&plot| {
             let tile = game.board.get(plot)?;
             let improvement = tile.improvement.as_ref().filter(|i| !i.pillaged)?;
-            let (kind, amount) = industry_bonus(tile.resource.as_deref()?)?;
+            let (kind, amount) = industry_bonus(tile.resource?)?;
             match improvement.kind {
                 ImprovementKind::Industry if kind == key => Some(amount),
                 ImprovementKind::Corporation if kind == key => Some(amount * 2),
@@ -361,7 +377,7 @@ pub(crate) fn corporation_city_bonuses(
                 .corporations
                 .product_resources
                 .get(&id)?;
-            let (kind, amount) = industry_bonus(resource)?;
+            let (kind, amount) = industry_bonus(*resource)?;
             (kind == key).then_some(amount)
         });
     improvements.chain(products)
@@ -396,32 +412,52 @@ pub fn product_yields(game: &Game, work: u32) -> Yields {
     else {
         return Yields::ZERO;
     };
-    match key.as_str() {
-        "amber" | "coffee" | "jade" | "marble" | "silk" => Yields {
+    match *key {
+        ResourceKind::Amber
+        | ResourceKind::Coffee
+        | ResourceKind::Jade
+        | ResourceKind::Marble
+        | ResourceKind::Silk => Yields {
             culture: 300,
             ..Yields::ZERO
         },
-        "citrus" | "furs" | "honey" | "salt" | "spices" | "sugar" | "wine" => Yields {
+        ResourceKind::Citrus
+        | ResourceKind::Furs
+        | ResourceKind::Honey
+        | ResourceKind::Salt
+        | ResourceKind::Spices
+        | ResourceKind::Sugar
+        | ResourceKind::Wine => Yields {
             food: 300,
             ..Yields::ZERO
         },
-        "cocoa" | "cotton" | "diamonds" | "silver" | "truffles" => Yields {
+        ResourceKind::Cocoa
+        | ResourceKind::Cotton
+        | ResourceKind::Diamonds
+        | ResourceKind::Silver
+        | ResourceKind::Truffles => Yields {
             gold: 600,
             ..Yields::ZERO
         },
-        "dyes" | "incense" | "pearls" | "tobacco" => Yields {
+        ResourceKind::Dyes
+        | ResourceKind::Incense
+        | ResourceKind::Pearls
+        | ResourceKind::Tobacco => Yields {
             faith: 400,
             ..Yields::ZERO
         },
-        "gypsum" | "ivory" | "olives" | "whales" => Yields {
+        ResourceKind::Gypsum
+        | ResourceKind::Ivory
+        | ResourceKind::Olives
+        | ResourceKind::Whales => Yields {
             production: 200,
             ..Yields::ZERO
         },
-        "mercury" | "tea" => Yields {
+        ResourceKind::Mercury | ResourceKind::Tea => Yields {
             science: 300,
             ..Yields::ZERO
         },
-        "turtles" => Yields {
+        ResourceKind::Turtles => Yields {
             science: 500,
             ..Yields::ZERO
         },
@@ -433,7 +469,7 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
         return 0;
     }
     let mut total = 0;
-    for (key, r) in &rules.resources {
+    for (key, r) in rules.resources.iter() {
         if r.class != ResourceClass::Luxury {
             continue;
         }
@@ -441,7 +477,7 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
             .board
             .plots
             .iter()
-            .filter(|t| t.resource.as_deref() == Some(key.as_str()))
+            .filter(|t| t.resource == Some(key))
             .count();
         let own = control_count(rules, game, actor, key);
         if all == 0 || own * 100 < all * 60 {
@@ -459,7 +495,7 @@ pub fn monopoly_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -
             .count();
         let active = game.board.plots.iter().any(|t| {
             t.owner == Some(actor)
-                && t.resource.as_deref() == Some(key.as_str())
+                && t.resource == Some(key)
                 && t.improvement.as_ref().is_some_and(|i| {
                     i.kind == ImprovementKind::Industry || i.kind == ImprovementKind::Corporation
                 })
@@ -514,7 +550,7 @@ pub fn monopoly_gold(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     }
     let mut income = 0;
     let mut any = false;
-    for (key, r) in &rules.resources {
+    for (key, r) in rules.resources.iter() {
         if r.class != ResourceClass::Luxury {
             continue;
         }
@@ -522,7 +558,7 @@ pub fn monopoly_gold(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
             .board
             .plots
             .iter()
-            .filter(|t| t.resource.as_deref() == Some(key.as_str()))
+            .filter(|t| t.resource == Some(key))
             .count();
         if all == 0 {
             continue;

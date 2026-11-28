@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use std::{collections::BTreeSet, sync::Arc};
 
 use c6_sim::{
@@ -173,7 +174,7 @@ fn scheduled_vesuvius_eruption_uses_adjacent_effects_and_can_add_culture() {
     for plot in [near, far] {
         let tile = game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
-        tile.resource = Some("wheat".into());
+        tile.resource = Some(ResourceKind::Wheat);
     }
 
     game.rng.gameplay = Rng::stock_gameplay(0);
@@ -193,8 +194,8 @@ fn scheduled_vesuvius_eruption_uses_adjacent_effects_and_can_add_culture() {
     );
     assert_eq!(game.board.get(near).unwrap().resource, None);
     assert_eq!(
-        game.board.get(far).unwrap().resource.as_deref(),
-        Some("wheat")
+        game.board.get(far).unwrap().resource,
+        Some(ResourceKind::Wheat)
     );
     let hazard = &game.systems.environment.hazards[&near];
     assert!(hazard.volcanic_soil);

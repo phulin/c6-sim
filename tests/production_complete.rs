@@ -1,5 +1,6 @@
-use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::DistrictKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::owner_activation::next_activation;
@@ -59,7 +60,7 @@ fn selection_reserves_stock_and_positive_work_resumes_without_charge() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("iron".into(), 0);
+        .insert(ResourceKind::Iron, 0);
     let before = serde_json::to_string(&game).unwrap();
     assert!(production::select(&rules, &mut game, city, target.clone()).is_err());
     assert_eq!(serde_json::to_string(&game).unwrap(), before);
@@ -72,8 +73,8 @@ fn selection_reserves_stock_and_positive_work_resumes_without_charge() {
     let reserve = |game: &Game| {
         let player = game.players.get(actor).unwrap();
         (
-            player.resources[&payment.resource],
-            player.reserved_resources[&payment.resource],
+            player.resources[payment.resource],
+            player.reserved_resources[payment.resource],
         )
     };
     production::select(&rules, &mut game, city, target.clone()).unwrap();
@@ -554,7 +555,7 @@ fn owner_activation_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     assert!(source_work < 0);
     let investment = c.production_bank.investment(&successor).unwrap();
     assert_eq!(investment.invested, 101 - source_work);
-    assert_eq!(game_stock(&sim.game, actor, &payment.resource), (0, 0));
+    assert_eq!(game_stock(&sim.game, actor, payment.resource), (0, 0));
 }
 
 #[test]
@@ -592,15 +593,12 @@ fn first_updater_uses_the_live_discount_and_zero_work_can_repeat_the_charge() {
         production::select(&rules, &mut game, city, Production::Unit(kind.into())).unwrap();
         game.players.get_mut(actor).unwrap().governors[0].city =
             (!initially_discounted).then_some(city);
-        assert_eq!(
-            game_stock(&game, actor, &payment.resource),
-            (booked, booked)
-        );
+        assert_eq!(game_stock(&game, actor, payment.resource), (booked, booked));
         for (update, work) in [(1, 0), (2, 1), (2, 1)] {
             production::add(&rules, &mut game, city, work).unwrap();
             let remaining = (booked - update * live).max(0);
             assert_eq!(
-                game_stock(&game, actor, &payment.resource),
+                game_stock(&game, actor, payment.resource),
                 (remaining, remaining)
             );
         }
@@ -608,7 +606,7 @@ fn first_updater_uses_the_live_discount_and_zero_work_can_repeat_the_charge() {
     }
 }
 
-fn game_stock(game: &Game, actor: PlayerId, resource: &str) -> (i32, i32) {
+fn game_stock(game: &Game, actor: PlayerId, resource: ResourceKind) -> (i32, i32) {
     let player = game.players.get(actor).unwrap();
     (
         player.resources.get(resource).copied().unwrap_or(0),

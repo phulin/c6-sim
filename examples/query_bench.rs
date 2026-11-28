@@ -1,5 +1,6 @@
 //! Synthetic scaling probe, not a full-game benchmark.
 //! cargo run --release --example query_bench -- 200
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -669,7 +670,7 @@ fn power_amenities_probe(
             }
         }
         game.players.get_mut(actor).unwrap().resources.insert(
-            "coal".into(),
+            ResourceKind::Coal,
             i32::try_from((count * if amenities { 4 } else { 2 }).div_ceil(4))?,
         );
         environment::on_player_turn(rules, &mut game, actor);
@@ -854,7 +855,13 @@ fn city_yield_settlement_probe(
         )?;
         let mut sim = Simulator::new(rules.clone(), game)?;
         let actor = sim.game.active_player;
-        let luxuries = ["diamonds", "honey", "silk", "spices", "wine"];
+        let luxuries = [
+            ResourceKind::Diamonds,
+            ResourceKind::Honey,
+            ResourceKind::Silk,
+            ResourceKind::Spices,
+            ResourceKind::Wine,
+        ];
         if developed {
             // Synthetic cities with mixed populations and local Amenity sources.
             let game = &mut sim.game;

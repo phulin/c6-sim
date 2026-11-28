@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     engine::{Command as GameCommand, Error, Simulator},
@@ -169,19 +170,16 @@ fn balanced_duel_pangaea_places_the_stock_ancient_opening() {
         assert_eq!(unit.plot, warrior);
     }
     for (plot, resource) in [
-        (456, Some("horses")),
-        (459, Some("copper")),
-        (500, Some("iron")),
+        (456, Some(ResourceKind::Horses)),
+        (459, Some(ResourceKind::Copper)),
+        (500, Some(ResourceKind::Iron)),
         (502, None),
         (545, None),
-        (641, Some("horses")),
-        (646, Some("iron")),
+        (641, Some(ResourceKind::Horses)),
+        (646, Some(ResourceKind::Iron)),
         (732, None),
     ] {
-        assert_eq!(
-            game.board.get(PlotId(plot)).unwrap().resource.as_deref(),
-            resource
-        );
+        assert_eq!(game.board.get(PlotId(plot)).unwrap().resource, resource);
     }
     let deposits: Vec<_> = game
         .board

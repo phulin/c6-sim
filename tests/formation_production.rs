@@ -1,5 +1,6 @@
 //! Public-rule coverage for the independent approximate simulator.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -525,7 +526,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
     let actor = s.game.active_player;
     let player = s.game.players.get_mut(actor).unwrap();
     player.technologies.insert("flight".into());
-    player.resources.insert("oil".into(), 40);
+    player.resources.insert(ResourceKind::Oil, 40);
 
     let item = Production::Unit("biplane".into());
     let mut planes = Vec::new();
@@ -865,7 +866,7 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
         .get_mut(a)
         .unwrap()
         .resources
-        .insert("iron".into(), 100);
+        .insert(ResourceKind::Iron, 100);
     let kind = c6_sim::civilization::replacement_for(
         &s.rules,
         s.game.players.get(a).unwrap(),
@@ -883,7 +884,7 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
         },
     )
     .unwrap();
-    let reserved = s.game.players.get(a).unwrap().reserved_resources["iron"];
+    let reserved = s.game.players.get(a).unwrap().reserved_resources[ResourceKind::Iron];
     assert_eq!(
         reserved,
         s.rules.units[&kind]
@@ -894,11 +895,14 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
             * 150
             / 100
     );
-    assert_eq!(s.game.players.get(a).unwrap().resources["iron"], 100);
+    assert_eq!(
+        s.game.players.get(a).unwrap().resources[ResourceKind::Iron],
+        100
+    );
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
     let p = s.game.players.get_mut(a).unwrap();
-    assert_eq!(p.resources["iron"], 100 - reserved);
-    p.resources.insert("iron".into(), 0);
+    assert_eq!(p.resources[ResourceKind::Iron], 100 - reserved);
+    p.resources.insert(ResourceKind::Iron, 0);
     s.execute(
         a,
         Command::SetProduction {
@@ -916,7 +920,10 @@ fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
         },
     )
     .unwrap();
-    assert_eq!(s.game.players.get(a).unwrap().resources["iron"], 0);
+    assert_eq!(
+        s.game.players.get(a).unwrap().resources[ResourceKind::Iron],
+        0
+    );
     assert_eq!(production::progress(&s.game, city), 123);
     let text = serde_json::to_string(&s.game).unwrap();
     s.game = serde_json::from_str(&text).unwrap();
@@ -981,7 +988,7 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("iron".into(), iron);
+            .insert(ResourceKind::Iron, iron);
         assert_eq!(
             query::production_cost_in_city(&s.rules, &s.game, city, &corps),
             Some(production_cost),
@@ -1000,10 +1007,10 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
             )
             .unwrap();
         let player = training.game.players.get(actor).unwrap();
-        assert_eq!(player.reserved_resources["iron"], iron);
+        assert_eq!(player.reserved_resources[ResourceKind::Iron], iron);
         production::add(&training.rules, &mut training.game, city, 1).unwrap();
         assert_eq!(
-            training.game.players.get(actor).unwrap().resources["iron"],
+            training.game.players.get(actor).unwrap().resources[ResourceKind::Iron],
             0
         );
 
@@ -1040,7 +1047,7 @@ fn ikanda_and_academy_stack_for_formation_training_and_both_currencies() {
                 .unwrap();
             assert_eq!(balance(&s) - balance(&purchase), expected);
             assert_eq!(
-                purchase.game.players.get(actor).unwrap().resources["iron"],
+                purchase.game.players.get(actor).unwrap().resources[ResourceKind::Iron],
                 0
             );
         }
@@ -1198,7 +1205,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         .get_mut(a)
         .unwrap()
         .resources
-        .insert("iron".into(), 100);
+        .insert(ResourceKind::Iron, 100);
     let id = upgrade_replacement::upgrade(&mut s, a, id);
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
     let upgraded_kind = s.game.units.get(id).unwrap().kind.as_str();
@@ -1222,7 +1229,7 @@ fn stock_city_factory_checks_unit_creation_before_restoring_formation() {
             let actor = s.game.active_player;
             let player = s.game.players.get_mut(actor).unwrap();
             player.technologies.insert("combustion".into());
-            player.resources.insert("oil".into(), 100);
+            player.resources.insert(ResourceKind::Oil, 100);
             let center = s.game.cities.get(city).unwrap().plot;
             let site = s.game.districts.get(district).unwrap().plot;
             let mut neighbors = s.game.board.neighbors(center).into_iter().filter(|&plot| {

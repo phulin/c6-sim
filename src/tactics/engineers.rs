@@ -47,8 +47,8 @@ impl RailroadCost {
     const STANDARD: Self = Self { iron: 1, coal: 1 };
 
     fn affordable(&self, player: &Player) -> bool {
-        player.available_resource("iron") >= self.iron
-            && player.available_resource("coal") >= self.coal
+        player.available_resource(ResourceKind::Iron) >= self.iron
+            && player.available_resource(ResourceKind::Coal) >= self.coal
     }
 }
 
@@ -474,15 +474,25 @@ impl Plan {
             } => {
                 if let Some(cost) = railroad_cost {
                     let p = game.players.get_mut(actor).unwrap();
-                    crate::unit_economy::spend_available(p, "iron", cost.iron)
+                    crate::unit_economy::spend_available(p, ResourceKind::Iron, cost.iron)
                         .expect("railroad iron was available");
-                    crate::unit_economy::spend_available(p, "coal", cost.coal)
+                    crate::unit_economy::spend_available(p, ResourceKind::Coal, cost.coal)
                         .expect("railroad coal was available");
                     crate::resources::note_resource_owner_change(game, actor);
                     if stock_route {
-                        crate::environment::record_resource_burn(game, actor, "iron", cost.iron);
+                        crate::environment::record_resource_burn(
+                            game,
+                            actor,
+                            ResourceKind::Iron,
+                            cost.iron,
+                        );
                     }
-                    crate::environment::record_resource_burn(game, actor, "coal", cost.coal);
+                    crate::environment::record_resource_burn(
+                        game,
+                        actor,
+                        ResourceKind::Coal,
+                        cost.coal,
+                    );
                 }
                 let tile = game.board.get_mut(plot).unwrap();
                 tile.upgrade_route(*tier);

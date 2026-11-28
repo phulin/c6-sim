@@ -115,15 +115,15 @@ pub(super) fn accepts(kind: &ResourceKind, plot: &Plot) -> bool {
     use Feature::*;
     use Terrain::*;
 
-    let resource = kind.as_str();
+    let resource = *kind;
     if let Some(feature) = plot.feature {
         return match feature {
-            Woods => matches!(resource, "coal" | "uranium"),
-            Rainforest => matches!(resource, "aluminum" | "uranium"),
-            Marsh => resource == "oil",
+            Woods => matches!(resource, ResourceKind::Coal | ResourceKind::Uranium),
+            Rainforest => matches!(resource, ResourceKind::Aluminum | ResourceKind::Uranium),
+            Marsh => resource == ResourceKind::Oil,
             Floodplains => match plot.terrain {
-                Desert => resource == "oil",
-                Grassland | Plains => resource == "niter",
+                Desert => resource == ResourceKind::Oil,
+                Grassland | Plains => resource == ResourceKind::Niter,
                 _ => false,
             },
             _ => false,
@@ -132,13 +132,15 @@ pub(super) fn accepts(kind: &ResourceKind, plot: &Plot) -> bool {
 
     let ground = (plot.terrain, plot.hills);
     match resource {
-        "aluminum" => matches!(ground, (Desert, _) | (Plains, false)),
-        "coal" => matches!(ground, (Grassland | Plains, true)),
-        "horses" => matches!(ground, (Grassland | Plains, false)),
-        "iron" => matches!(ground, (Desert | Grassland | Plains | Tundra, true)),
-        "niter" => matches!(ground, (Desert | Grassland | Plains | Tundra, false)),
-        "oil" => matches!(ground, (Coast | Desert | Snow | Tundra, false)),
-        "uranium" => matches!(plot.terrain, Desert | Grassland | Plains | Snow | Tundra),
+        ResourceKind::Aluminum => matches!(ground, (Desert, _) | (Plains, false)),
+        ResourceKind::Coal => matches!(ground, (Grassland | Plains, true)),
+        ResourceKind::Horses => matches!(ground, (Grassland | Plains, false)),
+        ResourceKind::Iron => matches!(ground, (Desert | Grassland | Plains | Tundra, true)),
+        ResourceKind::Niter => matches!(ground, (Desert | Grassland | Plains | Tundra, false)),
+        ResourceKind::Oil => matches!(ground, (Coast | Desert | Snow | Tundra, false)),
+        ResourceKind::Uranium => {
+            matches!(plot.terrain, Desert | Grassland | Plains | Snow | Tundra)
+        }
         _ => false,
     }
 }
@@ -154,14 +156,14 @@ pub(super) mod tests {
         },
     };
 
-    const WET_DUEL_QUOTAS: [(&str, usize); 7] = [
-        ("iron", 4),
-        ("horses", 5),
-        ("aluminum", 3),
-        ("oil", 4),
-        ("coal", 4),
-        ("niter", 4),
-        ("uranium", 2),
+    const WET_DUEL_QUOTAS: [(ResourceKind, usize); 7] = [
+        (ResourceKind::Iron, 4),
+        (ResourceKind::Horses, 5),
+        (ResourceKind::Aluminum, 3),
+        (ResourceKind::Oil, 4),
+        (ResourceKind::Coal, 4),
+        (ResourceKind::Niter, 4),
+        (ResourceKind::Uranium, 2),
     ];
 
     pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelSeaStrategicEntry {
@@ -233,19 +235,19 @@ pub(super) mod tests {
             .into_iter()
             .flat_map(|(kind, count)| std::iter::repeat_n(kind, count));
         for ((plot, kind), expected_kind) in placed.iter().zip(expected) {
-            assert_eq!(kind.as_str(), expected_kind);
+            assert_eq!(*kind, expected_kind);
             assert_eq!(board.get(*plot).unwrap().resource.as_ref(), Some(kind));
             assert!(wonder_allows_generated_resource(&wonders, &board, *plot));
         }
 
-        let raw_id = |kind: &ResourceKind| match kind.as_str() {
-            "aluminum" => 40,
-            "coal" => 41,
-            "horses" => 42,
-            "iron" => 43,
-            "niter" => 44,
-            "oil" => 45,
-            "uranium" => 46,
+        let raw_id = |kind: &ResourceKind| match *kind {
+            ResourceKind::Aluminum => 40,
+            ResourceKind::Coal => 41,
+            ResourceKind::Horses => 42,
+            ResourceKind::Iron => 43,
+            ResourceKind::Niter => 44,
+            ResourceKind::Oil => 45,
+            ResourceKind::Uranium => 46,
             _ => panic!("unexpected Land Strategic resource"),
         };
         let hash = |placements: &[(PlotId, ResourceKind)]| {

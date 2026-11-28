@@ -1,5 +1,6 @@
 //! Public-rule Ordu scenarios in the approximate simulator; no native parity claim.
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -95,7 +96,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     p.gold.set_cents(10_000_000);
     p.technologies
         .extend(["animal_husbandry", "bronze_working", "horseback_riding"].map(str::to_owned));
-    p.resources.insert("horses".into(), 1000);
+    p.resources.insert(ResourceKind::Horses, 1000);
     p.visible.extend((0..144).map(PlotId));
     p.discovered.extend((0..144).map(PlotId));
     c6_sim::visibility::refresh_visibility(&rules, &mut g);

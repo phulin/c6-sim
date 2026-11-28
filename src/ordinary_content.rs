@@ -203,7 +203,7 @@ pub enum PolicyEffect {
     GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier),
     GreatPeoplePercent(i32),
     /// Legacy serialized flat bonus per connected deposit, including covered sites.
-    ResourceAccumulation(Vec<Key>, i32),
+    ResourceAccumulation(Vec<ResourceKind>, i32),
     Influence(i32),
     NoInfluence,
     FirstEnvoyDouble,
@@ -298,7 +298,7 @@ pub enum WonderPlacement {
     AdjacentMountain,
     AdjacentDistrict(DistrictKind),
     AdjacentBuilding(BuildingKind),
-    AdjacentResource(Key),
+    AdjacentResource(ResourceKind),
     AdjacentImprovement(ImprovementKind),
     Feature(Feature),
     Terrain(Terrain),
@@ -386,7 +386,7 @@ pub enum WonderEffect {
     Tourism(TourismSource, i32),
     GovernorYieldPercent(Yields),
     SuzerainYieldPercent(i32),
-    Resource(Key, i32),
+    Resource(ResourceKind, i32),
     ImprovementAmenities {
         radius: u32,
         kinds: Vec<ImprovementKind>,

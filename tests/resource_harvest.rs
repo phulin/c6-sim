@@ -1,4 +1,5 @@
 //! Resource harvest yields and the external-policy contract.
+use c6_sim::model::ResourceKind;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::ImprovementKind;
@@ -15,12 +16,12 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
-fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+fn fixture(resource: ResourceKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     fixture_with_rules(resource, Ruleset::stock())
 }
 
 fn fixture_with_rules(
-    resource: &str,
+    resource: ResourceKind,
     rules: Ruleset,
 ) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let rules = Arc::new(rules);
@@ -65,7 +66,7 @@ fn fixture_with_rules(
         owner: Some(actor),
         terrain: Terrain::Grassland,
         river,
-        resource: Some(resource.into()),
+        resource: Some(resource),
         ..Default::default()
     };
     let builder = sim.game.units.insert(Unit {
@@ -93,7 +94,7 @@ fn command(builder: UnitId, city: CityId) -> Command {
     }
 }
 
-fn amount(sim: &Simulator, actor: PlayerId, resource: &str) -> i32 {
+fn amount(sim: &Simulator, actor: PlayerId, resource: ResourceKind) -> i32 {
     let progress =
         city_economy::research_progress_percent(&sim.rules, sim.game.players.get(actor).unwrap());
     sim.rules.resources[resource]
@@ -115,9 +116,9 @@ fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) {
 
 #[test]
 fn food_credits_bank_grows_once_keeps_overflow_and_preserves_feature_and_rng() {
-    let (mut sim, actor, city, builder, plot) = fixture("rice");
+    let (mut sim, actor, city, builder, plot) = fixture(ResourceKind::Rice);
     sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Marsh);
-    let expected = amount(&sim, actor, "rice");
+    let expected = amount(&sim, actor, ResourceKind::Rice);
     sim.game.cities.get_mut(city).unwrap().food = FoodBank::from_raw_q8(15 * 256 - 1);
     // Food grants bypass upkeep consumption and housing/amenity growth percentages.
     sim.game.cities.get_mut(city).unwrap().amenities_bonus = -10;
@@ -142,7 +143,7 @@ fn food_credits_bank_grows_once_keeps_overflow_and_preserves_feature_and_rng() {
 
 #[test]
 fn rice_harvest_caps_only_above_the_next_growth_threshold() {
-    let (mut sim, actor, city, builder, _) = fixture("rice");
+    let (mut sim, actor, city, builder, _) = fixture(ResourceKind::Rice);
     sim.game
         .players
         .get_mut(actor)
@@ -155,7 +156,7 @@ fn rice_harvest_caps_only_above_the_next_growth_threshold() {
             ..Default::default()
         });
     sim.game.cities.get_mut(city).unwrap().governor = Some("magnus".into());
-    let harvest = amount(&sim, actor, "rice") * 150 / 10_000 * 100;
+    let harvest = amount(&sim, actor, ResourceKind::Rice) * 150 / 10_000 * 100;
     let stored = 1500 + 2400 - harvest;
     assert!((0..1500).contains(&stored));
     let base = sim.game;
@@ -173,8 +174,8 @@ fn rice_harvest_caps_only_above_the_next_growth_threshold() {
 
 #[test]
 fn gold_goes_to_owner_and_magnus_requires_establishment_at_beneficiary() {
-    let (base, actor, city, builder, _) = fixture("copper");
-    let grant = amount(&base, actor, "copper");
+    let (base, actor, city, builder, _) = fixture(ResourceKind::Copper);
+    let grant = amount(&base, actor, ResourceKind::Copper);
     for (established, multiplier) in [(false, 100), (true, 150)] {
         let mut sim = Simulator {
             rules: base.rules.clone(),
@@ -207,7 +208,7 @@ fn gold_goes_to_owner_and_magnus_requires_establishment_at_beneficiary() {
 
 #[test]
 fn sea_resources_use_celestial_navigation_and_yield_types() {
-    for resource in ["fish", "crabs"] {
+    for resource in [ResourceKind::Fish, ResourceKind::Crabs] {
         let (mut sim, actor, city, builder, plot) = fixture(resource);
         sim.game.cities.get_mut(city).unwrap().population = 5;
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
@@ -229,7 +230,7 @@ fn sea_resources_use_celestial_navigation_and_yield_types() {
         let food = sim.game.cities.get(city).unwrap().food;
         let gold = sim.game.players.get(actor).unwrap().gold.cents();
         sim.execute(actor, command(builder, city)).unwrap();
-        if resource == "crabs" {
+        if resource == ResourceKind::Crabs {
             assert_eq!(
                 sim.game.players.get(actor).unwrap().gold.cents(),
                 gold + grant
@@ -246,7 +247,7 @@ fn sea_resources_use_celestial_navigation_and_yield_types() {
 #[test]
 fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
     for remaining in [1001, 3000, 9000] {
-        let (mut sim, actor, city, builder, plot) = fixture("stone");
+        let (mut sim, actor, city, builder, plot) = fixture(ResourceKind::Stone);
         sim.game.units.get_mut(builder).unwrap().charges = 1;
         // A large neutral item and an installed custom +100% production policy.
         let mut rules = (*sim.rules).clone();
@@ -277,7 +278,7 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
         )
         .unwrap();
         production::add(&sim.rules, &mut sim.game, city, 10000 - remaining).unwrap();
-        let base = amount(&sim, actor, "stone");
+        let base = amount(&sim, actor, ResourceKind::Stone);
         let modified = query::production_yield(&sim.rules, &sim.game, city, base);
         assert_eq!(modified, base * 2);
         sim.execute(actor, command(builder, city)).unwrap();
@@ -318,9 +319,9 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
 
 #[test]
 fn production_without_order_credits_overflow_and_last_charge_cleans_lifecycle_state() {
-    let (mut sim, actor, city, builder, _) = fixture("deer");
+    let (mut sim, actor, city, builder, _) = fixture(ResourceKind::Deer);
     sim.game.units.get_mut(builder).unwrap().charges = 1;
-    let grant = amount(&sim, actor, "deer");
+    let grant = amount(&sim, actor, ResourceKind::Deer);
     sim.game.systems.tactics.units.entry(builder).or_default();
     sim.execute(actor, command(builder, city)).unwrap();
     assert_eq!(
@@ -333,7 +334,7 @@ fn production_without_order_credits_overflow_and_last_charge_cleans_lifecycle_st
 
 #[test]
 fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrictions() {
-    let (base, actor, city, builder, plot) = fixture("rice");
+    let (base, actor, city, builder, plot) = fixture(ResourceKind::Rice);
     for case in 0..14 {
         let mut sim = Simulator {
             rules: base.rules.clone(),
@@ -379,10 +380,10 @@ fn rejected_commands_are_atomic_for_prerequisites_ownership_charges_and_restrict
                 });
             }
             10 => {
-                sim.game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+                sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Iron);
             }
             11 => {
-                sim.game.board.get_mut(plot).unwrap().resource = Some("silver".into());
+                sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Silver);
             }
             12 => {
                 sim.game.systems.air.fallout.insert(plot, sim.game.turn + 2);
@@ -431,7 +432,7 @@ fn stock_resource_harvest_without_a_city_removes_the_resource_without_gold() {
     let plot = unit.plot;
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
-    tile.resource = Some("copper".into());
+    tile.resource = Some(ResourceKind::Copper);
     sim.game
         .players
         .get_mut(actor)
@@ -465,7 +466,7 @@ fn stock_resource_harvest_without_a_city_removes_the_resource_without_gold() {
 
 #[test]
 fn progression_uses_the_more_advanced_installed_research_tree() {
-    let (base, actor, city, builder, _) = fixture("copper");
+    let (base, actor, city, builder, _) = fixture(ResourceKind::Copper);
     for completed in [0, 17, base.rules.civics.len()] {
         let mut sim = Simulator {
             rules: base.rules.clone(),
@@ -498,7 +499,7 @@ fn progression_uses_the_more_advanced_installed_research_tree() {
 
 #[test]
 fn quick_and_epic_speed_floor_before_magnus() {
-    let (base, actor, city, builder, _) = fixture("copper");
+    let (base, actor, city, builder, _) = fixture(ResourceKind::Copper);
     // The 43 Gold Standard yield becomes 28 on Quick and 64 on Epic.
     for (speed, expected) in [(67, 4_200), (150, 9_600)] {
         let mut sim = Simulator {
@@ -559,7 +560,7 @@ fn next_activation(sim: &mut Simulator, actor: PlayerId) {
 
 #[test]
 fn improved_resource_requires_two_explicit_actions_across_activations() {
-    let (mut sim, actor, city, builder, plot) = fixture("copper");
+    let (mut sim, actor, city, builder, plot) = fixture(ResourceKind::Copper);
     sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: false,
@@ -586,7 +587,7 @@ fn improved_resource_requires_two_explicit_actions_across_activations() {
             .unwrap()
             .contains(&harvest)
     );
-    let grant = amount(&sim, actor, "copper");
+    let grant = amount(&sim, actor, ResourceKind::Copper);
     let gold = sim.game.players.get(actor).unwrap().gold.cents();
     sim.execute(actor, harvest).unwrap();
     assert_eq!(
@@ -602,12 +603,12 @@ mod government_fixture;
 #[test]
 fn stock_gold_harvest_bypasses_anarchy_income_suppression() {
     {
-        let (mut sim, actor, city, builder, plot) = fixture("copper");
+        let (mut sim, actor, city, builder, plot) = fixture(ResourceKind::Copper);
         government_fixture::enter(&sim.rules, &mut sim.game, actor);
         let gold = sim.game.players.get(actor).unwrap().gold.cents();
         let rng = sim.game.rng.clone();
         let charges = sim.game.units.get(builder).unwrap().charges;
-        let expected = { amount(&sim, actor, "copper") };
+        let expected = { amount(&sim, actor, ResourceKind::Copper) };
         sim.execute(actor, command(builder, city)).unwrap();
         assert_eq!(
             sim.game.players.get(actor).unwrap().gold.cents(),

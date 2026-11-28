@@ -1,4 +1,5 @@
 use super::{StartPosition, deposit};
+use crate::model::ResourceKind;
 use crate::{
     geography::{
         NaturalWonder, WonderId, WonderInstance, definition, lake_from_water_knowledge,
@@ -117,7 +118,10 @@ impl StockMajorStartCandidates<'_> {
             .count() as i64;
         score += adjacent_wonder_bonus;
         if deposit(self.rules, tile).is_some_and(|def| def.class == ResourceClass::Luxury)
-            || matches!(tile.resource.as_deref(), Some("horses" | "iron"))
+            || matches!(
+                tile.resource,
+                Some(ResourceKind::Horses | ResourceKind::Iron)
+            )
         {
             score += 5;
         }
@@ -419,9 +423,9 @@ mod tests {
             .grade(center, &[], require_luxury, StartPosition::Standard)
         };
 
-        board.get_mut(corner).unwrap().resource = Some("wheat".into());
+        board.get_mut(corner).unwrap().resource = Some(ResourceKind::Wheat);
         assert_eq!(grade(&board, &empty, true), Some(Fallback(Separated)));
-        board.get_mut(corner).unwrap().resource = Some("diamonds".into());
+        board.get_mut(corner).unwrap().resource = Some(ResourceKind::Diamonds);
         assert_eq!(grade(&board, &empty, false), Some(Fallback(Separated)));
         assert_eq!(grade(&board, &empty, true), Some(Fallback(Luxury)));
         assert!(board.set_river(center, offset(&board, center, 1, 0), true));
@@ -445,11 +449,11 @@ mod tests {
         };
         board.set_river(center, offset(&board, center, 1, 0), true);
         assert_eq!(grade(&board), Some(Full));
-        board.get_mut(center).unwrap().resource = Some("horses".into());
+        board.get_mut(center).unwrap().resource = Some(ResourceKind::Horses);
         assert_eq!(grade(&board), Some(Fallback(WonderBuffer)));
-        board.get_mut(center).unwrap().resource = Some("diamonds".into());
+        board.get_mut(center).unwrap().resource = Some(ResourceKind::Diamonds);
         assert_eq!(grade(&board), Some(Fallback(WonderBuffer)));
-        board.get_mut(center).unwrap().resource = Some("wheat".into());
+        board.get_mut(center).unwrap().resource = Some(ResourceKind::Wheat);
         assert_eq!(grade(&board), Some(Full));
         let tile = board.get_mut(center).unwrap();
         tile.resource = None;
@@ -629,13 +633,13 @@ mod tests {
 
         assert_eq!(score(&board, &empty), Some(4));
         for (resource, expected) in [
-            ("horses", 13),
-            ("iron", 11),
-            ("niter", 8),
-            ("wheat", 6),
-            ("diamonds", 12),
+            (ResourceKind::Horses, 13),
+            (ResourceKind::Iron, 11),
+            (ResourceKind::Niter, 8),
+            (ResourceKind::Wheat, 6),
+            (ResourceKind::Diamonds, 12),
         ] {
-            board.get_mut(center).unwrap().resource = Some(resource.into());
+            board.get_mut(center).unwrap().resource = Some(resource);
             assert_eq!(score(&board, &empty), Some(expected), "{resource}");
         }
         assert!(board.set_river(center, ring[0], true));
@@ -704,7 +708,7 @@ mod tests {
         let torres = wonders(NaturalWonder::TorresDelPaine, &ring[..2]);
         let tile = board.get_mut(center).unwrap();
         tile.feature = Some(Feature::Woods);
-        tile.resource = Some("wheat".into());
+        tile.resource = Some(ResourceKind::Wheat);
         assert_eq!(score(&board, center, &torres), Some(13));
 
         terrain(&mut board, center, Terrain::Ocean);
@@ -724,7 +728,7 @@ mod tests {
         let center = at(&board, 14, 9);
         let ring = board.neighbors(center);
         assert!(board.set_river(center, ring[0], true));
-        board.get_mut(center).unwrap().resource = Some("horses".into());
+        board.get_mut(center).unwrap().resource = Some(ResourceKind::Horses);
         let candidates = StockMajorStartCandidates {
             board: &board,
             rules: &rules,

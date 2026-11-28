@@ -122,7 +122,7 @@ pub(crate) fn validate_policy_definition(
         | PolicyEffect::FavorPerBuilding(key, _) => building(key),
         PolicyEffect::ImprovementYields(key, _) => rules.improvements.contains_key(*key),
         PolicyEffect::ResourceAccumulation(keys, _) => {
-            !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(key))
+            !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(*key))
         }
         PolicyEffect::StrategicResourceIncomeModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::ClassCombat(classes, _) => !classes.is_empty(),
@@ -1152,24 +1152,18 @@ pub(super) fn eligible_policy_definitions<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::{
         research::{membership::MembershipLookup, planning::Compiled},
-        resources::ResourceTypeNames,
         rules::{compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
         setup::{GameConfig, new_game},
     };
-    use std::sync::Arc;
 
-    fn compile<'r>(
-        rules: &'r Ruleset,
-        research: &Compiled,
-        resources: Arc<ResourceTypeNames>,
-    ) -> DecisionRules<'r> {
+    fn compile<'r>(rules: &'r Ruleset, research: &Compiled) -> DecisionRules<'r> {
         DecisionRules::new(
             rules,
             UnitTypeNames::new(rules),
             research.domains(),
-            resources,
             ProjectNames::new(rules),
         )
     }
@@ -1185,7 +1179,7 @@ mod tests {
                     requirements: Requirements {
                         technology: Some("pottery".into()),
                         civic: Some("code_of_laws".into()),
-                        resource: Some("iron".into()),
+                        resource: Some(ResourceKind::Iron),
                     },
                     eligibility: PolicyEligibility {
                         government: Some("chiefdom".into()),
@@ -1224,9 +1218,8 @@ mod tests {
         let actor = game.active_player;
         let research = Compiled::new(&rules, &game);
         research.bind_membership(&mut game);
-        let resource_names = game.bind_resource_types(&rules);
         game.bind_policy_types(&rules);
-        let compiled = compile(&rules, &research, resource_names);
+        let compiled = compile(&rules, &research);
         let check = |rules: &Ruleset, game: &Game, compiled: &DecisionRules<'_>, reason| {
             let player = game.players.get(actor).unwrap();
             for carrying in [false, true] {
@@ -1266,7 +1259,7 @@ mod tests {
         player.technologies.remove("writing");
         player.civics.insert("code_of_laws".into());
         player.civics.insert("craftsmanship".into());
-        player.resources.insert("iron".into(), 0);
+        player.resources.insert(ResourceKind::Iron, 0);
         player.gold.set_cents(100_000);
         player.government = "autocracy".into();
         check(
@@ -1279,7 +1272,7 @@ mod tests {
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("iron".into(), 1);
+            .insert(ResourceKind::Iron, 1);
         check(
             &rules,
             &game,
@@ -1330,7 +1323,7 @@ mod tests {
 
         let mut edited = rules.clone();
         edited.technologies.remove("pottery");
-        edited.resources.remove("iron");
+        edited.resources.remove(ResourceKind::Iron);
         edited
             .policies
             .insert("earlier".into(), PolicyDef::default());
@@ -1338,9 +1331,8 @@ mod tests {
             Some("authored_civic".into());
         let edited_research = Compiled::new(&edited, &game);
         edited_research.bind_membership(&mut game);
-        let edited_resources = game.bind_resource_types(&edited);
         check(&rules, &game, &compiled, None);
-        let edited_compiled = compile(&edited, &edited_research, edited_resources);
+        let edited_compiled = compile(&edited, &edited_research);
         check(&edited, &game, &edited_compiled, None);
         game.players
             .get_mut(actor)

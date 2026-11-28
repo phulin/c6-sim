@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -109,11 +110,11 @@ fn set_iron(sim: &mut Simulator, actor: PlayerId, amount: i32) {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("iron".into(), amount);
+        .insert(ResourceKind::Iron, amount);
 }
 
 fn iron(sim: &Simulator, actor: PlayerId) -> i32 {
-    sim.game.players.get(actor).unwrap().resources["iron"]
+    sim.game.players.get(actor).unwrap().resources[ResourceKind::Iron]
 }
 
 fn unlock_swordsman(sim: &mut Simulator, actor: PlayerId) {
@@ -153,7 +154,7 @@ fn set_iron_deposit(
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Plains;
     tile.hills = true;
-    tile.resource = Some("iron".into());
+    tile.resource = Some(ResourceKind::Iron);
     tile.improvement = improvement.map(|(kind, pillaged)| Improvement { kind, pillaged });
 }
 
@@ -256,7 +257,7 @@ fn bronze_working_activation_credits_unworked_iron_once_before_recurring_income(
     );
     assert_eq!(iron(&sim, actor), cap + 3);
     assert_eq!(
-        unit_economy::resource_income(&sim.rules, &sim.game, actor)["iron"],
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)[&ResourceKind::Iron],
         2
     );
 
@@ -309,7 +310,7 @@ fn revelation_credits_only_explored_owned_extractors_and_updates_fogged_resource
         }
     }
     let mut updated_memory = sim.game.players.get(actor).unwrap().known_plots[&foreign].clone();
-    updated_memory.resource = Some("iron".into());
+    updated_memory.resource = Some(ResourceKind::Iron);
 
     for (construction, district_pillaged, center_pillaged, improvement, expected) in [
         (
@@ -392,7 +393,7 @@ fn revelation_credits_a_world_wonder_site_before_any_production() {
     tile.hills = true;
     tile.feature = None;
     tile.original_vegetation = Default::default();
-    tile.resource = Some("iron".into());
+    tile.resource = Some(ResourceKind::Iron);
     tile.improvement = None;
     sim.game
         .players
@@ -425,7 +426,7 @@ fn revelation_credits_a_world_wonder_site_before_any_production() {
     for (attempt, expected) in [(&mut sim, 1), (&mut unplaced, 0)] {
         grant_reveal_technology(attempt, actor, "bronze_working");
         let player = attempt.game.players.get(actor).unwrap();
-        assert_eq!(player.available_resource("iron"), expected);
+        assert_eq!(player.available_resource(ResourceKind::Iron), expected);
     }
 }
 
@@ -440,7 +441,7 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
     let plot = district.plot;
     sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Plains;
     clear_city_deposits(&mut sim, city);
-    sim.game.board.get_mut(center).unwrap().resource = Some("oil".into());
+    sim.game.board.get_mut(center).unwrap().resource = Some(ResourceKind::Oil);
     let offshore = sim
         .game
         .cities
@@ -455,13 +456,13 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
         let tile = sim.game.board.get_mut(offshore).unwrap();
         tile.terrain = Terrain::Coast;
         tile.feature = None;
-        tile.resource = Some("oil".into());
+        tile.resource = Some(ResourceKind::Oil);
         tile.improvement = Some(Improvement {
             kind: ImprovementKind::OffshoreOilRig,
             pillaged: false,
         });
     };
-    let technology = sim.rules.resources["oil"]
+    let technology = sim.rules.resources[ResourceKind::Oil]
         .reveal_technology
         .clone()
         .unwrap();
@@ -503,7 +504,7 @@ fn great_person_and_technology_each_credit_their_first_resource_revelation() {
                 .players
                 .get(actor)
                 .unwrap()
-                .available_resource("oil")
+                .available_resource(ResourceKind::Oil)
         };
         let boosted = |sim: &Simulator| {
             sim.game
@@ -585,7 +586,7 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
         sim.execute(actor, recruit).unwrap();
         assert_eq!(iron(&sim, actor), cost);
         assert_eq!(
-            sim.game.players.get(actor).unwrap().reserved_resources["iron"],
+            sim.game.players.get(actor).unwrap().reserved_resources[ResourceKind::Iron],
             cost
         );
         production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
@@ -724,7 +725,7 @@ fn black_marketeer_rounds_after_the_academy_formation_discount() {
         attempt.execute(actor, command.clone()).unwrap();
         if matches!(command, Command::SetProduction { .. }) {
             assert_eq!(
-                attempt.game.players.get(actor).unwrap().reserved_resources["iron"],
+                attempt.game.players.get(actor).unwrap().reserved_resources[ResourceKind::Iron],
                 4
             );
             production::add(&attempt.rules, &mut attempt.game, city, 1).unwrap();
@@ -774,7 +775,7 @@ fn formation_discounts_leave_small_costs_whole() {
         set_iron(&mut attempt, actor, cost);
         attempt.execute(actor, order).unwrap();
         assert_eq!(
-            attempt.game.players.get(actor).unwrap().reserved_resources["iron"],
+            attempt.game.players.get(actor).unwrap().reserved_resources[ResourceKind::Iron],
             cost
         );
     }
@@ -911,7 +912,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
             .get_mut(actor)
             .unwrap()
             .reserved_resources
-            .insert("iron".into(), 3);
+            .insert(ResourceKind::Iron, 3);
         set_iron(&mut sim, actor, cost + 2);
         assert!(!offered(&sim, actor, &command));
         rejected_without_payment(&mut sim, actor, &command);
@@ -931,7 +932,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
         assert_eq!(c6_sim::tactics::formation(&sim.game, unit), formation_size);
         assert_eq!(iron(&sim, actor), 3);
         assert_eq!(
-            sim.game.players.get(actor).unwrap().reserved_resources["iron"],
+            sim.game.players.get(actor).unwrap().reserved_resources[ResourceKind::Iron],
             3
         );
         assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);

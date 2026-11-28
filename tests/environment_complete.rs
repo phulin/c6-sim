@@ -278,16 +278,16 @@ fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
         .get_mut(p)
         .unwrap()
         .resources
-        .insert("uranium".into(), 1);
+        .insert(ResourceKind::Uranium, 1);
     let (power, burn) = preview_power(&r, &g, p);
     assert_eq!(power[&c].supplied, 2);
     assert_eq!(power[&c2].supplied, 3);
-    assert_eq!(burn["uranium"], 1);
+    assert_eq!(burn[&ResourceKind::Uranium], 1);
     g.players
         .get_mut(p)
         .unwrap()
         .resources
-        .insert("uranium".into(), -1);
+        .insert(ResourceKind::Uranium, -1);
     assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 0);
 }
 #[test]
@@ -413,7 +413,7 @@ fn carbon_recapture_credit_survives_zero_and_offsets_later_emissions() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("coal".into(), 20);
+        .insert(ResourceKind::Coal, 20);
     on_player_turn(&rules, &mut loaded, actor);
     let emitted = loaded.world.co2 + 90_000;
     assert!(emitted > 0);
@@ -428,8 +428,8 @@ fn carbon_recapture_credit_survives_zero_and_offsets_later_emissions() {
 fn carbon_footprint_carries_fractional_fuel_per_resource_across_rounds_and_loads() {
     let (rules, mut game, actor, _, _) = fixture();
     game.turn += 1;
-    record_unit_resource_burn(&mut game, actor, "coal", 1);
-    record_unit_resource_burn(&mut game, actor, "oil", 1);
+    record_unit_resource_burn(&mut game, actor, ResourceKind::Coal, 1);
+    record_unit_resource_burn(&mut game, actor, ResourceKind::Oil, 1);
     on_round(&rules, &mut game);
     assert_eq!(cumulative_carbon_footprint(&game, actor), 0);
     assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 0);
@@ -441,14 +441,14 @@ fn carbon_footprint_carries_fractional_fuel_per_resource_across_rounds_and_loads
         .technologies
         .insert("advanced_power_cells".into());
     game.turn += 1;
-    record_unit_resource_burn(&mut game, actor, "coal", 2);
-    record_unit_resource_burn(&mut game, actor, "oil", 1);
+    record_unit_resource_burn(&mut game, actor, ResourceKind::Coal, 2);
+    record_unit_resource_burn(&mut game, actor, ResourceKind::Oil, 1);
     on_round(&rules, &mut game);
     assert_eq!(cumulative_carbon_footprint(&game, actor), 3);
     assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 3);
 
-    record_unit_resource_burn(&mut game, actor, "oil", 1);
-    record_unit_resource_burn(&mut game, actor, "uranium", 3);
+    record_unit_resource_burn(&mut game, actor, ResourceKind::Oil, 1);
+    record_unit_resource_burn(&mut game, actor, ResourceKind::Uranium, 3);
     on_round(&rules, &mut game);
     assert_eq!(cumulative_carbon_footprint(&game, actor), 5);
     assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 3);
@@ -456,7 +456,7 @@ fn carbon_footprint_carries_fractional_fuel_per_resource_across_rounds_and_loads
     on_round(&rules, &mut game);
     assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 2);
     game.turn += 1;
-    record_unit_resource_burn(&mut game, actor, "uranium", 1);
+    record_unit_resource_burn(&mut game, actor, ResourceKind::Uranium, 1);
     on_round(&rules, &mut game);
     assert_eq!(cumulative_carbon_footprint(&game, actor), 6);
     assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 1);
@@ -472,11 +472,11 @@ fn carbon_sample_speed_scales_before_sequestration_and_averages_signed_living_ch
         .iter()
         .filter_map(|(id, p)| (id != actor && p.kind == PlayerKind::Major).then_some(id))
         .collect();
-    record_resource_burn(&mut game, peers[2], "coal", 100);
+    record_resource_burn(&mut game, peers[2], ResourceKind::Coal, 100);
     game.players.get_mut(peers[2]).unwrap().alive = false;
-    record_resource_burn(&mut game, actor, "coal", 9);
+    record_resource_burn(&mut game, actor, ResourceKind::Coal, 9);
     project_completed(&mut game, actor, city, "carbon_recapture");
-    record_resource_burn(&mut game, peers[0], "oil", 1);
+    record_resource_burn(&mut game, peers[0], ResourceKind::Oil, 1);
     on_round(&rules, &mut game);
     assert_eq!(cumulative_carbon_footprint(&game, actor), -6);
     let sample = carbon_round_sample(&game).unwrap();
@@ -1052,7 +1052,7 @@ fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
                 game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
                 let coast = game.board.get_mut(nearby[0]).unwrap();
                 coast.terrain = Terrain::Coast;
-                coast.resource = Some("fish".into());
+                coast.resource = Some(ResourceKind::Fish);
             }
             _ => game.board.get_mut(nearby[0]).unwrap().terrain = Terrain::Mountain,
         }

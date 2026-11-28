@@ -1,5 +1,6 @@
 //! Recipient-owned offers are actionable independently of directional map discovery.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command as EngineCommand, MovementPoints, Simulator,
     action_space::{ActionFamily, Availability},
@@ -166,7 +167,7 @@ fn acceptance_rechecks_assets_without_leaking_foreign_inventory() {
         .get_mut(PlayerId(1))
         .unwrap()
         .resources
-        .insert("iron".into(), 999);
+        .insert(ResourceKind::Iron, 999);
     assert_eq!(
         before,
         serde_json::to_value(responses(&rules, &game, PlayerId(0))).unwrap()
@@ -315,7 +316,7 @@ fn prefer_first_city_fallback(game: &mut Game) -> PlotId {
     let plot = PlotId(3);
     let tile = game.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Grassland;
-    tile.resource = Some("wheat".into());
+    tile.resource = Some(ResourceKind::Wheat);
     plot
 }
 
@@ -363,7 +364,7 @@ fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
     let transferred = deal_city(&mut game, proposer, 9, &[]);
     let returned = deal_city(&mut game, recipient, 17, &[]);
     let fallback = prefer_first_city_fallback(&mut game);
-    game.board.get_mut(PlotId(17)).unwrap().resource = Some("diamonds".into());
+    game.board.get_mut(PlotId(17)).unwrap().resource = Some(ResourceKind::Diamonds);
     let garrison = deal_unit(&mut game, proposer, 9, "warrior");
 
     // Plot 17 forces the first city to claim the Wheat. Its borders block three adjacent
@@ -377,7 +378,7 @@ fn stock_city_deal_keeps_its_luxury_and_access_when_the_source_transfers() {
         },
         Terms {
             cities: vec![returned],
-            luxuries: [("diamonds".into(), 1)].into(),
+            luxuries: [(ResourceKind::Diamonds, 1)].into(),
             open_borders: true,
             ..Terms::default()
         },

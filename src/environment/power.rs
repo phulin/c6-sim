@@ -72,11 +72,11 @@ impl PowerPlant {
         }
     }
 
-    fn resource(self) -> &'static str {
+    fn resource(self) -> ResourceKind {
         match self {
-            Self::Coal => "coal",
-            Self::Oil => "oil",
-            Self::Nuclear => "uranium",
+            Self::Coal => ResourceKind::Coal,
+            Self::Oil => ResourceKind::Oil,
+            Self::Nuclear => ResourceKind::Uranium,
         }
     }
 
@@ -139,7 +139,7 @@ pub fn preview_power(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-) -> (BTreeMap<CityId, Power>, BTreeMap<String, i32>) {
+) -> (BTreeMap<CityId, Power>, BTreeMap<ResourceKind, i32>) {
     let power = owner_cities(game, actor)
         .map(|(id, c)| {
             let power = local_power(rules, game, id, c);
@@ -183,9 +183,9 @@ fn plan_dispatch(
             .cmp(&(a.conversion(), stock_a))
             .then_with(|| {
                 income
-                    .get(b.resource())
+                    .get(&b.resource())
                     .unwrap_or(&0)
-                    .cmp(income.get(a.resource()).unwrap_or(&0))
+                    .cmp(income.get(&a.resource()).unwrap_or(&0))
             })
             .then_with(|| b.cmp(&a))
     });
@@ -279,10 +279,10 @@ fn dispatch_source(
     paid
 }
 
-fn fuel_spent(dispatch: &PowerDispatch) -> BTreeMap<String, i32> {
+fn fuel_spent(dispatch: &PowerDispatch) -> BTreeMap<ResourceKind, i32> {
     let mut used = BTreeMap::new();
     for p in &dispatch.generation {
-        *used.entry(p.source.plant.resource().into()).or_default() += p.fuel_spent as i32;
+        *used.entry(p.source.plant.resource()).or_default() += p.fuel_spent as i32;
     }
     used
 }
@@ -307,10 +307,9 @@ pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) ->
     }
     for (resource, amount) in fuel_spent(&dispatch) {
         let player = game.players.get_mut(actor).expect("dispatch owner exists");
-        crate::unit_economy::spend_available(player, &resource, amount)
-            .expect("fuel was available");
+        crate::unit_economy::spend_available(player, resource, amount).expect("fuel was available");
         crate::resources::note_resource_owner_change(game, actor);
-        record_carbon_use(game, actor, &resource, amount, CarbonUsage::Building);
+        record_carbon_use(game, actor, resource, amount, CarbonUsage::Building);
     }
     let first_recipient = dispatch
         .generation
@@ -885,12 +884,17 @@ fn project_allowed_in_districts<'a, I: Iterator<Item = &'a District>>(
     }
 }
 /// Record fuel paid for railroad construction.
-pub fn record_resource_burn(game: &mut Game, actor: PlayerId, resource: &str, amount: i32) {
+pub fn record_resource_burn(game: &mut Game, actor: PlayerId, resource: ResourceKind, amount: i32) {
     record_carbon_use(game, actor, resource, amount, CarbonUsage::Route);
 }
 
 /// Record fuel paid for unit resource upkeep.
-pub fn record_unit_resource_burn(game: &mut Game, actor: PlayerId, resource: &str, amount: i32) {
+pub fn record_unit_resource_burn(
+    game: &mut Game,
+    actor: PlayerId,
+    resource: ResourceKind,
+    amount: i32,
+) {
     record_carbon_use(game, actor, resource, amount, CarbonUsage::Unit);
 }
 

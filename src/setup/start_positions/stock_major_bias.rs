@@ -335,6 +335,7 @@ fn fill_empty_lists(lists: &mut [Candidates], sites: &[PlotId]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::{
         hex::{OwnedRiverEdge, RiverFlow, RiverSide},
         ids::RiverId,
@@ -361,10 +362,10 @@ mod tests {
         let centered = at(&board, 9, 10);
         let outside = at(&board, 19, 10);
         let different = at(&board, 29, 10);
-        tile(&mut board, -7, 8).resource = Some("horses".into());
-        tile(&mut board, 9, 10).resource = Some("horses".into());
-        tile(&mut board, 22, 10).resource = Some("horses".into());
-        tile(&mut board, 29, 10).resource = Some("iron".into());
+        tile(&mut board, -7, 8).resource = Some(ResourceKind::Horses);
+        tile(&mut board, 9, 10).resource = Some(ResourceKind::Horses);
+        tile(&mut board, 22, 10).resource = Some(ResourceKind::Horses);
+        tile(&mut board, 29, 10).resource = Some(ResourceKind::Iron);
 
         let mut lists = [candidates(&[different, centered, outside, seam])];
         apply_category(
@@ -372,7 +373,7 @@ mod tests {
             &mut lists,
             0,
             Category::Resource,
-            &[Target::Bias(&StartBias::Resource("horses".into()))],
+            &[Target::Bias(&StartBias::Resource(ResourceKind::Horses))],
         );
         assert_eq!(lists[0], candidates(&[centered, seam]));
     }
@@ -502,7 +503,7 @@ mod tests {
         use StartBiasTier::One;
         let mut board = Board::new(60, 26, true, Plot::default());
         let sites = [0, 10, 20, 30].map(|q| at(&board, q, 12));
-        tile(&mut board, 0, 12).resource = Some("horses".into());
+        tile(&mut board, 0, 12).resource = Some(ResourceKind::Horses);
         tile(&mut board, 10, 12).feature = Some(Feature::Woods);
         tile(&mut board, 21, 12).terrain = Terrain::Desert;
         let riverbank = at(&board, 31, 12);
@@ -514,7 +515,7 @@ mod tests {
                 hills: None,
             },
             StartBias::Feature(Feature::Woods),
-            StartBias::Resource("horses".into()),
+            StartBias::Resource(ResourceKind::Horses),
         ]
         .map(|target| TieredStartBias { tier: One, target });
 

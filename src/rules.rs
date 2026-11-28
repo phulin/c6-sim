@@ -5,7 +5,6 @@ use crate::{
         Rule,
     },
     research::membership::Domains,
-    resources::ResourceTypeNames,
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -31,6 +30,7 @@ pub use compiled_civilizations::{
 };
 pub use compiled_districts::DistrictKind;
 pub use compiled_improvements::ImprovementKind;
+pub use compiled_resources::ResourceKind;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 pub(crate) use compiled_policies::{PolicyId, PolicyPrerequisites};
 pub use compiled_units::{UnitCatalog, UnitEntry};
@@ -53,14 +53,10 @@ impl<'r> DecisionRules<'r> {
         rules: &'r Ruleset,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
         research_domains: Domains,
-        resource_names: std::sync::Arc<ResourceTypeNames>,
         project_names: std::sync::Arc<compiled_projects::ProjectNames>,
     ) -> Self {
-        let construction = compiled_construction::CompiledConstruction::new(
-            rules,
-            research_domains,
-            resource_names,
-        );
+        let construction =
+            compiled_construction::CompiledConstruction::new(rules, research_domains);
         let districts = compiled_districts::CompiledDistricts::new(rules, &construction);
         let infrastructure =
             crate::civilization::infrastructure::CompiledInfrastructure::new(rules);
@@ -104,7 +100,7 @@ pub struct Ruleset {
     pub districts: stock_kinds::KindMap<DistrictKind, DistrictDef>,
     pub buildings: stock_kinds::KindMap<BuildingKind, BuildingDef>,
     pub improvements: stock_kinds::KindMap<ImprovementKind, ImprovementDef>,
-    pub resources: BTreeMap<Key, ResourceDef>,
+    pub resources: stock_kinds::KindMap<ResourceKind, ResourceDef>,
     pub governments: BTreeMap<Key, GovernmentDef>,
     pub policies: PolicyCatalog,
     pub wonders: stock_kinds::KindMap<WonderKind, WonderDef>,
@@ -196,7 +192,7 @@ impl Ruleset {
 pub struct Requirements {
     pub technology: Option<Key>,
     pub civic: Option<Key>,
-    pub resource: Option<Key>,
+    pub resource: Option<ResourceKind>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Domain {
@@ -723,7 +719,7 @@ pub struct ImprovementDef {
     pub housing_hundredths: i32,
     pub amenities: i32,
     pub valid_terrains: Vec<Terrain>,
-    pub valid_resources: Vec<Key>,
+    pub valid_resources: Vec<ResourceKind>,
     pub requires_hills: bool,
     pub requirements: Requirements,
 }

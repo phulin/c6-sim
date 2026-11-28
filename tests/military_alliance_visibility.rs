@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -491,7 +492,7 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
     let spy = add_unit(&mut sim.game, THIRD, "spy", ALLY_PLOT);
     let old_plot = PlotId(8);
     let new_plot = PlotId(13);
-    sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some("uranium".into());
+    sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some(ResourceKind::Uranium);
     let ally = sim.game.players.get_mut(ALLY).unwrap();
     ally.technologies.insert("combined_arms".into());
     let explored = PlotId(23);
@@ -542,9 +543,8 @@ fn renewing_and_moving_share_current_tiles_with_viewer_redaction() {
             .unwrap()
             .known_plot(ALLY_PLOT)
             .unwrap()
-            .resource
-            .as_deref(),
-        Some("uranium")
+            .resource,
+        Some(ResourceKind::Uranium)
     );
     assert!(visibility::unit_visible(
         &sim.rules, &sim.game, ALLY, concealed
@@ -594,7 +594,7 @@ fn terrain_publication_updates_visible_memory_with_dense_and_sparse_history() {
         );
         let before = sim.game.clone();
         sim.game.board.get_mut(PLAYER_PLOT).unwrap().terrain = Terrain::Plains;
-        sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some("uranium".into());
+        sim.game.board.get_mut(ALLY_PLOT).unwrap().resource = Some(ResourceKind::Uranium);
         sim.game.board.get_mut(THIRD_PLOT).unwrap().terrain = Terrain::Desert;
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
 

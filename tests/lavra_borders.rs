@@ -267,13 +267,13 @@ fn corporation_consumes_merchant_once_even_with_multiple_unused_charges() {
         player.known_cliff_edges.clear();
     }
     for tile in &mut sim.game.board.plots {
-        if tile.resource.as_deref() == Some("tea") {
+        if tile.resource == Some(ResourceKind::Tea) {
             tile.resource = None;
         }
     }
     for plot in &plots {
         let tile = sim.game.board.get_mut(*plot).unwrap();
-        tile.resource = Some("tea".into());
+        tile.resource = Some(ResourceKind::Tea);
         tile.improvement = Some(Improvement {
             kind: ImprovementKind::Plantation,
             pillaged: false,

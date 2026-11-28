@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
@@ -670,7 +671,7 @@ fn stock_revolt_can_use_a_legion_to_select_the_generic_swordsman() {
     let (mut sim, city) = pressured_city();
     let previous = sim.game.players.get_mut(OUTGOING).unwrap();
     previous.technologies.insert("iron_working".into());
-    previous.resources.insert("iron".into(), 20);
+    previous.resources.insert(ResourceKind::Iron, 20);
     assert_eq!(previous.civilization, "rome");
     assert!(
         c6_sim::query::can_produce(
@@ -709,7 +710,7 @@ fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
         previous.leader = "catherine_de_medici".into();
         previous.technologies.insert("iron_working".into());
         if iron > 0 {
-            previous.resources.insert("iron".into(), iron);
+            previous.resources.insert(ResourceKind::Iron, iron);
         }
 
         diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);

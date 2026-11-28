@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Simulator,
     rules::Ruleset,
@@ -7,7 +8,11 @@ use std::sync::Arc;
 
 fn fixture() -> Simulator {
     let mut rules = Ruleset::stock();
-    rules.resources.get_mut("diamonds").unwrap().amenity_cities = 1;
+    rules
+        .resources
+        .get_mut(ResourceKind::Diamonds)
+        .unwrap()
+        .amenity_cities = 1;
     let game = new_game(
         &rules,
         GameConfig {

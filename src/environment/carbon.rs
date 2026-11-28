@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::ResourceKind;
 
 const Q8: i64 = 256;
 
@@ -10,11 +11,11 @@ enum Fuel {
 }
 
 impl Fuel {
-    fn from_key(key: &str) -> Option<Self> {
+    fn from_resource(key: ResourceKind) -> Option<Self> {
         match key {
-            "coal" => Some(Self::Coal),
-            "oil" => Some(Self::Oil),
-            "uranium" => Some(Self::Uranium),
+            ResourceKind::Coal => Some(Self::Coal),
+            ResourceKind::Oil => Some(Self::Oil),
+            ResourceKind::Uranium => Some(Self::Uranium),
             _ => None,
         }
     }
@@ -186,11 +187,11 @@ fn mean_carbon_change(changes: &BTreeMap<PlayerId, i64>) -> i64 {
 pub(crate) fn record_carbon_use(
     game: &mut Game,
     actor: PlayerId,
-    resource: &str,
+    resource: ResourceKind,
     amount: i32,
     usage: CarbonUsage,
 ) {
-    let Some(fuel) = Fuel::from_key(resource).filter(|_| amount > 0) else {
+    let Some(fuel) = Fuel::from_resource(resource).filter(|_| amount > 0) else {
         return;
     };
     let Some(player) = game
@@ -216,8 +217,8 @@ pub(crate) fn record_carbon_use(
     });
 }
 
-pub(crate) fn is_carbon_fuel(resource: &str) -> bool {
-    Fuel::from_key(resource).is_some()
+pub(crate) fn is_carbon_fuel(resource: ResourceKind) -> bool {
+    Fuel::from_resource(resource).is_some()
 }
 
 pub(crate) fn record_carbon_payment(
@@ -227,7 +228,7 @@ pub(crate) fn record_carbon_payment(
     usage: CarbonUsage,
 ) {
     if let Some(payment) = payment {
-        record_carbon_use(game, actor, &payment.resource, payment.amount, usage);
+        record_carbon_use(game, actor, payment.resource, payment.amount, usage);
     }
 }
 
@@ -305,12 +306,30 @@ mod tests {
             let mut players = living_majors(&game).map(|(id, _)| id);
             (players.next().unwrap(), players.next().unwrap())
         };
-        record_carbon_use(&mut game, first, "uranium", 1, CarbonUsage::Building);
-        record_carbon_use(&mut game, second, "uranium", 1, CarbonUsage::Building);
+        record_carbon_use(
+            &mut game,
+            first,
+            ResourceKind::Uranium,
+            1,
+            CarbonUsage::Building,
+        );
+        record_carbon_use(
+            &mut game,
+            second,
+            ResourceKind::Uranium,
+            1,
+            CarbonUsage::Building,
+        );
         assert_eq!(world_carbon_footprint(&game), 0);
         assert_eq!(game.world.co2, 1536);
 
-        record_carbon_use(&mut game, second, "uranium", 2, CarbonUsage::Building);
+        record_carbon_use(
+            &mut game,
+            second,
+            ResourceKind::Uranium,
+            2,
+            CarbonUsage::Building,
+        );
         sequester_carbon(&mut game, first, 5_000);
         game.players.get_mut(second).unwrap().alive = false;
         let minor = game.players.insert(Player {
@@ -324,7 +343,13 @@ mod tests {
         assert_eq!(world_carbon_footprint(&game), -2);
         assert!(temperature_change(&game) < 0.0);
 
-        record_carbon_use(&mut game, first, "coal", i32::MAX, CarbonUsage::Building);
+        record_carbon_use(
+            &mut game,
+            first,
+            ResourceKind::Coal,
+            i32::MAX,
+            CarbonUsage::Building,
+        );
         assert_eq!(world_carbon_footprint(&game), i64::from(i32::MAX));
     }
 
@@ -333,7 +358,13 @@ mod tests {
         let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = living_majors(&game).next().unwrap().0;
-        record_carbon_use(&mut game, actor, "coal", 1000, CarbonUsage::Building);
+        record_carbon_use(
+            &mut game,
+            actor,
+            ResourceKind::Coal,
+            1000,
+            CarbonUsage::Building,
+        );
         for (size, units_per_degree) in [
             (MapSize::Duel, 500),
             (MapSize::Tiny, 1000),

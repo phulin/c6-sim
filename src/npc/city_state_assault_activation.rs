@@ -1,6 +1,7 @@
 //! Sequential City-State Military selection and its later operation start.
 
 use crate::model::BuildingKind;
+use crate::model::ResourceKind;
 use std::cell::OnceCell;
 
 use super::{
@@ -75,14 +76,14 @@ pub(crate) enum CaptureAssetsUnavailable {
     GreatWorks,
 }
 
-enum CaptureAsset<'a> {
-    Luxury(&'a str),
-    Strategic(&'a str),
+enum CaptureAsset {
+    Luxury(ResourceKind),
+    Strategic(ResourceKind),
 }
 
 fn additional_capture_value_q8(
     city: &KnownCity,
-    mut value_q8: impl FnMut(CaptureAsset<'_>) -> i32,
+    mut value_q8: impl FnMut(CaptureAsset) -> i32,
 ) -> Result<i32, CaptureAssetsUnavailable> {
     let assets = city
         .capture_assets
@@ -94,12 +95,14 @@ fn additional_capture_value_q8(
     Ok(assets
         .luxuries
         .iter()
-        .map(|resource| CaptureAsset::Luxury(resource.as_str()))
+        .copied()
+        .map(CaptureAsset::Luxury)
         .chain(
             assets
                 .strategics
                 .iter()
-                .map(|resource| CaptureAsset::Strategic(resource.as_str())),
+                .copied()
+                .map(CaptureAsset::Strategic),
         )
         .fold(0i32, |total, asset| total.saturating_add(value_q8(asset))))
 }
@@ -589,7 +592,7 @@ mod tests {
             self.sim.game.systems.npc.city_state_assaults.active(OWNER)
         }
 
-        fn add_resource(&mut self, plot: PlotId, kind: &str) {
+        fn add_resource(&mut self, plot: PlotId, kind: ResourceKind) {
             self.sim
                 .game
                 .cities
@@ -658,7 +661,7 @@ mod tests {
         f.end_turn();
         f.declare_war();
         let prior_capture_value = f.candidate().unwrap().capture_value_q8;
-        f.add_resource(RESOURCE, "diamonds");
+        f.add_resource(RESOURCE, ResourceKind::Diamonds);
         assert_eq!(
             additional_capture_value_q8(f.known_target().unwrap(), |_| unreachable!()),
             Ok(0)
@@ -674,7 +677,7 @@ mod tests {
                 .unwrap()
                 .luxuries
                 .iter()
-                .any(|kind| kind.as_str() == "diamonds")
+                .any(|kind| *kind == ResourceKind::Diamonds)
         );
         let active = f.active().unwrap();
         assert_eq!(active.target.city, f.target);
@@ -684,7 +687,7 @@ mod tests {
     #[test]
     fn restored_military_uses_prior_gold_and_current_building_yields_for_luxuries() {
         let mut f = Fixture::new(3);
-        f.add_resource(RESOURCE, "diamonds");
+        f.add_resource(RESOURCE, ResourceKind::Diamonds);
         f.discover_target();
         let rules = Arc::make_mut(&mut f.sim.rules);
         rules

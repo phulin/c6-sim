@@ -1,5 +1,6 @@
 //! Broad official identity catalog with bounded, public-documentation-based mechanics.
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
+use crate::model::ResourceKind;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
@@ -1993,7 +1994,7 @@ fn install_units(r: &mut Ruleset) {
         d.requirements = req(tech, civic);
         d.requirements.resource = inherited_resource;
         match id {
-            "rough_rider" | "keshig" => d.requirements.resource = Some("horses".into()),
+            "rough_rider" | "keshig" => d.requirements.resource = Some(ResourceKind::Horses),
             "digger"
             | "varu"
             | "toa"
@@ -2040,7 +2041,7 @@ fn install_units(r: &mut Ruleset) {
         match id {
             "hetairoi" => {
                 d.class = UnitClass::HeavyCavalry;
-                d.requirements.resource = Some("horses".into());
+                d.requirements.resource = Some(ResourceKind::Horses);
             }
             "maryannu_chariot_archer" | "saka_horse_archer" | "keshig" => {
                 d.class = UnitClass::Ranged

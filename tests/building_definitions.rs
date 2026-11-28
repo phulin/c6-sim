@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -172,7 +173,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
 
     let farm = PlotId(20);
     let tile = game.board.get_mut(farm).unwrap();
-    tile.resource = Some("wheat".into());
+    tile.resource = Some(ResourceKind::Wheat);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Farm,
         pillaged: false,
@@ -199,7 +200,7 @@ fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and
         .as_mut()
         .unwrap()
         .pillaged = false;
-    game.board.get_mut(farm).unwrap().resource = Some("iron".into());
+    game.board.get_mut(farm).unwrap().resource = Some(ResourceKind::Iron);
     assert_eq!(
         ordinary::ordinary_building_plot_yields(&rules, &game, city, farm).food,
         0

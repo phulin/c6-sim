@@ -169,15 +169,15 @@ pub(super) fn eligible_plot<'a>(
 
 pub(super) fn accepts_kind(kind: &ResourceKind, plot: &Plot) -> bool {
     use LandBonus::*;
-    let bonus = match kind.as_str() {
-        "bananas" => Bananas,
-        "cattle" => Cattle,
-        "copper" => Copper,
-        "deer" => Deer,
-        "rice" => Rice,
-        "sheep" => Sheep,
-        "stone" => Stone,
-        "wheat" => Wheat,
+    let bonus = match *kind {
+        ResourceKind::Bananas => Bananas,
+        ResourceKind::Cattle => Cattle,
+        ResourceKind::Copper => Copper,
+        ResourceKind::Deer => Deer,
+        ResourceKind::Rice => Rice,
+        ResourceKind::Sheep => Sheep,
+        ResourceKind::Stone => Stone,
+        ResourceKind::Wheat => Wheat,
         _ => return false,
     };
     accepts(bonus, plot)
@@ -268,14 +268,14 @@ pub(super) mod tests {
         assert_eq!(rng, expected);
 
         let types = [
-            ("sheep", 7, 5),
-            ("stone", 8, 12),
-            ("cattle", 1, 7),
-            ("deer", 4, 5),
-            ("copper", 2, 5),
-            ("wheat", 9, 12),
-            ("bananas", 0, 5),
-            ("rice", 6, 7),
+            (ResourceKind::Sheep, 7, 5),
+            (ResourceKind::Stone, 8, 12),
+            (ResourceKind::Cattle, 1, 7),
+            (ResourceKind::Deer, 4, 5),
+            (ResourceKind::Copper, 2, 5),
+            (ResourceKind::Wheat, 9, 12),
+            (ResourceKind::Bananas, 0, 5),
+            (ResourceKind::Rice, 6, 7),
         ];
         assert_eq!(land_bonuses.len(), 58);
         let quotas: BTreeMap<_, _> = budgets
@@ -284,10 +284,10 @@ pub(super) mod tests {
             .collect();
         let mut rest = land_bonuses.as_slice();
         for (kind, _, plots) in types {
-            assert_eq!(quotas[&ResourceKind::from(kind)], plots);
+            assert_eq!(quotas[&kind], plots);
             let (block, remaining) = rest.split_at(plots);
             for (plot, resource) in block {
-                assert_eq!(resource.as_str(), kind);
+                assert_eq!(*resource, kind);
                 assert_eq!(board.get(*plot).unwrap().resource.as_ref(), Some(resource));
             }
             rest = remaining;
@@ -300,7 +300,7 @@ pub(super) mod tests {
                 .flat_map(|(plot, resource)| {
                     let (_, native, _) = types
                         .iter()
-                        .find(|(kind, _, _)| *kind == resource.as_str())
+                        .find(|(kind, _, _)| *kind == *resource)
                         .unwrap();
                     plot.0.to_le_bytes().into_iter().chain([*native])
                 })

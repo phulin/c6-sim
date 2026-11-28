@@ -262,7 +262,7 @@ pub struct ConstructionFacts {
     #[serde(default)]
     pub own_wonders_in_progress: BTreeMap<WonderKind, CityId>,
     #[serde(default)]
-    pub revealed_resources: BTreeSet<Key>,
+    pub revealed_resources: BTreeSet<ResourceKind>,
     /// Public completion claim keys, without builder identities or locations.
     pub completed_wonders: BTreeSet<WonderKind>,
     pub completed_wonders_known: bool,
@@ -863,7 +863,6 @@ where
                 || {
                     def.requirements
                         .resource
-                        .as_deref()
                         .is_none_or(|key| super::has_resource(owner, key))
                 },
                 || content.available(ContentKind::Unit, key),
@@ -1057,14 +1056,14 @@ impl<'a> PlacementMap<'a> {
     fn resource_construction<'r>(
         &'r self,
         rules: &'r Ruleset,
-        kind: &ResourceKind,
+        kind: ResourceKind,
     ) -> Option<ResourceConstruction<'r>> {
         match self.resources {
             Some(resources) => resources.construction(kind),
             None => rules
                 .resources
-                .get(kind.as_str())
-                .map(ResourceConstruction::by_name),
+                .get(kind)
+                .map(ResourceConstruction::without_research_domain),
         }
     }
 
@@ -1850,7 +1849,7 @@ fn district_placement<'a>(
     check_feature_clearing(context, &technologies, preserve_feature, tile, uncertain)?;
     let resource = tile
         .and_then(|tile| tile.resource.as_ref())
-        .and_then(|key| map.resource_construction(rules, key));
+        .and_then(|key| map.resource_construction(rules, *key));
     require(
         check_tile(tile, |_| {
             resource.is_none_or(|resource| {
@@ -2180,13 +2179,13 @@ fn wonder_placement(
     require(
         check_tile(tile, |p| {
             p.resource.as_ref().is_none_or(|key| {
-                map.resource_construction(rules, key)
+                map.resource_construction(rules, *key)
                     .is_some_and(|resource| match resource.class {
                         ResourceClass::Bonus => resource.can_harvest(&technologies),
                         ResourceClass::Luxury => false,
                         ResourceClass::Strategic => {
                             resource.hidden_by_technology(&technologies)
-                                && !facts.revealed_resources.contains(key.as_str())
+                                && !facts.revealed_resources.contains(key)
                         }
                     })
             })
@@ -2287,13 +2286,16 @@ fn wonder_placement(
             AdjacentResource(k) => {
                 let may_be_masked = matches!(map.tiles, Tiles::Known { .. })
                     && match map.resources {
-                        Some(resources) => resources.construction_by_key(k),
-                        None => rules.resources.get(k).map(ResourceConstruction::by_name),
+                        Some(resources) => resources.construction(*k),
+                        None => rules
+                            .resources
+                            .get(*k)
+                            .map(ResourceConstruction::without_research_domain),
                     }
                     .is_some_and(|resource| resource.hidden_by_technology(&technologies));
                 map.any(adjacent.iter().copied(), |id| match map.tile(id) {
                     Some(p) if !may_be_masked || p.resource.is_some() => {
-                        Check::from(p.resource.as_deref() == Some(k))
+                        Check::from(p.resource == Some(*k))
                     }
                     _ => Check::Unknown,
                 })
@@ -4224,7 +4226,6 @@ mod tests {
         player_view::PlayerView,
         production::QueueEdit,
         research::membership::Domains,
-        resources::ResourceTypeNames,
         rules::{DecisionRules, compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
         setup::{GameConfig, new_game},
         visibility::refresh_visibility,
@@ -4626,8 +4627,8 @@ mod tests {
     fn managed_tile_clearing_candidates_and_commands_match_standalone() {
         use crate::congress::{ClearableFeature, Enactment, Resolution, Side, Target};
 
-        const BONUS: &str = "test_bonus";
-        const STRATEGIC: &str = "test_strategic";
+        const BONUS: ResourceKind = ResourceKind::Wheat;
+        const STRATEGIC: ResourceKind = ResourceKind::Iron;
         const HARVEST: &str = "test_harvest_without_definition";
         const REVEAL: &str = "test_reveal";
         const DISTRICT: DistrictKind = DistrictKind::Aerodrome;
@@ -4644,12 +4645,12 @@ mod tests {
         rules
             .technologies
             .insert(HARVEST.into(), rules.technologies[REVEAL].clone());
-        let mut bonus = rules.resources["wheat"].clone();
+        let mut bonus = rules.resources[ResourceKind::Wheat].clone();
         bonus.harvest.as_mut().unwrap().technology = HARVEST.into();
-        rules.resources.insert(BONUS.into(), bonus);
-        let mut strategic = rules.resources["iron"].clone();
+        rules.resources.insert(BONUS, bonus);
+        let mut strategic = rules.resources[ResourceKind::Iron].clone();
         strategic.reveal_technology = Some(REVEAL.into());
-        rules.resources.insert(STRATEGIC.into(), strategic);
+        rules.resources.insert(STRATEGIC, strategic);
         rules.districts.insert(
             DISTRICT,
             DistrictDef {
@@ -4711,7 +4712,7 @@ mod tests {
 
         #[derive(Clone, Copy, Debug)]
         struct Case {
-            resource: Option<&'static str>,
+            resource: Option<ResourceKind>,
             feature: Option<Feature>,
             technologies: &'static [&'static str],
             congress: bool,
@@ -4784,7 +4785,7 @@ mod tests {
                 ..hidden
             },
             Case {
-                resource: Some("uninstalled_deposit"),
+                resource: Some(ResourceKind::Cosmetics),
                 denials: [None, Some(WONDER_RESOURCE)],
                 ..clear
             },
@@ -4797,7 +4798,7 @@ mod tests {
             let mut game = sim.game.clone();
             *game.board.get_mut(site).unwrap() = Plot {
                 feature: case.feature,
-                resource: case.resource.map(ResourceKind::from),
+                resource: case.resource,
                 owner: (!case.unowned).then_some(actor),
                 ..Default::default()
             };
@@ -4821,13 +4822,12 @@ mod tests {
                     .revealed_resources
                     .entry(actor)
                     .or_default()
-                    .insert(STRATEGIC.into());
+                    .insert(STRATEGIC);
             }
             refresh_visibility(&sim.rules, &mut game);
             if case.fogged {
                 game.players.get_mut(actor).unwrap().visible.remove(&site);
             }
-            game.bind_resource_types(&sim.rules);
 
             for ((category, item), denial) in specs.iter().zip(case.denials) {
                 let named = PlayerView::new(&sim.rules, &game).unwrap();
@@ -4943,7 +4943,6 @@ mod tests {
                 rules,
                 UnitTypeNames::new(rules),
                 Domains::new(rules),
-                ResourceTypeNames::new(rules),
                 ProjectNames::new(rules),
             );
             let named = PlayerView::new(rules, &game).unwrap();
@@ -5322,7 +5321,7 @@ mod tests {
                     cost: 100,
                     district,
                     start_resource: (key == missing).then(|| ResourcePayment {
-                        resource: "iron".into(),
+                        resource: ResourceKind::Iron,
                         amount: 1,
                     }),
                     ..Default::default()
@@ -5361,7 +5360,6 @@ mod tests {
             rules,
             UnitTypeNames::new(rules),
             Domains::new(rules),
-            ResourceTypeNames::new(rules),
             ProjectNames::new(rules),
         );
         for (project, actual, status, pillaged, available) in [
@@ -5425,7 +5423,7 @@ mod tests {
                 .get(actor)
                 .unwrap()
                 .resources
-                .contains_key("silk")
+                .contains_key(ResourceKind::Silk)
         );
         let c = sim.game.cities.get_mut(city).unwrap();
         c.production = Some(Production::Unit(UnitOrder::new(
@@ -5437,15 +5435,15 @@ mod tests {
             Production::Project("launch_moon_landing".into()),
         ]
         .into();
-        sim.game.board.get_mut(c.plot).unwrap().resource = Some("silk".into());
+        sim.game.board.get_mut(c.plot).unwrap().resource = Some(ResourceKind::Silk);
         let rules = Arc::make_mut(&mut sim.rules);
         rules
             .units
             .get_mut("builder")
             .unwrap()
             .requirements
-            .resource = Some("silk".into());
-        rules.units.get_mut("scout").unwrap().requirements.resource = Some("silk".into());
+            .resource = Some(ResourceKind::Silk);
+        rules.units.get_mut("scout").unwrap().requirements.resource = Some(ResourceKind::Silk);
         rules.units.get_mut("warrior").unwrap().upgrades_to = Some("scout".into());
         let builder = Production::Unit("builder".into());
         let queue = |edit| Command::EditProductionQueue { city, edit };
@@ -5501,14 +5499,15 @@ mod tests {
         let (mut sim, actor, city) = founded_city(Ruleset::stock());
         let plot = sim.game.cities.get(city).unwrap().plot;
         let rules = Arc::make_mut(&mut sim.rules);
-        rules.units.get_mut("scout").unwrap().requirements.resource = Some("silk".into());
+        rules.units.get_mut("scout").unwrap().requirements.resource = Some(ResourceKind::Silk);
         rules
             .buildings
             .get_mut(BuildingKind::Monument)
             .unwrap()
             .requirements
-            .resource = Some("iron".into());
-        let permit = "custom_permit";
+            .resource = Some(ResourceKind::Iron);
+        let permit = ResourceKind::Copper;
+        rules.resources.remove(permit);
         let project = "custom_resource_project";
         assert!(!rules.resources.contains_key(permit));
         rules.projects.insert(
@@ -5516,18 +5515,16 @@ mod tests {
             crate::rules::ProjectDef {
                 cost: 6_000,
                 requirements: Requirements {
-                    resource: Some(permit.into()),
+                    resource: Some(permit),
                     ..Requirements::default()
                 },
                 ..crate::rules::ProjectDef::default()
             },
         );
-        let resource_names = sim.game.bind_resource_types(rules);
         let compiled = DecisionRules::new(
             rules,
             UnitTypeNames::new(rules),
             Domains::new(rules),
-            resource_names,
             ProjectNames::new(rules),
         );
         let commands = [
@@ -5542,15 +5539,16 @@ mod tests {
             (false, None, None),
         ] {
             let player = sim.game.players.get_mut(actor).unwrap();
-            assert!(!player.resources.contains_key("silk"));
-            for (key, stock) in [("iron", iron), (permit, custom_stock)] {
+            assert!(!player.resources.contains_key(ResourceKind::Silk));
+            for (key, stock) in [(ResourceKind::Iron, iron), (permit, custom_stock)] {
                 if let Some(stock) = stock {
-                    player.resources.insert(key.into(), stock);
+                    player.resources.insert(key, stock);
                 } else {
                     player.resources.remove(key);
                 }
             }
-            sim.game.board.get_mut(plot).unwrap().resource = connected_silk.then(|| "silk".into());
+            sim.game.board.get_mut(plot).unwrap().resource =
+                connected_silk.then_some(ResourceKind::Silk);
 
             let available = [
                 connected_silk,

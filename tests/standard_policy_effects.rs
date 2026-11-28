@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, GameConfig, Simulator, content::stock_ruleset, diplomacy, environment, ids::*,
     model::*, ordinary_content, setup::new_game, unit_economy, visibility,
@@ -160,19 +161,19 @@ fn aerospace_contractors_supplies_power_and_aluminum_for_operational_spaceports(
     sim.game.players.get_mut(actor).unwrap().cities.push(city);
     assert_eq!(environment::renewable_power(&sim.rules, &sim.game, city), 0);
     assert_eq!(
-        unit_economy::resource_income(&sim.rules, &sim.game, actor).get("aluminum"),
+        unit_economy::resource_income(&sim.rules, &sim.game, actor).get(&ResourceKind::Aluminum),
         None
     );
     slot(&mut sim, &["future_victory_science"]);
     assert_eq!(environment::renewable_power(&sim.rules, &sim.game, city), 3);
     assert_eq!(
-        unit_economy::resource_income(&sim.rules, &sim.game, actor)["aluminum"],
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)[&ResourceKind::Aluminum],
         3
     );
     sim.game.districts.get_mut(spaceport).unwrap().pillaged = true;
     assert_eq!(environment::renewable_power(&sim.rules, &sim.game, city), 0);
     assert_eq!(
-        unit_economy::resource_income(&sim.rules, &sim.game, actor).get("aluminum"),
+        unit_economy::resource_income(&sim.rules, &sim.game, actor).get(&ResourceKind::Aluminum),
         None
     );
 }

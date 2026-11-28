@@ -1,3 +1,4 @@
+use crate::model::ResourceKind;
 use super::{
     StartPosition, deposit,
     stock_candidates::{CandidateGrade, FallbackGrade, RegionBounds, StockMajorStartCandidates},
@@ -17,7 +18,11 @@ use std::collections::BTreeMap;
 
 // Native compass order starts at northeast.
 const DIRECTIONS: [usize; 6] = [5, 0, 1, 2, 3, 4];
-const PRODUCTION_BONUSES: [&str; 3] = ["copper", "deer", "stone"];
+const PRODUCTION_BONUSES: [ResourceKind; 3] = [
+    ResourceKind::Copper,
+    ResourceKind::Deer,
+    ResourceKind::Stone,
+];
 
 /// Select Ancient Era major sites in region visit order.
 pub(super) fn select_major_sites(
@@ -146,7 +151,7 @@ fn add_production_bonus(
 
         // Each on-map neighbor consumes a complete fresh shuffle, even when occupied.
         let mut available = PRODUCTION_BONUSES;
-        let shuffled: [&str; 3] = std::array::from_fn(|position| {
+        let shuffled: [ResourceKind; 3] = std::array::from_fn(|position| {
             let remaining = available.len() - position;
             let picked = rng.native_below(remaining as u16) as usize;
             let resource = available[picked];
@@ -166,18 +171,18 @@ fn add_production_bonus(
             .into_iter()
             .find(|&resource| accepts(resource, tile))
         {
-            board.get_mut(plot).unwrap().resource = Some(resource.into());
+            board.get_mut(plot).unwrap().resource = Some(resource);
             return;
         }
     }
 }
 
-fn accepts(resource: &str, tile: &Plot) -> bool {
+fn accepts(resource: ResourceKind, tile: &Plot) -> bool {
     match (resource, tile.feature) {
-        ("deer", Some(Feature::Woods)) => true,
-        ("deer", None) => tile.terrain == Terrain::Tundra,
-        ("stone", None) => tile.terrain == Terrain::Grassland,
-        ("copper", None) => tile.hills && is_passable_land(tile),
+        (ResourceKind::Deer, Some(Feature::Woods)) => true,
+        (ResourceKind::Deer, None) => tile.terrain == Terrain::Tundra,
+        (ResourceKind::Stone, None) => tile.terrain == Terrain::Grassland,
+        (ResourceKind::Copper, None) => tile.hills && is_passable_land(tile),
         _ => false,
     }
 }
@@ -266,8 +271,8 @@ mod tests {
         assert_eq!(board.get(PlotId(732)).unwrap().resource, None);
         assert_eq!(board.get(PlotId(502)).unwrap().resource, None);
         assert_eq!(
-            board.get(PlotId(459)).unwrap().resource.as_deref(),
-            Some("copper")
+            board.get(PlotId(459)).unwrap().resource,
+            Some(ResourceKind::Copper)
         );
     }
 
@@ -430,9 +435,9 @@ mod tests {
 
         let mut expected_board = board.clone();
         let bananas = &mut expected_board.get_mut(western_site).unwrap().resource;
-        assert_eq!(bananas.take().as_deref(), Some("bananas"));
+        assert_eq!(bananas.take(), Some(ResourceKind::Bananas));
         let stone = &mut expected_board.get_mut(PlotId(721)).unwrap().resource;
-        assert_eq!(stone.replace("stone".into()), None);
+        assert_eq!(stone.replace(ResourceKind::Stone), None);
 
         assert_eq!(
             select_major_sites(
@@ -533,7 +538,7 @@ mod tests {
         // Only the Tundra candidate touches freshwater. A more fertile luxury fallback comes first.
         let east = ring(&board, plots[2])[1];
         assert!(board.set_river(plots[2], east, true));
-        board.get_mut(plots[1]).unwrap().resource = Some("diamonds".into());
+        board.get_mut(plots[1]).unwrap().resource = Some(ResourceKind::Diamonds);
         assert_eq!(select(&board), Some((plots[2], CandidateGrade::Full)));
     }
 
@@ -544,8 +549,8 @@ mod tests {
         let wonders = BTreeMap::new();
         let western_center = at(&board, 8, 10);
         let eastern_center = at(&board, 12, 10);
-        board.get_mut(western_center).unwrap().resource = Some("rice".into());
-        board.get_mut(eastern_center).unwrap().resource = Some("diamonds".into());
+        board.get_mut(western_center).unwrap().resource = Some(ResourceKind::Rice);
+        board.get_mut(eastern_center).unwrap().resource = Some(ResourceKind::Diamonds);
         let west_of_center = at(&board, 7, 10);
         assert!(board.set_river(western_center, west_of_center, true));
 
@@ -577,8 +582,8 @@ mod tests {
         );
         assert_eq!(rng, initial_rng);
         assert_eq!(
-            board.get(western_center).unwrap().resource.as_deref(),
-            Some("rice")
+            board.get(western_center).unwrap().resource,
+            Some(ResourceKind::Rice)
         );
 
         // With only the first region requested, the same western plot passes admission.
@@ -607,7 +612,7 @@ mod tests {
         let eastern_site = at(&board, 12, 10);
         let western_center = at(&board, 8, 10);
         let western_neighbor = at(&board, 11, 10);
-        board.get_mut(eastern_site).unwrap().resource = Some("rice".into());
+        board.get_mut(eastern_site).unwrap().resource = Some(ResourceKind::Rice);
         let east = at(&board, 13, 10);
         assert!(board.set_river(eastern_site, east, true));
 
@@ -653,8 +658,8 @@ mod tests {
         );
         assert_eq!(board.get(eastern_site).unwrap().resource, None);
         assert_eq!(
-            board.get(western_neighbor).unwrap().resource.as_deref(),
-            Some("stone")
+            board.get(western_neighbor).unwrap().resource,
+            Some(ResourceKind::Stone)
         );
     }
 
@@ -663,8 +668,8 @@ mod tests {
         let mut board = Board::new(9, 9, false, Plot::default());
         let site = at(&board, 4, 4);
         let [ne, east, se, sw, west, nw] = ring(&board, site);
-        board.get_mut(site).unwrap().resource = Some("rice".into());
-        board.get_mut(ne).unwrap().resource = Some("rice".into());
+        board.get_mut(site).unwrap().resource = Some(ResourceKind::Rice);
+        board.get_mut(ne).unwrap().resource = Some(ResourceKind::Rice);
         *board.get_mut(east).unwrap() = Plot {
             terrain: Terrain::Plains,
             hills: true,
@@ -702,7 +707,7 @@ mod tests {
 
         // Four Production qualifies despite the Mountain's Hills and the two
         // productive Plains. The restored seven Food does not spend a draw.
-        board.get_mut(ne).unwrap().resource = Some("rice".into());
+        board.get_mut(ne).unwrap().resource = Some(ResourceKind::Rice);
         board.get_mut(se).unwrap().feature = None;
         board.get_mut(west).unwrap().terrain = Terrain::Tundra;
         assert_eq!(expected.native_below(6), 4);
@@ -711,7 +716,7 @@ mod tests {
         }
         adjust_full_site(&mut board, &rules, &wonders, site, &[], &mut rng);
         assert_eq!(rng, expected);
-        assert_eq!(board.get(west).unwrap().resource.as_deref(), Some("deer"));
+        assert_eq!(board.get(west).unwrap().resource, Some(ResourceKind::Deer));
     }
 
     #[test]
@@ -719,9 +724,9 @@ mod tests {
         let mut board = Board::new(9, 9, false, Plot::default());
         let site = at(&board, 4, 4);
         let [_, _, _, _, west, nw] = ring(&board, site);
-        board.get_mut(site).unwrap().resource = Some("stone".into());
+        board.get_mut(site).unwrap().resource = Some(ResourceKind::Stone);
         let occupied = board.get_mut(west).unwrap();
-        occupied.resource = Some("copper".into());
+        occupied.resource = Some(ResourceKind::Copper);
         occupied.hills = true;
         board.get_mut(nw).unwrap().hills = true;
         let mut rng = Rng::stock_gameplay(0);
@@ -746,9 +751,12 @@ mod tests {
         assert_eq!(rng, expected);
         let deposits: Vec<_> = board
             .ids()
-            .filter_map(|plot| Some((plot, board.get(plot)?.resource.as_deref()?)))
+            .filter_map(|plot| Some((plot, board.get(plot)?.resource?)))
             .collect();
-        assert_eq!(deposits, [(west, "copper"), (nw, "stone")]);
+        assert_eq!(
+            deposits,
+            [(west, ResourceKind::Copper), (nw, ResourceKind::Stone)]
+        );
     }
 
     #[test]

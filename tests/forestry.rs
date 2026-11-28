@@ -1,5 +1,6 @@
 //! Public-documentation-based approximate forestry profile, not native parity.
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
@@ -121,7 +122,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
             4 => sim.game.board.get_mut(plot).unwrap().owner = None,
             5 => sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Snow,
             6 => sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods),
-            7 => sim.game.board.get_mut(plot).unwrap().resource = Some("wheat".into()),
+            7 => sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Wheat),
             8 => {
                 sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
                     kind: ImprovementKind::Farm,
@@ -153,7 +154,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
 #[test]
 fn hidden_resources_use_revealed_policy_and_last_charge_uses_normal_lifecycle() {
     let (mut sim, actor, _, builder, plot) = fixture();
-    sim.game.board.get_mut(plot).unwrap().resource = Some("uranium".into());
+    sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Uranium);
     sim.game.board.get_mut(plot).unwrap().road = c6_sim::RouteTier::Ancient;
     sim.game.units.get_mut(builder).unwrap().charges = 1;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -173,7 +174,7 @@ fn hidden_resources_use_revealed_policy_and_last_charge_uses_normal_lifecycle() 
             .contains(&builder)
     );
     let t = sim.game.board.get(plot).unwrap();
-    assert_eq!(t.resource.as_deref(), Some("uranium"));
+    assert_eq!(t.resource, Some(ResourceKind::Uranium));
     assert_eq!(t.road, c6_sim::RouteTier::Ancient);
     assert_eq!(t.feature, Some(Feature::Woods));
     assert_eq!(t.original_vegetation, OriginalVegetation::Absent);

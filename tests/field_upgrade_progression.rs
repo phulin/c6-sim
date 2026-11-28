@@ -6,6 +6,7 @@ mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use super::city_state_opening::found_city_state_capital;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, GameConfig, MovementPoints, Simulator,
     civilization::{CivilizationSelection, ContentKind, UniqueContent},
@@ -80,9 +81,9 @@ fn fixture() -> (Simulator, PlayerId, UnitId) {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.gold.set_cents(1_000_000);
     player.resources.extend([
-        ("iron".into(), 100),
-        ("niter".into(), 100),
-        ("oil".into(), 100),
+        (ResourceKind::Iron, 100),
+        (ResourceKind::Niter, 100),
+        (ResourceKind::Oil, 100),
     ]);
     let city = player.cities[0];
     let unit = player
@@ -129,7 +130,7 @@ fn unfounded_maori_upgrade_fixture() -> (Simulator, PlayerId, UnitId, UnitId) {
     player.met.insert(city_state);
     player.envoys.insert(city_state, 3);
     player.gold.set_cents(100_000);
-    player.resources.insert("iron".into(), 40);
+    player.resources.insert(ResourceKind::Iron, 40);
     let starting_unit = |kind| {
         player
             .units
@@ -409,18 +410,18 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
         assert_eq!(option.target, "man_at_arms");
         let quote = option.quote;
         let materials = quote.resource.unwrap();
-        assert_eq!(materials.resource, "iron");
+        assert_eq!(materials.resource, ResourceKind::Iron);
         assert!(quote.gold > 0 && materials.amount > 0);
         let player = sim.game.players.get(actor).unwrap();
         let funds = player.gold.cents();
-        let iron = player.resources["iron"];
+        let iron = player.resources[ResourceKind::Iron];
         let report = sim.execute(actor, command).unwrap();
 
         let player = sim.game.players.get(actor).unwrap();
         assert_eq!(player.alive, !last_unit);
         assert_eq!(player.gold.cents(), funds - quote.gold);
         assert_eq!(
-            player.resources["iron"],
+            player.resources[ResourceKind::Iron],
             if destination == Some(origin) {
                 iron - materials.amount
             } else {
@@ -609,7 +610,7 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
         }
         let player = sim.game.players.get_mut(actor).unwrap();
         player.discovered = [origin, landing].into();
-        player.resources.insert("niter".into(), 19);
+        player.resources.insert(ResourceKind::Niter, 19);
         let funds = player.gold.cents();
 
         let command = Command::UpgradeUnit { unit: quadrireme };
@@ -624,7 +625,7 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("niter".into(), 20);
+            .insert(ResourceKind::Niter, 20);
         let option = sim
             .player_view()
             .unwrap()
@@ -633,7 +634,10 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
         assert_eq!(option.target, "frigate");
         assert_eq!(option.quote.gold, 33_000);
         let material = option.quote.resource.unwrap();
-        assert_eq!((material.resource.as_str(), material.amount), ("niter", 20));
+        assert_eq!(
+            (material.resource, material.amount),
+            (ResourceKind::Niter, 20)
+        );
 
         let report = sim.execute(actor, command).unwrap();
         let frigate = reported_replacement(&report.events, quadrireme);
@@ -641,7 +645,11 @@ fn stock_naval_upgrade_collects_materials_only_on_city_governed_landing() {
         assert_eq!(player.alive, !defeat_owner);
         assert_eq!(player.gold.cents(), funds - 33_000);
         assert_eq!(
-            player.resources.get("niter").copied().unwrap_or_default(),
+            player
+                .resources
+                .get(ResourceKind::Niter)
+                .copied()
+                .unwrap_or_default(),
             if defeat_owner { 20 } else { 0 }
         );
         assert_eq!(
@@ -747,11 +755,11 @@ fn stock_field_upgrade_does_not_collect_materials_when_its_requested_plot_is_imp
         .unwrap()
         .quote;
     let materials = quote.resource.unwrap();
-    assert_eq!(materials.resource, "iron");
+    assert_eq!(materials.resource, ResourceKind::Iron);
     assert!(materials.amount > 0);
     let player = sim.game.players.get(actor).unwrap();
     let funds = player.gold.cents();
-    let iron = player.resources["iron"];
+    let iron = player.resources[ResourceKind::Iron];
     let report = sim
         .execute(actor, Command::UpgradeUnit { unit: warrior })
         .unwrap();
@@ -760,7 +768,7 @@ fn stock_field_upgrade_does_not_collect_materials_when_its_requested_plot_is_imp
     let player = sim.game.players.get(actor).unwrap();
     assert!(player.alive);
     assert_eq!(player.gold.cents(), funds - quote.gold);
-    assert_eq!(player.resources["iron"], iron);
+    assert_eq!(player.resources[ResourceKind::Iron], iron);
     assert!(!sim.game.units.contains(successor));
     let state = serde_json::to_value(&sim.game).unwrap();
     assert_eq!(
@@ -784,7 +792,7 @@ fn city_state_actor_waives_strategic_cost_but_its_suzerain_pays() {
     let major_player = sim.game.players.get_mut(major).unwrap();
     major_player.met.insert(state);
     major_player.envoys.insert(state, 3);
-    major_player.resources.remove("iron");
+    major_player.resources.remove(ResourceKind::Iron);
     unlock(&mut sim, major, &["swordsman"]);
     refresh_visibility(&sim.rules, &mut sim.game);
     assert_eq!(c6_sim::diplomacy::suzerain(&sim.game, state), Some(major));
@@ -823,7 +831,7 @@ fn stock_strategic_payment_uses_governing_city_territory() {
         .resource_cost
         .as_mut()
         .unwrap()
-        .resource = "oil".into();
+        .resource = ResourceKind::Oil;
     let city = sim.game.players.get(actor).unwrap().cities[0];
     let governing_city = sim.game.cities.get(city).unwrap();
     let plot = governing_city
@@ -846,7 +854,7 @@ fn stock_strategic_payment_uses_governing_city_territory() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("oil".into(), stock);
+        .insert(ResourceKind::Oil, stock);
     rejects_atomically(&mut sim, actor, unit, "strategic stock");
 
     // Keep the friendly border while removing its governing city assignment.
@@ -867,7 +875,10 @@ fn stock_strategic_payment_uses_governing_city_territory() {
 
     let footprint = c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor);
     upgrade_replacement::upgrade(&mut sim, actor, unit);
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], stock);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
+        stock
+    );
     assert_eq!(
         c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
         footprint
@@ -1244,8 +1255,8 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
         );
         let payment = quote.resource.unwrap();
         assert_eq!(
-            sim.game.players.get(actor).unwrap().resources[&payment.resource],
-            player.resources[&payment.resource] - payment.amount
+            sim.game.players.get(actor).unwrap().resources[payment.resource],
+            player.resources[payment.resource] - payment.amount
         );
         assert_eq!(sim.game.rng, rng);
         let levy = &sim.game.systems.diplomacy.levies[0];
@@ -1298,7 +1309,7 @@ fn final_funding_failure_does_not_fall_back_or_mutate_pending_quests() {
     assert_eq!(sim.game.units.get(unit).unwrap().kind, "musketman");
     assert_eq!(sim.game.players.get(actor).unwrap().gold.cents(), 0);
     assert_eq!(
-        sim.game.players.get(actor).unwrap().resources[&payment.resource],
+        sim.game.players.get(actor).unwrap().resources[payment.resource],
         0
     );
 }

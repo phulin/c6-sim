@@ -1,3 +1,4 @@
+use crate::model::ResourceKind;
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
@@ -152,7 +153,7 @@ pub(super) enum PreparedAction<'r, C> {
         plan: crate::unit_economy::UpgradePlan<'r>,
     },
     Work(workers::Plan),
-    Harvest(harvest::Plan<'r>),
+    Harvest(harvest::Plan),
     RemoveImprovement(harvest::RemovalPlan),
     Espionage(crate::espionage::Plan),
     ResolveCapturedCity(capture::Plan),
@@ -1915,12 +1916,11 @@ pub(super) fn construction_effects(
         ImprovementKind::OilWell | ImprovementKind::OffshoreOilRig => {
             Some(Historical::OilWellBuilt)
         }
-        ImprovementKind::Mine if tile.resource.is_some() => match tile.resource.as_deref().unwrap()
-        {
-            "iron" => Some(Historical::IronMineBuilt),
-            "niter" => Some(Historical::NiterMineBuilt),
-            "coal" => Some(Historical::CoalMineBuilt),
-            "aluminum" => Some(Historical::AluminumMineBuilt),
+        ImprovementKind::Mine if tile.resource.is_some() => match tile.resource.unwrap() {
+            ResourceKind::Iron => Some(Historical::IronMineBuilt),
+            ResourceKind::Niter => Some(Historical::NiterMineBuilt),
+            ResourceKind::Coal => Some(Historical::CoalMineBuilt),
+            ResourceKind::Aluminum => Some(Historical::AluminumMineBuilt),
             _ => None,
         },
         _ => None,
@@ -2112,7 +2112,7 @@ fn apply_field_upgrade(
             .get_mut(old.owner)
             .unwrap()
             .resources
-            .deduct_clamped(&payment.resource, payment.amount);
+            .deduct_clamped(payment.resource, payment.amount);
         record_upgrade_materials(game, old.owner, Some(&payment));
     }
     crate::tactics::on_unit_created(rules, game, id);
@@ -3416,7 +3416,7 @@ pub(super) fn complete_production(
                     game.remove_improvement(plot);
                     let tile = game.board.get_mut(plot).unwrap();
                     tile.district = Some(id);
-                    if tile.resource.as_deref().is_some_and(|key| {
+                    if tile.resource.is_some_and(|key| {
                         rules.resources.get(key).is_some_and(|resource| {
                             resource.class == crate::rules::ResourceClass::Bonus
                         })

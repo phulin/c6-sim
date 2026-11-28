@@ -583,7 +583,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![
                 Land,
                 AdjacentBuilding(BuildingKind::Market),
-                AdjacentResource("cattle".into()),
+                AdjacentResource(ResourceKind::Cattle),
             ],
             amenities: 0,
             effects: vec![],
@@ -715,7 +715,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Land, Hills, Terrain(crate::model::Terrain::Desert)],
             amenities: 0,
-            effects: vec![Resource("iron".into(), 6)],
+            effects: vec![Resource(ResourceKind::Iron, 6)],
             modifier_rules: vec![Rule {
                 recipient: RecipientKind::City,
                 conditions: vec![
@@ -1041,7 +1041,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             cost: 18000,
             technology: Some("astrology"),
             civic: None,
-            placement: vec![Land, Flat, AdjacentResource("stone".into())],
+            placement: vec![Land, Flat, AdjacentResource(ResourceKind::Stone)],
             amenities: 0,
             effects: vec![ProphetFoundingSite],
             modifier_rules: vec![local_city_modifier(vec![Add(Value::Faith(200))])],

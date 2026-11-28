@@ -130,7 +130,7 @@ pub(crate) fn place_wonder(
     if !crate::query::is_water(tile) {
         tile.upgrade_route(road);
     }
-    if tile.resource.as_deref().is_some_and(|key| {
+    if tile.resource.is_some_and(|key| {
         rules
             .resources
             .get(key)

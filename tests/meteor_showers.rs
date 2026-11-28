@@ -1,4 +1,5 @@
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use std::sync::Arc;
@@ -169,7 +170,7 @@ fn impact_preserves_units_and_terrain_and_keeps_neutral_sites_separate() {
     let unit = add(&mut sim, "scout", SITE);
     sim.game.units.get_mut(unit).unwrap().hp = 54;
     let tile = sim.game.board.get_mut(SITE).unwrap();
-    tile.resource = Some("iron".into());
+    tile.resource = Some(ResourceKind::Iron);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: false,
@@ -184,7 +185,7 @@ fn impact_preserves_units_and_terrain_and_keeps_neutral_sites_separate() {
     let tile = sim.game.board.get(SITE).unwrap();
     assert!(tile.improvement.is_none());
     assert_eq!(tile.terrain, Terrain::Grassland);
-    assert_eq!(tile.resource.as_deref(), Some("iron"));
+    assert_eq!(tile.resource, Some(ResourceKind::Iron));
     assert_eq!(tile.road, RouteTier::Ancient);
     assert_eq!(sim.game.units.get(unit).unwrap().hp, 54);
     assert_eq!(sim.game.units.get(unit).unwrap().experience, 0);
@@ -287,7 +288,14 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.technologies.insert("stirrups".into());
     player.technologies.insert("combustion".into());
-    assert_eq!(player.resources.get("oil").copied().unwrap_or_default(), 0);
+    assert_eq!(
+        player
+            .resources
+            .get(ResourceKind::Oil)
+            .copied()
+            .unwrap_or_default(),
+        0
+    );
     strike(&mut sim, BEYOND);
     move_unit(&mut sim, builder, BEYOND);
     let tanks = cavalry(&sim.game, "tank");
@@ -298,7 +306,7 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     assert!(sim.game.systems.civilization.units[&granted].resource_exempt);
     let ordinary = add(&mut sim, "tank", at(7, 7));
     unit_economy::settle_resources(&sim.rules, &mut sim.game, ACTOR);
-    let oil = &sim.game.systems.unit_economy.upkeep[&ACTOR]["oil"];
+    let oil = &sim.game.systems.unit_economy.upkeep[&ACTOR][&ResourceKind::Oil];
     assert_eq!(oil.demand, 1);
     assert_eq!(oil.paid, 0);
     assert_eq!(oil.units, [granted, ordinary].into());

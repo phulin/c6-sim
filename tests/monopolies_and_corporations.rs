@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -107,13 +108,13 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     tile.hills = false;
     vegetation_fixture::clear_feature(tile);
     for tile in &mut sim.game.board.plots {
-        if tile.resource.as_deref() == Some("tea") {
+        if tile.resource == Some(ResourceKind::Tea) {
             tile.resource = None;
         }
     }
     for plot in [site, vacant, deposit] {
         let tile = sim.game.board.get_mut(plot).unwrap();
-        tile.resource = Some("tea".into());
+        tile.resource = Some(ResourceKind::Tea);
         tile.improvement = (plot != vacant).then(|| Improvement {
             kind: ImprovementKind::Plantation,
             pillaged: false,

@@ -1,4 +1,5 @@
 //! Military Engineer work and recruitment through the external-policy contract.
+use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
@@ -18,12 +19,12 @@ use std::sync::Arc;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 
-fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
+fn fixture(resource: ResourceKind) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     fixture_with_worker(resource, "military_engineer")
 }
 
 fn fixture_with_worker(
-    resource: &str,
+    resource: ResourceKind,
     kind: &str,
 ) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let (mut sim, actor, city, builder, plot) = adjacent_worker(
@@ -31,7 +32,7 @@ fn fixture_with_worker(
         2,
         Plot {
             terrain: Terrain::Grassland,
-            resource: Some(resource.into()),
+            resource: Some(resource),
             ..Default::default()
         },
     );
@@ -54,7 +55,7 @@ fn command(builder: UnitId, city: CityId) -> Command {
     }
 }
 
-fn amount(sim: &Simulator, actor: PlayerId, resource: &str) -> i32 {
+fn amount(sim: &Simulator, actor: PlayerId, resource: ResourceKind) -> i32 {
     let progress =
         city_economy::research_progress_percent(&sim.rules, sim.game.players.get(actor).unwrap());
     sim.rules.resources[resource]
@@ -76,7 +77,7 @@ fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) {
 
 #[test]
 fn stock_military_engineer_can_clear_features_but_cannot_harvest_resources() {
-    let (mut sim, actor, city, engineer, plot) = fixture("rice");
+    let (mut sim, actor, city, engineer, plot) = fixture(ResourceKind::Rice);
     let harvest = command(engineer, city);
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.feature = Some(Feature::Marsh);
@@ -99,14 +100,14 @@ fn stock_military_engineer_can_clear_features_but_cannot_harvest_resources() {
     assert_eq!(sim.game.units.get(engineer).unwrap().charges, 1);
     assert!(sim.game.board.get(plot).unwrap().feature.is_none());
     assert_eq!(
-        sim.game.board.get(plot).unwrap().resource.as_deref(),
-        Some("rice")
+        sim.game.board.get(plot).unwrap().resource,
+        Some(ResourceKind::Rice)
     );
 }
 
 #[test]
 fn builder_last_charge_completes_production_and_removes_unit_from_lifecycle() {
-    let (mut sim, actor, city, builder, _) = fixture_with_worker("stone", "builder");
+    let (mut sim, actor, city, builder, _) = fixture_with_worker(ResourceKind::Stone, "builder");
     sim.game.units.get_mut(builder).unwrap().charges = 1;
     sim.game.systems.tactics.units.entry(builder).or_default();
     sim.execute(
@@ -120,7 +121,7 @@ fn builder_last_charge_completes_production_and_removes_unit_from_lifecycle() {
     let item = Production::Unit("scout".into());
     let cost = c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost - 100).unwrap();
-    let grant = amount(&sim, actor, "stone");
+    let grant = amount(&sim, actor, ResourceKind::Stone);
     sim.execute(actor, command(builder, city)).unwrap();
     assert!(sim.game.units.get(builder).is_none());
     assert!(
@@ -147,7 +148,7 @@ fn builder_last_charge_completes_production_and_removes_unit_from_lifecycle() {
 
 #[test]
 fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
-    let (base, actor, city, builder, plot) = fixture_with_worker("rice", "builder");
+    let (base, actor, city, builder, plot) = fixture_with_worker(ResourceKind::Rice, "builder");
     for case in (0..12).filter(|&case| case != 4) {
         let mut sim = Simulator {
             rules: base.rules.clone(),
@@ -172,10 +173,10 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
                 sim.game.board.get_mut(plot).unwrap().owner = None;
             }
             5 => {
-                sim.game.board.get_mut(plot).unwrap().resource = Some("silver".into());
+                sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Silver);
             }
             6 => {
-                sim.game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+                sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Iron);
             }
             7 => {
                 sim.game.board.get_mut(plot).unwrap().resource = None;
@@ -193,8 +194,11 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
             }
             11 => {
                 let mut rules = (*sim.rules).clone();
-                rules.resources.get_mut("rice").unwrap().reveal_technology =
-                    Some("future_tech".into());
+                rules
+                    .resources
+                    .get_mut(ResourceKind::Rice)
+                    .unwrap()
+                    .reveal_technology = Some("future_tech".into());
                 sim.rules = Arc::new(rules);
             }
             _ => unreachable!(),
@@ -211,7 +215,7 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
 }
 
 fn recruitment_fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
-    let (mut sim, actor, city, _, plot) = fixture("rice");
+    let (mut sim, actor, city, _, plot) = fixture(ResourceKind::Rice);
     let district = sim.game.districts.insert(District {
         city,
         plot,

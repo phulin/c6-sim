@@ -415,7 +415,7 @@ fn ordinary_building_abilities_have_live_yield_housing_and_pillage_consumers() {
     g.cities.get_mut(c).unwrap().loyalty = 99;
     assert_eq!(ordinary::city_yields(&r, &g, c).culture, 0);
     let farm = PlotId(2);
-    g.board.get_mut(farm).unwrap().resource = Some("wheat".into());
+    g.board.get_mut(farm).unwrap().resource = Some(ResourceKind::Wheat);
     g.board.get_mut(farm).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Farm,
         pillaged: false,

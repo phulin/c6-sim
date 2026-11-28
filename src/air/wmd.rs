@@ -26,7 +26,7 @@ fn device_base_payment(key: &str) -> Option<ResourcePayment> {
         _ => return None,
     };
     Some(ResourcePayment {
-        resource: "uranium".into(),
+        resource: ResourceKind::Uranium,
         amount,
     })
 }

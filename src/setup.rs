@@ -693,7 +693,6 @@ pub fn new_game_with_roster(
     let has_generated_wonders = generated_wonders.is_some();
     let empty_wonders = BTreeMap::new();
     let wonders_on_map = generated_wonders.as_ref().unwrap_or(&empty_wonders);
-    let resource_names = crate::resources::ResourceTypeNames::new(rules);
     let mut approximate_resources =
         resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
@@ -737,12 +736,7 @@ pub fn new_game_with_roster(
         if !has_stock_resources
             && crate::geography::wonder_allows_generated_resource(wonders_on_map, &board, id)
         {
-            approximate_resources.place(
-                board.get_mut(id).unwrap(),
-                rules,
-                &resource_names,
-                &mut rng.map,
-            );
+            approximate_resources.place(board.get_mut(id).unwrap(), rules, &mut rng.map);
         }
     }
     let mainland = (config.map_profile == MapProfile::Terra)
@@ -1257,7 +1251,6 @@ pub fn new_game_with_roster(
         config.start_position.enrich(
             &mut game.board,
             rules,
-            &resource_names,
             &starts[..roster.len()],
             approximate_resources.start_deposit_limit(),
             wonders_on_map,
@@ -1304,7 +1297,6 @@ pub fn new_game_with_roster(
         game.systems.npc.spawn_new_camps = crate::npc::barbarian(&game).is_some();
     }
     crate::district_pricing::initialize(rules, &mut game);
-    game.bind_resource_balances(&resource_names);
     crate::culture::initialize_stock_archaeology(rules, &mut game);
     crate::systems::initialize_domination(&mut game);
     crate::systems::initialize_religious_victory(&mut game);

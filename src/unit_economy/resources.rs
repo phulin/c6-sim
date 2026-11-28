@@ -1,19 +1,15 @@
 //! Recurring strategic income from connected deposits and active sources.
 use crate::{
     ids::{CityId, PlayerId, PlotId},
-    model::{Game, Key, Player, PlayerKind},
+    model::{Game, Player, PlayerKind, ResourceKind},
     modifier::strategic_resource_policy_income,
     ordinary_content::{self, BuildingEffect, WonderEffect},
     resources::{
-        BalanceKey, ResourceBalances, ResourceTypeNames, extracting_improvement,
-        owned_revealed_deposit, resource_revealed,
+        ResourceBalances, extracting_improvement, owned_revealed_deposit, resource_revealed,
     },
     rules::{ResourceClass, Ruleset},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Scale one whole-resource amount from its Standard-speed value.
 pub(crate) fn scale_standard_amount(amount: i32, speed_percent: u32) -> i32 {
@@ -30,51 +26,29 @@ pub(crate) fn scale_resource_cost(amount: i32, speed_percent: u32) -> i32 {
     }
 }
 
-struct ResourceIncome<'a> {
-    names: Option<&'a Arc<ResourceTypeNames>>,
-    balances: ResourceBalances,
-}
-
-impl ResourceIncome<'_> {
-    fn add(&mut self, key: BalanceKey<'_>, amount: i32) {
-        if amount > 0 {
-            // Most players have no income in early turns. Allocate slots on the first
-            // positive contribution from an installed resource.
-            if matches!(key, BalanceKey::Installed(_)) && self.balances.names().is_none() {
-                self.balances.bind(self.names.unwrap());
-            }
-            let total = self.balances.entry_resolved(key);
-            *total = total.saturating_add(amount);
-        }
-    }
-
-    fn add_named(&mut self, key: &str, amount: i32) {
-        if amount > 0 {
-            self.add(BalanceKey::from_name(self.names, key), amount);
-        }
-    }
-}
-
 /// Derive income from the actor's city territories. This query uses physical sources
 /// and current rules, independent of last-turn power or stock accounting.
-pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<Key, i32> {
-    resource_income_balances(rules, game, actor, None).into_named()
+pub fn resource_income(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<ResourceKind, i32> {
+    resource_income_balances(rules, game, actor, None)
+        .iter()
+        .map(|(kind, &amount)| (kind, amount))
+        .collect()
 }
 
 fn resource_income_balances(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    mut physical_rates_q8: Option<&mut BTreeMap<Key, i64>>,
+    mut physical_rates_q8: Option<&mut BTreeMap<ResourceKind, i64>>,
 ) -> ResourceBalances {
     let Some(player) = game.players.get(actor).filter(|player| player.alive) else {
         return ResourceBalances::default();
     };
-    let names = player.resources.names();
-    let mut income = ResourceIncome {
-        names,
-        balances: ResourceBalances::default(),
-    };
+    let mut income = ResourceBalances::default();
     let government = crate::government::abilities(rules, game, actor)
         .map_or(0, |a| a.strategic_accumulation_per_improved_deposit);
     let accumulation = strategic_resource_policy_income(rules, game, actor);
@@ -109,13 +83,16 @@ fn resource_income_balances(
                 continue;
             };
             let deposit_rate = |extracting_improvement| {
-                let base = if matches!(key, "coal" | "oil" | "uranium") {
+                let base = if matches!(
+                    key,
+                    ResourceKind::Coal | ResourceKind::Oil | ResourceKind::Uranium
+                ) {
                     3
                 } else {
                     2
                 };
                 let policies = accumulation
-                    .get(key)
+                    .get(&key)
                     .map_or(0, |rate| rate.bonus(extracting_improvement));
                 let government = if extracting_improvement {
                     government
@@ -137,17 +114,14 @@ fn resource_income_balances(
             };
             let mut collected = None;
             if let Some(deposit) = ordinary {
-                let resource = names
-                    .and_then(|names| game.board.get(plot)?.resource.as_ref()?.id_for(names))
-                    .map_or(BalanceKey::Named(key), BalanceKey::Installed);
                 // Bazaar grants track distinct connected types within each city's territory.
                 if bazaar_bonus > 0 {
-                    local_types.insert(resource);
+                    local_types.insert(key);
                 }
                 if seen_deposits.insert(plot) {
                     let amount = deposit_rate(deposit.extracting_improvement);
                     collected = Some((deposit.extracting_improvement, amount));
-                    income.add(resource, amount);
+                    add_income(&mut income, key, amount);
                 }
             }
             if let Some((_, improved)) = physical
@@ -157,29 +131,30 @@ fn resource_income_balances(
                     .filter(|&(ordinary_improved, _)| ordinary_improved == improved)
                     .map_or_else(|| deposit_rate(improved), |(_, amount)| amount);
                 if amount > 0 {
-                    let rate = rates.entry(key.into()).or_default();
+                    let rate = rates.entry(key).or_default();
                     *rate = rate.saturating_add(i64::from(amount) * 256);
                 }
             }
         }
         for resource in local_types {
-            income.add(resource, bazaar_bonus);
+            add_income(&mut income, resource, bazaar_bonus);
         }
     }
     // Hattusa checks domestic connected deposits before flat and city-state grants.
     for (key, amount) in crate::diplomacy::citystate_resource_income(rules, game, actor, |key| {
-        income.balances.contains_key(key)
+        income.contains_key(key)
     }) {
-        income.add_named(&key, amount);
+        add_income(&mut income, key, amount);
     }
     for (_, _, effect) in ordinary_content::wonder_effects(rules, game, actor) {
         if let WonderEffect::Resource(key, amount) = effect {
-            income.add_named(key, *amount);
+            add_income(&mut income, *key, *amount);
         }
     }
     for &city in &player.cities {
-        income.add_named(
-            "aluminum",
+        add_income(
+            &mut income,
+            ResourceKind::Aluminum,
             ordinary_content::spaceport_resource_and_power(rules, game, city) as i32,
         );
     }
@@ -196,7 +171,7 @@ fn resource_income_balances(
                 .get(key)
                 .is_some_and(|def| def.class == ResourceClass::Strategic)
             {
-                income.add_named(key, amount);
+                add_income(&mut income, key, amount);
             }
         }
     }
@@ -205,23 +180,30 @@ fn resource_income_balances(
         actor,
         crate::environment::Dedication::AutomatonWarfare,
     ) {
-        income.add_named("uranium", 3);
+        add_income(&mut income, ResourceKind::Uranium, 3);
     }
-    income.balances
+    income
 }
 
-fn purchased_strategic_extraction<'a>(
+fn add_income(income: &mut ResourceBalances, kind: ResourceKind, amount: i32) {
+    if amount > 0 {
+        let total = income.amount_mut(kind);
+        *total = total.saturating_add(amount);
+    }
+}
+
+fn purchased_strategic_extraction(
     rules: &Ruleset,
-    game: &'a Game,
+    game: &Game,
     actor: PlayerId,
     city: CityId,
     plot: PlotId,
-) -> Option<(&'a str, bool)> {
+) -> Option<(ResourceKind, bool)> {
     let tile = game
         .board
         .get(plot)
         .filter(|tile| tile.owner == Some(actor))?;
-    let key = tile.resource.as_deref()?;
+    let key = tile.resource?;
     let definition = rules.resources.get(key)?;
     if definition.class != ResourceClass::Strategic || !resource_revealed(rules, game, actor, key) {
         return None;
@@ -257,7 +239,7 @@ pub(crate) fn trim_stockpile(rules: &Ruleset, game: &mut Game, actor: PlayerId) 
     let cap = ordinary_content::resource_stockpile_capacity(rules, game, actor);
     let mut trimmed = false;
     if let Some(player) = game.players.get_mut(actor) {
-        for (key, definition) in &rules.resources {
+        for (key, definition) in rules.resources.iter() {
             if definition.class == ResourceClass::Strategic {
                 let excess = player.available_resource(key).saturating_sub(cap);
                 if excess > 0 {
@@ -274,7 +256,7 @@ pub(crate) fn trim_stockpile(rules: &Ruleset, game: &mut Game, actor: PlayerId) 
 }
 
 /// The owner can offer no more than available stock or a positive configured capacity.
-pub(crate) fn strategic_offer_limit(player: &Player, key: &str, cap: i32) -> i32 {
+pub(crate) fn strategic_offer_limit(player: &Player, key: ResourceKind, cap: i32) -> i32 {
     let available = player.available_resource(key).max(0);
     if cap > 0 {
         available.min(cap)

@@ -1,5 +1,6 @@
 //! Gathering Storm start bias tiers as documented by Zigzagzigal's civilization guide.
 //! https://steamcommunity.com/sharedfiles/filedetails/?id=2544889936
+use crate::model::ResourceKind;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
     model::{Feature, Terrain},
@@ -21,13 +22,24 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
         hills: Some(false),
     };
     let hill_terrains = [Desert, Grassland, Plains, Tundra];
-    let mine_resources = ["copper", "diamonds", "jade", "mercury", "salt", "silver"];
+    let mine_resources = [
+        ResourceKind::Copper,
+        ResourceKind::Diamonds,
+        ResourceKind::Jade,
+        ResourceKind::Mercury,
+        ResourceKind::Salt,
+        ResourceKind::Silver,
+    ];
 
     match id {
         "australia" => {
             add(Two, Coast);
-            for key in ["cattle", "horses", "sheep"] {
-                add(Five, StartBias::Resource(key.into()));
+            for key in [
+                ResourceKind::Cattle,
+                ResourceKind::Horses,
+                ResourceKind::Sheep,
+            ] {
+                add(Five, StartBias::Resource(key));
             }
         }
         "babylon" | "france" | "khmer" | "sumeria" => add(Three, River),
@@ -52,8 +64,8 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
         }
         "england" => {
             add(Three, Coast);
-            for key in ["coal", "iron"] {
-                add(Five, StartBias::Resource(key.into()));
+            for key in [ResourceKind::Coal, ResourceKind::Iron] {
+                add(Five, StartBias::Resource(key));
             }
         }
         "ethiopia" | "greece" | "korea" => {
@@ -69,8 +81,8 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
             }
         }
         "gaul" => {
-            for key in mine_resources.into_iter().chain(["iron"]) {
-                add(Two, StartBias::Resource(key.into()));
+            for key in mine_resources.into_iter().chain([ResourceKind::Iron]) {
+                add(Two, StartBias::Resource(key));
             }
         }
         "germany" => add(Five, River),
@@ -91,10 +103,15 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
             add(if id == "mali" { One } else { Two }, terrain(Desert));
             for key in mine_resources
                 .into_iter()
-                .chain(["aluminum", "coal", "iron", "niter"])
-                .chain((id == "nubia").then_some("uranium"))
+                .chain([
+                    ResourceKind::Aluminum,
+                    ResourceKind::Coal,
+                    ResourceKind::Iron,
+                    ResourceKind::Niter,
+                ])
+                .chain((id == "nubia").then_some(ResourceKind::Uranium))
             {
-                add(Five, StartBias::Resource(key.into()));
+                add(Five, StartBias::Resource(key));
             }
         }
         "maya" => {
@@ -102,16 +119,27 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
                 add(One, terrain(kind));
             }
             for key in [
-                "citrus", "coffee", "cocoa", "cotton", "dyes", "incense", "olives", "silk",
-                "spices", "sugar", "tea", "tobacco", "wine",
+                ResourceKind::Citrus,
+                ResourceKind::Coffee,
+                ResourceKind::Cocoa,
+                ResourceKind::Cotton,
+                ResourceKind::Dyes,
+                ResourceKind::Incense,
+                ResourceKind::Olives,
+                ResourceKind::Silk,
+                ResourceKind::Spices,
+                ResourceKind::Sugar,
+                ResourceKind::Tea,
+                ResourceKind::Tobacco,
+                ResourceKind::Wine,
             ] {
-                add(Two, StartBias::Resource(key.into()));
+                add(Two, StartBias::Resource(key));
             }
             for kind in [Desert, Snow, Tundra] {
                 add(Three, terrain(kind));
             }
         }
-        "mongolia" => add(Two, StartBias::Resource("horses".into())),
+        "mongolia" => add(Two, StartBias::Resource(ResourceKind::Horses)),
         "netherlands" => {
             add(Two, River);
             add(Four, Coast);
@@ -120,11 +148,11 @@ pub(super) fn civilization(id: &str) -> Vec<TieredStartBias> {
             add(Three, Coast);
             add(Five, StartBias::Feature(Feature::Woods));
         }
-        "ottoman" => add(Five, StartBias::Resource("niter".into())),
+        "ottoman" => add(Five, StartBias::Resource(ResourceKind::Niter)),
         "portugal" => add(One, Coast),
         "russia" => add(Two, terrain(Tundra)),
         "scythia" => {
-            add(Two, StartBias::Resource("horses".into()));
+            add(Two, StartBias::Resource(ResourceKind::Horses));
             add(Five, flat(Grassland));
             add(Five, flat(Plains));
         }

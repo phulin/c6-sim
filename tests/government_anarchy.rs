@@ -1,4 +1,5 @@
 //! Government return, Anarchy settlement, and snapshot compatibility.
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, Simulator, engine,
     government::GovernmentPhase,
@@ -195,13 +196,13 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     let unit = rules.units.get_mut("warrior").unwrap();
     unit.maintenance = 300;
     unit.resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
-        resource: "iron".into(),
+        resource: ResourceKind::Iron,
         acquisition: 0,
         upkeep: 2,
     });
     s.rules = Arc::new(rules);
     let p = s.game.players.get_mut(actor).unwrap();
-    p.resources.insert("iron".into(), 10);
+    p.resources.insert(ResourceKind::Iron, 10);
     p.research.investments.insert("pottery".into(), 1234);
     p.faith = 1000.into();
     production::add(&s.rules, &mut s.game, city, 2345).unwrap();
@@ -214,7 +215,7 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     let p = s.game.players.get(actor).unwrap();
     assert_eq!(p.gold.cents(), gold - maintenance);
     assert_eq!(p.faith.hundredths(), 1000);
-    assert_eq!(p.resources["iron"], 8);
+    assert_eq!(p.resources[ResourceKind::Iron], 8);
     assert_eq!(p.research.investments["pottery"], 1234);
     assert!(production::progress(&s.game, city) > 2345);
 }

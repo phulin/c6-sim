@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use crate::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -354,18 +355,21 @@ fn harbor_uses_city_centers_and_revealed_coastal_resources_only() {
         |game: &Game| query::district_adjacency(&rules, game, plot, DistrictKind::Harbor).gold;
     add_city(&mut game, adjacent[0]);
     for (index, terrain, key) in [
-        (1, Terrain::Coast, "fish"),
-        (2, Terrain::Ocean, "fish"),
-        (3, Terrain::Grassland, "wheat"),
-        (4, Terrain::Coast, "oil"),
-        (5, Terrain::Coast, "wheat"),
+        (1, Terrain::Coast, ResourceKind::Fish),
+        (2, Terrain::Ocean, ResourceKind::Fish),
+        (3, Terrain::Grassland, ResourceKind::Wheat),
+        (4, Terrain::Coast, ResourceKind::Oil),
+        (5, Terrain::Coast, ResourceKind::Wheat),
     ] {
         let tile = game.board.get_mut(adjacent[index]).unwrap();
         tile.terrain = terrain;
-        tile.resource = Some(key.into());
+        tile.resource = Some(key);
     }
     assert_eq!(gold(&game), 300);
-    let reveal = rules.resources["oil"].reveal_technology.clone().unwrap();
+    let reveal = rules.resources[ResourceKind::Oil]
+        .reveal_technology
+        .clone()
+        .unwrap();
     game.players
         .get_mut(OWNER)
         .unwrap()
@@ -390,9 +394,12 @@ fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_impr
     assert_eq!(production(&game), 500);
 
     let mine = game.board.get_mut(adjacent[0]).unwrap();
-    mine.resource = Some("iron".into());
+    mine.resource = Some(ResourceKind::Iron);
     assert_eq!(production(&game), 500);
-    let reveal = rules.resources["iron"].reveal_technology.clone().unwrap();
+    let reveal = rules.resources[ResourceKind::Iron]
+        .reveal_technology
+        .clone()
+        .unwrap();
     game.players
         .get_mut(OWNER)
         .unwrap()
@@ -549,7 +556,7 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
     for &id in &adjacent[..2] {
         let tile = game.board.get_mut(id).unwrap();
         tile.terrain = Terrain::Coast;
-        tile.resource = Some("fish".into());
+        tile.resource = Some(ResourceKind::Fish);
     }
     // Install a conversion on an ordinary card so this test needs no optional game mode.
     rules

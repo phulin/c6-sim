@@ -73,7 +73,7 @@ fn rank_candidates(
         if neighbors.iter().any(|id| {
             board.get(*id).unwrap().feature == Some(Feature::Ice)
                 || wonder_tiles.get(id) == Some(&NaturalWonder::TorresDelPaine)
-        }) || (resource.as_str() == "amber"
+        }) || (*resource == ResourceKind::Amber
             && !neighbors
                 .iter()
                 .any(|&id| !is_water(board.get(id).unwrap())))
@@ -135,55 +135,58 @@ fn accepts(kind: &ResourceKind, plot: &Plot) -> bool {
     use Feature::*;
     use Terrain::*;
 
-    let resource = kind.as_str();
+    let resource = *kind;
     if let Some(feature) = plot.feature {
         return match feature {
             Woods => matches!(
                 resource,
-                "dyes"
-                    | "furs"
-                    | "ivory"
-                    | "silk"
-                    | "spices"
-                    | "tobacco"
-                    | "truffles"
-                    | "wine"
-                    | "amber"
+                ResourceKind::Dyes
+                    | ResourceKind::Furs
+                    | ResourceKind::Ivory
+                    | ResourceKind::Silk
+                    | ResourceKind::Spices
+                    | ResourceKind::Tobacco
+                    | ResourceKind::Truffles
+                    | ResourceKind::Wine
+                    | ResourceKind::Amber
             ),
             Rainforest => matches!(
                 resource,
-                "cocoa"
-                    | "coffee"
-                    | "diamonds"
-                    | "dyes"
-                    | "ivory"
-                    | "spices"
-                    | "tobacco"
-                    | "truffles"
-                    | "amber"
+                ResourceKind::Cocoa
+                    | ResourceKind::Coffee
+                    | ResourceKind::Diamonds
+                    | ResourceKind::Dyes
+                    | ResourceKind::Ivory
+                    | ResourceKind::Spices
+                    | ResourceKind::Tobacco
+                    | ResourceKind::Truffles
+                    | ResourceKind::Amber
             ),
-            Floodplains => matches!(resource, "cotton" | "sugar"),
-            Marsh => matches!(resource, "sugar" | "truffles"),
+            Floodplains => matches!(resource, ResourceKind::Cotton | ResourceKind::Sugar),
+            Marsh => matches!(resource, ResourceKind::Sugar | ResourceKind::Truffles),
             _ => false,
         };
     }
 
     let ground = (plot.terrain, plot.hills);
     match resource {
-        "citrus" | "cotton" | "tobacco" | "wine" => matches!(ground, (Grassland | Plains, false)),
-        "coffee" | "olives" => ground == (Grassland, false),
-        "diamonds" => matches!(ground, (Desert | Grassland | Plains | Tundra, true)),
-        "furs" => ground == (Tundra, false),
-        "gypsum" => matches!(ground, (Plains, _) | (Desert | Tundra, true)),
-        "incense" => matches!(ground, (Desert | Plains, false)),
-        "ivory" => matches!(ground, (Plains, _) | (Desert, false)),
-        "jade" => matches!(ground, (Grassland | Plains | Tundra, false)),
-        "marble" => matches!(ground, (Grassland, _) | (Plains, true)),
-        "mercury" => ground == (Plains, false),
-        "salt" => matches!(ground, (Desert | Plains | Tundra, false)),
-        "silver" => matches!(ground, (Desert | Tundra, _)),
-        "tea" => plot.terrain == Grassland,
-        "amber" => ground == (Coast, false),
+        ResourceKind::Citrus
+        | ResourceKind::Cotton
+        | ResourceKind::Tobacco
+        | ResourceKind::Wine => matches!(ground, (Grassland | Plains, false)),
+        ResourceKind::Coffee | ResourceKind::Olives => ground == (Grassland, false),
+        ResourceKind::Diamonds => matches!(ground, (Desert | Grassland | Plains | Tundra, true)),
+        ResourceKind::Furs => ground == (Tundra, false),
+        ResourceKind::Gypsum => matches!(ground, (Plains, _) | (Desert | Tundra, true)),
+        ResourceKind::Incense => matches!(ground, (Desert | Plains, false)),
+        ResourceKind::Ivory => matches!(ground, (Plains, _) | (Desert, false)),
+        ResourceKind::Jade => matches!(ground, (Grassland | Plains | Tundra, false)),
+        ResourceKind::Marble => matches!(ground, (Grassland, _) | (Plains, true)),
+        ResourceKind::Mercury => ground == (Plains, false),
+        ResourceKind::Salt => matches!(ground, (Desert | Plains | Tundra, false)),
+        ResourceKind::Silver => matches!(ground, (Desert | Tundra, _)),
+        ResourceKind::Tea => plot.terrain == Grassland,
+        ResourceKind::Amber => ground == (Coast, false),
         _ => false,
     }
 }
@@ -239,11 +242,15 @@ mod tests {
             &mut rng,
         );
         assert_eq!(placed.len(), 24);
-        let kinds = ["olives", "spices", "cocoa", "silver"];
+        let kinds = [
+            ResourceKind::Olives,
+            ResourceKind::Spices,
+            ResourceKind::Cocoa,
+            ResourceKind::Silver,
+        ];
         for (block, kind) in placed.chunks_exact(6).zip(kinds) {
             assert!(block.iter().all(|(plot, resource)| {
-                resource.as_str() == kind
-                    && board.get(*plot).unwrap().resource.as_ref() == Some(resource)
+                *resource == kind && board.get(*plot).unwrap().resource.as_ref() == Some(resource)
             }));
         }
         assert_eq!(rng.state, 0xfb2c_6478);
@@ -252,7 +259,7 @@ mod tests {
             placements
                 .iter()
                 .flat_map(|(plot, kind)| {
-                    let ordinal = kinds.iter().position(|&key| kind.as_str() == key).unwrap() as u8;
+                    let ordinal = kinds.iter().position(|&key| *kind == key).unwrap() as u8;
                     plot.0.to_le_bytes().into_iter().chain([ordinal])
                 })
                 .fold(0xcbf29ce484222325_u64, |hash, byte| {

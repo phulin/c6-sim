@@ -281,7 +281,7 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
     assert!(!has(&r, &g, actor, "steel", false));
     let coal = &mut g.board.plots[2];
     coal.owner = Some(actor);
-    coal.resource = Some("coal".into());
+    coal.resource = Some(ResourceKind::Coal);
     coal.improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: true,
@@ -410,7 +410,7 @@ fn stock_steel_uses_owned_improvement_creation_and_the_current_coal_mine() {
     player.technologies.insert("siege_tactics".into());
 
     let tile = sim.game.board.get_mut(mine).unwrap();
-    tile.resource = Some("coal".into());
+    tile.resource = Some(ResourceKind::Coal);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Mine,
         pillaged: true,
@@ -490,15 +490,15 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
         })
         .unwrap();
     let tile = sim.game.board.get_mut(plot).unwrap();
-    tile.resource = Some("oil".into());
+    tile.resource = Some(ResourceKind::Oil);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::OilWell,
         pillaged: false,
     });
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("combustion".into());
-    player.resources.insert("oil".into(), 3);
-    player.known_plots.get_mut(&plot).unwrap().resource = Some("oil".into());
+    player.resources.insert(ResourceKind::Oil, 3);
+    player.known_plots.get_mut(&plot).unwrap().resource = Some(ResourceKind::Oil);
     boosts::record(
         &mut sim.game,
         actor,
@@ -509,7 +509,7 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
         let mut prior_rules = (*sim.rules).clone();
         prior_rules
             .resources
-            .get_mut("oil")
+            .get_mut(ResourceKind::Oil)
             .unwrap()
             .reveal_technology = Some("combustion".into());
         if prior_fortification {
@@ -528,8 +528,8 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
             Simulator::from_snapshot_json(sim.rules.clone(), &legacy.snapshot_json().unwrap())
                 .unwrap();
         let player = loaded.game.players.get(actor).unwrap();
-        assert_eq!(player.known_plots[&plot].resource.as_deref(), Some("oil"));
-        assert_eq!(player.available_resource("oil"), 3);
+        assert_eq!(player.known_plots[&plot].resource, Some(ResourceKind::Oil));
+        assert_eq!(player.available_resource(ResourceKind::Oil), 3);
         assert!(!player.boosted_techs.contains("plastics"));
         assert_eq!(
             loaded.game.systems.research_boosts.players[&actor].counters[&Historical::OilWellBuilt],
@@ -557,7 +557,7 @@ fn stock_prior_oil_snapshots_keep_research_deposits_and_plot_knowledge() {
                 .players
                 .get(actor)
                 .unwrap()
-                .available_resource("oil"),
+                .available_resource(ResourceKind::Oil),
             4
         );
     }

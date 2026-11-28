@@ -1,4 +1,5 @@
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     action_space::Availability,
@@ -324,7 +325,7 @@ fn swapped_unworked_tile_credits_harvest_to_its_new_owning_city() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.units.push(builder);
     player.technologies.insert("masonry".into());
-    sim.game.board.get_mut(plot).unwrap().resource = Some("stone".into());
+    sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Stone);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     let locked = query::workable_plots_with_rules(&sim.rules, &sim.game, receiver)

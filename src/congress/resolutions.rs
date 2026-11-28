@@ -89,10 +89,34 @@ const MISSIONS: [Mission; 10] = [
     Mission::NeutralizeGovernor,
     Mission::BreachDam,
 ];
-const LUXURIES: [&str; 27] = [
-    "citrus", "cocoa", "coffee", "cotton", "diamonds", "dyes", "furs", "gypsum", "incense",
-    "ivory", "jade", "marble", "mercury", "pearls", "salt", "silk", "silver", "spices", "sugar",
-    "tea", "tobacco", "truffles", "whales", "wine", "amber", "olives", "turtles",
+const LUXURIES: [ResourceKind; 27] = [
+    ResourceKind::Citrus,
+    ResourceKind::Cocoa,
+    ResourceKind::Coffee,
+    ResourceKind::Cotton,
+    ResourceKind::Diamonds,
+    ResourceKind::Dyes,
+    ResourceKind::Furs,
+    ResourceKind::Gypsum,
+    ResourceKind::Incense,
+    ResourceKind::Ivory,
+    ResourceKind::Jade,
+    ResourceKind::Marble,
+    ResourceKind::Mercury,
+    ResourceKind::Pearls,
+    ResourceKind::Salt,
+    ResourceKind::Silk,
+    ResourceKind::Silver,
+    ResourceKind::Spices,
+    ResourceKind::Sugar,
+    ResourceKind::Tea,
+    ResourceKind::Tobacco,
+    ResourceKind::Truffles,
+    ResourceKind::Whales,
+    ResourceKind::Wine,
+    ResourceKind::Amber,
+    ResourceKind::Olives,
+    ResourceKind::Turtles,
 ];
 
 fn district_available(rules: &Ruleset, key: DistrictKind, era: Era) -> bool {
@@ -115,17 +139,11 @@ fn map_luxury_targets(rules: &Ruleset, game: &Game) -> Vec<Target> {
         .board
         .plots
         .iter()
-        .filter_map(|plot| plot.resource.as_deref())
+        .filter_map(|plot| plot.resource)
         .collect();
     LUXURIES
         .into_iter()
-        .chain(
-            rules
-                .resources
-                .keys()
-                .map(String::as_str)
-                .filter(|key| !LUXURIES.contains(key)),
-        )
+        .chain(rules.resources.keys().filter(|key| !LUXURIES.contains(key)))
         .filter(|key| {
             present.contains(key)
                 && rules.resources.get(*key).is_some_and(|resource| {
@@ -134,7 +152,7 @@ fn map_luxury_targets(rules: &Ruleset, game: &Game) -> Vec<Target> {
                         && !resource.valid_terrains.is_empty()
                 })
         })
-        .map(|key| Target::Resource(key.into()))
+        .map(Target::Resource)
         .collect()
 }
 
@@ -368,7 +386,7 @@ pub(super) fn stored_target_valid(
             .any(|class| class.key() == key),
         (Resolution::LuxuryPolicy, Target::Resource(key)) => rules
             .resources
-            .get(key)
+            .get(*key)
             .is_some_and(|resource| resource.class == ResourceClass::Luxury),
         (Resolution::PolicyTreaty, Target::Policy(key)) => rules.policies.contains_key(key),
         (Resolution::PublicWorks, Target::Project(key)) => rules.projects.contains_key(key),
@@ -867,10 +885,10 @@ mod tests {
     #[test]
     fn luxury_policy_uses_map_presence_and_rebuilds_its_runtime_cache_after_load() {
         let (mut rules, mut game) = fixture();
-        let authored = rules.resources["citrus"].clone();
-        rules.resources.insert("authored_luxury".into(), authored);
+        let authored = rules.resources[ResourceKind::Citrus].clone();
+        rules.resources.insert(ResourceKind::Perfume, authored);
         rules.resources.insert(
-            "placed_only".into(),
+            ResourceKind::Cosmetics,
             crate::rules::ResourceDef {
                 class: ResourceClass::Luxury,
                 ..Default::default()
@@ -883,18 +901,23 @@ mod tests {
             |game: &Game| targets(&rules, game, Resolution::LuxuryPolicy).is_empty();
         assert!(has_no_targets(&game));
         for (plot, key) in game.board.plots.iter_mut().zip([
-            "turtles",
-            "jeans",
-            "citrus",
-            "cocoa",
-            "citrus",
-            "authored_luxury",
-            "placed_only",
+            ResourceKind::Turtles,
+            ResourceKind::Jeans,
+            ResourceKind::Citrus,
+            ResourceKind::Cocoa,
+            ResourceKind::Citrus,
+            ResourceKind::Perfume,
+            ResourceKind::Cosmetics,
         ]) {
-            plot.resource = Some(key.into());
+            plot.resource = Some(key);
         }
-        let expected = ["citrus", "cocoa", "turtles", "authored_luxury"]
-            .map(|key| Target::Resource(key.into()));
+        let expected = [
+            ResourceKind::Citrus,
+            ResourceKind::Cocoa,
+            ResourceKind::Turtles,
+            ResourceKind::Perfume,
+        ]
+        .map(Target::Resource);
         assert_eq!(targets(&rules, &game, Resolution::LuxuryPolicy), expected);
         assert!(game.systems.congress.luxury_targets.is_none());
         game.world.era = Era::Medieval;
@@ -1016,7 +1039,10 @@ mod tests {
                 Resolution::PublicWorks,
                 Target::Project("campus_research_grants".into()),
             ),
-            (Resolution::LuxuryPolicy, Target::Resource("jeans".into())),
+            (
+                Resolution::LuxuryPolicy,
+                Target::Resource(ResourceKind::Jeans),
+            ),
             (
                 Resolution::HeritageOrganization,
                 Target::Work(WorkType::Art),

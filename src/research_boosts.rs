@@ -807,7 +807,7 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
             _,
         ) => (!rules.improvements.contains_key(*key)).then_some(key.as_str()),
         C::AtLeast(M::ResourceImproved(key), _) => {
-            (!rules.resources.contains_key(*key)).then_some(*key)
+            (!rules.resources.contains_key(*key)).then_some(key.as_str())
         }
         C::AtLeast(M::ImprovementOnResource(improvement, resource), _)
         | C::ResourceImprovementEvent {
@@ -819,7 +819,7 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
                     !rules.improvements.contains_key(*improvement),
                     improvement.as_str(),
                 ),
-                (!rules.resources.contains_key(*resource), *resource),
+                (!rules.resources.contains_key(*resource), resource.as_str()),
             ]
             .into_iter()
             .filter(|(missing, _)| *missing)

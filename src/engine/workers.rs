@@ -1,6 +1,7 @@
 //! Charged work uses one actor-known assessment for commands and action menus.
 //! Feature removal shares prerequisites and credits with construction and harvesting.
 use super::*;
+use crate::model::ResourceKind;
 use crate::{
     civilization::improvement_available,
     model::{ImprovementKind, Player, Plot},
@@ -22,8 +23,8 @@ pub(crate) fn revealed_resource<'a>(
     game: &'a Game,
     actor: PlayerId,
     tile: &'a Plot,
-) -> Option<&'a str> {
-    let key = tile.resource.as_deref()?;
+) -> Option<ResourceKind> {
+    let key = tile.resource?;
     let player = game.players.get(actor)?;
     let hidden = rules
         .resources
@@ -94,7 +95,7 @@ struct Input<'a> {
     player: &'a Player,
     unit: &'a Unit,
     tile: &'a Plot,
-    resource: Option<&'a str>,
+    resource: Option<ResourceKind>,
     target: PlotId,
     geometry: crate::hex::HexGeometry,
     ready: bool,
@@ -105,16 +106,16 @@ struct Input<'a> {
 fn requirements(
     player: &Player,
     r: &crate::rules::Requirements,
-    has_resource: impl FnOnce(&str) -> bool,
+    has_resource: impl FnOnce(ResourceKind) -> bool,
 ) -> bool {
     r.technology
         .as_ref()
         .is_none_or(|k| player.technologies.contains(k))
         && r.civic.as_ref().is_none_or(|k| player.civics.contains(k))
-        && r.resource.as_deref().is_none_or(has_resource)
+        && r.resource.is_none_or(has_resource)
 }
 
-fn stored_resource(player: &Player, key: &str) -> bool {
+fn stored_resource(player: &Player, key: ResourceKind) -> bool {
     player.resources.get(key).copied().unwrap_or(0) > 0
 }
 
@@ -162,7 +163,7 @@ fn placement(
     actor: PlayerId,
     (kind, definition): (ImprovementKind, &ImprovementDef),
     tile: &Plot,
-    ns: &[(&Plot, Option<&str>)],
+    ns: &[(&Plot, Option<ResourceKind>)],
     city_tiles: Option<Vec<&Plot>>,
     appeal: Option<i32>,
 ) -> Result<(), &'static str> {
@@ -265,7 +266,7 @@ struct ImprovementSite<'a> {
     actor: PlayerId,
     player: &'a Player,
     tile: &'a Plot,
-    resource: Option<&'a str>,
+    resource: Option<ResourceKind>,
     target: PlotId,
 }
 
@@ -275,7 +276,7 @@ impl ImprovementSite<'_> {
         rules: &Ruleset,
         kind: ImprovementKind,
         definition: &ImprovementDef,
-        has_resource: impl FnOnce(&str) -> bool,
+        has_resource: impl FnOnce(ResourceKind) -> bool,
     ) -> Result<(), &'static str> {
         let improvement = kind;
         let tile = self.tile;
@@ -306,7 +307,7 @@ impl ImprovementSite<'_> {
         }
         if definition.requires_hills
             && !tile.hills
-            && !resource.is_some_and(|r| definition.valid_resources.iter().any(|key| key == r))
+            && !resource.is_some_and(|r| definition.valid_resources.contains(&r))
         {
             return Err("improvement requires hills");
         }
@@ -317,7 +318,7 @@ impl ImprovementSite<'_> {
         }
         if !definition.valid_resources.is_empty()
             && !matches!(improvement, ImprovementKind::Farm | ImprovementKind::Mine)
-            && !resource.is_some_and(|r| definition.valid_resources.iter().any(|key| key == r))
+            && !resource.is_some_and(|r| definition.valid_resources.contains(&r))
         {
             return Err("improvement requires matching resource");
         }
@@ -401,7 +402,7 @@ fn assess_core<'a>(
     input: Input<'_>,
     builder: UnitId,
     work: Work,
-    has_resource: impl FnOnce(&str) -> bool,
+    has_resource: impl FnOnce(ResourceKind) -> bool,
     resolve_improvement: impl FnOnce(ImprovementKind) -> Option<&'a ImprovementDef>,
     catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<Plan, &'static str> {
@@ -633,7 +634,7 @@ pub(crate) struct Orders<'a> {
     game: &'a Game,
     actor: PlayerId,
     player: &'a Player,
-    luxuries: OnceCell<BTreeMap<String, i32>>,
+    luxuries: OnceCell<BTreeMap<ResourceKind, i32>>,
     catalog: Option<ConstructionCatalog<'a, 'a>>,
 }
 
@@ -725,7 +726,7 @@ impl<'a> Orders<'a> {
             player: self.player,
             unit,
             tile,
-            resource: tile.resource.as_deref(),
+            resource: tile.resource,
             target,
             geometry: self.game.board.geometry(),
             ready: true,
@@ -758,7 +759,7 @@ impl<'a> Orders<'a> {
         .is_ok()
     }
 
-    fn has_resource(&self, key: &str) -> bool {
+    fn has_resource(&self, key: ResourceKind) -> bool {
         if self
             .rules
             .resources
@@ -771,7 +772,7 @@ impl<'a> Orders<'a> {
                 .get_or_init(|| {
                     crate::resources::luxury_availability(self.rules, self.game, self.actor)
                 })
-                .contains_key(key)
+                .contains_key(&key)
         } else {
             stored_resource(self.player, key)
         }

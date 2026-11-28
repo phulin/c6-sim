@@ -2,6 +2,7 @@
 //! Timings cover one expedition speed query and one pass of Power breakdown
 //! queries over the owned cities, using an existing `PlayerView`.
 //! Run with `cargo run --release --example late_power_bench -- 10000`.
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 
@@ -207,8 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut game = base.clone();
         let stocks = &mut game.players.get_mut(ACTOR).unwrap().resources;
         stocks.extend(
-            ["coal", "oil", "uranium"]
-                .map(str::to_owned)
+            [ResourceKind::Coal, ResourceKind::Oil, ResourceKind::Uranium]
                 .into_iter()
                 .zip(fuel),
         );

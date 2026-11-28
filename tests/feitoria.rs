@@ -25,14 +25,14 @@ fn fixture() -> (Ruleset, Game, CityId, CityId, UnitId, UnitId) {
         g.cities.get_mut(b).unwrap().territory.insert(plot);
     }
     for id in [1, 7] {
-        g.board.get_mut(PlotId(id)).unwrap().resource = Some("wheat".into());
+        g.board.get_mut(PlotId(id)).unwrap().resource = Some(ResourceKind::Wheat);
     }
     // A continuous coastal shipping lane has adjacent land to the south.
     for id in 1..8 {
         g.board.get_mut(PlotId(id)).unwrap().terrain = Terrain::Coast;
     }
     for id in 9..18 {
-        g.board.get_mut(PlotId(id)).unwrap().resource = Some("wheat".into());
+        g.board.get_mut(PlotId(id)).unwrap().resource = Some(ResourceKind::Wheat);
     }
     g.board.get_mut(PlotId(7)).unwrap().terrain = Terrain::Coast;
     g.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Coast;
@@ -149,11 +149,11 @@ fn admission_rejects_closed_borders_strategic_and_adjacent_atomically() {
         .civics
         .remove("early_empire");
     for id in g.board.neighbors(PlotId(2)) {
-        g.board.get_mut(id).unwrap().resource = Some("iron".into());
+        g.board.get_mut(id).unwrap().resource = Some(ResourceKind::Iron);
     }
     assert!(c6_sim::civilization::actions::validate(&r, &g, PlayerId(0), &cmd).is_err());
     for id in g.board.neighbors(PlotId(2)) {
-        g.board.get_mut(id).unwrap().resource = Some("wheat".into());
+        g.board.get_mut(id).unwrap().resource = Some(ResourceKind::Wheat);
     }
     g.board.get_mut(PlotId(3)).unwrap().improvement = Some(Improvement {
         kind: ImprovementKind::Feitoria,
@@ -474,7 +474,7 @@ fn stock_purchase_and_culture_bomb_recreate_mines_with_different_pillage() {
     foreign(&mut base, former_city);
     let tile = base.board.get_mut(plot).unwrap();
     tile.terrain = Terrain::Grassland;
-    tile.resource = Some("iron".into());
+    tile.resource = Some(ResourceKind::Iron);
     tile.road = RouteTier::Ancient;
     tile.route_pillaged = true;
     tile.improvement = Some(Improvement {
@@ -574,7 +574,7 @@ fn stock_culture_bomb_checks_foreign_feitorias_against_the_receiving_civilizatio
         player.technologies.remove("cartography");
         let tile = game.board.get_mut(plot).unwrap();
         tile.owner = land_owner;
-        tile.resource = Some("iron".into());
+        tile.resource = Some(ResourceKind::Iron);
         if land_owner.is_none() {
             game.cities.get_mut(host).unwrap().territory.remove(&plot);
         }

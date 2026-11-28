@@ -1002,7 +1002,7 @@ impl TradeRouteResourceSelector {
                     return false;
                 }
                 let key = match self.connection {
-                    TradeRouteResourceConnection::NotRequired => tile.resource.as_deref(),
+                    TradeRouteResourceConnection::NotRequired => tile.resource,
                     TradeRouteResourceConnection::Physical => {
                         crate::resources::connected_deposit(rules, game, id)
                     }
@@ -1459,7 +1459,7 @@ impl RecipientLocation {
             }
             RecipientCondition::Freshwater => crate::geography::has_freshwater(game, self.plot),
             RecipientCondition::ResourceClass(class) => plot
-                .and_then(|plot| plot.resource.as_deref())
+                .and_then(|plot| plot.resource)
                 .and_then(|resource| rules?.resources.get(resource))
                 .is_some_and(|resource| resource.class == *class),
             RecipientCondition::Fact(Condition::Terrain(terrain)) => {

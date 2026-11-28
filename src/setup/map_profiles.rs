@@ -1037,8 +1037,8 @@ mod stock_resources_tests {
             assert_eq!(deposit_hash(&game.board), 0x0fb62b18ed18c347);
             assert!(game.board.get(PlotId(677)).unwrap().resource.is_none());
             assert_eq!(
-                game.board.get(PlotId(721)).unwrap().resource.as_deref(),
-                Some("stone")
+                game.board.get(PlotId(721)).unwrap().resource,
+                Some(ResourceKind::Stone)
             );
         }
         assert_eq!(game.systems.npc.villages, BTreeSet::from(expected_villages));
@@ -1273,7 +1273,7 @@ mod stock_resources_tests {
         let rules = crate::content::stock_ruleset();
         let mut counts = [0; 3];
         for (_, kind) in deposits(&board) {
-            let index = match rules.resources[kind.as_str()].class {
+            let index = match rules.resources[*kind].class {
                 ResourceClass::Bonus => 0,
                 ResourceClass::Luxury => 1,
                 ResourceClass::Strategic => 2,

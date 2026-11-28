@@ -1,7 +1,8 @@
 //! Gold costs and paid strategic upkeep for the current owner roster.
+use crate::model::ResourceKind;
 use crate::{
     ids::{PlayerId, UnitId},
-    model::{Game, Key, OwnerRosterUnit, PlayerKind},
+    model::{Game, OwnerRosterUnit, PlayerKind},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{self, PolicyEffect},
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
@@ -21,7 +22,7 @@ pub struct UpkeepFact {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
-    pub upkeep: BTreeMap<PlayerId, BTreeMap<Key, UpkeepFact>>,
+    pub upkeep: BTreeMap<PlayerId, BTreeMap<ResourceKind, UpkeepFact>>,
 }
 
 impl Rule {
@@ -232,7 +233,7 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         );
         (id, unit.kind(), exempt)
     });
-    let mut demand = BTreeMap::<&str, UpkeepFact>::new();
+    let mut demand = BTreeMap::<ResourceKind, UpkeepFact>::new();
     for (id, kind, exempt) in stock_roster {
         if let Some(cost) = rules
             .units
@@ -240,7 +241,7 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             .and_then(|def| def.resource_cost.as_ref())
             && cost.upkeep > 0
         {
-            let fact = demand.entry(&cost.resource).or_default();
+            let fact = demand.entry(cost.resource).or_default();
             // Exempt units still share the resource adjustment if other units draw upkeep.
             if !exempt {
                 fact.demand += i64::from(cost.upkeep);
@@ -252,7 +253,7 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let demand = demand
             .into_iter()
             .filter(|(_, fact)| fact.demand > 0)
-            .map(|(resource, fact)| (resource.into(), fact.demand))
+            .map(|(resource, fact)| (resource, fact.demand))
             .collect();
         game.systems
             .npc
@@ -273,7 +274,7 @@ pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             fact.demand,
         );
         crate::environment::record_unit_resource_burn(game, actor, resource, fact.paid);
-        facts.insert(resource.into(), fact);
+        facts.insert(resource, fact);
     }
     if facts.is_empty() {
         game.systems.unit_economy.upkeep.remove(&actor);
@@ -339,7 +340,7 @@ pub fn can_heal(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
         matches!(player.kind, PlayerKind::CityState | PlayerKind::Barbarian)
             || player
                 .resources
-                .get(&cost.resource)
+                .get(cost.resource)
                 .is_some_and(|&stock| stock > 0)
     })
 }
@@ -358,7 +359,7 @@ pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || fact.units.iter().any(|id| !seen.insert(*id))
                 || !rules
                     .resources
-                    .get(resource)
+                    .get(*resource)
                     .is_some_and(|def| def.class == ResourceClass::Strategic)
             {
                 return Err("invalid unit resource upkeep fact".into());

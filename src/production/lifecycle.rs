@@ -206,10 +206,7 @@ pub(crate) fn apply_selection(
             .players
             .get_mut(plan.owner)
             .expect("validated production owner");
-        let reserved = player
-            .reserved_resources
-            .entry(payment.resource.clone())
-            .or_default();
+        let reserved = player.reserved_resources.amount_mut(payment.resource);
         *reserved = reserved.saturating_add(payment.amount);
     }
     let change = if plan.finite {
@@ -274,7 +271,7 @@ pub(super) fn apply_investment(
             tile.district = Some(id);
             // Resource removal is restricted to bonus resources; the placement
             // validator remains responsible for strategic/luxury restrictions.
-            if tile.resource.as_deref().is_some_and(|key| {
+            if tile.resource.is_some_and(|key| {
                 rules
                     .resources
                     .get(key)
@@ -366,10 +363,10 @@ fn debit_front_work(rules: &Ruleset, game: &mut Game, city: CityId, item: &Produ
         let player = game.players.get_mut(owner).unwrap();
         player
             .reserved_resources
-            .deduct_clamped(&payment.resource, payment.amount);
+            .deduct_clamped(payment.resource, payment.amount);
         player
             .resources
-            .deduct_clamped(&payment.resource, payment.amount);
+            .deduct_clamped(payment.resource, payment.amount);
         crate::resources::note_resource_owner_change(game, owner);
         record_carbon_payment(game, owner, Some(&payment), usage);
     }
@@ -385,7 +382,7 @@ pub(super) fn release_unstarted(rules: &Ruleset, game: &mut Game, city: CityId, 
         let player = game.players.get_mut(owner).unwrap();
         player
             .reserved_resources
-            .deduct_clamped(&payment.resource, payment.amount);
+            .deduct_clamped(payment.resource, payment.amount);
     }
 }
 
@@ -689,7 +686,7 @@ fn record_historical_unit_carbon(game: &mut Game, city: CityId, item: &Productio
     {
         let payments = receipt.upfront_resources.clone();
         for (resource, amount) in payments {
-            record_carbon_use(game, payer, &resource, amount, CarbonUsage::Unit);
+            record_carbon_use(game, payer, resource, amount, CarbonUsage::Unit);
         }
     }
 }
@@ -1400,7 +1397,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || entry
                     .upfront_resources
                     .keys()
-                    .any(|key| !rules.resources.contains_key(key))
+                    .any(|key| !rules.resources.contains_key(*key))
             {
                 return Err(
                     "production investment references unknown content or construction".into(),

@@ -34,7 +34,6 @@ fn ring_quality(rules: &Ruleset, game: &Game, start: PlotId) -> (usize, usize) {
         }
         let bonus = plot
             .resource
-            .as_deref()
             .map(|key| &rules.resources[key])
             .filter(|def| def.reveal_technology.is_some())
             .map(|def| def.yields)
@@ -154,7 +153,6 @@ fn hidden_strategic_yields_do_not_change_generated_start_neighborhoods() {
                         .get(plot)
                         .unwrap()
                         .resource
-                        .as_deref()
                         .is_some_and(|key| rules.resources[key].class == ResourceClass::Strategic)
                 })
         );
@@ -206,7 +204,7 @@ fn first_ring_deposit_tuning_respects_the_resolved_resources_setting() {
                     if before.resource.is_some() {
                         assert_eq!(plot.resource, before.resource);
                     }
-                    if let Some(key) = plot.resource.as_deref() {
+                    if let Some(key) = plot.resource {
                         occupied_after += 1;
                         if before.resource.is_none() {
                             let def = &rules.resources[key];

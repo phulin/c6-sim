@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -78,11 +79,11 @@ fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
 fn set_funds(sim: &mut Simulator, actor: PlayerId, gold: i32, iron: i32) {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.gold.set_cents(gold);
-    player.resources.insert("iron".into(), iron);
+    player.resources.insert(ResourceKind::Iron, iron);
 }
 
 fn stock(sim: &Simulator, actor: PlayerId) -> i32 {
-    sim.game.players.get(actor).unwrap().resources["iron"]
+    sim.game.players.get(actor).unwrap().resources[ResourceKind::Iron]
 }
 
 fn observed_construction(sim: &Simulator, actor: PlayerId, command: &Command) -> bool {
@@ -340,7 +341,7 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
     let city = sim.game.cities.get(city).unwrap();
     assert_eq!(city.production.as_ref(), Some(&item));
     assert_eq!(
-        sim.game.players.get(actor).unwrap().reserved_resources["iron"],
+        sim.game.players.get(actor).unwrap().reserved_resources[ResourceKind::Iron],
         20
     );
 }
@@ -474,22 +475,22 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
         .filter(|plot| *plot != center)
         .take(3)
         .collect();
-    let iron_tech = sim.rules.resources["iron"]
+    let iron_tech = sim.rules.resources[ResourceKind::Iron]
         .reveal_technology
         .clone()
         .unwrap();
-    let oil_tech = sim.rules.resources["oil"]
+    let oil_tech = sim.rules.resources[ResourceKind::Oil]
         .reveal_technology
         .clone()
         .unwrap();
     let p = sim.game.players.get_mut(actor).unwrap();
     p.technologies.remove(&iron_tech);
     p.technologies.remove(&oil_tech);
-    sim.game.board.get_mut(center).unwrap().resource = Some("iron".into());
+    sim.game.board.get_mut(center).unwrap().resource = Some(ResourceKind::Iron);
     for (site, pillaged) in [(sites[0], false), (sites[1], true)] {
         let tile = sim.game.board.get_mut(site).unwrap();
         tile.terrain = Terrain::Coast;
-        tile.resource = Some("oil".into());
+        tile.resource = Some(ResourceKind::Oil);
         tile.improvement = Some(Improvement {
             kind: ImprovementKind::OffshoreOilRig,
             pillaged,
@@ -508,18 +509,18 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
         .unwrap();
     let tile = sim.game.board.get_mut(unowned).unwrap();
     tile.terrain = Terrain::Coast;
-    tile.resource = Some("oil".into());
+    tile.resource = Some(ResourceKind::Oil);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::OffshoreOilRig,
         pillaged: false,
     });
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
-    assert!(!income.contains_key("iron"));
-    assert!(!income.contains_key("oil"));
+    assert!(!income.contains_key(&ResourceKind::Iron));
+    assert!(!income.contains_key(&ResourceKind::Oil));
 
     let p = sim.game.players.get_mut(actor).unwrap();
     p.technologies.extend([iron_tech, oil_tech]);
-    p.resources.insert("iron".into(), 59);
+    p.resources.insert(ResourceKind::Iron, 59);
     p.policies.insert("equestrian_orders".into());
     let civic = sim.rules.policies["equestrian_orders"]
         .requirements
@@ -535,11 +536,14 @@ fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_tu
         BuildingKind::Barracks,
     );
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
-    assert_eq!(income["iron"], 2);
-    assert_eq!(income["oil"], 3);
+    assert_eq!(income[&ResourceKind::Iron], 2);
+    assert_eq!(income[&ResourceKind::Oil], 3);
     unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
     assert_eq!(stock(&sim, actor), 61);
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 3);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
+        3
+    );
 }
 
 #[test]
@@ -576,8 +580,8 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     let third = add_unit(&mut sim, actor, "tank", sites[4]);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold.set_cents(100_000);
-    p.resources.insert("oil".into(), 3);
-    p.reserved_resources.insert("oil".into(), 2);
+    p.resources.insert(ResourceKind::Oil, 3);
+    p.reserved_resources.insert(ResourceKind::Oil, 2);
     p.policies.insert("conscription".into());
     let civic = sim.rules.policies["conscription"]
         .requirements
@@ -592,13 +596,16 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     ready_to_settle(&mut sim, actor, city);
     next_activation(&mut sim, actor);
 
-    let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
+    let fact = &sim.game.systems.unit_economy.upkeep[&actor][&ResourceKind::Oil];
     assert_eq!((fact.demand, fact.paid), (3, 1));
     assert_eq!(fact.units, [first, second, third].into());
     let power = c6_sim::environment::effective_power(&sim.rules, &sim.game, city);
     assert!(power.demand > 0);
     assert_eq!(power.supplied, 0);
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 2);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
+        2
+    );
     assert_eq!(sim.game.world.co2, 980);
     assert_eq!(
         c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
@@ -626,7 +633,10 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         );
         assert!(unit_economy::can_heal(&sim.rules, game, first));
         assert_eq!(
-            game.players.get(actor).unwrap().available_resource("oil"),
+            game.players
+                .get(actor)
+                .unwrap()
+                .available_resource(ResourceKind::Oil),
             0
         );
     }
@@ -638,7 +648,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     );
     let p = sim.game.players.get_mut(actor).unwrap();
     p.reserved_resources.clear();
-    p.resources.insert("oil".into(), 4);
+    p.resources.insert(ResourceKind::Oil, 4);
     p.technologies.insert("advanced_power_cells".into());
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, first),
@@ -651,7 +661,10 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
         1
     );
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
+        0
+    );
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, first),
         0
@@ -667,7 +680,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
 }
 
 #[test]
-fn strategic_upkeep_reads_foreign_catalog_reservations_by_name() {
+fn strategic_upkeep_reads_reservations_across_ruleset_edits() {
     let (mut sim, actor, city) = fixture();
     let center = sim.game.cities.get(city).unwrap().plot;
     let tanks = [
@@ -675,10 +688,7 @@ fn strategic_upkeep_reads_foreign_catalog_reservations_by_name() {
         add_unit(&mut sim, actor, "tank", center),
     ];
     let mut foreign_rules = (*sim.rules).clone();
-    foreign_rules.resources.insert(
-        "aaa_custom_resource".into(),
-        sim.rules.resources["oil"].clone(),
-    );
+    foreign_rules.resources.remove(ResourceKind::Aluminum);
     let mut foreign_game = c6_sim::setup::new_game(
         &foreign_rules,
         GameConfig {
@@ -698,20 +708,20 @@ fn strategic_upkeep_reads_foreign_catalog_reservations_by_name() {
             .unwrap()
             .reserved_resources,
     );
-    reservations.insert("oil".into(), 3);
+    reservations.insert(ResourceKind::Oil, 3);
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.resources.insert("oil".into(), 4);
+    player.resources.insert(ResourceKind::Oil, 4);
     player.reserved_resources = reservations;
     let mut unbound = serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
 
     for game in [&mut sim.game, &mut unbound] {
         unit_economy::settle_resources(&sim.rules, game, actor);
-        let fact = &game.systems.unit_economy.upkeep[&actor]["oil"];
+        let fact = &game.systems.unit_economy.upkeep[&actor][&ResourceKind::Oil];
         assert_eq!((fact.demand, fact.paid), (2, 1));
         assert_eq!(fact.units, tanks.into());
         let player = game.players.get(actor).unwrap();
-        assert_eq!(player.resources["oil"], 3);
-        assert_eq!(player.reserved_resources["oil"], 3);
+        assert_eq!(player.resources[ResourceKind::Oil], 3);
+        assert_eq!(player.reserved_resources[ResourceKind::Oil], 3);
         assert_eq!(
             unit_economy::shortage_strength(&sim.rules, game, tanks[0]),
             -10
@@ -739,7 +749,7 @@ fn shortage_quantizes_the_unpaid_fraction_before_scaling_combat_strength() {
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("oil".into(), stock);
+            .insert(ResourceKind::Oil, stock);
         unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
         assert_eq!(
             unit_economy::shortage_strength(&sim.rules, &sim.game, tank),
@@ -755,7 +765,7 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
 
     let (mut sim, actor, city) = fixture();
     // Refining predates this deposit, so the opening stock excludes a revelation credit.
-    let reveal = sim.rules.resources["oil"]
+    let reveal = sim.rules.resources[ResourceKind::Oil]
         .reveal_technology
         .clone()
         .unwrap();
@@ -778,13 +788,13 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
         .take(4)
         .collect();
     for tile in &mut sim.game.board.plots {
-        if tile.resource.as_deref() == Some("oil") {
+        if tile.resource == Some(ResourceKind::Oil) {
             tile.resource = None;
         }
     }
     let tile = sim.game.board.get_mut(sites[0]).unwrap();
     tile.terrain = Terrain::Plains;
-    tile.resource = Some("oil".into());
+    tile.resource = Some(ResourceKind::Oil);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::OilWell,
         pillaged: false,
@@ -800,7 +810,7 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
         .gold
         .set_cents(100_000);
     assert_eq!(
-        unit_economy::resource_income(&sim.rules, &sim.game, actor)["oil"],
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)[&ResourceKind::Oil],
         3
     );
 
@@ -811,13 +821,16 @@ fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
                 .players
                 .get(actor)
                 .unwrap()
-                .available_resource("oil"),
+                .available_resource(ResourceKind::Oil),
             0
         );
         next_activation(&mut sim, actor);
-        let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
+        let fact = &sim.game.systems.unit_economy.upkeep[&actor][&ResourceKind::Oil];
         assert_eq!((fact.demand, fact.paid), (4, 3));
-        assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().resources[ResourceKind::Oil],
+            0
+        );
         for &id in &tanks {
             assert_eq!(
                 unit_economy::shortage_strength(&sim.rules, &sim.game, id),
@@ -846,7 +859,7 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
         .get_mut(&state_id)
         .unwrap()
         .identity = c6_sim::diplomacy::CityStateIdentity::Other("hattusa".into());
-    let iron_tech = sim.rules.resources["iron"]
+    let iron_tech = sim.rules.resources[ResourceKind::Iron]
         .reveal_technology
         .clone()
         .unwrap();
@@ -865,8 +878,11 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
         .find(|plot| *plot != center)
         .unwrap();
     let tile = sim.game.board.get_mut(site).unwrap();
-    tile.resource = Some("iron".into());
+    tile.resource = Some(ResourceKind::Iron);
     tile.improvement = None;
+    Arc::make_mut(&mut sim.rules)
+        .resources
+        .remove(ResourceKind::Cloves);
     sim.game
         .systems
         .culture
@@ -875,18 +891,18 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
         .insert(
             actor,
             [
-                ("iron".into(), 5),
-                ("unknown_ore".into(), 7),
-                ("uranium".into(), -1),
+                (ResourceKind::Iron, 5),
+                (ResourceKind::Cloves, 7),
+                (ResourceKind::Uranium, -1),
             ]
             .into(),
         );
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
-    assert_eq!(income["iron"], 7);
-    assert!(!income.contains_key("unknown_ore"));
-    assert!(!income.contains_key("uranium"));
+    assert_eq!(income[&ResourceKind::Iron], 7);
+    assert!(!income.contains_key(&ResourceKind::Cloves));
+    assert!(!income.contains_key(&ResourceKind::Uranium));
 
-    let saved_grants = r#"{"iron":5,"unknown_ore":7,"uranium":-1}"#;
+    let saved_grants = r#"{"cloves":7,"iron":5,"uranium":-1}"#;
     let snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(sim.snapshot_json().unwrap(), snapshot);
@@ -908,7 +924,7 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
             .get(actor)
             .unwrap()
             .resources
-            .contains_key("iron")
+            .contains_key(ResourceKind::Iron)
     );
     sim.execute(state_id, Command::EndTurn).unwrap();
     let free_cities = sim

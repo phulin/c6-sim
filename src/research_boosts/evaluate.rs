@@ -85,9 +85,9 @@ pub(super) fn building_base(rules: &Ruleset, kind: BuildingKind) -> BuildingKind
     current
 }
 
-struct ImprovedPlot<'a> {
+struct ImprovedPlot {
     kind: ImprovementKind,
-    resource: Option<&'a str>,
+    resource: Option<ResourceKind>,
 }
 
 #[derive(Default)]
@@ -212,7 +212,7 @@ pub(super) struct Evaluation<'a> {
     buildings: OnceCell<OperatingBuildings>,
     units: OnceCell<Vec<OwnedUnit<'a>>>,
     improvement_sources: PlotSources<'a>,
-    improvements: OnceCell<Vec<ImprovedPlot<'a>>>,
+    improvements: OnceCell<Vec<ImprovedPlot>>,
     unpillaged: OnceCell<UnpillagedImprovementCounts>,
 }
 
@@ -428,7 +428,7 @@ impl<'a> Evaluation<'a> {
         })
     }
 
-    fn improvements(&self) -> &[ImprovedPlot<'a>] {
+    fn improvements(&self) -> &[ImprovedPlot] {
         self.improvements.get_or_init(|| {
             let owned = match self.improvement_sources {
                 PlotSources::Board => {
@@ -475,7 +475,7 @@ impl<'a> Evaluation<'a> {
         })
     }
 
-    fn operating_improvement(&self, plot: PlotId, tile: &'a Plot) -> Option<ImprovedPlot<'a>> {
+    fn operating_improvement(&self, plot: PlotId, tile: &'a Plot) -> Option<ImprovedPlot> {
         let improvement = tile.improvement.as_ref()?;
         if improvement.pillaged
             || tile.owner != Some(self.actor)
@@ -486,7 +486,7 @@ impl<'a> Evaluation<'a> {
         }
         Some(ImprovedPlot {
             kind: self.rules.improvement_base(improvement.kind),
-            resource: tile.resource.as_deref(),
+            resource: tile.resource,
         })
     }
 
@@ -598,7 +598,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .iter()
             .filter(|plot| {
                 plot.owner == Some(actor)
-                    && plot.resource.as_deref() == Some(*resource)
+                    && plot.resource == Some(*resource)
                     && plot
                         .improvement
                         .as_ref()

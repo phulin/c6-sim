@@ -25,6 +25,7 @@ mod commands;
 mod routes;
 pub(crate) use routes::stock_swap::allows_observed as allows_observed_swap;
 mod turn;
+use crate::model::ResourceKind;
 use crate::civilization::is_district;
 use crate::model::BuildingKind;
 use crate::{
@@ -647,7 +648,6 @@ impl Simulator {
         crate::research::initialize_graphs(&rules, &mut game);
         crate::research::restore_legacy_queues(&rules, &mut game);
         game.bind_unit_types(&rules);
-        game.bind_resource_types(&rules);
         game.bind_policy_types(&rules);
         game.bind_government_types(&rules);
         game.bind_project_types(&rules);
@@ -736,7 +736,6 @@ impl Simulator {
         research.bind_membership(&mut self.game);
         self.game.bind_civilization_and_leader_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
-        let resource_names = self.game.ensure_resource_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
         self.game.bind_government_types(&self.rules);
         let project_names = self.game.ensure_project_types(&self.rules);
@@ -744,7 +743,6 @@ impl Simulator {
             crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
         let resource_reveals = crate::rules::compiled_resources::ResourceRevealRequirements::new(
             &self.rules,
-            Arc::clone(&resource_names),
             research.domains().technologies,
         );
         DecisionSession {
@@ -753,7 +751,6 @@ impl Simulator {
                 &self.rules,
                 unit_names,
                 research.domains(),
-                resource_names,
                 project_names,
             ),
             game: &mut self.game,
@@ -894,13 +891,17 @@ fn legacy_stock_rules(rules: &Ruleset, digest: &str) -> Result<Option<LegacyStoc
     }
     if !rules
         .resources
-        .get("oil")
+        .get(ResourceKind::Oil)
         .is_some_and(|oil| oil.reveal_technology.as_deref() == Some("refining"))
     {
         return Ok(None);
     }
     let mut legacy = rules.clone();
-    legacy.resources.get_mut("oil").unwrap().reveal_technology = Some("combustion".into());
+    legacy
+        .resources
+        .get_mut(ResourceKind::Oil)
+        .unwrap()
+        .reveal_technology = Some("combustion".into());
     if rules_digest(&legacy)? == digest {
         return Ok(Some(LegacyStockRules::OilRevelation));
     }

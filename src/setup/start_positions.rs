@@ -13,10 +13,9 @@ use crate::{
         wonder_passable,
     },
     hex::{Board, Hex},
-    ids::{Id, PlotId},
+    ids::PlotId,
     model::{Feature, Plot, Terrain},
     query::{is_navigable_water, is_passable_land, terrain_feature_yields},
-    resources::{ResourceTypeId, ResourceTypeNames},
     rng::Rng,
     rules::{ResourceClass, ResourceDef, Ruleset},
     yields::Yields,
@@ -26,7 +25,6 @@ use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     str::FromStr,
-    sync::Arc,
 };
 
 // Standard has eight default majors. Stock adds ceil(8 × 1.25) and floor(8 × 1.5).
@@ -249,7 +247,6 @@ impl StartPosition {
         self,
         board: &mut Board,
         rules: &Ruleset,
-        names: &Arc<ResourceTypeNames>,
         starts: &[PlotId],
         deposit_limit: usize,
         wonders: &BTreeMap<WonderId, WonderInstance>,
@@ -260,19 +257,10 @@ impl StartPosition {
         for &start in starts {
             let ring = workable_ring(board, start, starts, wonders);
             add_hills(board, rules, &ring, 2);
-            add_food(board, rules, names, start, &ring, 1, deposit_limit, wonders);
+            add_food(board, rules, start, &ring, 1, deposit_limit, wonders);
             if self == Self::Legendary {
                 add_hills(board, rules, &ring, 4);
-                add_food(
-                    board,
-                    rules,
-                    names,
-                    start,
-                    &ring,
-                    2,
-                    deposit_limit + 1,
-                    wonders,
-                );
+                add_food(board, rules, start, &ring, 2, deposit_limit + 1, wonders);
             }
         }
     }
@@ -336,7 +324,7 @@ fn matches_tile(bias: &StartBias, tile: &Plot) -> bool {
             tile.terrain == *terrain && hills.is_none_or(|hills| tile.hills == hills)
         }
         StartBias::Feature(feature) => tile.feature == Some(*feature),
-        StartBias::Resource(key) => tile.resource.as_deref() == Some(key.as_str()),
+        StartBias::Resource(key) => tile.resource == Some(*key),
         StartBias::Coast | StartBias::River => false,
     }
 }
@@ -649,9 +637,7 @@ fn opening_land_yields(rules: &Ruleset, plot: &Plot) -> Yields {
 }
 
 fn deposit<'a>(rules: &'a Ruleset, plot: &Plot) -> Option<&'a ResourceDef> {
-    plot.resource
-        .as_deref()
-        .and_then(|key| rules.resources.get(key))
+    plot.resource.and_then(|key| rules.resources.get(key))
 }
 
 fn visible_resource_yields(resource: Option<&ResourceDef>) -> Yields {
@@ -693,7 +679,6 @@ fn add_hills(board: &mut Board, rules: &Ruleset, ring: &[PlotId], target: usize)
 fn add_food(
     board: &mut Board,
     rules: &Ruleset,
-    names: &Arc<ResourceTypeNames>,
     start: PlotId,
     ring: &[PlotId],
     target: usize,
@@ -732,8 +717,7 @@ fn add_food(
         }
         let eligible: Vec<_> = rules
             .resources
-            .values()
-            .enumerate()
+            .iter()
             .filter(|(_, def)| {
                 def.class == ResourceClass::Bonus
                     && def.reveal_technology.is_none()
@@ -741,10 +725,10 @@ fn add_food(
                     && def.yields.production >= 0
                     && def.can_generate_on(plot)
             })
-            .map(|(index, _)| ResourceTypeId::from_index(index))
+            .map(|(kind, _)| kind)
             .collect();
         if !eligible.is_empty() {
-            plot.resource = Some(names.kind(eligible[id.0 as usize % eligible.len()]));
+            plot.resource = Some(eligible[id.0 as usize % eligible.len()]);
             needed -= 1;
         }
     }
@@ -753,6 +737,7 @@ fn add_food(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
 
     #[test]
     fn standard_continents_composes_the_resource_board_handoff_atomically() {
@@ -961,12 +946,12 @@ mod tests {
     fn preference_uses_neighboring_resources_and_features() {
         let mut board = Board::new(15, 10, false, Plot::default());
         let horses = PlotId(40);
-        board.get_mut(horses).unwrap().resource = Some("horses".into());
+        board.get_mut(horses).unwrap().resource = Some(ResourceKind::Horses);
         let rainforest = PlotId(109);
         board.get_mut(rainforest).unwrap().feature = Some(Feature::Rainforest);
         let horse_bias = [TieredStartBias {
             tier: StartBiasTier::Two,
-            target: StartBias::Resource("horses".into()),
+            target: StartBias::Resource(ResourceKind::Horses),
         }];
         let rainforest_bias = [TieredStartBias {
             tier: StartBiasTier::Two,
@@ -1069,21 +1054,13 @@ mod tests {
 
         balance_land_starts(&mut board, &rules, &[start], &wonders);
         assert_eq!(board.get(oasis).unwrap(), &baseline);
-        StartPosition::Legendary.enrich(
-            &mut board,
-            &rules,
-            &ResourceTypeNames::new(&rules),
-            &[start],
-            2,
-            &wonders,
-        );
+        StartPosition::Legendary.enrich(&mut board, &rules, &[start], 2, &wonders);
         assert_eq!(board.get(oasis).unwrap(), &baseline);
     }
 
     #[test]
     fn stock_start_food_enrichment_skips_geothermal_fissures() {
         let rules = Ruleset::stock();
-        let names = ResourceTypeNames::new(&rules);
         let mut board = Board::new(8, 8, true, Plot::default());
         let start = PlotId(30);
         let fissure = board.neighbors(start)[0];
@@ -1091,18 +1068,17 @@ mod tests {
         let wonders = BTreeMap::new();
         board.get_mut(fissure).unwrap().feature = Some(Feature::Geothermal);
 
-        add_food(&mut board, &rules, &names, start, &ring, 1, 1, &wonders);
+        add_food(&mut board, &rules, start, &ring, 1, 1, &wonders);
         assert!(board.get(fissure).unwrap().resource.is_none());
 
         board.get_mut(fissure).unwrap().feature = None;
-        add_food(&mut board, &rules, &names, start, &ring, 1, 1, &wonders);
+        add_food(&mut board, &rules, start, &ring, 1, 1, &wonders);
         assert!(board.get(fissure).unwrap().resource.is_some());
     }
 
     #[test]
     fn stock_start_modes_preserve_featured_major_and_city_state_centers() {
         let rules = Ruleset::stock();
-        let names = ResourceTypeNames::new(&rules);
         let preferences = [StartPreference::default(); 2];
         let centers = [PlotId(26), PlotId(69)];
         for features in [
@@ -1137,14 +1113,7 @@ mod tests {
             ] {
                 let mut balanced = board.clone();
                 balance_land_starts(&mut balanced, &rules, &starts, &BTreeMap::new());
-                mode.enrich(
-                    &mut balanced,
-                    &rules,
-                    &names,
-                    &starts[..1],
-                    2,
-                    &BTreeMap::new(),
-                );
+                mode.enrich(&mut balanced, &rules, &starts[..1], 2, &BTreeMap::new());
                 for start in centers {
                     assert_eq!(balanced.get(start), board.get(start), "{mode:?}");
                 }
@@ -1254,14 +1223,7 @@ mod tests {
         let starts = choose_land_starts(&board, &[coastal()], 1, None, 0, 0, None).unwrap();
         assert_eq!(starts, [start]);
         balance_land_starts(&mut board, &rules, &starts, &BTreeMap::new());
-        StartPosition::Legendary.enrich(
-            &mut board,
-            &rules,
-            &ResourceTypeNames::new(&rules),
-            &starts,
-            2,
-            &BTreeMap::new(),
-        );
+        StartPosition::Legendary.enrich(&mut board, &rules, &starts, 2, &BTreeMap::new());
 
         assert!(ring[..2].iter().all(|&id| {
             let plot = board.get(id).unwrap();

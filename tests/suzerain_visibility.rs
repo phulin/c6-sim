@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     content::stock_ruleset,
@@ -114,7 +115,7 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
         .insert(outside);
     game.board.get_mut(outside).unwrap().owner = Some(CITY_STATE);
     game.board.get_mut(plot(1, 6)).unwrap().feature = Some(Feature::Woods);
-    game.board.get_mut(shared).unwrap().resource = Some("uranium".into());
+    game.board.get_mut(shared).unwrap().resource = Some(ResourceKind::Uranium);
     game.players
         .get_mut(CITY_STATE)
         .unwrap()
@@ -178,10 +179,8 @@ fn suzerain_sight_uses_city_geometry_and_stays_with_its_recipient() {
         .insert("combined_arms".into());
     visibility::refresh_visibility(&sim.rules, game);
     assert_eq!(
-        game.players.get(PLAYER).unwrap().known_plots[&shared]
-            .resource
-            .as_deref(),
-        Some("uranium")
+        game.players.get(PLAYER).unwrap().known_plots[&shared].resource,
+        Some(ResourceKind::Uranium)
     );
 }
 

@@ -1,5 +1,6 @@
 //! External decisions from owned state and explicitly disclosed diplomatic facts.
 use super::*;
+use crate::model::ResourceKind;
 use crate::{
     action_space::{
         ActionFamily, Amount, Availability, DealOptions, Family, JointWarOption, Knowledge,
@@ -467,11 +468,11 @@ fn basic_deal_options(
 }
 
 fn set_resource_option(
-    resource: &str,
+    resource: ResourceKind,
     class: crate::rules::ResourceClass,
     player: &Player,
     capacity: Option<i32>,
-    luxury_exports: &BTreeMap<String, i32>,
+    luxury_exports: &BTreeMap<ResourceKind, i32>,
     give: &mut TermsOptions,
     receive: &mut TermsOptions,
 ) {
@@ -479,22 +480,22 @@ fn set_resource_option(
         crate::rules::ResourceClass::Strategic => {
             let own =
                 crate::unit_economy::strategic_offer_limit(player, resource, capacity.unwrap_or(0));
-            give.resources.insert(resource.into(), amount(own));
+            give.resources.insert(resource, amount(own));
             let incoming = capacity.map_or(
                 Amount {
                     maximum: Knowledge::Unknown,
                 },
                 |cap| amount(cap.saturating_sub(player.available_resource(resource))),
             );
-            receive.resources.insert(resource.into(), incoming);
+            receive.resources.insert(resource, incoming);
         }
         crate::rules::ResourceClass::Luxury => {
             give.luxuries.insert(
-                resource.into(),
-                amount(luxury_exports.get(resource).copied().unwrap_or(0)),
+                resource,
+                amount(luxury_exports.get(&resource).copied().unwrap_or(0)),
             );
             receive.luxuries.insert(
-                resource.into(),
+                resource,
                 Amount {
                     maximum: Knowledge::Unknown,
                 },

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::ResourceKind;
 fn active(game: &Game, r: Resolution) -> impl Iterator<Item = &Enactment> + Clone {
     game.systems
         .congress
@@ -126,9 +127,9 @@ pub(super) fn trade_policy_applies(game: &Game, a: PlayerId, b: PlayerId) -> boo
             .is_some_and(|player| player.kind == PlayerKind::Major)
     })
 }
-pub fn luxury_amenity_delta(game: &Game, resource: &str, count: i32) -> i32 {
+pub fn luxury_amenity_delta(game: &Game, resource: ResourceKind, count: i32) -> i32 {
     active(game, Resolution::LuxuryPolicy)
-        .filter(|e| matches!(&e.target,Target::Resource(r) if r==resource))
+        .filter(|e| matches!(&e.target,Target::Resource(r) if *r==resource))
         .map(|e| {
             if e.side == Side::A {
                 let delta = count.saturating_sub(1);

@@ -1679,14 +1679,14 @@ fn validate_persisted_terms(rules: &Ruleset, terms: &Terms) -> Result<(), String
             *n <= 0
                 || rules
                     .resources
-                    .get(key)
+                    .get(*key)
                     .is_none_or(|r| r.class != crate::rules::ResourceClass::Luxury)
         })
         || terms.resources.iter().any(|(key, &n)| {
             n <= 0
                 || rules
                     .resources
-                    .get(key)
+                    .get(*key)
                     .is_none_or(|r| r.class != crate::rules::ResourceClass::Strategic)
         })
     {

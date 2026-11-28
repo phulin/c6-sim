@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -582,7 +583,7 @@ fn harvest_for_growth(sim: &mut Simulator, actor: PlayerId, city: CityId) -> Com
     tile.terrain = Terrain::Grassland;
     tile.feature = None;
     tile.improvement = None;
-    tile.resource = Some("wheat".into());
+    tile.resource = Some(ResourceKind::Wheat);
     let builder = sim.game.units.insert(Unit {
         owner: actor,
         kind: "builder".into(),
@@ -595,7 +596,7 @@ fn harvest_for_growth(sim: &mut Simulator, actor: PlayerId, city: CityId) -> Com
     let player = sim.game.players.get_mut(actor).unwrap();
     player.units.push(builder);
     player.technologies.insert(
-        sim.rules.resources["wheat"]
+        sim.rules.resources[ResourceKind::Wheat]
             .harvest
             .as_ref()
             .unwrap()

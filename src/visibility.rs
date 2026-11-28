@@ -1,4 +1,5 @@
 //! Publish player sight and remembered map knowledge.
+use crate::model::ResourceKind;
 use crate::{
     environment::{CIRCUMNAVIGATION_KEY, HistoricMoment, historic_moment},
     geography::{self, GroundSight, river_names, terrain_territories},
@@ -65,13 +66,11 @@ pub(crate) fn reveal_attempted_plot(
     };
     if known
         .resource
-        .as_deref()
         .and_then(|key| rules.resources.get(key))
         .and_then(|r| r.reveal_technology.as_ref())
         .is_some_and(|tech| !player.technologies.contains(tech))
         && !known
             .resource
-            .as_deref()
             .is_some_and(|key| crate::culture::resource_revealed(game, actor, key))
     {
         known.resource = None;
@@ -127,7 +126,7 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
         }
     }
 
-    let requirements = ResourceRevealRequirements::by_name(rules);
+    let requirements = ResourceRevealRequirements::without_research_domain(rules);
     let mut hidden_resources = HiddenResources::default();
     for actor in observers {
         let player = game.players.get(actor).unwrap();
@@ -147,7 +146,7 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
             &observed,
             None,
             &mut player.known_plots,
-            |resource| requirements.is_hidden(resource, &hidden_resources),
+            |resource| hidden_resources.contains(*resource),
         );
         record_new_cliff_edges(
             &game.board,
@@ -1136,7 +1135,8 @@ fn refresh(
                 .unwrap_or(observed);
             if !memory_plots.is_empty() {
                 let requirements = resource_reveals.unwrap_or_else(|| {
-                    reveal_requirements.get_or_init(|| ResourceRevealRequirements::by_name(rules))
+                    reveal_requirements
+                        .get_or_init(|| ResourceRevealRequirements::without_research_domain(rules))
                 });
                 requirements.collect_hidden(player, revealed_resources, &mut hidden_resources);
                 publish_observed_plots(
@@ -1144,7 +1144,7 @@ fn refresh(
                     memory_plots,
                     memory_marks,
                     &mut player.known_plots,
-                    |resource| requirements.is_hidden(resource, &hidden_resources),
+                    |resource| hidden_resources.contains(*resource),
                 );
             }
             if let Some(visible) = new_visible {
@@ -2111,7 +2111,7 @@ mod tests {
             (PlotId(1), PlotId(2), PlotId(3), PlotId(4), PlotId(12));
         game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
         game.board.get_mut(frontier).unwrap().hills = true;
-        game.board.get_mut(frontier).unwrap().resource = Some("iron".into());
+        game.board.get_mut(frontier).unwrap().resource = Some(ResourceKind::Iron);
         assert!(game.board.set_cliff(coast, frontier, true));
         let own_unit = add_sight_unit(&mut game, actor, start, "warrior");
         game.units
@@ -2195,7 +2195,7 @@ mod tests {
             .filter(|&plot| plot != missing)
             .map(|plot| (plot, board.get(plot).unwrap().clone()))
             .collect();
-        board.get_mut(deposit).unwrap().resource = Some("iron".into());
+        board.get_mut(deposit).unwrap().resource = Some(ResourceKind::Iron);
         board.get_mut(changed).unwrap().hills = true;
         board.get_mut(fogged).unwrap().hills = true;
         board.get_mut(missing).unwrap().hills = true;
@@ -2210,7 +2210,7 @@ mod tests {
         assert!(!known[&fogged].hills);
 
         publish_observed_plots(&board, &observed, membership, &mut known, |_| false);
-        assert_eq!(known[&deposit].resource.as_deref(), Some("iron"));
+        assert_eq!(known[&deposit].resource, Some(ResourceKind::Iron));
         let retained = known.clone();
         publish_observed_plots(&board, &observed, membership, &mut known, |_| false);
         assert!(std::ptr::eq(&*known, &*retained));
@@ -2334,7 +2334,7 @@ mod tests {
             .iter()
             .find_map(|(key, def)| Some((key, def.reveal_technology.as_ref()?)))
             .unwrap();
-        game.board.get_mut(changed).unwrap().resource = Some(resource.as_str().into());
+        game.board.get_mut(changed).unwrap().resource = Some(resource);
         let mut sites = intelligence::Sites::for_decision_session();
         refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         game.units.get_mut(observer).unwrap().plot = PlotId(1);
@@ -2373,7 +2373,7 @@ mod tests {
             .insert(technology.clone());
         refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let known = &game.players.get(rival).unwrap().known_plots;
-        assert_eq!(known[&changed].resource.as_deref(), Some(resource.as_str()));
+        assert_eq!(known[&changed].resource, Some(resource));
     }
 
     #[test]
@@ -3089,22 +3089,18 @@ mod tests {
         use crate::research::planning::Compiled;
 
         let mut rules = crate::rules::Ruleset::stock();
-        let ore = "authored_ore";
-        let definition = rules.resources["iron"].clone();
-        let technology = definition.reveal_technology.clone().unwrap();
-        rules.resources.insert(ore.into(), definition);
+        let ore = ResourceKind::Iron;
+        let technology = rules.resources[ore].reveal_technology.clone().unwrap();
+        rules.resources.remove(ResourceKind::Cosmetics);
         let mut game = sight_scenario(&rules, 0);
         let (actor, rival) = (PlayerId(0), PlayerId(1));
         let (mine, distant, unknown) = (PlotId(1), PlotId(6), PlotId(2));
         let unit = add_sight_unit(&mut game, actor, mine, "warrior");
         add_sight_unit(&mut game, rival, mine, "warrior");
         for plot in [mine, distant] {
-            game.board.get_mut(plot).unwrap().resource = Some(ore.into());
+            game.board.get_mut(plot).unwrap().resource = Some(ore);
         }
-        game.board.get_mut(unknown).unwrap().resource = Some("undefined_resource".into());
-        let resource_names = game.bind_resource_types(&rules);
-        // Emulate an authored edit during fixture setup, alongside a bound deposit.
-        game.board.get_mut(distant).unwrap().resource = Some(ore.into());
+        game.board.get_mut(unknown).unwrap().resource = Some(ResourceKind::Cosmetics);
         let research = Compiled::new(&rules, &game);
         research.bind_membership(&mut game);
         game.players
@@ -3113,11 +3109,7 @@ mod tests {
             .technologies
             .insert(technology);
 
-        let requirements = ResourceRevealRequirements::new(
-            &rules,
-            resource_names,
-            research.domains().technologies,
-        );
+        let requirements = ResourceRevealRequirements::new(&rules, research.domains().technologies);
         let mut sites = intelligence::Sites::default();
         let full_publication = |game: &Game, moved: &[UnitId]| {
             let mut full = game.clone();
@@ -3137,14 +3129,9 @@ mod tests {
         assert_eq!(serde_json::to_vec(&game).unwrap(), expected);
         let own_plots = &game.players.get(actor).unwrap().known_plots;
         assert_eq!(own_plots[&mine].resource, None);
+        assert_eq!(own_plots[&unknown].resource, Some(ResourceKind::Cosmetics));
         assert_eq!(
-            own_plots[&unknown].resource.as_deref(),
-            Some("undefined_resource")
-        );
-        assert_eq!(
-            game.players.get(rival).unwrap().known_plots[&mine]
-                .resource
-                .as_deref(),
+            game.players.get(rival).unwrap().known_plots[&mine].resource,
             Some(ore)
         );
 
@@ -3188,7 +3175,7 @@ mod tests {
         let player = game.players.get(actor).unwrap();
         let own_plots = &player.known_plots;
         assert!(!player.visible.contains(&mine));
-        assert_eq!(own_plots[&distant].resource.as_deref(), Some(ore));
+        assert_eq!(own_plots[&distant].resource, Some(ore));
         assert_eq!(own_plots[&mine].resource, None);
     }
 

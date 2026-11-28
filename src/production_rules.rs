@@ -5,7 +5,7 @@
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
-    model::{City, DistrictKind, Era, Key, Player, WonderKind},
+    model::{City, DistrictKind, Era, Key, Player, ResourceKind, WonderKind},
     modifier::{
         Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target, Value,
     },
@@ -30,9 +30,9 @@ pub enum ProductionRuleSource {
     District(DistrictKind),
     Building(crate::model::BuildingKind),
     Pantheon(Key),
-    Industry(Key),
-    Corporation(Key),
-    Product(Key),
+    Industry(ResourceKind),
+    Corporation(ResourceKind),
+    Product(ResourceKind),
     Mechanic(ProductionFactKind),
     /// Index in the adapter's deterministic list of active, immutable modifiers.
     Modifier(usize),

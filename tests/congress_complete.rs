@@ -1,4 +1,5 @@
 //! Independent approximate public-profile Congress lifecycle tests; no native parity claim.
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     action_space::ActionFamily,
     congress::{self as c, *},
@@ -194,7 +195,7 @@ fn aid_and_favor_use_the_same_sample_before_the_next_owner_activation() {
     game.active_player = recipient;
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let member_favor = sim.game.players.get(member).unwrap().diplomatic_favor;
-    c6_sim::environment::record_resource_burn(&mut sim.game, member, "coal", 2);
+    c6_sim::environment::record_resource_burn(&mut sim.game, member, ResourceKind::Coal, 2);
     crate::owner_activation::next_activation(&mut sim, recipient);
 
     let sample = c6_sim::environment::carbon_round_sample(&sim.game).unwrap();
@@ -208,7 +209,7 @@ fn aid_and_favor_use_the_same_sample_before_the_next_owner_activation() {
         member_favor - 3
     );
 
-    c6_sim::environment::record_resource_burn(&mut sim.game, member, "coal", 2);
+    c6_sim::environment::record_resource_burn(&mut sim.game, member, ResourceKind::Coal, 2);
     crate::owner_activation::next_activation(&mut sim, recipient);
     let competition = &sim.game.systems.congress.competitions[0];
     assert_eq!(competition.scores[&member], -3_000);

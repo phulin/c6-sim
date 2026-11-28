@@ -1,13 +1,14 @@
+use crate::model::ResourceKind;
 use crate::{
     ids::{CityId, PlayerId, PlotId},
-    model::{Game, Key, PlayerKind},
+    model::{Game, PlayerKind},
     query,
     rules::{ResourceClass, Ruleset},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) type CityLuxuryAwards = BTreeMap<CityId, BTreeMap<Key, i32>>;
+pub(crate) type CityLuxuryAwards = BTreeMap<CityId, BTreeMap<ResourceKind, i32>>;
 
 /// The departing city competes for allocation triggered by its resource debits.
 pub(crate) struct CityLuxuryLoss {
@@ -22,7 +23,7 @@ pub(crate) struct CityLuxuryLoss {
 pub struct LuxuryAmenitiesState {
     by_owner: BTreeMap<PlayerId, CityLuxuryAwards>,
     #[serde(default)]
-    connected_plots: BTreeMap<PlotId, (PlayerId, Key)>,
+    connected_plots: BTreeMap<PlotId, (PlayerId, ResourceKind)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     changed_plots: BTreeSet<PlotId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -119,12 +120,16 @@ fn initial_state(rules: &Ruleset, game: &Game) -> LuxuryAmenitiesState {
     }
 }
 
-fn connected_resource(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<(PlayerId, Key)> {
+fn connected_resource(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+) -> Option<(PlayerId, ResourceKind)> {
     let owner = game.board.get(plot)?.owner?;
     let key = super::connected_deposit(rules, game, plot)?;
     (rules.resources[key].class != ResourceClass::Strategic
         && super::resource_revealed(rules, game, owner, key))
-    .then(|| (owner, key.to_owned()))
+    .then(|| (owner, key))
 }
 
 pub(crate) fn note_luxury_plot_change(game: &mut Game, plot: PlotId) {
@@ -143,7 +148,7 @@ pub(crate) fn note_luxury_revelation(rules: &Ruleset, game: &mut Game, technolog
     let Some(state) = game.systems.luxury_amenities.as_mut() else {
         return;
     };
-    let revealed = |key: &str| {
+    let revealed = |key: ResourceKind| {
         rules.resources.get(key).is_some_and(|resource| {
             resource.class != ResourceClass::Strategic
                 && resource.reveal_technology.as_deref() == Some(technology)
@@ -153,9 +158,9 @@ pub(crate) fn note_luxury_revelation(rules: &Ruleset, game: &mut Game, technolog
         return;
     }
     state.changed_plots.extend(game.board.ids().filter(|&plot| {
-        game.board.get(plot).is_some_and(|tile| {
-            tile.owner.is_some() && tile.resource.as_deref().is_some_and(revealed)
-        })
+        game.board
+            .get(plot)
+            .is_some_and(|tile| tile.owner.is_some() && tile.resource.is_some_and(revealed))
     }));
 }
 
@@ -348,7 +353,7 @@ pub(crate) fn validate_luxury_amenities(rules: &Ruleset, game: &Game) -> Result<
                         amount <= 0
                             || rules
                                 .resources
-                                .get(key)
+                                .get(*key)
                                 .is_none_or(|resource| resource.class == ResourceClass::Strategic)
                     })
             })
@@ -398,9 +403,9 @@ mod tests {
         });
         let player = game.players.get_mut(owner).unwrap();
         player.resources.extend([
-            ("diamonds".to_owned(), 2),
-            ("amber".to_owned(), 1),
-            ("perfume".to_owned(), 1),
+            (ResourceKind::Diamonds, 2),
+            (ResourceKind::Amber, 1),
+            (ResourceKind::Perfume, 1),
         ]);
         assert!(settle_luxury_amenities(&rules, &mut game, owner));
         let allocation =
@@ -409,7 +414,7 @@ mod tests {
         game.systems.congress.active.push(Enactment {
             resolution: Resolution::LuxuryPolicy,
             side: Side::B,
-            target: Target::Resource("amber".into()),
+            target: Target::Resource(ResourceKind::Amber),
             expires: game.turn + 1,
         });
         assert!(!reconcile_luxury_amenities(&rules, &mut game));
@@ -418,7 +423,7 @@ mod tests {
         assert_eq!(allocation(&game), [1, 1, 2, 2, 1, 1, 2]);
 
         game.systems.congress.active[0].side = Side::A;
-        game.systems.congress.active[0].target = Target::Resource("diamonds".into());
+        game.systems.congress.active[0].target = Target::Resource(ResourceKind::Diamonds);
         note_resource_owner_change(&mut game, owner);
         assert!(reconcile_luxury_amenities(&rules, &mut game));
         assert_eq!(allocation(&game), [2, 2, 3, 4, 2, 2, 3]);
@@ -457,12 +462,12 @@ mod tests {
             .get_mut(city_state)
             .unwrap()
             .resources
-            .insert("diamonds".into(), 2);
+            .insert(ResourceKind::Diamonds, 2);
         let player = game.players.get_mut(owner).unwrap();
         player.civilization = "aztec".into();
         player.leader = "montezuma".into();
         player.envoys.insert(city_state, 3);
-        player.resources.insert("diamonds".into(), 1);
+        player.resources.insert(ResourceKind::Diamonds, 1);
 
         let cities = [0, 1, 2, 3, 4, 5, 6].map(|plot| {
             let id = game.cities.insert(City {
@@ -483,7 +488,7 @@ mod tests {
         game.systems.congress.active.push(Enactment {
             resolution: Resolution::LuxuryPolicy,
             side: Side::A,
-            target: Target::Resource("diamonds".into()),
+            target: Target::Resource(ResourceKind::Diamonds),
             expires: game.turn + 1,
         });
         assert!(settle_luxury_amenities(&rules, &mut game, owner));
@@ -493,7 +498,7 @@ mod tests {
             .get_mut(owner)
             .unwrap()
             .resources
-            .remove("diamonds");
+            .remove(ResourceKind::Diamonds);
         assert!(settle_luxury_amenities(&rules, &mut game, owner));
         assert_eq!(allocation(&game), [2, 1, 1, 1, 1, 1, 1]);
 

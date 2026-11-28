@@ -1163,6 +1163,15 @@ fn actual_district_pillage_and_repairs_keep_worker_locks_separate() {
     assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 1);
 }
 
+const JOB_RESOURCES: [ResourceKind; 6] = [
+    ResourceKind::Rice,
+    ResourceKind::Wheat,
+    ResourceKind::Maize,
+    ResourceKind::Cattle,
+    ResourceKind::Sheep,
+    ResourceKind::Copper,
+];
+
 fn balanced_fixture<const N: usize>(
     population: u32,
     job_yields: [Yields; N],
@@ -1192,13 +1201,13 @@ fn balanced_fixture<const N: usize>(
     c.territory = std::iter::once(center).chain(plots).collect();
     let rules = Arc::make_mut(&mut sim.rules);
     for (index, (&plot, yields)) in plots.iter().zip(job_yields).enumerate() {
-        let kind = format!("test_job_{index}");
-        let mut resource = rules.resources["rice"].clone();
+        let kind = JOB_RESOURCES[index];
+        let mut resource = rules.resources[ResourceKind::Rice].clone();
         resource.yields = yields;
-        rules.resources.insert(kind.clone(), resource);
+        rules.resources.insert(kind, resource);
         *sim.game.board.get_mut(plot).unwrap() = Plot {
             terrain: Terrain::Desert,
-            resource: Some(kind.into()),
+            resource: Some(kind),
             owner: Some(actor),
             ..Default::default()
         };
@@ -1247,8 +1256,8 @@ fn job_plots_in_spiral<const N: usize>(
 fn set_job_yields(sim: &mut Simulator, jobs: [(PlotId, Yields); 3]) {
     let rules = Arc::make_mut(&mut sim.rules);
     for (plot, yields) in jobs {
-        let key = sim.game.board.get(plot).unwrap().resource.as_ref().unwrap();
-        rules.resources.get_mut(key.as_str()).unwrap().yields = yields;
+        let key = sim.game.board.get(plot).unwrap().resource.unwrap();
+        rules.resources.get_mut(key).unwrap().yields = yields;
     }
 }
 
@@ -1290,8 +1299,8 @@ fn stock_named_focuses_prioritize_their_yield_before_neutral_yields() {
 
     // With equal favored Faith, 2 Production outranks 3 neutral Gold.
     let rules = Arc::make_mut(&mut sim.rules);
-    rules.resources.get_mut("test_job_2").unwrap().yields = y(0, 0, 300, 0, 0, 300);
-    rules.resources.get_mut("test_job_1").unwrap().yields = y(0, 200, 0, 0, 0, 300);
+    rules.resources.get_mut(JOB_RESOURCES[2]).unwrap().yields = y(0, 0, 300, 0, 0, 300);
+    rules.resources.get_mut(JOB_RESOURCES[1]).unwrap().yields = y(0, 200, 0, 0, 0, 300);
     economy::assign_citizens(rules, &mut sim.game, city);
     assert_eq!(economy::citizen_tiles(rules, &sim.game, city), [production]);
 }

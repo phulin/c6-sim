@@ -1,4 +1,5 @@
 use super::configuration_fixture;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, Simulator,
     action_space::{self, ActionFamily},
@@ -244,7 +245,7 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
     let mut sim = fixture();
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
     actor.civics.insert("early_empire".into());
-    actor.resources.insert("iron".into(), 10);
+    actor.resources.insert(ResourceKind::Iron, 10);
     sim.game.players.get_mut(PARTNER).unwrap().gold.set_cents(0);
 
     let owned = sim.player_view().unwrap().action_space().unwrap();
@@ -276,7 +277,7 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
         target: PARTNER,
         give: Terms {
             gold: 100,
-            resources: [("iron".into(), 4)].into(),
+            resources: [(ResourceKind::Iron, 4)].into(),
             ..Default::default()
         },
         receive: Terms {

@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::{
@@ -210,7 +211,7 @@ fn hansa_and_oppidum_keep_their_own_adjacency_formulas() {
     let plaza_id = add_district(&mut game, plaza_city, plaza, DistrictKind::GovernmentPlaza);
     let quarry = game.board.id_at(Hex { q: 3, r: 4 }).unwrap();
     let tile = game.board.get_mut(quarry).unwrap();
-    tile.resource = Some("stone".into());
+    tile.resource = Some(ResourceKind::Stone);
     tile.improvement = Some(Improvement {
         kind: ImprovementKind::Quarry,
         pillaged: false,

@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
@@ -57,8 +58,8 @@ fn fixture(wrap_x: bool) -> Simulator {
         player
             .technologies
             .extend(["steam_power".into(), "chemistry".into()]);
-        player.resources.insert("iron".into(), 10);
-        player.resources.insert("coal".into(), 10);
+        player.resources.insert(ResourceKind::Iron, 10);
+        player.resources.insert(ResourceKind::Coal, 10);
     }
     let mut sim = Simulator { rules, game };
     for actor in [B, A] {
@@ -256,7 +257,11 @@ fn steam_power_replaces_the_military_engineers_road_order() {
         RouteTier::Railroad
     );
     assert_eq!(
-        sim.game.players.get(A).unwrap().available_resource("iron"),
+        sim.game
+            .players
+            .get(A)
+            .unwrap()
+            .available_resource(ResourceKind::Iron),
         9
     );
 }

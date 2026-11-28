@@ -2,6 +2,7 @@
 //!
 //! Calculation uses definitions, owned funds, and explicit facts. The adapter
 //! reads world state and performs neither price calculation nor affordability checks.
+use crate::model::ResourceKind;
 use crate::{
     civilization::{ContentAccess, ContentKind},
     formation_production::CityResourceTerms,
@@ -98,7 +99,6 @@ pub(crate) fn compiled_availability(
 pub(crate) fn legacy_resource_requirement_met(player: &Player, def: &UnitDef) -> bool {
     def.requirements
         .resource
-        .as_deref()
         .is_none_or(|key| crate::query::has_resource(player, key))
 }
 
@@ -222,14 +222,14 @@ fn compiled_training_successors(
 /// Quantities are whole resources. Gold costs elsewhere are in hundredths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitResourceCost {
-    pub resource: Key,
+    pub resource: ResourceKind,
     pub acquisition: i32,
     pub upkeep: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourcePayment {
-    pub resource: Key,
+    pub resource: ResourceKind,
     pub amount: i32,
 }
 
@@ -288,9 +288,9 @@ pub fn install(rules: &mut Ruleset) -> Result<(), String> {
             continue;
         }
         if let Some(resource) = legacy {
-            let upkeep = match resource.as_str() {
-                "oil" | "coal" | "aluminum" => 1,
-                "uranium" if kind == "giant_death_robot" => 3,
+            let upkeep = match resource {
+                ResourceKind::Oil | ResourceKind::Coal | ResourceKind::Aluminum => 1,
+                ResourceKind::Uranium if kind == "giant_death_robot" => 3,
                 _ => 0,
             };
             let unique = rules.unique_content.items.contains_key(kind);
@@ -322,7 +322,7 @@ pub fn validate_registry(rules: &Ruleset) -> Result<(), String> {
                 || (cost.acquisition == 0 && cost.upkeep == 0)
                 || !rules
                     .resources
-                    .get(&cost.resource)
+                    .get(cost.resource)
                     .is_some_and(|r| r.class == ResourceClass::Strategic))
         {
             return Err(format!("unit {key} has an invalid strategic resource cost"));
@@ -337,7 +337,7 @@ pub(crate) fn retained_resource_amount(value: i32, retained: i32) -> i32 {
 
 fn resource_payment(cost: &UnitResourceCost, amount: i32) -> Option<ResourcePayment> {
     (amount > 0).then(|| ResourcePayment {
-        resource: cost.resource.clone(),
+        resource: cost.resource,
         amount,
     })
 }
@@ -597,7 +597,7 @@ pub fn plan_upgrade_at_speed<'r>(
         && next
             .resource_cost
             .as_ref()
-            .is_some_and(|cost| player.available_resource(&cost.resource) < 0);
+            .is_some_and(|cost| player.available_resource(cost.resource) < 0);
     if unfunded_stock_resource || !can_afford_upgrade(player, &quote) {
         return Err("insufficient gold or strategic stock for upgrade".into());
     }
@@ -605,17 +605,17 @@ pub fn plan_upgrade_at_speed<'r>(
 }
 
 pub(crate) fn can_pay_available(player: &Player, payment: Option<&ResourcePayment>) -> bool {
-    payment.is_none_or(|payment| can_spend_available(player, &payment.resource, payment.amount))
+    payment.is_none_or(|payment| can_spend_available(player, payment.resource, payment.amount))
 }
 
-fn can_spend_available(player: &Player, resource: &str, amount: i32) -> bool {
+fn can_spend_available(player: &Player, resource: ResourceKind, amount: i32) -> bool {
     amount == 0 || amount > 0 && player.available_resource(resource) >= amount
 }
 
 /// Failed validation leaves both raw stock and reservations intact.
 pub(crate) fn spend_available(
     player: &mut Player,
-    resource: &str,
+    resource: ResourceKind,
     amount: i32,
 ) -> Result<(), String> {
     if !can_spend_available(player, resource, amount) {
@@ -627,7 +627,7 @@ pub(crate) fn spend_available(
 
 pub fn pay_resource(player: &mut Player, payment: Option<&ResourcePayment>) -> Result<(), String> {
     if let Some(payment) = payment {
-        spend_available(player, &payment.resource, payment.amount)?;
+        spend_available(player, payment.resource, payment.amount)?;
     }
     Ok(())
 }

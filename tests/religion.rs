@@ -1,6 +1,7 @@
-use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,
@@ -194,7 +195,7 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
     *g.board.get_mut(plot).unwrap() = Plot {
         owner: Some(owner),
         terrain: Terrain::Coast,
-        resource: Some("fish".into()),
+        resource: Some(ResourceKind::Fish),
         improvement: Some(Improvement {
             kind: ImprovementKind::FishingBoats,
             pillaged: false,
@@ -288,12 +289,12 @@ fn pantheon_plot_rules_distinguish_resource_classes_and_live_appeal() {
     g.players.get_mut(owner).unwrap().pantheon = Some("religious_idols".into());
     let yields = |game: &_| religion::plot_yields(&r, game, owner, plot);
     for (resource, faith) in [
-        (Some("copper"), 200),
-        (Some("diamonds"), 200),
-        (Some("iron"), 0),
+        (Some(ResourceKind::Copper), 200),
+        (Some(ResourceKind::Diamonds), 200),
+        (Some(ResourceKind::Iron), 0),
         (None, 0),
     ] {
-        g.board.get_mut(plot).unwrap().resource = resource.map(Into::into);
+        g.board.get_mut(plot).unwrap().resource = resource;
         assert_eq!(yields(&g).faith, faith);
     }
 

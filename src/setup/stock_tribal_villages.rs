@@ -90,6 +90,7 @@ fn stencil_contains(
 
 #[cfg(test)]
 mod tests {
+    use crate::model::ResourceKind;
     use super::*;
     use crate::model::ImprovementKind;
     use crate::{
@@ -173,7 +174,7 @@ mod tests {
             kind: ImprovementKind::Farm,
             pillaged: false,
         });
-        board.plots[2].resource = Some("wheat".into());
+        board.plots[2].resource = Some(ResourceKind::Wheat);
         board.plots[3].wonder = Some(crate::model::WonderKind::Pyramids);
         let wonders = BTreeMap::from([(
             WonderId(0),

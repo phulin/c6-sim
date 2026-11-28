@@ -1,4 +1,5 @@
 //! Independent public-rule regressions; these do not establish native Civ VI parity.
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -73,7 +74,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId) {
 fn site(
     sim: &mut Simulator,
     city: CityId,
-    resource: Option<&str>,
+    resource: Option<ResourceKind>,
     improvement: Option<ImprovementKind>,
     terrain: Terrain,
 ) -> PlotId {
@@ -92,7 +93,7 @@ fn site(
         river,
         owner: Some(owner),
         terrain,
-        resource: resource.map(Into::into),
+        resource: resource,
         improvement: improvement.map(|kind| Improvement {
             kind,
             pillaged: false,
@@ -133,21 +134,21 @@ fn purchased_bazaar_inherits_bank_economy_and_accumulates_one_per_local_type() {
     site(
         &mut sim,
         city,
-        Some("iron"),
+        Some(ResourceKind::Iron),
         Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     site(
         &mut sim,
         city,
-        Some("iron"),
+        Some(ResourceKind::Iron),
         Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     site(
         &mut sim,
         city,
-        Some("horses"),
+        Some(ResourceKind::Horses),
         Some(ImprovementKind::Pasture),
         Terrain::Grassland,
     );
@@ -155,7 +156,7 @@ fn purchased_bazaar_inherits_bank_economy_and_accumulates_one_per_local_type() {
     let before_gp = culture::city_great_people_points(&sim.rules, &sim.game, city);
     let slots = city_economy::specialist_slots(&sim.rules, &sim.game, district);
     assert_eq!(
-        unit_economy::resource_income(&sim.rules, &sim.game, actor)["iron"],
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)[&ResourceKind::Iron],
         4
     );
     buy(&mut sim, actor, city);
@@ -179,11 +180,17 @@ fn purchased_bazaar_inherits_bank_economy_and_accumulates_one_per_local_type() {
         before_gp[&culture::Class::Merchant] + 100
     );
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
-    assert_eq!(income["iron"], 5);
-    assert_eq!(income["horses"], 3);
+    assert_eq!(income[&ResourceKind::Iron], 5);
+    assert_eq!(income[&ResourceKind::Horses], 3);
     unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["iron"], 5);
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["horses"], 3);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Iron],
+        5
+    );
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Horses],
+        3
+    );
 }
 
 #[test]
@@ -192,28 +199,28 @@ fn amenities_use_local_distinct_physical_luxuries_not_imports_or_grants() {
     site(
         &mut sim,
         city,
-        Some("silk"),
+        Some(ResourceKind::Silk),
         Some(ImprovementKind::Plantation),
         Terrain::Grassland,
     );
     site(
         &mut sim,
         city,
-        Some("silk"),
+        Some(ResourceKind::Silk),
         Some(ImprovementKind::Plantation),
         Terrain::Grassland,
     );
     let salt = site(
         &mut sim,
         city,
-        Some("salt"),
+        Some(ResourceKind::Salt),
         Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
     let outside = site(
         &mut sim,
         city,
-        Some("diamonds"),
+        Some(ResourceKind::Diamonds),
         Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
@@ -228,7 +235,7 @@ fn amenities_use_local_distinct_physical_luxuries_not_imports_or_grants() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("spices".into(), 1);
+        .insert(ResourceKind::Spices, 1);
     let before = query::amenities(&sim.rules, &sim.game, city);
     buy(&mut sim, actor, city);
     assert_eq!(
@@ -242,7 +249,7 @@ fn amenities_use_local_distinct_physical_luxuries_not_imports_or_grants() {
         to: PlayerId(1),
         until: sim.game.turn + 30,
         terms: Terms {
-            luxuries: [("silk".into(), 2)].into(),
+            luxuries: [(ResourceKind::Silk, 2)].into(),
             ..Default::default()
         },
     });
@@ -251,14 +258,14 @@ fn amenities_use_local_distinct_physical_luxuries_not_imports_or_grants() {
         .get_mut(PlayerId(1))
         .unwrap()
         .resources
-        .insert("wine".into(), 1);
+        .insert(ResourceKind::Wine, 1);
     sim.game.systems.diplomacy.treaties.push(Treaty {
         agreement: 1,
         from: PlayerId(1),
         to: actor,
         until: sim.game.turn + 30,
         terms: Terms {
-            luxuries: [("wine".into(), 1)].into(),
+            luxuries: [(ResourceKind::Wine, 1)].into(),
             ..Default::default()
         },
     });
@@ -289,7 +296,7 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
     site(
         &mut sim,
         city,
-        Some("iron"),
+        Some(ResourceKind::Iron),
         Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
@@ -308,7 +315,7 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
     site(
         &mut sim,
         other_city,
-        Some("coal"),
+        Some(ResourceKind::Coal),
         Some(ImprovementKind::Mine),
         Terrain::Grassland,
     );
@@ -319,7 +326,12 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
         .resource_income
         .insert(
             actor,
-            [("iron".into(), 7), ("coal".into(), 6), ("horses".into(), 9)].into(),
+            [
+                (ResourceKind::Iron, 7),
+                (ResourceKind::Coal, 6),
+                (ResourceKind::Horses, 9),
+            ]
+            .into(),
         );
     let plot = sim.game.districts.get(district).unwrap().plot;
     let person = sim.game.systems.culture.people.len() as u32;
@@ -343,10 +355,10 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
     culture::apply(&sim.rules, &mut sim.game, actor, activate);
     buy(&mut sim, actor, city);
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
-    assert_eq!(income["iron"], 10); // 2 deposit + 1 Bazaar + 7 grant
-    assert_eq!(income["coal"], 9); // other city's 3 deposit + 6 grant
-    assert_eq!(income["horses"], 9); // no physical source
-    assert_eq!(income["oil"], 3); // Rockefeller grants income before Oil is revealed
+    assert_eq!(income[&ResourceKind::Iron], 10); // 2 deposit + 1 Bazaar + 7 grant
+    assert_eq!(income[&ResourceKind::Coal], 9); // other city's 3 deposit + 6 grant
+    assert_eq!(income[&ResourceKind::Horses], 9); // no physical source
+    assert_eq!(income[&ResourceKind::Oil], 3); // Rockefeller grants income before Oil is revealed
     let mut rules = (*sim.rules).clone();
     let effects = &mut rules
         .buildings
@@ -361,7 +373,7 @@ fn installed_effect_amounts_are_rules_driven_and_never_multiply_flat_income() {
     });
     effects.push(c6_sim::ordinary_content::BuildingEffect::StrategicAccumulationPerLocalType(4));
     assert_eq!(
-        unit_economy::resource_income(&rules, &sim.game, actor)["iron"],
+        unit_economy::resource_income(&rules, &sim.game, actor)[&ResourceKind::Iron],
         13
     );
     // Pure queries neither consume resource income nor alter RNG/state.

@@ -1,3 +1,4 @@
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -54,7 +55,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
         "electricity".into(),
         "steel".into(),
     ]);
-    player.resources.insert("uranium".into(), 5);
+    player.resources.insert(ResourceKind::Uranium, 5);
     let city = player.cities[0];
     let center = sim.game.cities.get(city).unwrap().plot;
     let plot = sim
@@ -281,7 +282,10 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     assert_eq!(environment::reactor_age(&sim.game, city), Some(9));
     let credited = environment::effective_power(&sim.rules, &sim.game, city).supplied;
     assert!(credited > 0);
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 4);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Uranium],
+        4
+    );
 
     sim.game.turn += 1;
     environment::on_round(&sim.rules, &mut sim.game);
@@ -346,7 +350,10 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     );
     assert_eq!(sim.game.rng, expected_rng);
     assert_eq!(environment::reactor_age(&sim.game, city), Some(11));
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 4);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources[ResourceKind::Uranium],
+        4
+    );
     let worker = add_unit(&mut sim, actor, "builder", plot);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let order = Production::Project(RECOMMISSION.into());

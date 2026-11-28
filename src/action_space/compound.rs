@@ -1,4 +1,5 @@
 use super::{ActionFamily, Availability, Family, Knowledge, NameConstraint, pick};
+use crate::model::ResourceKind;
 use crate::{
     congress::VotePrice,
     diplomacy::{
@@ -273,8 +274,8 @@ pub struct TermsOptions {
     pub gold: Amount,
     pub gold_per_turn: Amount,
     pub diplomatic_favor: Amount,
-    pub resources: BTreeMap<String, Amount>,
-    pub luxuries: BTreeMap<String, Amount>,
+    pub resources: BTreeMap<ResourceKind, Amount>,
+    pub luxuries: BTreeMap<ResourceKind, Amount>,
     pub cities: Knowledge<Vec<CityId>>,
     #[serde(default = "no_ceded_cities")]
     pub ceded_cities: Knowledge<Vec<CityId>>,

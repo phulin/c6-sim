@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use std::sync::Arc;
 
@@ -661,7 +662,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
         });
     let hidden_owner = sim.game.players.get_mut(B).unwrap();
     hidden_owner.gold.set_cents(100);
-    hidden_owner.resources.insert("aluminum".into(), 15);
+    hidden_owner.resources.insert(ResourceKind::Aluminum, 15);
     hidden_owner.space_race = SpaceRacePhase::Expedition(Expedition {
         light_years: 24,
         lagrange_stations: 3,

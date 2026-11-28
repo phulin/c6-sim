@@ -1429,10 +1429,12 @@ pub fn foreign_continent_loyalty(game: &Game, city: CityId) -> i32 {
     }
 }
 /// Stockpile increments apply to improved resource deposits on the owner's turn.
-pub fn resource_extraction_bonus(game: &Game, actor: PlayerId, resource: &str) -> i32 {
-    if resource == "aluminum" && golden_dedication(game, actor, Dedication::SkyAndStars) {
+pub fn resource_extraction_bonus(game: &Game, actor: PlayerId, resource: ResourceKind) -> i32 {
+    if resource == ResourceKind::Aluminum && golden_dedication(game, actor, Dedication::SkyAndStars)
+    {
         2
-    } else if resource == "uranium" && golden_dedication(game, actor, Dedication::AutomatonWarfare)
+    } else if resource == ResourceKind::Uranium
+        && golden_dedication(game, actor, Dedication::AutomatonWarfare)
     {
         1
     } else {

@@ -127,6 +127,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::{
         diplomacy::Quest,
         environment::{self, ActiveWeather, CarbonUsage, DisasterKind, Event},
@@ -194,7 +195,13 @@ mod tests {
             .unwrap()
             .technologies
             .insert("pottery".into());
-        environment::record_carbon_use(&mut game, actor, "coal", 10_000, CarbonUsage::Building);
+        environment::record_carbon_use(
+            &mut game,
+            actor,
+            ResourceKind::Coal,
+            10_000,
+            CarbonUsage::Building,
+        );
         settle_round_start(&rules, &mut game, false);
         assert!(game.systems.diplomacy.quest_completed_era.contains(&(
             city_state,

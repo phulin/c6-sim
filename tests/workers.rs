@@ -1,5 +1,6 @@
 //! Public-documentation-based approximate charged worker operations.
 use c6_sim::model::ImprovementKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use c6_sim::{
@@ -107,7 +108,7 @@ fn field_upgrade_initializes_the_replacement_worker_charges() {
     let (mut sim, actor, _, unit, plot) = fixture("legion");
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold.set_cents(1000000);
-    p.resources.insert("iron".into(), 1000);
+    p.resources.insert(ResourceKind::Iron, 1000);
     p.technologies.insert("apprenticeship".into());
     assert_eq!(sim.game.units.get(unit).unwrap().charges, 1);
 

@@ -207,6 +207,7 @@ fn valid_ring(candidates: &StockMajorStartCandidates<'_>, plot: PlotId) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::{
         geography::{ContinentId, ContinentStamp, NaturalWonder},
         hex::Hex,
@@ -442,7 +443,7 @@ mod tests {
         }
         let tile = board.get_mut(last).unwrap();
         tile.terrain = Terrain::Grassland;
-        tile.resource = Some("diamonds".into());
+        tile.resource = Some(ResourceKind::Diamonds);
         assert_eq!(
             select(&board, &[first, middle, last]),
             Some((first, Grade::MajorSpacing))
@@ -466,7 +467,7 @@ mod tests {
         let wonders = BTreeMap::new();
         let plots: Vec<_> = (4..=8).map(|x| at(&board, x, 4)).collect();
         for &plot in &plots {
-            board.get_mut(plot).unwrap().resource = Some("diamonds".into());
+            board.get_mut(plot).unwrap().resource = Some(ResourceKind::Diamonds);
         }
         let regions = major_regions(
             &StockMajorStartCandidates {
@@ -490,7 +491,7 @@ mod tests {
         let full: Vec<_> = (2..12).map(|x| at(&board, x, 7)).collect();
         let fallback: Vec<_> = (2..11).map(|x| at(&board, x, 0)).collect();
         for &plot in full.iter().chain(&fallback) {
-            board.get_mut(plot).unwrap().resource = Some("wheat".into());
+            board.get_mut(plot).unwrap().resource = Some(ResourceKind::Wheat);
         }
         let regions = major_regions(
             &StockMajorStartCandidates {
@@ -508,8 +509,8 @@ mod tests {
         assert!(fallback.contains(&sites[1]));
         assert_eq!(board.get(sites[0]).unwrap().resource, None);
         assert_eq!(
-            board.get(sites[1]).unwrap().resource.as_deref(),
-            Some("wheat")
+            board.get(sites[1]).unwrap().resource,
+            Some(ResourceKind::Wheat)
         );
     }
 }

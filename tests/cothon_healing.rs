@@ -1,5 +1,6 @@
 //! Public-description coverage for this independent approximate simulator.
 use c6_sim::model::DistrictKind;
+use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -332,7 +333,7 @@ fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
             .get_mut("galley")
             .unwrap()
             .resource_cost = Some(UnitResourceCost {
-            resource: "oil".into(),
+            resource: ResourceKind::Oil,
             acquisition,
             upkeep,
         });
@@ -341,7 +342,7 @@ fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
             .get_mut(OWNER)
             .unwrap()
             .resources
-            .insert("oil".into(), stock);
+            .insert(ResourceKind::Oil, stock);
         let ship = unit(&mut sim, OWNER, "galley", plot, 40);
         activate(&mut sim, OWNER);
         assert_eq!(

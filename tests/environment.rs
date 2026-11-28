@@ -1182,16 +1182,16 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
         .get_mut(p)
         .unwrap()
         .resources
-        .insert("uranium".into(), 1);
+        .insert(ResourceKind::Uranium, 1);
     g.players
         .get_mut(p)
         .unwrap()
         .resources
-        .insert("coal".into(), 10);
+        .insert(ResourceKind::Coal, 10);
     let (power, fuel) = preview_power(&rules, &g, p);
     assert_eq!(power[&c].supplied, 5);
-    assert_eq!(fuel["uranium"], 1);
-    assert!(!fuel.contains_key("coal"));
+    assert_eq!(fuel[&ResourceKind::Uranium], 1);
+    assert!(!fuel.contains_key(&ResourceKind::Coal));
     let center = g.cities.get(c).unwrap().plot;
     let mut tiles = g.board.neighbors(center);
     tiles.push(center);
@@ -1213,7 +1213,7 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
         .as_mut()
         .unwrap()
         .pillaged = true;
-    assert_eq!(preview_power(&rules, &g, p).1["uranium"], 1);
+    assert_eq!(preview_power(&rules, &g, p).1[&ResourceKind::Uranium], 1);
     let before = g.rng.clone();
     on_player_turn(&rules, &mut g, p);
     assert_eq!(before, g.rng);

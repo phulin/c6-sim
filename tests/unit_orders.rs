@@ -1,4 +1,5 @@
 //! Unit attention and route orders.
+use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -817,7 +818,7 @@ fn recovery_orders_require_damage_and_the_corresponding_unit_ability() {
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .insert("aluminum".into(), 1);
+        .insert(ResourceKind::Aluminum, 1);
     for unit in [builder, fighter] {
         let rest = Command::RestAndRepair { unit };
         assert!(sim.player_view().unwrap().allows(&rest).unwrap());
@@ -1000,7 +1001,7 @@ fn rest_and_repair_checks_strategic_access_before_starting_only() {
         .get_mut("galley")
         .unwrap()
         .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
-        resource: "iron".into(),
+        resource: ResourceKind::Iron,
         acquisition: 1,
         upkeep: 0,
     });
@@ -1015,7 +1016,7 @@ fn rest_and_repair_checks_strategic_access_before_starting_only() {
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .insert("iron".into(), 1);
+        .insert(ResourceKind::Iron, 1);
     assert!(sim.player_view().unwrap().allows(&rest).unwrap());
     sim.execute(OWNER, rest).unwrap();
     sim.game
@@ -1023,7 +1024,7 @@ fn rest_and_repair_checks_strategic_access_before_starting_only() {
         .get_mut(OWNER)
         .unwrap()
         .resources
-        .remove("iron");
+        .remove(ResourceKind::Iron);
     activate(&mut sim);
     assert_eq!(
         standing_order(&sim, unit),
@@ -2228,7 +2229,7 @@ fn explicit_worker_and_tactical_repairs_resume_attention_without_breaking_rest()
             .get_mut(OWNER)
             .unwrap()
             .resources
-            .insert("iron".into(), 1000);
+            .insert(ResourceKind::Iron, 1000);
         let id = add(&mut sim, OWNER, "legion", plot);
         let unit = sim.game.units.get_mut(id).unwrap();
         unit.hp = 30;

@@ -419,7 +419,7 @@ fn aquarium_and_stave_church_use_revealed_owned_typed_sites_and_intact_buildings
     assert_eq!(yields(&sim).science, 0);
     assert_eq!(yields(&sim).production, 0);
     sim.game.systems.culture.sites.remove(&plot);
-    sim.game.board.get_mut(plot).unwrap().resource = Some("fish".into());
+    sim.game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Fish);
     assert_eq!(yields(&sim).science, 100);
     assert_eq!(yields(&sim).production, 100);
     sim.game.board.get_mut(plot).unwrap().resource = None;

@@ -156,6 +156,7 @@ pub(crate) fn record_removed_feature(game: &mut Game, owner: Option<PlayerId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ResourceKind;
     use crate::{
         hex::Board,
         setup::{GameConfig, new_game},
@@ -231,7 +232,13 @@ mod tests {
 
         game.board.plots[0].feature = None;
         game.turn = 10;
-        record_carbon_use(&mut game, actor, "uranium", 1, CarbonUsage::Unit);
+        record_carbon_use(
+            &mut game,
+            actor,
+            ResourceKind::Uranium,
+            1,
+            CarbonUsage::Unit,
+        );
         assert_eq!(cumulative_carbon_footprint(&game, actor), -5);
         update(&mut game);
         assert_eq!(
@@ -295,7 +302,13 @@ mod tests {
             .environment
             .deforestation
             .initial_removable_features = Some(100);
-        record_carbon_use(&mut game, actor, "uranium", 1, CarbonUsage::Building);
+        record_carbon_use(
+            &mut game,
+            actor,
+            ResourceKind::Uranium,
+            1,
+            CarbonUsage::Building,
+        );
         let state = &mut game.systems.environment.deforestation;
         state.record_feature_notifications(&game.players, Some(actor), 100, None);
         state.record_feature_notifications(&game.players, Some(first), 100, None);

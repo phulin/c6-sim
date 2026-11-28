@@ -433,13 +433,13 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
         &[BuildingKind::Madrasa, BuildingKind::ResearchLab],
     );
     let plot = game.cities.get(city).unwrap().plot;
-    game.board.get_mut(plot).unwrap().resource = Some("iron".into());
+    game.board.get_mut(plot).unwrap().resource = Some(ResourceKind::Iron);
     game.players
         .get_mut(actor)
         .unwrap()
         .technologies
         .insert("bronze_working".into());
-    let income = c6_sim::unit_economy::resource_income(&rules, &game, actor)["iron"];
+    let income = c6_sim::unit_economy::resource_income(&rules, &game, actor)[&ResourceKind::Iron];
     start(&rules, &mut game, ScoredKind::NobelPhysics);
     c::on_gp_points(&mut game, actor, Class::Scientist, 100);
     let boosts = game.players.get(actor).unwrap().boosted_techs.len();
@@ -449,7 +449,7 @@ fn nobel_physics_resources_and_literature_prices_apply_to_real_domains() {
         boosts + 2
     );
     assert_eq!(
-        c6_sim::unit_economy::resource_income(&rules, &game, actor)["iron"],
+        c6_sim::unit_economy::resource_income(&rules, &game, actor)[&ResourceKind::Iron],
         income + 2
     );
 
@@ -698,7 +698,7 @@ fn prepared_harvest_completes_only_an_active_competition_project() {
     *game.board.get_mut(plot).unwrap() = Plot {
         owner: Some(actor),
         terrain: Terrain::Grassland,
-        resource: Some("stone".into()),
+        resource: Some(ResourceKind::Stone),
         ..Default::default()
     };
     let builder = game.units.insert(Unit {

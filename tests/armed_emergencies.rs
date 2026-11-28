@@ -343,7 +343,7 @@ fn shared_sight_is_fresh_nontransitive_redacted_and_uses_partner_detectors() {
     for plot in [12, 13] {
         game.board.get_mut(PlotId(plot)).unwrap().terrain = Terrain::Coast;
     }
-    game.board.get_mut(PlotId(12)).unwrap().resource = Some("uranium".into());
+    game.board.get_mut(PlotId(12)).unwrap().resource = Some(ResourceKind::Uranium);
     game.players
         .get_mut(PlayerId(2))
         .unwrap()
@@ -387,10 +387,8 @@ fn shared_sight_is_fresh_nontransitive_redacted_and_uses_partner_detectors() {
         None
     );
     assert_eq!(
-        game.players.get(PlayerId(2)).unwrap().known_plots[&PlotId(12)]
-            .resource
-            .as_deref(),
-        Some("uranium")
+        game.players.get(PlayerId(2)).unwrap().known_plots[&PlotId(12)].resource,
+        Some(ResourceKind::Uranium)
     );
     assert_eq!(game.rng, rng);
     let mut sim = restore(&rules, game);

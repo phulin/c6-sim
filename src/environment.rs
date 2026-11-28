@@ -1805,24 +1805,30 @@ fn restore_submerged_resource(
 ) {
     let tile = game.board.get(plot).unwrap();
     let sea_resource = matches!(
-        resource.as_str(),
-        "amber" | "crabs" | "fish" | "oil" | "pearls" | "turtles" | "whales"
+        resource,
+        ResourceKind::Amber
+            | ResourceKind::Crabs
+            | ResourceKind::Fish
+            | ResourceKind::Oil
+            | ResourceKind::Pearls
+            | ResourceKind::Turtles
+            | ResourceKind::Whales
     );
     if !sea_resource
         || !rules
             .resources
-            .get(resource.as_str())
+            .get(resource)
             .is_some_and(|def| def.can_generate_on(tile))
     {
         return;
     }
-    let valid = match resource.as_str() {
-        "amber" => game.board.neighbors(plot).into_iter().any(|neighbor| {
+    let valid = match resource {
+        ResourceKind::Amber => game.board.neighbors(plot).into_iter().any(|neighbor| {
             game.board
                 .get(neighbor)
                 .is_some_and(|tile| !query::is_water(tile))
         }),
-        "whales" => !geography::is_lake(game, plot),
+        ResourceKind::Whales => !geography::is_lake(game, plot),
         _ => true,
     };
     if valid {

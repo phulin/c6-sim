@@ -1,4 +1,5 @@
 //! Independent public-rules profile; no native parity claim.
+use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/owner_activation.rs"]
@@ -185,7 +186,7 @@ fn janissary_training_and_purchases_apply_the_founding_city_population_rule() {
         .push(plaza);
     let player = s.game.players.get_mut(O).unwrap();
     player.technologies.insert("gunpowder".into());
-    player.resources.insert("niter".into(), 100);
+    player.resources.insert(ResourceKind::Niter, 100);
     player.gold.set_cents(100_000);
     player.faith = 100_000.into();
     let item = Production::Unit("janissary".into());
