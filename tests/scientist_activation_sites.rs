@@ -210,11 +210,7 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
             });
         let host = serde_json::to_value(sim.game.players.get(HOST).unwrap()).unwrap();
         let host_city = serde_json::to_value(sim.game.cities.get(city).unwrap()).unwrap();
-        let rng = serde_json::to_value((
-            &sim.game.rng,
-            &sim.game.systems.culture.people_effects.race_rng,
-        ))
-        .unwrap();
+        let rng = sim.game.rng.clone();
         let before = sim.snapshot_json().unwrap();
         let choices = options(&sim);
         assert!(choices.contains(&CultureCommand::Activate {
@@ -265,14 +261,7 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
             serde_json::to_value(sim.game.cities.get(city).unwrap()).unwrap(),
             host_city
         );
-        assert_eq!(
-            serde_json::to_value((
-                &sim.game.rng,
-                &sim.game.systems.culture.people_effects.race_rng
-            ))
-            .unwrap(),
-            rng
-        );
+        assert_eq!(sim.game.rng, rng);
         assert_eq!(sim.game.systems.culture.people[0].charges, 0);
         assert_eq!(sim.game.systems.culture.people[0].activations, 1);
         assert!(sim.game.systems.culture.people[0].on_map().is_none());
@@ -357,11 +346,7 @@ fn mary_counts_current_local_inventory_and_keeps_empire_artifact_tourism() {
         let restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
         assert_eq!(options(&sim), options(&restored));
         let tourism = culture::tourism_with_rules(&sim.rules, &sim.game, ACTOR);
-        let rng = serde_json::to_value((
-            &sim.game.rng,
-            &sim.game.systems.culture.people_effects.race_rng,
-        ))
-        .unwrap();
+        let rng = sim.game.rng.clone();
         let science = sim.game.players.get(ACTOR).unwrap().research.overflow;
         sim.execute(ACTOR, command(Target::District(district)))
             .unwrap();
@@ -378,14 +363,7 @@ fn mary_counts_current_local_inventory_and_keeps_empire_artifact_tourism() {
         assert_eq!(sim.game.systems.culture.people[0].charges, 0);
         assert_eq!(sim.game.systems.culture.people[0].activations, 1);
         assert!(culture::tourism_with_rules(&sim.rules, &sim.game, ACTOR) >= tourism * 3);
-        assert_eq!(
-            serde_json::to_value((
-                &sim.game.rng,
-                &sim.game.systems.culture.people_effects.race_rng
-            ))
-            .unwrap(),
-            rng
-        );
+        assert_eq!(sim.game.rng, rng);
     }
 }
 #[test]

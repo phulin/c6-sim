@@ -1085,7 +1085,7 @@ fn sports_media_grants_regional_stadium_amenities_once_per_city() {
         .insert(mexico_city, 3);
     assert_eq!(policy_bonus(&rules, &game, distant), 1);
 
-    // Custom rulesets can still declare an Amenity for the host city alone.
+    // A city modifier can grant Amenities to the host city alone.
     rules.policies.get_mut("sports_media").unwrap().effects[1] = PolicyEffect::CityModifier(Rule {
         recipient: RecipientKind::City,
         conditions: vec![

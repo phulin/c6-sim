@@ -779,23 +779,18 @@ impl StepCost {
 #[derive(Clone, Copy)]
 enum StepPricing {
     Individual,
-    StockIndividual,
-    StockFormation { escort_mobility: bool },
+    Formation { escort_mobility: bool },
 }
 
 impl StepPricing {
     fn for_unit(rules: &Ruleset, game: &Game, id: UnitId) -> Self {
         if tactics::is_escorted(game, id) {
-            Self::StockFormation {
+            Self::Formation {
                 escort_mobility: tactics::grants_escort_movement(rules, game, id),
             }
         } else {
-            Self::for_individual(rules)
+            Self::Individual
         }
-    }
-
-    fn for_individual(_rules: &Ruleset) -> Self {
-        Self::StockIndividual
     }
 }
 
@@ -890,12 +885,11 @@ impl StockEdgePrice {
             2 * i32::from(shore_discount.is_some()),
         ];
         // Each formation member contributes its mask when prices are combined.
-        let discounts =
-            if matches!(pricing, StepPricing::StockIndividual) && surcharges[..3] == [0; 3] {
-                0
-            } else {
-                profile.terrain_discounts(unit).0
-            };
+        let discounts = if matches!(pricing, StepPricing::Individual) && surcharges[..3] == [0; 3] {
+            0
+        } else {
+            profile.terrain_discounts(unit).0
+        };
         let ignores_all_terrain =
             profile.base.ignores_terrain || discounts & TerrainDiscounts::HELICOPTER != 0;
         let mut ignored = if ignores_all_terrain {
@@ -918,7 +912,7 @@ impl StockEdgePrice {
             ignored,
             ignored_by_mobility: if matches!(
                 pricing,
-                StepPricing::StockFormation {
+                StepPricing::Formation {
                     escort_mobility: true
                 }
             ) {
@@ -964,10 +958,9 @@ fn step_cost(
     );
     let stock_bridge = step.bridge.stock();
     let transition = base.land_transition && !stock_bridge && from_water != to_water;
-    let stock = !matches!(pricing, StepPricing::Individual);
-    let stock_formation = matches!(pricing, StepPricing::StockFormation { .. });
-    let to_city_center = stock && step.to.city.is_some();
-    let from_city_center = stock && step.from.city.is_some();
+    let stock_formation = matches!(pricing, StepPricing::Formation { .. });
+    let to_city_center = step.to.city.is_some();
+    let from_city_center = step.from.city.is_some();
     let river = step.river_crossing
         && !stock_bridge
         && !from_city_center
@@ -998,13 +991,13 @@ fn step_cost(
                 || directional_cost.is_some_and(|cost| cost <= MovementPoints::ONE),
         );
         match pricing {
-            StepPricing::StockFormation { .. } => {
+            StepPricing::Formation { .. } => {
                 let phases =
                     StockEdgePrice::new(unit, profile, step, false, shore_discount, pricing);
                 stock_price = Some(phases);
                 phases.price()
             }
-            StepPricing::StockIndividual if directional_cost != Some(MovementPoints::ZERO) => {
+            StepPricing::Individual if directional_cost != Some(MovementPoints::ZERO) => {
                 StockEdgePrice::new(unit, profile, step, false, shore_discount, pricing).price()
             }
             _ => directional_cost.unwrap_or_else(|| {
@@ -1023,7 +1016,7 @@ fn step_cost(
         let phases = StockEdgePrice::new(unit, profile, step, river, None, pricing);
         stock_price = Some(phases);
         phases.price()
-    } else if matches!(pricing, StepPricing::StockIndividual)
+    } else if matches!(pricing, StepPricing::Individual)
         && base.land_transition
         && !stock_bridge
         && step.natural_wonder.is_none()
@@ -1166,16 +1159,8 @@ pub(crate) fn direct_terrain_price(
     let capabilities = super::movement_capabilities(rules, game, id)?;
     let profile = StepCostProfile::read(rules, game, id)?;
     let step = truth_step_terrain(rules, game, unit, to, capabilities.domain).ok()?;
-    step.direct_entry_allowed(&capabilities, unit).then(|| {
-        step_cost(
-            unit,
-            &profile,
-            &step,
-            StepPricing::for_individual(rules),
-            false,
-        )
-        .price
-    })
+    step.direct_entry_allowed(&capabilities, unit)
+        .then(|| step_cost(unit, &profile, &step, StepPricing::Individual, false).price)
 }
 
 /// Zone of Control when a surviving stock theological attacker pays movement.
@@ -1906,7 +1891,7 @@ fn member_cost_with_profile(
         {
             let pricing = StepPricing::for_unit(rules, game, id);
             let mut ordinary = step_cost(unit, profile, &step, pricing, false);
-            let formation = matches!(pricing, StepPricing::StockFormation { .. });
+            let formation = matches!(pricing, StepPricing::Formation { .. });
             let knows_tunnel = definition.domain == Domain::Land
                 && (!adjacent || formation || ordinary.price > MovementPoints::from_whole(2))
                 && known_tunnel(rules, game, unit.owner, unit.plot, to);
@@ -2382,7 +2367,7 @@ fn fact_step_cost_with_terrain<'a>(
     let step = terrain()?;
     let pricing = StepPricing::for_unit(rules, facts.game, id);
     let mut ordinary = step_cost(unit, profile, &step, pricing, false);
-    if adjacent && matches!(pricing, StepPricing::StockFormation { .. }) {
+    if adjacent && matches!(pricing, StepPricing::Formation { .. }) {
         ordinary.adjacent_tunnel_operational = tunnel().then_some(true);
         Some(ordinary)
     } else if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
@@ -2415,16 +2400,8 @@ pub(crate) fn borrowed_direct_terrain_price(
     let capabilities = super::movement_capabilities(rules, game, id)?;
     let profile = StepCostProfile::read(rules, game, id)?;
     let step = fact_step_terrain(rules, facts, unit, to, &profile.base)?;
-    step.direct_entry_allowed(&capabilities, unit).then(|| {
-        step_cost(
-            unit,
-            &profile,
-            &step,
-            StepPricing::for_individual(rules),
-            false,
-        )
-        .price
-    })
+    step.direct_entry_allowed(&capabilities, unit)
+        .then(|| step_cost(unit, &profile, &step, StepPricing::Individual, false).price)
 }
 
 fn fact_step_terrain<'a>(

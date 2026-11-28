@@ -830,7 +830,6 @@ fn world_era_preserves_the_opening_prophet_and_its_successor() {
             let people = &s.game.systems.culture.people_effects;
             assert!(s.game.systems.culture.skipped.contains(&opening));
             assert!(people.races.contains_key(&class));
-            assert!(people.race_rng.is_empty());
             assert_eq!(
                 culture::candidate(&s.game, class).unwrap().era,
                 Era::Renaissance

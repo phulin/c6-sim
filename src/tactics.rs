@@ -607,22 +607,6 @@ struct PillageEffects {
     shared: Option<crate::civilization::enkidu::Recipient>,
 }
 
-fn apply_pillage(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    unit: UnitId,
-    pillage: InfrastructurePillage,
-    shared: Option<crate::civilization::enkidu::Recipient>,
-) {
-    set_infrastructure_damage(rules, game, &pillage.damage, false);
-    let effects = PillageEffects {
-        movement_cost: pillage_movement_cost(game, unit),
-        shared,
-    };
-    finish_pillage(rules, game, actor, unit, pillage, effects);
-}
-
 fn finish_pillage(
     rules: &Ruleset,
     game: &mut Game,

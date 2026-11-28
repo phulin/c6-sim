@@ -31,6 +31,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
     g.districts = Store::new();
     g.units = Default::default();
     g.systems.culture = Default::default();
+    culture::initialize_people_races(&r, &mut g);
     let plots: std::collections::BTreeSet<_> = g.board.ids().collect();
     for (_, p) in g.players.iter_mut() {
         p.units.clear();
@@ -461,13 +462,19 @@ fn free_great_person_grant_preserves_points_and_reports_frozen_cost() {
     let actor = PlayerId(0);
     let class = Class::Scientist;
     game.world.era = Era::Industrial;
+    game.world.start_era = c6_sim::setup::StartEra::Industrial;
+    game.systems
+        .culture
+        .people_effects
+        .stock_timeline_initialized = false;
+    game.systems.culture.people_effects.races.remove(&class);
     game.systems.culture.skipped.extend(
         culture::roster()
             .iter()
             .filter(|d| d.class == class && d.era <= Era::Industrial)
             .map(|d| d.id.clone()),
     );
-    culture::initialize_people_races(&mut game);
+    culture::initialize_people_races(&rules, &mut game);
     let candidate = culture::candidate(&game, class).unwrap();
     assert_eq!(candidate.era, Era::Modern);
     game.world.era = Era::Modern;
@@ -708,6 +715,13 @@ fn invalid_direct_great_person_decisions_leave_state_unchanged() {
         .unwrap()
         .great_people_points
         .insert("scientist".into(), cost);
+    game.systems
+        .culture
+        .people_effects
+        .races
+        .get_mut(&Class::Scientist)
+        .unwrap()
+        .reservation = Some(actor);
     assert_eq!(
         culture::apply(&rules, &mut game, actor, pass.clone()),
         ["culture action completed"]
@@ -2166,52 +2180,46 @@ fn race_candidate_and_pass_discounts_read_legacy_string_keys() {
     let sim = stock_patronage_game();
     let actor = sim.game.active_player;
     let class = Class::Scientist;
-    let authored = culture::candidate(&sim.game, class).unwrap().clone();
+    let candidate = culture::candidate(&sim.game, class).unwrap().clone();
     let mut old_save: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
     let people = &mut old_save["game"]["systems"]["culture"]["people_effects"];
-    people["races"]["Scientist"]["definition"] = serde_json::json!(authored.id);
+    people["races"]["Scientist"]["definition"] = serde_json::json!(candidate.id);
     people["races"]["Scientist"]["cost"] = serde_json::json!(8_000);
-    people["pass_discounts"] = serde_json::json!({
-        "hypatia": 200,
-        "authored_scientist": 1250,
+    let people_discounts = serde_json::json!({
+        (candidate.id.clone()): 200,
+        "retired_scientist_key": 1250,
         "artemisia": 100,
     });
-    let mut restored =
-        c6_sim::Simulator::from_snapshot_json(sim.rules, &old_save.to_string()).unwrap();
+    people["pass_discounts"] = people_discounts.clone();
+    let restored = c6_sim::Simulator::from_snapshot_json(sim.rules, &old_save.to_string()).unwrap();
     assert!(culture::candidate(&restored.game, class).is_some());
     let people = &restored.game.systems.culture.people_effects;
-    assert_eq!(people.races[&class].definition.id(), None);
-    assert_eq!(people.pass_discounts.get("hypatia"), Some(&200));
+    assert!(people.races[&class].definition.id().is_some());
+    assert_eq!(people.pass_discounts.get(&candidate.id), Some(&200));
     assert_eq!(
-        people.pass_discounts.get("authored_scientist"),
+        people.pass_discounts.get("retired_scientist_key"),
         Some(&1_250)
     );
     assert_eq!(
-        culture::recruitment_cost(&restored.game, actor, &authored),
-        6_750
+        culture::recruitment_cost(&restored.game, actor, &candidate),
+        7_800
     );
     assert_eq!(
-        culture::patronage_cost(&restored.game, actor, &authored),
-        120_500
+        culture::patronage_cost(&restored.game, actor, &candidate),
+        137_000
     );
     let saved = restored.snapshot_json().unwrap();
-    assert!(saved.contains(r#""definition":"authored_scientist""#));
-    assert!(
-        saved.contains(
-            r#""pass_discounts":{"artemisia":100,"authored_scientist":1250,"hypatia":200}"#
-        )
+    assert!(saved.contains(&format!(r#""definition":"{}""#, candidate.id)));
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        saved["game"]["systems"]["culture"]["people_effects"]["pass_discounts"],
+        people_discounts,
     );
 
-    let people = &mut restored.game.systems.culture.people_effects;
-    people.stock_timeline_initialized = false;
-    assert_ne!(
-        culture::candidate(&restored.game, class).unwrap().id,
-        authored.id
-    );
     assert_eq!(
-        culture::patronage_cost(&restored.game, actor, &authored),
-        121_250
+        culture::candidate(&restored.game, class).unwrap().id,
+        candidate.id
     );
 }
 
@@ -2604,16 +2612,15 @@ fn stock_standing_points_price_rounds_down_at_the_draw_and_survives_world_era_ch
 }
 
 #[test]
-fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
+fn stock_race_query_is_pure_and_pass_reduces_faith_patronage_cost() {
     let (r, mut g, _) = fixture();
-    culture::initialize_people_races(&mut g);
     let d = culture::candidate(&g, Class::Scientist).unwrap().clone();
     let price = culture::recruitment_cost(&g, PlayerId(0), &d);
     assert_eq!(price, 6000);
-    assert_eq!(culture::patronage_cost(&g, PlayerId(0), &d), 110000);
+    assert_eq!(culture::patronage_cost(&g, PlayerId(0), &d), 110_000);
     assert_eq!(
         culture::faith_patronage_cost(&r, &g, PlayerId(0), &d),
-        75000
+        75_000
     );
     let before = serde_json::to_string(&g).unwrap();
     assert_eq!(culture::candidate(&g, Class::Scientist).unwrap().id, d.id);
@@ -2623,6 +2630,15 @@ fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
         .unwrap()
         .great_people_points
         .insert("scientist".into(), 6000);
+    g.systems
+        .culture
+        .people_effects
+        .races
+        .get_mut(&Class::Scientist)
+        .unwrap()
+        .reservation = Some(PlayerId(0));
+    let c = add_stacking_city(&mut g, PlayerId(1), PlotId(90));
+    g.players.get_mut(PlayerId(1)).unwrap().capital = Some(c);
     let cmd = Command::Pass {
         class: Class::Scientist,
     };
@@ -2638,18 +2654,17 @@ fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
         .unwrap()
         .great_people_points
         .insert("scientist".into(), 1000);
-    let c = add_stacking_city(&mut g, PlayerId(1), PlotId(90));
-    g.players.get_mut(PlayerId(1)).unwrap().capital = Some(c);
     let cmd = Command::Recruit {
         class: Class::Scientist,
         payment: culture::Payment::Faith,
     };
     culture::validate(&r, &g, PlayerId(1), &cmd).unwrap();
+    assert_eq!(culture::candidate(&g, Class::Scientist).unwrap().id, d.id);
     let faith = g.players.get(PlayerId(1)).unwrap().faith.hundredths();
     culture::apply(&r, &mut g, PlayerId(1), cmd);
     assert_eq!(
         g.players.get(PlayerId(1)).unwrap().faith.hundredths(),
-        faith - (15000 + 3800 * 10)
+        faith - 53_000
     );
     assert_eq!(
         g.players.get(PlayerId(1)).unwrap().great_people_points["scientist"],
@@ -3268,7 +3283,6 @@ fn flat_policy_points_are_settled_to_their_class() {
     let (mut rules, mut game, _) = fixture();
     let actor = PlayerId(0);
     configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 0, 0, 1]);
-    culture::initialize_people_races(&mut game);
     let baseline = culture::great_people_points_per_turn(&rules, &game, actor);
     let player = game.players.get_mut(actor).unwrap();
     player.civics.insert("mysticism".into());
@@ -3354,6 +3368,13 @@ fn culture_options_use_observed_local_targets_and_work_locks() {
         .map(|id| (id, game.board.get(id).unwrap().clone()))
         .collect();
     game.players.get_mut(PlayerId(0)).unwrap().known_plots = known;
+    game.systems
+        .culture
+        .people_effects
+        .races
+        .get_mut(&Class::Writer)
+        .unwrap()
+        .reservation = Some(PlayerId(0));
     let before = serde_json::to_value(&game).unwrap();
     let mut sim = engine::Simulator {
         rules: rules.into(),
@@ -4040,18 +4061,25 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
     let (rules, mut game, city) = fixture();
     let actor = PlayerId(0);
     let key = "campus_research_grants";
+    add_stacking_city(&mut game, PlayerId(1), PlotId(90));
     for (_, district) in game.districts.iter_mut() {
         district.pillaged = !matches!(
             district.kind,
             DistrictKind::CityCenter | DistrictKind::Campus
         );
     }
-    culture::initialize_people_races(&mut game);
     let candidate = culture::candidate(&game, Class::Scientist).unwrap();
     let cost = culture::recruitment_cost(&game, actor, candidate);
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
     player.great_people_points.insert("scientist".into(), cost);
+    game.systems
+        .culture
+        .people_effects
+        .races
+        .get_mut(&Class::Scientist)
+        .unwrap()
+        .reservation = Some(actor);
     let pass = Command::Pass {
         class: Class::Scientist,
     };
@@ -4077,11 +4105,14 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
         last_scored_turn: game.turn,
         resolved: false,
     });
+    let mut congress = serde_json::to_value(&game.systems.congress).unwrap();
+    congress["scored_discussions"] = serde_json::json!({"WorldsFair": {"Started": {"index": 0}}});
+    game.systems.congress = serde_json::from_value(congress).unwrap();
     complete_great_people_project(&rules, &mut game, city, key);
     let player = game.players.get(actor).unwrap();
     assert_eq!(player.great_people_points["scientist"], i32::MAX);
     assert_eq!(player.faith.hundredths(), start_faith);
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 370);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
 
     game.systems.culture.claimed.insert(candidate.id.clone());
     assert!(culture::candidate(&game, Class::Scientist).is_none());
@@ -4102,7 +4133,7 @@ fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
     assert_eq!(player.faith.hundredths(), start_faith + 1_000);
     assert_eq!(
         game.systems.congress.scored[0].scores[&actor],
-        370 + i64::from(converted_income + 1_000) * 10
+        i64::from(converted_income / 100 + 10) * 1_000
     );
 
     culture::on_player_turn(&rules, &mut game, actor);
@@ -4149,7 +4180,7 @@ fn congress_can_block_recurring_and_project_points_for_a_class() {
 }
 
 #[test]
-fn temporary_prophet_deployment_block_still_earns_points() {
+fn civilian_occupancy_keeps_prophet_earnings_and_city_center_recruitment_available() {
     let (rules, mut game, city) = fixture();
     let actor = PlayerId(0);
     let center = game.cities.get(city).unwrap().plot;
@@ -4173,10 +4204,15 @@ fn temporary_prophet_deployment_block_still_earns_points() {
         class: Class::Prophet,
         payment: culture::Payment::Points,
     };
-    assert!(culture::validate(&rules, &game, actor, &recruit).is_err());
-    assert!(c6_sim::query::deployment_plot(&rules, &game, city, "great_prophet").is_none());
     culture::on_player_turn(&rules, &mut game, actor);
     let player = game.players.get(actor).unwrap();
     assert_eq!(player.faith.hundredths(), starting_faith);
     assert_eq!(player.great_people_points["prophet"], cost + recurring);
+    culture::validate(&rules, &game, actor, &recruit).unwrap();
+    assert_eq!(
+        culture::apply(&rules, &mut game, actor, recruit),
+        ["culture action completed"]
+    );
+    assert_eq!(game.units.get(unit).unwrap().plot, center);
+    assert_eq!(culture::person_position(&game, 0).unwrap().0, center);
 }

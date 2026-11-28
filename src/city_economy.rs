@@ -136,8 +136,7 @@ pub struct CityState {
     pub next_border_tile: Option<PlotId>,
     pub purchased_tiles: u32,
     pub locked_tiles: BTreeSet<PlotId>,
-    /// Forced district workers in stock rules. A zero opts out of automatic work.
-    /// Authored rules treat entries as exact assignments.
+    /// Forced district workers. A zero opts out of automatic work.
     pub specialists: BTreeMap<DistrictId, u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

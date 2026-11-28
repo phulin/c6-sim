@@ -165,7 +165,7 @@ pub struct State {
     /// Era-local catalog ordinal by Great Work ID, including destroyed instances.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifact_catalog_variants: BTreeMap<u32, u8>,
-    /// One candidate per plot from authored rules or older snapshots.
+    /// One candidate per plot retained from older snapshots.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub site_history: BTreeMap<PlotId, SiteHistory>,
     /// Stock source records in match order, retained until their site kind is generated.
@@ -179,7 +179,7 @@ pub struct State {
     /// Original designator keyed by the park's southern plot.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub park_designators: BTreeMap<PlotId, PlayerId>,
-    /// Absence marks an older snapshot or an authored ruleset with live Amenities.
+    /// Missing in older snapshots without settled park Amenities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_park_amenities: Option<BTreeMap<CityId, ParkAmenityState>>,
     pub lifetime_culture: BTreeMap<PlayerId, LifetimeCulture>,
@@ -686,17 +686,6 @@ pub(crate) fn award_named_project_person_points(
     }
 }
 
-/// Restore points from recruitment, even when that recruitment closes the race.
-pub(crate) fn refund_person_points(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    class: Class,
-    amount: i32,
-) {
-    credit_person_points(rules, game, actor, class, amount);
-}
-
 fn credit_person_points(
     rules: &Ruleset,
     game: &mut Game,
@@ -726,7 +715,6 @@ struct RecruitmentQuote {
     class: Class,
     points: i32,
     balance: i64,
-    stock: bool,
     rival_claim: bool,
 }
 
@@ -736,43 +724,22 @@ impl RecruitmentQuote {
     }
 
     fn new(game: &Game, actor: PlayerId, definition: &PersonDef, id: Option<PersonDefId>) -> Self {
-        if let Some(points) = people::stock_candidate_cost(game, definition, id) {
-            return Self {
-                class: definition.class,
-                points,
-                balance: game.players.get(actor).map_or(0, |player| {
-                    people::stock_person_points(game, actor, player, definition.class)
-                }),
-                stock: true,
-                rival_claim: people::stock_claimant(game, definition)
-                    .is_some_and(|holder| holder != actor),
-            };
-        }
+        let candidate_cost = people::stock_candidate_cost(game, definition, id);
         Self {
             class: definition.class,
-            points: people::recruitment_cost_resolved(game, actor, definition, id),
-            balance: i64::from(
-                game.players
-                    .get(actor)
-                    .map_or(0, |p| Payment::Points.balance(p, definition.class))
-                    .saturating_add(crate::congress::free_great_person_points(game, actor)),
-            ) * GreatPersonPoints::UNITS_PER_HUNDREDTH,
-            stock: false,
-            rival_claim: false,
+            points: candidate_cost
+                .unwrap_or_else(|| people::stock_race_base_cost(game, definition)),
+            balance: game.players.get(actor).map_or(0, |player| {
+                people::stock_person_points(game, actor, player, definition.class)
+            }),
+            rival_claim: candidate_cost.is_some()
+                && people::stock_claimant(game, definition).is_some_and(|holder| holder != actor),
         }
     }
 
     fn gold(&self, game: &Game, actor: PlayerId) -> i32 {
         let percent = crate::civilization::complete::gp_patronage_percent(game, actor, self.class);
-        if self.stock {
-            return self.stock_patronage(200, 15, 100 - percent);
-        }
-        (self.points - self.balance_hundredths())
-            .max(0)
-            .saturating_mul(15)
-            .saturating_add(20000)
-            * percent
-            / 100
+        self.stock_patronage(200, 15, 100 - percent)
     }
 
     fn faith(&self, rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
@@ -784,11 +751,7 @@ impl RecruitmentQuote {
                 _ => None,
             })
             .sum();
-        if self.stock {
-            return self.stock_patronage(150, 10, discount);
-        }
-        let price = 15000 + (self.points - self.balance_hundredths()).max(0) * 10;
-        price * (100 - discount).max(0) / 100
+        self.stock_patronage(150, 10, discount)
     }
 
     fn stock_patronage(&self, base: i64, per_missing_point: i64, discount: i32) -> i32 {
@@ -802,10 +765,6 @@ impl RecruitmentQuote {
         let rate = i64::from(discount.max(0)) * 256 / 100;
         let discounted = price - price * rate / 256;
         discounted.clamp(1, i64::from(i32::MAX / 100)) as i32 * 100
-    }
-
-    fn balance_hundredths(&self) -> i32 {
-        (self.balance / GreatPersonPoints::UNITS_PER_HUNDREDTH) as i32
     }
 
     fn can_pay_points(&self) -> bool {

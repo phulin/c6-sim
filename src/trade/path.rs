@@ -57,18 +57,12 @@ fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> &'static [bool] {
     }
 }
 
-enum StepAccess {
-    Open,
-    Destination(CityId),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathUse {
     ActiveRoute,
     TraderSearch,
     CityStateSearch,
 }
-impl StepAccess {}
 
 fn step_access(
     rules: &Ruleset,
@@ -78,7 +72,7 @@ fn step_access(
     (current, current_sea): (PlotId, bool),
     (next, sea): (PlotId, bool),
     path_use: PathUse,
-) -> Option<StepAccess> {
+) -> Option<()> {
     if !modes(rules, game, current).contains(&current_sea)
         || !modes(rules, game, next).contains(&sea)
     {
@@ -156,7 +150,7 @@ fn step_access(
                 .or_else(|| stock_trade_embark_city(game, next, observer))?;
         }
     }
-    Some(StepAccess::Open)
+    Some(())
 }
 fn range_capacity(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player) -> [u8; 2] {
     let portuguese = player.civilization == "portugal";

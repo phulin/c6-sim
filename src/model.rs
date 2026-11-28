@@ -230,7 +230,7 @@ pub struct Player {
     pub civilization: CivilizationKind,
     pub leader: LeaderKind,
     pub kind: PlayerKind,
-    /// Explicit team identity for an authored match. Unassigned players are independent.
+    /// Explicit team identity. Unassigned players are independent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<u32>,
     pub alive: bool,
@@ -425,7 +425,7 @@ pub struct City {
     /// Organized pressure buckets in discovery order. Unaffiliated pressure is first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub religious_pressure_order: Vec<ReligionId>,
-    /// Missing for authored rules and saves from before stock majority settlement.
+    /// Missing in saves from before majority settlement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub religion_status: Option<CityReligionStatus>,
     pub governor: Option<Key>,

@@ -29,8 +29,7 @@ pub enum TravelQuoteCertainty {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TravelQuote {
-    /// The destination district family supplying the stock transport time, or the
-    /// transport method for an authored ruleset.
+    /// The destination district family supplying the transport time.
     pub mode: TravelMode,
     pub transport_turns: u32,
     pub establishment_turns: u32,
@@ -42,7 +41,7 @@ pub struct TravelQuote {
 pub enum Journey {
     /// A single off-map timer settled at the owner's next eligible opening.
     StockDeployment,
-    /// The intermediate arrival checkpoint saved by authored and older journeys.
+    /// An intermediate arrival checkpoint retained for saved journeys.
     #[serde(untagged)]
     WithArrival { mode: TravelMode, arrival_turn: u32 },
 }

@@ -1612,7 +1612,6 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
         class: UnitClass::Melee,
         cost: { 10000 },
         gold_cost: 0,
-        // This reference price is also inherited by authored rules cloned from stock.
         faith_cost: 20000,
         acquisition: crate::rules::UnitAcquisition::PurchaseOnly,
         maintenance: 200,

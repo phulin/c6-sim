@@ -498,7 +498,6 @@ pub(crate) struct Excavation {
     unit: UnitId,
     plot: PlotId,
     origin: PlayerId,
-    destination: Option<Slot>,
     victim: Option<PlayerId>,
 }
 
@@ -511,8 +510,8 @@ impl Excavation {
     ) -> Result<Self, String> {
         let player = living_major(game, actor)?;
 
-        let (unit, plot, authored) = match command {
-            Command::Dig { unit, site } => (*unit, *site, None),
+        let (unit, plot) = match command {
+            Command::Dig { unit, site } => (*unit, *site),
             Command::Excavate { .. } => {
                 return Err("use Dig and Choose Artifact Origin with stock rules".into());
             }
@@ -540,25 +539,14 @@ impl Excavation {
         {
             return Err(COMMAND_PREREQUISITES.into());
         }
-        let (origin, destination) = if let Some((origin, destination)) = authored {
-            if !site.civilizations.contains(&origin)
-                || !archaeologist_destination(game, unit, destination)
-                || !free(game, destination)
-            {
-                return Err(COMMAND_PREREQUISITES.into());
-            }
-            (origin, Some(destination.clone()))
-        } else {
-            if first_vacant_museum_slot(game, home).is_none() {
-                return Err("this city's Archaeological Museum has no free Artifact slots".into());
-            }
-            let origin = site
-                .civilizations
-                .first()
-                .copied()
-                .ok_or(COMMAND_PREREQUISITES)?;
-            (origin, None)
-        };
+        if first_vacant_museum_slot(game, home).is_none() {
+            return Err("this city's Archaeological Museum has no free Artifact slots".into());
+        }
+        let origin = site
+            .civilizations
+            .first()
+            .copied()
+            .ok_or(COMMAND_PREREQUISITES)?;
         let owner = game.board.get(plot).ok_or(COMMAND_PREREQUISITES)?.owner;
         if !crate::query::movement::territorial_entry_allowed(rules, game, unit, owner) {
             return Err(COMMAND_PREREQUISITES.into());
@@ -577,7 +565,6 @@ impl Excavation {
             unit,
             plot,
             origin,
-            destination,
             victim,
         })
     }
@@ -590,19 +577,14 @@ impl Excavation {
             unit,
             plot,
             origin,
-            destination,
             victim,
         } = self;
         let site = exhaust_site(game, plot).expect("prepared excavation site");
-        let stock = destination.is_none();
-        let mut era = site
+        let era = site
             .provenance
-            .map_or(site.era, ArtifactProvenance::catalog_era);
-        if stock {
-            era = era.min(MAX_CATALOG_ERA);
-        }
-        let variant =
-            (stock || site.provenance.is_some()).then(|| choose_catalog_variant(game, era));
+            .map_or(site.era, ArtifactProvenance::catalog_era)
+            .min(MAX_CATALOG_ERA);
+        let variant = choose_catalog_variant(game, era);
         if site.kind == SiteKind::Shipwreck {
             historic_moment(game, actor, HistoricMoment::FirstShipwreck);
         }
@@ -619,45 +601,34 @@ impl Excavation {
         if let Some(provenance) = site.provenance {
             state.artifact_provenance.insert(id, provenance);
         }
-        if let Some(variant) = variant {
-            state.artifact_catalog_variants.insert(id, variant);
-        }
-        let location = if let Some(destination) = destination {
-            destination.into()
-        } else {
-            state.pending_artifact_choices.insert(
-                unit,
-                PendingArtifactChoice {
-                    site: plot,
-                    work: id,
-                    legacy_target: site
-                        .provenance
-                        .is_none()
-                        .then(|| {
-                            site.civilizations
-                                .into_iter()
-                                .find(|&candidate| candidate != origin)
-                        })
-                        .flatten(),
-                },
-            );
-            WorkLocation::CarriedByArchaeologist { unit }
-        };
+        state.artifact_catalog_variants.insert(id, variant);
+        state.pending_artifact_choices.insert(
+            unit,
+            PendingArtifactChoice {
+                site: plot,
+                work: id,
+                legacy_target: site
+                    .provenance
+                    .is_none()
+                    .then(|| {
+                        site.civilizations
+                            .into_iter()
+                            .find(|&candidate| candidate != origin)
+                    })
+                    .flatten(),
+            },
+        );
         state.works.push(Work {
             name: format!("Artifact from site {}", plot.0),
             creator: format!("site_{}", plot.0),
             kind: WorkKind::Artifact,
             era,
             origin,
-            location,
+            location: WorkLocation::CarriedByArchaeologist { unit },
         });
-        if stock {
-            let archaeologist = game.units.get_mut(unit).unwrap();
-            archaeologist.mark_activity();
-            archaeologist.movement = crate::MovementPoints::ZERO;
-        } else {
-            consume_unit(rules, game, unit);
-        }
+        let archaeologist = game.units.get_mut(unit).unwrap();
+        archaeologist.mark_activity();
+        archaeologist.movement = crate::MovementPoints::ZERO;
         if let Some(victim) = victim {
             crate::diplomacy::record_diplomatic_incident(
                 game,
@@ -674,11 +645,10 @@ impl Excavation {
             ),
         );
         reconcile_archaeologists(rules, game);
-        let mut trace = vec!["culture action completed".into()];
-        if stock {
-            trace.push("choose an Artifact origin".into());
-        }
-        trace
+        vec![
+            "culture action completed".into(),
+            "choose an Artifact origin".into(),
+        ]
     }
 }
 

@@ -504,16 +504,8 @@ pub(crate) fn stock_boost_percent(kind: ResearchKind, key: &str) -> Option<i32> 
     })
 }
 
-/// The ordinary condition used by authored rules.
+/// Return the declared Boost condition for this research item.
 pub fn condition(key: &str, civic: bool) -> Condition {
-    condition_for_profile(key, civic)
-}
-
-pub(super) fn condition_for_rules(_rules: &Ruleset, key: &str, civic: bool) -> Condition {
-    condition_for_profile(key, civic)
-}
-
-fn condition_for_profile(key: &str, civic: bool) -> Condition {
     let kind = ResearchKind::from_civic(civic);
     let entries = entries(kind);
     match entries.binary_search_by(|entry| entry.0.cmp(key)) {

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Faith balance in increments of 1/6400 Faith. This represents both stock's
-/// increments of 1/256 Faith and authored or legacy hundredths exactly.
+/// increments of 1/256 Faith and saved hundredths exactly.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FaithBalance(i64);
 
@@ -27,22 +27,12 @@ impl FaithBalance {
         self.0 / 25
     }
 
-    pub(crate) fn set_projected_hundredths(&mut self, amount: i32) {
-        self.0 = (Self::from_hundredths(amount).0 + self.0 % 64).clamp(Self::MIN, Self::MAX);
-    }
-
     pub(crate) const fn can_afford(self, cost: i32) -> bool {
         self.0 >= Self::from_hundredths(cost).0
     }
 
-    pub(crate) fn add_hundredths(&mut self, amount: i32) {
-        self.0 = (self.0 + Self::from_hundredths(amount).0).clamp(Self::MIN, Self::MAX);
-    }
-
     pub(crate) fn credit(&mut self, amount: i32) {
-        {
-            self.add_stock_q8(crate::model::stock_q8_from_cents(i64::from(amount)));
-        }
+        self.add_stock_q8(crate::model::stock_q8_from_cents(i64::from(amount)));
     }
 
     pub(crate) fn add_stock_q8(&mut self, amount: i64) {
@@ -57,10 +47,6 @@ impl FaithBalance {
 
     pub(crate) fn spend(&mut self, cost: i32) {
         self.0 = (self.0 - Self::from_hundredths(cost).0).clamp(Self::MIN, Self::MAX);
-    }
-
-    pub(crate) fn floor_at_zero(&mut self) {
-        self.0 = self.0.max(0);
     }
 }
 

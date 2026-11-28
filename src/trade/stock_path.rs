@@ -238,7 +238,7 @@ impl<'a> Search<'a> {
                         (next, sea),
                         self.path_use,
                     ),
-                    Some(StepAccess::Open)
+                    Some(())
                 )
         })?;
         let domain = self.domain(next, sea);

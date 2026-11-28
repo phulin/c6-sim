@@ -96,7 +96,7 @@ fn active_major(game: &Game, actor: PlayerId) -> bool {
 pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool) -> Vec<String> {
     let sea_level = crate::environment::settle_round_climate(game);
     if initial {
-        crate::culture::initialize_stock_people_timeline(rules, game);
+        crate::culture::initialize_people_races(rules, game);
     }
     crate::culture::check_last_prophet(rules, game);
     let mut events = crate::religion::on_round(rules, game);

@@ -149,7 +149,7 @@ impl<V, I: Id> RuleCatalog<V, I> {
     }
 }
 
-/// A map entry with a single lookup for an authored ruleset key.
+/// A map entry with a single lookup for a catalog key.
 pub struct RuleEntry<'a, V, I: Id> {
     catalog: &'a mut RuleCatalog<V, I>,
     key: Key,

@@ -365,7 +365,7 @@ impl<'a> Decisions<'a> {
             .people
             .get(id as usize)
             .filter(|person| person.owner == self.actor)?;
-        let definition = people::activation_definition(self.rules, person.definition()?);
+        let definition = person.definition()?;
         Some((person, definition))
     }
 
@@ -386,33 +386,13 @@ impl<'a> Decisions<'a> {
     }
 
     fn may_recruit_or_pass(&self, class: Class) -> bool {
-        let Some(id) = self.unpassed_candidate(class) else {
-            return false;
-        };
-        if self
-            .game
-            .systems
-            .culture
-            .people_effects
-            .stock_timeline_initialized
-        {
-            return self.recruitment_availability(class, None).is_some()
-                || [Payment::Points, Payment::Gold, Payment::Faith]
-                    .iter()
-                    .any(|payment| {
-                        self.recruitment_availability(class, Some(payment))
-                            .is_some()
-                    });
-        }
-        let quote = RecruitmentQuote::for_candidate(self.game, self.actor, id);
-        quote.can_pay_points()
-            || !self.player.cities.is_empty()
-                && crate::civilization::complete::can_earn_person(self.rules, self.player, class)
-                && (self.player.gold.cents() >= quote.gold(self.game, self.actor)
-                    || self
-                        .player
-                        .faith
-                        .can_afford(quote.faith(self.rules, self.game, self.actor)))
+        self.recruitment_availability(class, None).is_some()
+            || [Payment::Points, Payment::Gold, Payment::Faith]
+                .iter()
+                .any(|payment| {
+                    self.recruitment_availability(class, Some(payment))
+                        .is_some()
+                })
     }
 
     fn naturalist_enabled(&self) -> bool {
@@ -433,19 +413,13 @@ impl<'a> Decisions<'a> {
         let definition = id.definition();
         let quote = RecruitmentQuote::for_candidate(self.game, self.actor, id);
         let people = &self.game.systems.culture.people_effects;
-        let stock = people.stock_timeline_initialized;
         let Some(payment) = payment else {
-            if stock {
-                return people::stock_can_pass(self.rules, self.game, self.actor, id)
-                    .then_some(Availability::Known);
-            }
-            return quote.can_pay_points().then_some(Availability::Known);
+            return people::stock_can_pass(self.rules, self.game, self.actor, id)
+                .then_some(Availability::Known);
         };
-        if (!stock && self.player.cities.is_empty())
-            || !crate::civilization::complete::can_earn_person(self.rules, self.player, class)
+        if !crate::civilization::complete::can_earn_person(self.rules, self.player, class)
             || class == Class::Prophet
                 && (self.player.religion.is_some()
-                    || (!stock && remaining_prophets(self.game) == 0)
                     || self.game.world.religions.len()
                         >= crate::religion::religion_limit(self.game)
                     || people::has_received_prophet(self.game, self.actor)
@@ -457,10 +431,9 @@ impl<'a> Decisions<'a> {
                         .any(|unit| unit.kind == "great_prophet")
                     || !self.rules.units.contains_key("great_prophet"))
             || match payment {
-                Payment::Points if stock => !people::stock_can_recruit_with_points(
+                Payment::Points => !people::stock_can_recruit_with_points(
                     self.game, self.actor, definition, &quote,
                 ),
-                Payment::Points => payment.balance(self.player, class) < quote.points,
                 Payment::Gold | Payment::Faith => {
                     !people::can_patronize(self.game, self.actor, definition, Some(id))
                         || !payment.can_afford(
@@ -473,7 +446,7 @@ impl<'a> Decisions<'a> {
         {
             return None;
         }
-        if stock && class == Class::Prophet {
+        if class == Class::Prophet {
             return people::recruitment_destination(self.rules, self.game, self.actor, class)
                 .map(|_| Availability::Known);
         }
@@ -489,7 +462,7 @@ impl<'a> Decisions<'a> {
         if let Some(placement) = placement {
             return Some(eligibility_availability(placement));
         }
-        if stock && class != Class::Admiral && people.starting_plots.contains_key(&self.actor) {
+        if class != Class::Admiral && people.starting_plots.contains_key(&self.actor) {
             return people::recruitment_destination(self.rules, self.game, self.actor, class)
                 .map(|_| Availability::Known);
         }
@@ -747,12 +720,7 @@ impl<'a> Decisions<'a> {
             Command::PlaceProduct { city, to } => {
                 can_place_product(self.game, self.actor, *city, to)
             }
-            Command::Excavate {
-                unit,
-                site,
-                origin,
-                to,
-            } => false,
+            Command::Excavate { .. } => false,
             Command::Dig { unit, site } => {
                 self.ready_excavation(*unit, *site).is_some()
                     && self.excavation_home(*unit).is_some_and(|home| {

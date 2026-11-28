@@ -244,7 +244,7 @@ pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
         .map(|(civic, key)| Definition {
             key: key.clone(),
             civic,
-            condition: catalog::condition_for_rules(rules, key, civic),
+            condition: catalog::condition(key, civic),
         })
         .collect()
 }

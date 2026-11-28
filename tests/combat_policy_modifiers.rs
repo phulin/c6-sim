@@ -102,7 +102,7 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
     use AttackMethod::*;
     let stock = Ruleset::stock();
     let mut rules = stock.clone();
-    // Allow this card in a custom ruleset so both signed effects can be exercised.
+    // Relax the optional game mode requirement to exercise both signed effects.
     rules
         .policies
         .get_mut("soft_targets")
