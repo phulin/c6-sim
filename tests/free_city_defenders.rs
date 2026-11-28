@@ -972,6 +972,8 @@ fn reinforcement_fixture_with(
     );
     for (_, state) in sim.game.cities.iter_mut() {
         state.population = 1;
+        state.workforce = None;
+        state.worked_plots.clear();
     }
     let cities = sim.game.players.get(OUTGOING).unwrap().cities.clone();
     // Stock cities draw a border nomination on activation. Occupy the remaining
@@ -1114,7 +1116,7 @@ fn stock_free_city_revolt_clears_orders_and_banks_unassigned_production() {
 
 #[test]
 fn stock_free_city_uses_saved_walls_with_current_research_and_prerequisites() {
-    let (mut sim, city, owner) = reinforcement_fixture_with(|sim, _| {
+    let (sim, city, owner) = reinforcement_fixture_with(|sim, _| {
         sim.game
             .players
             .get_mut(OUTGOING)
