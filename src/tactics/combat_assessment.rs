@@ -963,11 +963,7 @@ impl<'a> ModeAssessment<'_, 'a> {
             let Some(definition) = a.rules.units.get(unit.kind) else {
                 return;
             };
-            if !hostile(unit.owner)
-                || unit.hp <= 0
-                || definition.domain == Domain::Air
-                || a.rules.stock_unit_location_layer(unit.kind) != Some(layer)
-            {
+            if !hostile(unit.owner) || unit.hp <= 0 || definition.domain == Domain::Air {
                 return;
             }
             let strengths = stock_raw_combat_strengths(a.rules, game, id, unit, definition);
@@ -989,12 +985,13 @@ impl<'a> ModeAssessment<'_, 'a> {
                     && unit.plot == plot
                     && unit.owner == known.owner
                     && unit.kind == known.kind
+                    && a.rules.stock_unit_location_layer(unit.kind) == Some(layer)
                 {
                     consider(id, unit);
                 }
             }
         } else {
-            for (id, unit) in game.units.iter().filter(|(_, unit)| unit.plot == plot) {
+            for (id, unit) in game.units_in_location_layer(a.rules, plot, Some(layer)) {
                 if crate::visibility::unit_visible(a.rules, game, actor, id) {
                     consider(id, unit);
                 }

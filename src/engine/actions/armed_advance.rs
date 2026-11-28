@@ -19,8 +19,8 @@ pub(super) fn armed(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bo
 /// Sample the plot before lethal damage removes the selected defender.
 pub(super) fn has_room_before_damage(rules: &Ruleset, game: &Game, to: PlotId) -> bool {
     game.units
-        .iter()
-        .filter(|(id, unit)| unit.plot == to && unit.hp > 0 && armed(rules, game, *id, unit))
+        .units_at(to)
+        .filter(|(id, unit)| unit.hp > 0 && armed(rules, game, *id, unit))
         .nth(1)
         .is_none()
 }
@@ -31,14 +31,14 @@ fn may_advance(rules: &Ruleset, game: &Game, attacker: &Unit, to: PlotId) -> boo
     // Ordinary physical attack formations use the main layer. The native
     // theological rivalry fallback has no eligible pairing in this layer.
     !query::movement::enemy_defensible_district(rules, game, actor, to)
-        && !game.units.iter().any(|(id, unit)| {
-            unit.plot == to
-                && unit.hp > 0
-                && rules.stock_unit_location_layer(unit.kind) == layer
-                && query::at_war(game, actor, unit.owner)
-                && armed(rules, game, id, unit)
-                && visibility::unit_visible(rules, game, actor, id)
-        })
+        && !game
+            .units_in_location_layer(rules, to, layer)
+            .any(|(id, unit)| {
+                unit.hp > 0
+                    && query::at_war(game, actor, unit.owner)
+                    && armed(rules, game, id, unit)
+                    && visibility::unit_visible(rules, game, actor, id)
+            })
 }
 
 pub(super) fn apply(

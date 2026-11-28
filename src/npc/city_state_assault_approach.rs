@@ -348,32 +348,35 @@ pub(super) fn friendly_occupant(
     else {
         return false;
     };
-    game.units.iter().any(|(id, other)| {
-        other.plot == plot
-            && other.hp > 0
-            && rules.stock_unit_location_layer(other.kind) == Some(layer)
-            && other.kind != UnitKind::Spy
-            && !crate::trade::is_trader(other.kind)
-            && !game
-                .systems
-                .air
-                .aircraft
-                .get(&id)
-                .is_some_and(|aircraft| matches!(aircraft.base, crate::air::Base::Carrier(_)))
-            && if other.owner == facts.actor() {
-                rules.units.get(other.kind).is_some_and(|other| {
-                    crate::tactics::movement_participants(game, mover)
-                        .filter_map(|member| facts.owned_unit(member))
-                        .filter(|unit| unit.hp > 0)
-                        .filter_map(|unit| rules.units.get(unit.kind))
-                        .any(|definition| {
-                            shares_formation_type(definition, other.domain, other.formation_class())
-                        })
-                })
-            } else {
-                !facts.at_war(other.owner)
-            }
-    })
+    game.units_in_location_layer(rules, plot, Some(layer))
+        .any(|(id, other)| {
+            other.hp > 0
+                && other.kind != UnitKind::Spy
+                && !crate::trade::is_trader(other.kind)
+                && !game
+                    .systems
+                    .air
+                    .aircraft
+                    .get(&id)
+                    .is_some_and(|aircraft| matches!(aircraft.base, crate::air::Base::Carrier(_)))
+                && if other.owner == facts.actor() {
+                    rules.units.get(other.kind).is_some_and(|other| {
+                        crate::tactics::movement_participants(game, mover)
+                            .filter_map(|member| facts.owned_unit(member))
+                            .filter(|unit| unit.hp > 0)
+                            .filter_map(|unit| rules.units.get(unit.kind))
+                            .any(|definition| {
+                                shares_formation_type(
+                                    definition,
+                                    other.domain,
+                                    other.formation_class(),
+                                )
+                            })
+                    })
+                } else {
+                    !facts.at_war(other.owner)
+                }
+        })
 }
 
 #[cfg(test)]

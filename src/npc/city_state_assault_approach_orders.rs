@@ -190,12 +190,13 @@ fn move_destination(
         if !placement(plot) || combat_unit && enemy_district(plot) {
             return;
         }
-        if game.units.iter().any(|(_, other)| {
-            other.plot == plot
-                && other.hp > 0
-                && rules.stock_unit_location_layer(other.kind) == Some(layer)
-                && (other.owner == owner && plot != mover.plot || facts.at_war(other.owner))
-        }) {
+        if game
+            .units_in_location_layer(rules, plot, Some(layer))
+            .any(|(_, other)| {
+                other.hp > 0
+                    && (other.owner == owner && plot != mover.plot || facts.at_war(other.owner))
+            })
+        {
             return;
         }
         let Some(distance) = board.distance(mover.plot, plot) else {
