@@ -27,7 +27,11 @@ Visibility depends on units, cities, terrain, access and effects such as Militar
 
 Barbarian scouts can report cities to outposts, which can launch infantry, mounted or naval raids. Outposts recruit available units and attempt to fill the remaining raid roster over subsequent turns. The outpost target scales with the share of land outside current major civilization and Free City sight. Placement uses current outposts, earlier outpost sites and nearby major cities to score hidden plots. Clearing an outpost can award Gold and complete quests. Captured civilians retain their recorded Barbarian tribe affiliation and can move away from visible threats.
 
-Tribal Villages grant a one-time reward. Each receipt decreases that reward category's weight for the receiving player on later draws. City-States, Barbarians and Free Cities use explicit local policies for target selection and navigation. [Game Difficulty](getting-started.md#game-difficulty)
+Tribal Villages grant a one-time reward. Each receipt decreases that reward category's weight for the receiving player on later draws. [Game Difficulty](getting-started.md#game-difficulty)
+
+Under stock rules, a revolt can deploy two melee defenders. The Free City attempts one reinforcement on its fifth activation after the revolt and every fifth activation after an attempt. At six military units assigned to that city, it defers the attempt until the count drops below six. Available reinforcement types come from the former owner's training options at the time of the revolt.
+
+Land defenders can roam when they have movement left and no higher-priority order. They choose a reachable tile in their home city's territory within five tiles of its City Center, or try to move toward the City Center if no such tile is available. Free City Builders use Skip Turn even when an enemy is nearby or an improvement needs repair.
 
 ## Power and climate
 
