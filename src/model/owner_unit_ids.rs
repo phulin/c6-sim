@@ -94,8 +94,7 @@ mod tests {
         let second = units.insert_unplaced(UnplacedUnit {
             owner: FIRST,
             kind: "warrior".into(),
-            formation: Default::default(),
-            religion: None,
+            ..Default::default()
         });
         let other = units.insert(resident(SECOND));
         assert_ne!(first, other);
@@ -141,8 +140,7 @@ mod tests {
         let killed = units.insert_unplaced(UnplacedUnit {
             owner: FIRST,
             kind: "warrior".into(),
-            formation: Default::default(),
-            religion: None,
+            ..Default::default()
         });
         units.remove_unplaced(killed, true).unwrap();
         units

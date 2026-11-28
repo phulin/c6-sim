@@ -605,11 +605,15 @@ fn can_gain(unit: &Unit, id: PromotionId, prerequisites: &[PromotionId]) -> bool
                 .any(|&parent| unit.promotions.contains_id(parent)))
 }
 
-pub(super) fn formation_level_limit(rules: &Ruleset, unit: &Unit) -> usize {
+pub(super) fn formation_level_limit(
+    rules: &Ruleset,
+    kind: &UnitKind,
+    selected: &PromotionSet,
+) -> usize {
     // Include already-owned promotions outside the current tree, such as from earlier unit types.
-    unit.promotions.len()
-        + definitions(rules, &unit.kind)
-            .filter(|(id, _)| !unit.promotions.contains_id(*id))
+    selected.len()
+        + definitions(rules, kind)
+            .filter(|(id, _)| !selected.contains_id(*id))
             .count()
 }
 

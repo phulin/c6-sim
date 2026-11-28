@@ -1336,14 +1336,66 @@ pub struct UnitStore {
     names: Option<Arc<UnitTypeNames>>,
 }
 
-/// A stock city recruitment whose initial plot refused placement.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// A registered stock unit whose placement failed.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct UnplacedUnit {
     pub(crate) owner: PlayerId,
     pub(crate) kind: UnitKind,
     pub(crate) formation: UnitFormation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) religion: Option<ReligionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) upgrade: Option<UnitUpgradeProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) original_owner: Option<PlayerId>,
+}
+
+/// Progress retained by an upgrade even if its successor cannot enter the map.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct UnitUpgradeProgress {
+    pub(crate) hp: i32,
+    experience: u32,
+    pub(crate) promotions: crate::tactics::PromotionSet,
+    pub(crate) promotion_level: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    permanent_abilities: BTreeMap<PermanentUnitAbility, i32>,
+    upgrade_finished_moves: bool,
+}
+
+impl UnitUpgradeProgress {
+    pub(crate) fn from_unit(
+        unit: &Unit,
+        promotion_level: u32,
+        target: &str,
+        definition: &crate::rules::UnitDef,
+    ) -> Self {
+        Self {
+            hp: unit.hp,
+            experience: unit.experience,
+            promotions: unit.promotions.clone(),
+            promotion_level,
+            permanent_abilities: unit
+                .permanent_abilities
+                .iter()
+                .filter_map(|(&ability, &amount)| {
+                    ability
+                        .eligible_for(target, definition)
+                        .then_some((ability, amount))
+                })
+                .collect(),
+            upgrade_finished_moves: true,
+        }
+    }
+
+    pub(crate) fn apply_to(self, unit: &mut Unit) {
+        unit.hp = self.hp;
+        unit.experience = self.experience;
+        unit.promotions = self.promotions;
+        for (ability, amount) in self.permanent_abilities {
+            unit.permanent_abilities.entry(ability).or_insert(amount);
+        }
+        unit.upgrade_finished_moves = self.upgrade_finished_moves;
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1839,7 +1891,9 @@ impl UnitStore {
                             && seen.insert(*id)
                             && (self.get(*id).is_some_and(|u| u.owner == owner)
                                 || (self.store.is_tombstone(*id)
-                                    && self.unplaced(*id).is_some_and(|u| u.owner == owner))) => {}
+                                    && self.unplaced(*id).is_some_and(|u| {
+                                        u.owner == owner && u.original_owner.is_none_or(&has_owner)
+                                    }))) => {}
                     Some(OwnerUnitSlot::Held { id, unit, facts })
                         if !available
                             && unit.owner == owner
@@ -1850,6 +1904,7 @@ impl UnitStore {
                     Some(OwnerUnitSlot::HeldUnplaced { id, unplaced })
                         if !available
                             && unplaced.owner == owner
+                            && unplaced.original_owner.is_none_or(&has_owner)
                             && self.store.is_tombstone(*id)
                             && self.unplaced(*id).is_none() => {}
                     None if available => {}
@@ -2042,13 +2097,19 @@ impl UnitStore {
     }
 
     pub(crate) fn original_owner(&self, id: UnitId) -> Option<PlayerId> {
-        let slot = self.store.get(id)?;
-        Some(slot.original_owner.unwrap_or(slot.unit.owner))
+        if let Some(slot) = self.store.get(id) {
+            Some(slot.original_owner.unwrap_or(slot.unit.owner))
+        } else {
+            self.unplaced(id)
+                .map(|unit| unit.original_owner.unwrap_or(unit.owner))
+        }
     }
 
     pub(crate) fn restore_original_owner(&mut self, id: UnitId, owner: PlayerId) {
         if let Some(slot) = self.store.get_mut(id) {
             slot.original_owner.get_or_insert(owner);
+        } else if let Some(unit) = self.unplaced.get_mut(&id) {
+            unit.original_owner.get_or_insert(owner);
         }
     }
 

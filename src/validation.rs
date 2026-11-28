@@ -76,7 +76,23 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                             && (unit.formation == UnitFormation::Single
                                 || crate::formation_production::eligible(&rules.units[kind]))
                     };
-                    require(valid, "invalid unplaced city recruitment")?;
+                    require(valid, "invalid unplaced unit registration")?;
+                    require(
+                        unit.upgrade.as_ref().is_none_or(|progress| {
+                            unit.religion.is_none()
+                                && crate::tactics::military_kind(rules, kind)
+                                && matches!(rules.units[kind].domain, Domain::Land | Domain::Sea)
+                                && (1..=100).contains(&progress.hp)
+                                && crate::tactics::promotion_level_valid(
+                                    rules,
+                                    &unit.kind,
+                                    &progress.promotions,
+                                    unit.formation.size(),
+                                    progress.promotion_level,
+                                )
+                        }),
+                        "invalid unplaced upgrade progress",
+                    )?;
                 }
                 OwnerRosterUnit::Placed(_, None) => {}
             }

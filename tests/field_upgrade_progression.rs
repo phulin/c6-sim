@@ -283,6 +283,19 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
         (true, true, false),
     ] {
         let (mut sim, actor, warrior, settler) = unfounded_maori_upgrade_fixture();
+        let source = sim.game.units.get_mut(warrior).unwrap();
+        source.promotions.insert("battlecry".into());
+        source
+            .permanent_abilities
+            .insert(PermanentUnitAbility::BarracksExperience, 25);
+        sim.game.systems.tactics.promotion_levels.insert(warrior, 2);
+        tactics::grant_formation(
+            &sim.rules,
+            &mut sim.game,
+            warrior,
+            tactics::Formation::CorpsOrFleet,
+        )
+        .unwrap();
         let origin = sim.game.units.get(warrior).unwrap().plot;
         let city_state = sim.game.board.get(origin).unwrap().owner.unwrap();
         let mut destination = Some(origin);
@@ -381,15 +394,73 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
                 (successor.plot, successor.hp, successor.experience),
                 (plot, 67, 7)
             );
+            assert!(successor.promotions.contains("battlecry"));
+            assert_eq!(successor.training_experience_bonus(), 25);
+            assert_eq!(tactics::promotion_level(&sim.game, replacement), 2);
+            assert_eq!(tactics::formation(&sim.game, replacement), 2);
         } else {
             assert!(!sim.game.units.contains(replacement));
+            assert!(!player.units.contains(&replacement));
             let state = serde_json::to_value(&sim.game).unwrap();
             let successor = &state["units"]["unplaced"][replacement.0.to_string()];
             assert_eq!(successor["owner"], actor.0);
             assert_eq!(successor["kind"], "man_at_arms");
+            assert_eq!(successor["formation"], "CorpsOrFleet");
+            assert_eq!(successor["upgrade"]["hp"], 67);
+            assert_eq!(successor["upgrade"]["experience"], 7);
+            assert_eq!(
+                successor["upgrade"]["promotions"],
+                serde_json::json!(["battlecry"])
+            );
+            assert_eq!(successor["upgrade"]["promotion_level"], 2);
+            assert_eq!(
+                successor["upgrade"]["permanent_abilities"]["BarracksExperience"],
+                25
+            );
+            assert_eq!(successor["upgrade"]["upgrade_finished_moves"], true);
+            assert!(successor.get("plot").is_none());
+            assert!(
+                state["units"]["owner_rosters"][actor.0.to_string()]["slots"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(replacement.0))
+            );
         }
         let snapshot = sim.snapshot_json().unwrap();
-        Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        if destination.is_none() {
+            let mut saved: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+            let id = replacement.0.to_string();
+            let slot = &mut saved["game"]["units"]["unplaced"][&id];
+            let restored = serde_json::to_value(&restored.game).unwrap();
+            assert_eq!(*slot, restored["units"]["unplaced"][&id]);
+            for (field, value) in [("hp", 0), ("promotion_level", 99)] {
+                let mut invalid = saved.clone();
+                invalid["game"]["units"]["unplaced"][&id]["upgrade"][field] =
+                    serde_json::json!(value);
+                assert!(
+                    Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string())
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .contains("invalid unplaced upgrade progress")
+                );
+            }
+
+            // Saves predating upgrade inheritance still retain the plotless registration.
+            saved["game"]["units"]["unplaced"][&id]
+                .as_object_mut()
+                .unwrap()
+                .remove("upgrade")
+                .unwrap();
+            let legacy =
+                Simulator::from_snapshot_json(sim.rules.clone(), &saved.to_string()).unwrap();
+            let legacy_state = serde_json::to_value(&legacy.game).unwrap();
+            assert_eq!(
+                saved["game"]["units"]["unplaced"][&id],
+                legacy_state["units"]["unplaced"][&id],
+            );
+        }
     }
 }
 

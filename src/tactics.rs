@@ -1235,6 +1235,22 @@ pub(crate) fn place_moving_unit(
         v.movement = remaining;
     }
 }
+pub(crate) fn promotion_level_valid(
+    rules: &Ruleset,
+    kind: &UnitKind,
+    selected: &PromotionSet,
+    formation_size: u8,
+    level: u32,
+) -> bool {
+    // A formation can inherit a level even if an ordered promotion grant fails.
+    let max_level = if formation_size > 1 {
+        promotions::formation_level_limit(rules, kind, selected)
+    } else {
+        selected.len()
+    };
+    level as usize <= max_level
+}
+
 /// Structural checks for imported typed tactical state; never draws randomness.
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     if game
@@ -1244,13 +1260,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         .iter()
         .any(|(id, level)| {
             game.units.get(*id).is_none_or(|u| {
-                // A formation can inherit a level even if an ordered promotion grant fails.
-                let max_level = if formation(game, *id) > 1 {
-                    promotions::formation_level_limit(rules, u)
-                } else {
-                    u.promotions.len()
-                };
-                *level as usize > max_level
+                !promotion_level_valid(rules, &u.kind, &u.promotions, formation(game, *id), *level)
             })
         })
     {

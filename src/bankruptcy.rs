@@ -110,7 +110,10 @@ fn disband_stock_units(
                 crate::model::OwnerRosterUnit::Placed(unit, _) => {
                     unit.promotions.len() + usize::from(spy_promotions)
                 }
-                crate::model::OwnerRosterUnit::Unplaced(..) => 0,
+                crate::model::OwnerRosterUnit::Unplaced(unit, _) => unit
+                    .upgrade
+                    .as_ref()
+                    .map_or(0, |progress| progress.promotions.len()),
             };
             // Each running minimum can independently change the choice.
             if children < fewest_children {
@@ -211,7 +214,7 @@ pub(crate) fn validate_state(game: &Game) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{
-        model::{Treasury, UnitOrder},
+        model::{Treasury, Unit, UnitOrder, UnitUpgradeProgress},
         setup::{GameConfig, new_game},
     };
 
@@ -228,6 +231,38 @@ mod tests {
             game.players.get(actor).unwrap().gold,
             Treasury::from_stock_q8(0)
         );
+    }
+
+    #[test]
+    fn stock_bankruptcy_counts_an_unplaced_upgrades_selected_promotions() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        game.units = Default::default();
+        game.players.get_mut(actor).unwrap().units.clear();
+        let mut source = Unit {
+            owner: actor,
+            kind: "man_at_arms".into(),
+            plot: game.board.ids().next().unwrap(),
+            hp: 86,
+            ..Default::default()
+        };
+        source.promotions.insert("battlecry".into());
+        let placed = crate::lifecycle::insert_unit(&mut game, source.clone());
+        source.promotions.insert("tortoise".into());
+        let progress =
+            UnitUpgradeProgress::from_unit(&source, 2, "man_at_arms", &rules.units["man_at_arms"]);
+        let order = UnitOrder::from("man_at_arms");
+        let unplaced =
+            crate::lifecycle::insert_unplaced_upgraded_unit(&mut game, actor, &order, progress);
+
+        game.players.get_mut(actor).unwrap().gold.set_cents(-1_000);
+        assert_eq!(
+            settle(&rules, &mut game, actor),
+            [disband_event(actor, placed)]
+        );
+        assert!(!game.units.contains(placed));
+        assert!(game.units.unplaced(unplaced).is_some());
     }
 
     #[test]

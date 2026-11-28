@@ -5,7 +5,7 @@ use crate::{
     content::STOCK_RULESET_ID,
     culture::{CombatResultDamage, record_stock_combat},
     hex::Hex,
-    model::{MainPlotOccupant, Player, UnitFormation, UnitOrder},
+    model::{MainPlotOccupant, Player, UnitFormation, UnitOrder, UnitUpgradeProgress},
     modifier::UnitAcquisitionSource,
     query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
@@ -1986,7 +1986,13 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         .filter(|&owner| owner != old.owner);
     let definition = &rules.units[target];
     let rank = crate::tactics::formation(game, old_id);
-    let level = crate::tactics::promotion_level(game, old_id);
+    let progress = UnitUpgradeProgress::from_unit(
+        &old,
+        crate::tactics::promotion_level(game, old_id),
+        target,
+        definition,
+    );
+    let level = progress.promotion_level;
     let levy_positions: Vec<_> = game
         .systems
         .diplomacy
@@ -2006,7 +2012,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
     let fjord_visits = game.systems.geography.fjord_visits.remove(&old_id);
     // The stock loss callback can defeat the owner before the successor is registered.
     crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, old_id);
-    let (plot, embarked) = if rules.id == STOCK_RULESET_ID
+    let landing = if rules.id == STOCK_RULESET_ID
         && matches!(definition.domain, Domain::Land | Domain::Sea)
         && crate::tactics::military_kind(rules, target)
     {
@@ -2017,79 +2023,73 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
             embarked: old.embarked,
             ..Default::default()
         };
-        let Some(landing) = crate::diplomacy::border_expulsion::stock_upgrade_landing(
+        crate::diplomacy::border_expulsion::stock_upgrade_landing(
             rules, game, &successor, definition,
-        ) else {
-            let formation = match rank {
-                2 => UnitFormation::CorpsOrFleet,
-                3 => UnitFormation::ArmyOrArmada,
-                _ => UnitFormation::Single,
-            };
-            let order = UnitOrder::new(successor.kind, formation);
-            let id = crate::lifecycle::insert_unplaced_unit(game, old.owner, &order);
-            crate::tactics::on_unit_created(rules, game, id);
-            return id;
-        };
-        landing
+        )
     } else {
-        (old.plot, old.embarked && definition.domain == Domain::Land)
+        Some((old.plot, old.embarked && definition.domain == Domain::Land))
     };
 
-    let id = spawn_unit_with_origin(
-        rules,
-        game,
-        old.owner,
-        target,
-        plot,
-        None,
-        UnitAcquisitionSource::Grant,
-    );
-    if rules.id == crate::content::STOCK_RULESET_ID
+    let id = if let Some((plot, embarked)) = landing {
+        let id = spawn_unit_with_origin(
+            rules,
+            game,
+            old.owner,
+            target,
+            plot,
+            None,
+            UnitAcquisitionSource::Grant,
+        );
+        let unit = game.units.get_mut(id).unwrap();
+        if rules.id == STOCK_RULESET_ID {
+            unit.standing_order = old.upgrade_waiting_order();
+        } else {
+            unit.activity = old.activity;
+        }
+        // Creation without a training city can grant credits, but has no selected promotions.
+        progress.apply_to(unit);
+        unit.promotion_ready |= old.promotion_ready;
+        unit.embarked = embarked;
+        unit.movement = crate::MovementPoints::ZERO;
+        id
+    } else {
+        let formation = match rank {
+            2 => UnitFormation::CorpsOrFleet,
+            3 => UnitFormation::ArmyOrArmada,
+            _ => UnitFormation::Single,
+        };
+        let order = UnitOrder::new(game.units.kind_for_key(target), formation);
+        crate::lifecycle::insert_unplaced_upgraded_unit(game, old.owner, &order, progress)
+    };
+    if rules.id == STOCK_RULESET_ID
         && let Some(owner) = original_owner
     {
         game.units.restore_original_owner(id, owner);
     }
-    let unit = game.units.get_mut(id).unwrap();
-    if rules.id == crate::content::STOCK_RULESET_ID {
-        unit.standing_order = old.upgrade_waiting_order();
-    } else {
-        unit.activity = old.activity;
-    }
-    unit.hp = old.hp;
-    unit.experience = old.experience;
-    unit.promotion_ready |= old.promotion_ready;
-    // Creation without a training city can grant credits, but has no selected promotions.
-    unit.promotions = old.promotions;
-    for (ability, amount) in old.permanent_abilities {
-        if ability.eligible_for(target, definition) {
-            unit.permanent_abilities.entry(ability).or_insert(amount);
+    if landing.is_some() {
+        game.systems.tactics.promotion_levels.insert(id, level);
+        if rank > 1 {
+            crate::tactics::set_formation(rules, game, id, rank);
         }
-    }
-    unit.embarked = embarked;
-    unit.movement = crate::MovementPoints::ZERO;
-    unit.upgrade_finished_moves = true;
-    game.systems.tactics.promotion_levels.insert(id, level);
-    if rank > 1 {
-        crate::tactics::set_formation(rules, game, id, rank);
-    }
-    for (levy, position) in levy_positions {
-        game.systems.diplomacy.levies[levy]
-            .units
-            .insert(position, id);
-    }
-    if let Some(aircraft) = aircraft
-        && definition.domain == Domain::Air
-    {
-        game.systems.air.pair_aircraft(rules, id, aircraft);
-    }
-    if let Some(state) = civilization {
-        game.systems.civilization.units.insert(id, state);
-    }
-    if let Some(gifts) = gifts {
-        game.systems.geography.unit_gifts.insert(id, gifts);
-    }
-    if let Some(visits) = fjord_visits {
-        game.systems.geography.fjord_visits.insert(id, visits);
+        for (levy, position) in levy_positions {
+            game.systems.diplomacy.levies[levy]
+                .units
+                .insert(position, id);
+        }
+        if let Some(aircraft) = aircraft
+            && definition.domain == Domain::Air
+        {
+            game.systems.air.pair_aircraft(rules, id, aircraft);
+        }
+        if let Some(state) = civilization {
+            game.systems.civilization.units.insert(id, state);
+        }
+        if let Some(gifts) = gifts {
+            game.systems.geography.unit_gifts.insert(id, gifts);
+        }
+        if let Some(visits) = fjord_visits {
+            game.systems.geography.fjord_visits.insert(id, visits);
+        }
     }
     crate::tactics::on_unit_created(rules, game, id);
     id

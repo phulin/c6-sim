@@ -24,7 +24,7 @@ pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
 
 /// Preserve the owner-local allocation when a newly recruited unit has no valid plot.
 pub(crate) fn insert_unplaced_unit(game: &mut Game, owner: PlayerId, order: &UnitOrder) -> UnitId {
-    insert_unplaced(game, owner, order, None)
+    insert_unplaced(game, owner, order, None, None)
 }
 
 pub(crate) fn insert_unplaced_religious_unit(
@@ -33,7 +33,16 @@ pub(crate) fn insert_unplaced_religious_unit(
     key: &str,
     religion: ReligionId,
 ) -> UnitId {
-    insert_unplaced(game, owner, &key.into(), Some(religion))
+    insert_unplaced(game, owner, &key.into(), Some(religion), None)
+}
+
+pub(crate) fn insert_unplaced_upgraded_unit(
+    game: &mut Game,
+    owner: PlayerId,
+    order: &UnitOrder,
+    progress: UnitUpgradeProgress,
+) -> UnitId {
+    insert_unplaced(game, owner, order, None, Some(progress))
 }
 
 fn insert_unplaced(
@@ -41,6 +50,7 @@ fn insert_unplaced(
     owner: PlayerId,
     order: &UnitOrder,
     religion: Option<ReligionId>,
+    upgrade: Option<UnitUpgradeProgress>,
 ) -> UnitId {
     let kind = game.units.kind_for_key(order.as_str());
     let id = game.units.insert_unplaced(UnplacedUnit {
@@ -48,6 +58,8 @@ fn insert_unplaced(
         kind: kind.clone(),
         formation: order.formation,
         religion,
+        upgrade,
+        ..Default::default()
     });
     unit_created(game, owner, kind);
     id
@@ -1365,7 +1377,21 @@ mod tests {
         let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let owner = PlayerId(0);
-        let unplaced = insert_unplaced_unit(&mut game, owner, &"builder".into());
+        let original_owner = PlayerId(1);
+        let source = Unit {
+            hp: 67,
+            experience: 7,
+            ..Default::default()
+        };
+        let progress =
+            UnitUpgradeProgress::from_unit(&source, 0, "man_at_arms", &rules.units["man_at_arms"]);
+        let unplaced =
+            insert_unplaced_upgraded_unit(&mut game, owner, &"man_at_arms".into(), progress);
+        game.units.restore_original_owner(unplaced, original_owner);
+        assert_eq!(game.units.original_owner(unplaced), Some(original_owner));
+        let saved = serde_json::to_string(&game.units).unwrap();
+        game.units = serde_json::from_str(&saved).unwrap();
+        assert_eq!(game.units.original_owner(unplaced), Some(original_owner));
         let placed = game.players.get(owner).unwrap().units.clone();
         assert!(!placed.is_empty());
         for unit in placed {
@@ -1379,6 +1405,18 @@ mod tests {
             &rules, &mut game, unplaced
         ));
         assert!(!game.players.get(owner).unwrap().alive);
+        assert!(game.units.unplaced(unplaced).is_none());
+        assert_eq!(game.units.original_owner(unplaced), None);
+        assert!(game.units.owner_roster(owner).any(|(id, slot)| {
+            id == unplaced
+                && matches!(slot, OwnerRosterUnit::Unplaced(unit, true) if unit
+                    .upgrade.as_ref().is_some_and(|progress| progress.hp == 67)
+                    && unit.original_owner == Some(original_owner))
+        }));
+        let mut close = game.units.begin_owner_unit_close(owner);
+        assert_eq!(close.next_live(&game.units), None);
+        close.finish(&mut game.units);
+        assert_eq!(game.units.owner_roster_count(owner), 0);
         assert!(!destroy_unit_with_delayed_owner_slot(
             &rules, &mut game, unplaced
         ));
