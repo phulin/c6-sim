@@ -80,12 +80,21 @@ fn city_can_work_mountains(rules: &Ruleset, game: &Game, city: &City) -> bool {
         .get(city.owner)
         .is_some_and(|p| crate::civilization::traits::can_work_mountains(rules, p))
 }
-fn workable_plots_inner(rules: Option<&Ruleset>, game: &Game, city: CityId) -> Vec<PlotId> {
-    let Some(city) = game.cities.get(city) else {
+fn workable_plots_inner(rules: Option<&Ruleset>, game: &Game, city_id: CityId) -> Vec<PlotId> {
+    let Some(city) = game.cities.get(city_id) else {
         return Vec::new();
     };
     let mountains =
         LazyCell::new(|| rules.is_some_and(|rules| city_can_work_mountains(rules, game, city)));
+    if let Some(plots) = game.bookkeeping.city_work_plots(game, city_id, city) {
+        return plots
+            .ids()
+            .filter(|&plot| {
+                !crate::production::wonder_site_reserved(game, plot)
+                    && workable_city_tile(rules, game, city, plot, || *mountains)
+            })
+            .collect();
+    }
     city.territory
         .iter()
         .copied()
@@ -101,10 +110,19 @@ fn workable_city_plot(
 ) -> bool {
     !crate::production::wonder_site_reserved(game, plot)
         && game.board.distance(city.plot, plot).is_some_and(|d| d <= 3)
-        && game.board.get(plot).is_some_and(|plot| match rules {
-            Some(rules) => workable_plot_with_mountain_check(rules, city.owner, plot, mountains),
-            None => workable_plot_from_facts(city.owner, plot, false),
-        })
+        && workable_city_tile(rules, game, city, plot, mountains)
+}
+fn workable_city_tile(
+    rules: Option<&Ruleset>,
+    game: &Game,
+    city: &City,
+    plot: PlotId,
+    mountains: impl FnOnce() -> bool,
+) -> bool {
+    game.board.get(plot).is_some_and(|plot| match rules {
+        Some(rules) => workable_plot_with_mountain_check(rules, city.owner, plot, mountains),
+        None => workable_plot_from_facts(city.owner, plot, false),
+    })
 }
 pub fn workable_plot_from_facts(owner: PlayerId, plot: &Plot, can_work_mountains: bool) -> bool {
     plot.owner == Some(owner)

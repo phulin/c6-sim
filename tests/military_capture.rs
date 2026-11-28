@@ -755,6 +755,7 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
         environment,
         fortifications::{self, FortifiedSiteId},
         geography::ContinentId,
+        query::workable_plots_with_rules,
         setup::{DifficultySettings, GameDifficulty, GameSpeed, StartEra},
     };
 
@@ -911,6 +912,7 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
     );
     assert_eq!(diplomacy::grievances(&sim.game, japan, america), 150);
     let baseline_events = sim.game.systems.diplomacy.grievances.len();
+    assert!(!workable_plots_with_rules(&sim.rules, &sim.game, city).contains(&newly_claimed));
 
     // The recorded combat started at this synchronous gameplay seed.
     sim.game.rng.gameplay.state = 2_245_938_985;
@@ -938,6 +940,7 @@ fn stock_warrior_melee_matches_recorded_capture_and_keep_settlement() {
     for location in inherited.into_iter().chain([newly_claimed]) {
         assert_eq!(sim.game.board.get(location).unwrap().owner, Some(america));
     }
+    assert!(workable_plots_with_rules(&sim.rules, &sim.game, city).contains(&newly_claimed));
     assert_eq!(sim.game.rng.gameplay.state, 3_853_515_706);
     assert_eq!(sim.game.rng.map, before_capture_rng.map);
     assert_eq!(sim.game.rng.policy, before_capture_rng.policy);

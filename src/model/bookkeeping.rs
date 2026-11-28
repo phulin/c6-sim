@@ -363,6 +363,61 @@ impl ConstructionPlotCache {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CityWorkPlotsInputs {
+    cities: StoreRevision,
+    geometry: HexGeometry,
+    plots: usize,
+}
+
+impl CityWorkPlotsInputs {
+    fn new(game: &Game) -> Option<Self> {
+        Some(Self {
+            cities: game.cities.revision(),
+            geometry: HexGeometry::new(game.board.width, game.board.height, game.board.wrap_x)?,
+            plots: game.board.plots.len(),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CityWorkPlots {
+    inputs: CityWorkPlotsInputs,
+    cities: BTreeMap<CityId, Shared<PlotBitmap>>,
+}
+
+impl CityWorkPlots {
+    fn new(inputs: CityWorkPlotsInputs) -> Self {
+        Self {
+            inputs,
+            cities: BTreeMap::new(),
+        }
+    }
+
+    fn add(&mut self, city: CityId, state: &super::City) -> Shared<PlotBitmap> {
+        let inputs = self.inputs;
+        self.cities
+            .entry(city)
+            .or_insert_with(|| {
+                let mut plots = PlotBitmap::new(inputs.plots);
+                if state.plot.index() < inputs.plots {
+                    for &plot in &state.territory {
+                        if plot.index() < inputs.plots
+                            && inputs
+                                .geometry
+                                .distance(state.plot, plot)
+                                .is_some_and(|d| d <= 3)
+                        {
+                            plots.insert(plot);
+                        }
+                    }
+                }
+                plots.into()
+            })
+            .clone()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RiverBankInputs {
     revisions: [StoreRevision; 2],
     geometry: HexGeometry,
@@ -425,6 +480,7 @@ pub struct GameBookkeeping {
     buildings: RwLock<Option<Shared<BuildingMasks>>>,
     districts: RwLock<Option<DistrictIndexCache>>,
     construction_plots: RwLock<Option<ConstructionPlotCache>>,
+    city_work_plots: RwLock<Option<CityWorkPlots>>,
     river_banks: RwLock<Option<Shared<RiverBanks>>>,
     pub(crate) observed_plots: PlotBitmap,
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
@@ -437,6 +493,7 @@ impl Clone for GameBookkeeping {
             buildings: RwLock::new(self.buildings.read().unwrap().clone()),
             districts: RwLock::new(self.districts.read().unwrap().clone()),
             construction_plots: RwLock::new(self.construction_plots.read().unwrap().clone()),
+            city_work_plots: RwLock::new(self.city_work_plots.read().unwrap().clone()),
             river_banks: RwLock::new(self.river_banks.read().unwrap().clone()),
             observed_plots: PlotBitmap::default(),
             short_sight: None,
@@ -464,9 +521,42 @@ impl GameBookkeeping {
             });
         *game.bookkeeping.river_banks.get_mut().unwrap() = RiverBankInputs::new(&game.board)
             .map(|inputs| RiverBanks::new(&game.board, inputs).into());
+        *game.bookkeeping.city_work_plots.get_mut().unwrap() =
+            CityWorkPlotsInputs::new(game).map(|inputs| {
+                let mut plots = CityWorkPlots::new(inputs);
+                for (city, state) in game.cities.iter() {
+                    plots.add(city, state);
+                }
+                plots
+            });
         game.bookkeeping
             .observed_plots
             .resize(game.board.plots.len());
+    }
+
+    /// Claims within work range. Callers still check current plot ownership and use.
+    pub(crate) fn city_work_plots(
+        &self,
+        game: &Game,
+        city: CityId,
+        state: &super::City,
+    ) -> Option<Shared<PlotBitmap>> {
+        let inputs = CityWorkPlotsInputs::new(game)?;
+        let current = self.city_work_plots.read().unwrap();
+        if let Some(plots) = current
+            .as_ref()
+            .filter(|cache| cache.inputs == inputs)
+            .and_then(|cache| cache.cities.get(&city))
+        {
+            return Some(plots.clone());
+        }
+        drop(current);
+        let mut current = self.city_work_plots.write().unwrap();
+        let cache = current.get_or_insert_with(|| CityWorkPlots::new(inputs));
+        if cache.inputs != inputs {
+            *cache = CityWorkPlots::new(inputs);
+        }
+        Some(cache.add(city, state))
     }
 
     pub(super) fn plot_has_river(&self, board: &Board, plot: PlotId) -> bool {
@@ -706,6 +796,59 @@ mod tests {
         bits.clear();
         assert_eq!(bits.contains(PlotId(63)), Some(false));
         assert_eq!(bits.contains(PlotId(64)), Some(false));
+    }
+
+    #[test]
+    fn city_work_plots_follow_claims_owner_geometry_and_loads() {
+        use crate::{model::Plot, query::workable_plots};
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = game.active_player;
+        game.board = Board::new(8, 3, false, Plot::default());
+        let [center, near, far, seam, next] = [0, 2, 4, 7, 8].map(PlotId);
+        let city = game.cities.insert(City {
+            owner,
+            plot: center,
+            territory: [center, near, far, seam, PlotId(u32::MAX)]
+                .into_iter()
+                .collect(),
+            ..City::default()
+        });
+        for plot in [center, near, far, seam, next] {
+            game.board.plots[plot.index()].owner = Some(owner);
+        }
+        assert_eq!(workable_plots(&game, city), [center, near]);
+
+        let mut branch = game.clone();
+        branch.board.wrap_x = true;
+        assert_eq!(workable_plots(&branch, city), [center, near, seam]);
+        branch.board.plots[near.index()].owner = None;
+        assert_eq!(workable_plots(&branch, city), [center, seam]);
+        let state = branch.cities.get_mut(city).unwrap();
+        state.territory.remove(&seam);
+        state.territory.insert(next);
+        assert_eq!(workable_plots(&branch, city), [center, next]);
+        assert_eq!(workable_plots(&game, city), [center, near]);
+
+        let saved = serde_json::to_value(&branch).unwrap();
+        assert!(saved.get("bookkeeping").is_none());
+        let mut loaded: Game = serde_json::from_value(saved.clone()).unwrap();
+        assert!(
+            loaded
+                .bookkeeping
+                .city_work_plots
+                .read()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .cities
+                .contains_key(&city)
+        );
+        assert_eq!(workable_plots(&loaded, city), [center, next]);
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), saved);
+        loaded.cities.remove(city);
+        assert!(workable_plots(&loaded, city).is_empty());
     }
 
     #[test]
