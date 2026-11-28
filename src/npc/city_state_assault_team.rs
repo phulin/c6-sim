@@ -161,7 +161,7 @@ impl LandTeamCounts {
         let minimum = self.minimum_recruits(candidates);
         // An overlapping recruit can be selected by several requirements. Each selection
         // contributes toward the strength pass before assignment deduplicates the units.
-        let mut strength = team_score
+        let strength = team_score
             + minimum
                 .iter()
                 .map(|candidate| i64::from(candidate.combat_score))
@@ -173,25 +173,13 @@ impl LandTeamCounts {
             .filter(|&unit| selected.insert(unit))
             .collect();
 
-        if strength < minimum_qualifying_score {
-            let open_roles = self.open_roles();
-            let mut matching: Vec<_> = candidates
-                .iter()
-                .filter(|candidate| {
-                    candidate.roles != LandRoleMask::default()
-                        && open_roles.contains_all(candidate.roles)
-                        && !selected.contains(&candidate.unit)
-                })
-                .collect();
-            matching.sort_by_key(|candidate| candidate.rally_distance);
-            for candidate in matching {
-                recruits.push(candidate.unit);
-                strength += i64::from(candidate.combat_score);
-                if strength >= minimum_qualifying_score {
-                    break;
-                }
-            }
-        }
+        let open_roles = self.open_roles();
+        let matching = candidates.iter().filter(|candidate| {
+            candidate.roles != LandRoleMask::default()
+                && open_roles.contains_all(candidate.roles)
+                && !selected.contains(&candidate.unit)
+        });
+        append_strength_recruits(&mut recruits, matching, strength, minimum_qualifying_score);
 
         recruits
     }
@@ -229,6 +217,107 @@ impl LandTeamCounts {
             .fold(LandRoleMask::default(), |mask, role| {
                 mask.union(role.mask())
             })
+    }
+}
+
+fn append_strength_recruits<'a>(
+    recruits: &mut Vec<UnitId>,
+    matching: impl Iterator<Item = &'a LandRecruit>,
+    mut strength: i64,
+    minimum_qualifying_score: i64,
+) {
+    if strength >= minimum_qualifying_score {
+        return;
+    }
+
+    let mut matching: Vec<_> = matching.collect();
+    matching.sort_by_key(|candidate| candidate.rally_distance);
+    for candidate in matching {
+        recruits.push(candidate.unit);
+        strength += i64::from(candidate.combat_score);
+        if strength >= minimum_qualifying_score {
+            break;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NavalTeamCounts {
+    has_non_naval_member: bool,
+    has_civilian_leader: bool,
+}
+
+impl NavalTeamCounts {
+    const INITIAL_RECRUITMENT_RANGE: u32 = 10;
+
+    pub(crate) fn from_roles(members: impl IntoIterator<Item = LandRoleMask>) -> Self {
+        let mut team = Self::default();
+        for roles in members {
+            team.add_member(roles);
+        }
+        team
+    }
+
+    pub(crate) fn add_member(&mut self, roles: LandRoleMask) {
+        self.has_non_naval_member |= !roles.contains(LandRole::Naval);
+        self.has_civilian_leader |= roles.contains(LandRole::CivilianLeader);
+    }
+
+    pub(crate) fn meets_minimum(&self) -> bool {
+        !self.has_non_naval_member
+    }
+
+    pub(crate) fn is_ready(&self, team_score: i64) -> bool {
+        self.meets_minimum() && team_score >= 0
+    }
+
+    pub(crate) fn full_strength_score(
+        target_strength: i32,
+        owner_trained_melee: i32,
+        enemy_trained_melee: i32,
+    ) -> i64 {
+        i64::from(target_strength) + 2 * i64::from(owner_trained_melee.min(enemy_trained_melee))
+    }
+
+    pub(crate) fn is_full_strength(
+        &self,
+        team_score: i64,
+        target_strength: i32,
+        owner_trained_melee: i32,
+        enemy_trained_melee: i32,
+    ) -> bool {
+        self.meets_minimum()
+            && team_score
+                >= Self::full_strength_score(
+                    target_strength,
+                    owner_trained_melee,
+                    enemy_trained_melee,
+                )
+    }
+
+    /// `team_score` uses the uninjured scores of the current members. Initial
+    /// recruitment uses the target's strength as `minimum_qualifying_score`.
+    pub(crate) fn select_recruits(
+        &self,
+        candidates: &[LandRecruit],
+        team_score: i64,
+        minimum_qualifying_score: i64,
+        initial_recruitment: bool,
+    ) -> Vec<UnitId> {
+        let matching = candidates.iter().filter(|candidate| {
+            candidate.roles.contains(LandRole::Naval)
+                && !(self.has_civilian_leader && candidate.roles.contains(LandRole::CivilianLeader))
+                && (!initial_recruitment
+                    || candidate.rally_distance <= Self::INITIAL_RECRUITMENT_RANGE)
+        });
+        let mut recruits = Vec::new();
+        append_strength_recruits(
+            &mut recruits,
+            matching,
+            team_score,
+            minimum_qualifying_score,
+        );
+        recruits
     }
 }
 
@@ -387,5 +476,97 @@ mod tests {
         assert_eq!(member_combat_score(23, 25, 19), 24);
         assert_eq!(member_combat_score(23, 25, 20), 23);
         assert_eq!(member_combat_score(23, 25, 99), 16);
+    }
+
+    #[test]
+    fn empty_naval_team_is_ready_and_full_strength_uses_the_lesser_melee_score() {
+        let empty = NavalTeamCounts::default();
+        assert!(empty.meets_minimum());
+        assert!(empty.is_ready(0));
+        assert!(!empty.is_ready(-1));
+        assert!(!empty.is_full_strength(0, 43, 21, 27));
+
+        let counts = NavalTeamCounts::from_roles([Naval.mask()]);
+        assert!(counts.is_ready(0));
+        assert!(!counts.is_full_strength(84, 43, 21, 27));
+        assert!(counts.is_full_strength(85, 43, 21, 27));
+        assert!(counts.is_full_strength(85, 43, 27, 21));
+    }
+
+    #[test]
+    fn empty_naval_team_can_recruit_to_target_strength_during_initial_recruitment() {
+        let counts = NavalTeamCounts::default();
+        let target_strength = 45;
+        let near = recruit(1, Naval.mask(), 20, 2);
+        let at_initial_limit = recruit(2, Naval.mask(), 20, 10);
+        let outside_initial_limit = recruit(3, Naval.mask(), 40, 11);
+        let candidates = [at_initial_limit, outside_initial_limit, near];
+
+        assert!(counts.is_ready(0));
+        assert_eq!(
+            counts.select_recruits(&candidates, 0, target_strength, true),
+            [near.unit, at_initial_limit.unit]
+        );
+        assert_eq!(
+            counts.select_recruits(&candidates, 0, target_strength, false),
+            [near.unit, at_initial_limit.unit, outside_initial_limit.unit]
+        );
+        assert_eq!(
+            counts.select_recruits(&candidates, 25, target_strength, true),
+            [near.unit]
+        );
+        assert!(
+            counts
+                .select_recruits(&candidates, 45, target_strength, true)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn every_naval_team_member_requires_the_naval_role() {
+        let naval_melee = Naval.mask().union(Melee.mask());
+        let naval_ranged = Naval.mask().union(Ranged.mask());
+        let additional_roles = Air
+            .mask()
+            .union(Civilian.mask())
+            .union(Siege.mask())
+            .union(Combat.mask());
+        let embarked_melee = recruit(1, Combat.mask().union(Melee.mask()), 100, 0);
+        let melee_ships = [
+            recruit(2, naval_melee, 15, 1),
+            recruit(3, naval_melee, 15, 2),
+        ];
+        let ranged_ship = recruit(4, naval_ranged.union(additional_roles), 15, 3);
+        let candidates = [embarked_melee, melee_ships[0], ranged_ship, melee_ships[1]];
+
+        assert_eq!(
+            NavalTeamCounts::default().select_recruits(&candidates, 0, 45, true),
+            [melee_ships[0].unit, melee_ships[1].unit, ranged_ship.unit]
+        );
+        let counts = NavalTeamCounts::from_roles([naval_melee, naval_ranged]);
+        assert!(counts.is_ready(30));
+        let invalid = NavalTeamCounts::from_roles([naval_melee, embarked_melee.roles]);
+        assert!(!invalid.is_ready(115));
+        assert!(!invalid.is_full_strength(115, 43, 21, 27));
+    }
+
+    #[test]
+    fn naval_recruitment_uses_pre_batch_admiral_cap_and_stable_rally_order() {
+        let admiral = Naval.mask().union(CivilianLeader.mask());
+        let first = recruit(5, admiral, 0, 1);
+        let tied = recruit(4, admiral, 0, 1);
+        let ship = recruit(3, Naval.mask(), 20, 2);
+        let stronger_but_farther = recruit(2, Naval.mask(), 60, 3);
+        let candidates = [stronger_but_farther, first, ship, tied];
+
+        assert_eq!(
+            NavalTeamCounts::default().select_recruits(&candidates, 0, 20, true),
+            [first.unit, tied.unit, ship.unit]
+        );
+        let counts = NavalTeamCounts::from_roles([admiral]);
+        assert_eq!(
+            counts.select_recruits(&candidates, 0, 20, true),
+            [ship.unit]
+        );
     }
 }
