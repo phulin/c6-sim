@@ -377,6 +377,8 @@ mod tests {
 
         f.war(MAJOR, false);
         f.refresh();
+        assert!(!f.connected(replacement));
+        f.refresh();
         assert!(f.connected(replacement));
 
         crate::trade::city_owner_changed(&mut f.game, f.origin);
