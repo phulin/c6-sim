@@ -37,6 +37,7 @@ pub(super) fn ordinary_adjacency<'a>(
     game: &Game,
     plot: PlotId,
     definition: &DistrictDef,
+    district: Option<&District>,
     pantheon_modifiers: impl Iterator<Item = &'a DistrictAdjacencyYieldModifier>,
 ) -> (OrdinaryAdjacency, Yields) {
     use DistrictAdjacencySource::*;
@@ -65,10 +66,22 @@ pub(super) fn ordinary_adjacency<'a>(
         ..OrdinaryAdjacency::default()
     };
     let owner = game.board.get(plot).and_then(|tile| tile.owner);
+    let ordinary_districts = if rules.id == crate::content::STOCK_RULESET_ID {
+        let owner = district
+            .and_then(|district| game.cities.get(district.city))
+            .map(|city| city.owner)
+            .or(owner);
+        neighbors()
+            .filter_map(|neighbor| game.cities.get(neighbor.district?.city))
+            .filter(|city| Some(city.owner) == owner)
+            .count() as i32
+    } else {
+        out.districts
+    };
     for rule in &definition.adjacency_rules {
         let matches = match &rule.source {
             River => i32::from(game.board.has_river(plot)),
-            District => out.districts,
+            District => ordinary_districts,
             Feature(crate::model::Feature::Rainforest) => out.rainforests,
             source => neighbors()
                 .filter(|n| match source {

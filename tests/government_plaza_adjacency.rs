@@ -15,6 +15,10 @@ const CAMPUS_OWNER: PlayerId = PlayerId(0);
 const PLAZA_OWNER: PlayerId = PlayerId(1);
 
 fn fixture() -> (Ruleset, Game, CityId, CityId, PlotId, PlotId) {
+    fixture_with_campus_center(Hex { q: 1, r: 5 })
+}
+
+fn fixture_with_campus_center(center: Hex) -> (Ruleset, Game, CityId, CityId, PlotId, PlotId) {
     let rules = Ruleset::stock();
     let mut game = new_game(
         &rules,
@@ -39,7 +43,7 @@ fn fixture() -> (Ruleset, Game, CityId, CityId, PlotId, PlotId) {
         .unwrap()
         .civics
         .insert("state_workforce".into());
-    let campus_city = city(&mut game, CAMPUS_OWNER, Hex { q: 1, r: 5 });
+    let campus_city = city(&mut game, CAMPUS_OWNER, center);
     let plaza_city = city(&mut game, PLAZA_OWNER, Hex { q: 7, r: 5 });
     let campus = claim(&mut game, campus_city, Hex { q: 3, r: 5 });
     let plaza = claim(&mut game, plaza_city, Hex { q: 4, r: 5 });
@@ -135,13 +139,13 @@ fn live_plaza_contributes_across_city_and_empire_borders_and_scales_city_income(
     );
 
     add_district(&mut game, campus_city, encampment, "encampment");
-    assert_eq!(campus_science(&game), 200);
+    assert_eq!(campus_science(&game), 100);
 
     let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
     player.civics.insert("recorded_history".into());
     player.policies.insert("natural_philosophy".into());
-    assert_eq!(campus_science(&game), 400);
-    assert_eq!(city_science(&game), baseline_income + 400);
+    assert_eq!(campus_science(&game), 200);
+    assert_eq!(city_science(&game), baseline_income + 200);
 
     game.districts.get_mut(campus_id).unwrap().pillaged = true;
     assert_eq!(city_science(&game), baseline_income);
@@ -153,11 +157,73 @@ fn live_plaza_contributes_across_city_and_empire_borders_and_scales_city_income(
     let repair = Production::Repair(RepairTarget::District(plaza_id));
     production::select(&rules, &mut game, plaza_city, repair.clone()).unwrap();
     finish(&rules, &mut game, plaza_city, &repair);
-    assert_eq!(campus_science(&game), 400);
+    assert_eq!(campus_science(&game), 200);
 
     engine::transfer_city(&rules, &mut game, plaza_city, CAMPUS_OWNER).unwrap();
     assert_eq!(game.board.get(plaza).unwrap().district, None);
     assert_eq!(campus_science(&game), 0);
+}
+
+#[test]
+fn ordinary_stock_adjacency_counts_operating_districts_from_the_same_owner() {
+    let (rules, mut game, campus_city, neighbor_city, campus, neighbor) =
+        fixture_with_campus_center(Hex { q: 2, r: 5 });
+    let campus_science =
+        |game: &Game| query::district_adjacency(&rules, game, campus, "campus").science;
+    let starting_science =
+        |game: &Game| query::starting_district_adjacency(&rules, game, campus, "campus").science;
+    let check_science = |game: &Game, expected| {
+        assert_eq!(campus_science(game), expected);
+        assert_eq!(starting_science(game), expected);
+    };
+    check_science(&game, 0);
+
+    let source = add_district(&mut game, neighbor_city, neighbor, "commercial_hub");
+    check_science(&game, 0);
+    let mut authored = rules.clone();
+    authored.id = "authored-adjacency".into();
+    assert_eq!(
+        query::district_adjacency(&authored, &game, campus, "campus").science,
+        100
+    );
+
+    game.districts.get_mut(source).unwrap().kind = "government_plaza".into();
+    check_science(&game, 100);
+    game.districts.get_mut(source).unwrap().kind = "commercial_hub".into();
+    engine::transfer_city(&rules, &mut game, neighbor_city, CAMPUS_OWNER).unwrap();
+    check_science(&game, 100);
+
+    let campus_id = add_district(&mut game, campus_city, campus, "campus");
+    check_science(&game, 100);
+    game.districts.get_mut(source).unwrap().construction = ConstructionStatus::Placed;
+    check_science(&game, 0);
+    game.districts.get_mut(source).unwrap().construction = ConstructionStatus::Complete;
+    game.districts.get_mut(source).unwrap().pillaged = true;
+    check_science(&game, 0);
+    game.districts.get_mut(source).unwrap().pillaged = false;
+    check_science(&game, 100);
+    game.districts.get_mut(campus_id).unwrap().pillaged = true;
+    check_science(&game, 0);
+}
+
+#[test]
+fn stock_industrial_zone_counts_typed_infrastructure_across_borders() {
+    let (rules, mut game, city, neighbor_city, industry, neighbor) =
+        fixture_with_campus_center(Hex { q: 2, r: 5 });
+    add_district(&mut game, city, industry, "industrial_zone");
+    let production = |game: &Game| {
+        query::district_adjacency(&rules, game, industry, "industrial_zone").production
+    };
+    let source = add_district(&mut game, neighbor_city, neighbor, "aqueduct");
+    for kind in ["aqueduct", "bath", "dam", "canal"] {
+        game.districts.get_mut(source).unwrap().kind = kind.into();
+        assert_eq!(production(&game), 200, "{kind}");
+    }
+    game.districts.get_mut(source).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!(production(&game), 0);
+    game.districts.get_mut(source).unwrap().construction = ConstructionStatus::Complete;
+    game.districts.get_mut(source).unwrap().pillaged = true;
+    assert_eq!(production(&game), 0);
 }
 
 #[test]

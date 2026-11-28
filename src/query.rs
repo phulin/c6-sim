@@ -2886,8 +2886,14 @@ fn district_adjacency_with_modifiers(
     let pantheon = owned_by.and_then(|(_, player)| player.pantheon.as_ref());
     let pantheon_modifiers =
         crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
-    let (sources, pantheon_yields) =
-        district_adjacency::ordinary_adjacency(rules, game, plot, def, pantheon_modifiers);
+    let (sources, pantheon_yields) = district_adjacency::ordinary_adjacency(
+        rules,
+        game,
+        plot,
+        def,
+        district.filter(|district| district.kind == kind),
+        pantheon_modifiers,
+    );
     let mut base = def
         .adjacency
         .scale_percent(sources.amount.saturating_add(sources.contribution));
