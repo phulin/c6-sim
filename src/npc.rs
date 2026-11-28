@@ -2,6 +2,7 @@
 mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
+pub(crate) mod city_state_assault;
 pub(crate) mod city_state_assault_evaluation;
 pub(crate) mod city_state_assault_roster;
 pub(crate) mod city_state_assault_team;
@@ -31,6 +32,7 @@ pub(crate) use camps::{
     seed_villages,
 };
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub use city_state_assault::CityStateAssaults;
 pub use city_state_defense::CityStateDefenses;
 pub use city_state_threat::CityStateThreats;
 pub use opening_combat::OpeningCombatKnowledge;
@@ -187,6 +189,8 @@ pub struct State {
     pub city_state_threats: CityStateThreats,
     #[serde(default, skip_serializing_if = "CityStateDefenses::is_empty")]
     pub city_state_defenses: CityStateDefenses,
+    #[serde(default, skip_serializing_if = "CityStateAssaults::is_empty")]
+    pub city_state_assaults: CityStateAssaults,
 }
 
 impl State {
@@ -294,6 +298,7 @@ pub(crate) fn reconcile_with_mission_validation(
         }
     }
     city_state_defense::reconcile(game);
+    city_state_assault::reconcile(game);
     operations::reconcile(game);
     scout_reports::reconcile(game);
 }
@@ -310,6 +315,9 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
     }
     if !city_state_defense::valid(game) {
         return Err("invalid City-State City Defense operation".into());
+    }
+    if !city_state_assault::valid(game) {
+        return Err("invalid City-State City Assault operation".into());
     }
     let land = |plot| {
         game.board

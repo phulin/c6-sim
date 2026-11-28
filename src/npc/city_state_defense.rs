@@ -496,6 +496,7 @@ fn recruit(
                 || game.systems.npc.units.contains_key(&id)
                 || game.systems.npc.captives.contains_key(&id)
                 || defenses.contains_member(id)
+                || game.systems.npc.city_state_assaults.contains_member(id)
                 || crate::tactics::is_escorted(game, id)
             {
                 return None;

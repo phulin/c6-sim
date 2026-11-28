@@ -288,6 +288,84 @@ fn add_unit(game: &mut Game, owner: PlayerId, kind: &str, plot: PlotId) -> UnitI
 }
 
 #[test]
+fn defense_recruits_only_units_without_an_assault_assignment() {
+    use crate::{
+        model::City,
+        npc::{
+            city_state_assault::{register, replace_members, retire},
+            city_state_assault_evaluation::{AssaultCandidate, AssaultDefinition},
+        },
+    };
+
+    let mut fixture = Fixture::new();
+    let rules = &fixture.sim.rules;
+    let game = &mut fixture.sim.game;
+    let target_plot = game.units.get(fixture.enemy).unwrap().plot;
+    let target_city = game.cities.insert(City {
+        owner: MAJOR,
+        plot: target_plot,
+        ..City::default()
+    });
+    game.board.get_mut(target_plot).unwrap().city = Some(target_city);
+    let candidate = AssaultCandidate {
+        definition: AssaultDefinition::WartimeAttackEnemyCity,
+        enemy: MAJOR,
+        target_city,
+        target_plot,
+        rally_city: fixture.city,
+        rally_plot: fixture.center,
+        odds: 0.5,
+        score_q8: 256,
+    };
+    assert!(register(game, CITY_STATE, candidate));
+    let naval = game
+        .systems
+        .npc
+        .city_state_assaults
+        .active(CITY_STATE)
+        .unwrap()
+        .naval_members
+        .clone();
+    assert!(replace_members(
+        game,
+        CITY_STATE,
+        vec![fixture.slinger],
+        naval.clone()
+    ));
+    game.systems.npc.city_state_defenses.0.insert(
+        fixture.city,
+        CityDefense {
+            owner: CITY_STATE,
+            members: BTreeSet::new(),
+            naval: None,
+        },
+    );
+    let site = DefenseSite {
+        city: fixture.city,
+        owner: CITY_STATE,
+        center: fixture.center,
+    };
+    for id in [fixture.warrior, fixture.slinger] {
+        let unit = game.units.get_mut(id).unwrap();
+        unit.activity = UnitActivity::Idle;
+        unit.standing_order = StandingOrder::None;
+        unit.movement = MovementPoints::from_whole(2);
+    }
+    let recruited = recruit(rules, game, site, DefenseTeam::Land, fixture.center, 100);
+    assert!(recruited.contains(&fixture.warrior));
+    assert!(!recruited.contains(&fixture.slinger));
+    assert!(!replace_members(
+        game,
+        CITY_STATE,
+        vec![fixture.warrior],
+        naval
+    ));
+    assert!(retire(game, CITY_STATE));
+    let recruited = recruit(rules, game, site, DefenseTeam::Land, fixture.center, 100);
+    assert!(recruited.contains(&fixture.slinger));
+}
+
+#[test]
 fn city_build_starts_defense_and_new_ranged_member_garrisons_in_that_activation() {
     let mut fixture = Fixture::new();
     assert!(fixture.sim.game.systems.npc.city_state_defenses.is_empty());

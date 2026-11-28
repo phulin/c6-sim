@@ -1,6 +1,7 @@
 //! Target evaluation for stock City-State City Assault operations during war.
 
 use crate::ids::{CityId, PlayerId, PlotId};
+use serde::{Deserialize, Serialize};
 
 const Q8_SCALE: i64 = 256;
 
@@ -63,7 +64,7 @@ pub(crate) enum AssaultGeography {
     DifferentAreas,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) enum AssaultDefinition {
     AttackEnemyCity,
     WartimeAttackEnemyCity,

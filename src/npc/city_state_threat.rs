@@ -114,9 +114,26 @@ fn evaluate<'a>(
         return ThreatFacts::default();
     };
     let city_strength = i64::from(defense.without_garrison);
+    let suppressed_opponent = game
+        .systems
+        .npc
+        .city_state_assaults
+        .active(center.owner)
+        .filter(|assault| {
+            game.board
+                .distance(center.plot, assault.target.plot)
+                .is_some_and(|distance| distance <= 5)
+                && fortifications::site(rules, game, FortifiedSiteId::City(city))
+                    .is_some_and(|site| site.inner_hp == site.inner_max)
+        })
+        .map(|assault| assault.enemy);
     let mut armies = BTreeMap::<PlayerId, ObservedArmy>::new();
     for sighting in sightings {
-        if sighting.owner == center.owner || sighting.age > 2 || sighting.hp <= 0 {
+        if sighting.owner == center.owner
+            || Some(sighting.owner) == suppressed_opponent
+            || sighting.age > 2
+            || sighting.hp <= 0
+        {
             continue;
         }
         let Some(player) = game

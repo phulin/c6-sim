@@ -102,6 +102,85 @@ fn seen(owner: PlayerId, kind: &UnitKind, distance: u32, age: u8) -> TargetsUnit
 }
 
 #[test]
+fn full_city_center_skips_only_its_assault_opponent_at_distance_five() {
+    use crate::npc::{
+        city_state_assault::{AssaultSite, register, retarget_or_retire},
+        city_state_assault_evaluation::{AssaultCandidate, AssaultDefinition},
+        city_state_defense,
+    };
+
+    let mut f = Fixture::new();
+    f.game.board.get_mut(CENTER).unwrap().city = Some(f.city);
+    f.game.players.get_mut(f.owner).unwrap().cities.push(f.city);
+    let [near_target, far_target] = [PlotId(5), PlotId(6)].map(|plot| {
+        let city = f.game.cities.insert(City {
+            owner: MAJOR,
+            plot,
+            ..City::default()
+        });
+        f.game.board.get_mut(plot).unwrap().city = Some(city);
+        AssaultSite { city, plot }
+    });
+
+    let warrior = "warrior".into();
+    let close = seen(MAJOR, &warrior, 1, 0);
+    let other = seen(OTHER_MAJOR, &warrior, 1, 0);
+    f.war(MAJOR);
+    f.war(OTHER_MAJOR);
+    f.game.systems.npc.city_state_threats.publish(
+        f.city,
+        ThreatFacts {
+            threatened: true,
+            extra_close_units: true,
+        },
+    );
+    city_state_defense::start_from_city_build(&f.rules, &mut f.game, f.owner);
+    assert!(city_state_defense::has_active_operation(&f.game, f.owner));
+    assert!(f.threatened([close]));
+
+    assert!(register(
+        &mut f.game,
+        f.owner,
+        AssaultCandidate {
+            definition: AssaultDefinition::AttackEnemyCity,
+            enemy: MAJOR,
+            target_city: near_target.city,
+            target_plot: near_target.plot,
+            rally_city: f.city,
+            rally_plot: CENTER,
+            odds: 1.0,
+            score_q8: 256,
+        }
+    ));
+    assert_eq!(f.facts([close; 3]), ThreatFacts::default());
+    assert_eq!(
+        f.facts([close, close, close, other]),
+        ThreatFacts {
+            threatened: true,
+            extra_close_units: false,
+        }
+    );
+
+    f.game.cities.get_mut(f.city).unwrap().hp -= 1;
+    assert!(f.threatened([close]));
+    f.game.cities.get_mut(f.city).unwrap().hp += 1;
+    assert!(retarget_or_retire(&mut f.game, f.owner, Some(far_target)));
+    assert!(f.threatened([close]));
+
+    assert!(retarget_or_retire(&mut f.game, f.owner, Some(near_target)));
+    crate::diplomacy::peace_after_liberation(&mut f.game, f.owner, MAJOR);
+    assert!(
+        f.game
+            .systems
+            .npc
+            .city_state_assaults
+            .active(f.owner)
+            .is_none()
+    );
+    assert!(f.threatened([close; 3]));
+}
+
+#[test]
 fn peace_war_friendship_and_denouncements_set_the_opponent_threshold() {
     let mut f = Fixture::new();
     let warrior = "warrior".into();

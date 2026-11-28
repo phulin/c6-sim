@@ -1119,6 +1119,7 @@ fn settle_stock_peace_pair(
     let relation = game.diplomacy.relation_mut(from, to);
     relation.at_war = false;
     relation.peace_until = peace_until;
+    crate::npc::city_state_assault::cancel_at_peace(game, from, to);
     for (visitor, territory_owner) in [(from, to), (to, from)] {
         relocate(
             rules,
@@ -2470,6 +2471,9 @@ fn end_aligned_war(game: &mut Game, key: u64, ended: &mut BTreeSet<(PlayerId, Pl
     {
         let a = PlayerId((key >> 32) as u32);
         let b = PlayerId(key as u32);
+        if game.ruleset_id == crate::content::STOCK_RULESET_ID {
+            crate::npc::city_state_assault::cancel_at_peace(game, a, b);
+        }
         ended.extend([(a, b), (b, a)]);
     }
 }
@@ -3836,6 +3840,11 @@ pub fn peace_after_liberation(game: &mut Game, liberator: PlayerId, recipient: P
     r.peace_until = game.turn.saturating_add(10);
     game.systems.diplomacy.aligned_wars.remove(&key);
     if was_war {
+        if game.ruleset_id == crate::content::STOCK_RULESET_ID
+            && !crate::systems::is_at_war(game, liberator, recipient)
+        {
+            crate::npc::city_state_assault::cancel_at_peace(game, liberator, recipient);
+        }
         reduce_war_weariness(game, liberator, recipient, 2000);
         reduce_war_weariness(game, recipient, liberator, 2000);
         record_gossip(game, liberator, GossipKind::Peace { target: recipient }, 0);
