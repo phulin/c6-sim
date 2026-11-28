@@ -172,16 +172,6 @@ fn range_capacity(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player
         .clamp(0, 100) as u8;
     [15 + extra, if portuguese { 45 + extra } else { 30 + extra }]
 }
-struct AuthoredRange<'a> {
-    rules: &'a Ruleset,
-    game: &'a Game,
-    actor: PlayerId,
-    origin: CityId,
-    capacities: [u8; 2],
-}
-
-impl AuthoredRange<'_> {}
-
 pub(super) fn cliff_blocked(
     rules: &Ruleset,
     game: &Game,

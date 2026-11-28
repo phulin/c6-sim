@@ -816,9 +816,6 @@ impl Plan {
         if let Some(placed) = self.placed {
             cleanup(game);
             crate::query::reconcile_escort_allowances(rules, game, placed.previous_allowances);
-            if self.promotion == EscortMobility {
-                escorts::loan_after_promotion(rules, game, self.unit);
-            }
         }
         vec!["tactical action completed".into()]
     }

@@ -4,7 +4,7 @@ use crate::{
     civilization::{ContentKind, replacement_for},
     ids::*,
     model::*,
-    rules::{Domain, Ruleset, UnitClass, compiled_buildings::BuildingNames},
+    rules::{Domain, Ruleset, compiled_buildings::BuildingNames},
 };
 use std::{
     cell::OnceCell,

@@ -2730,7 +2730,7 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
 }
 
 #[test]
-fn founder_follower_groups_include_non_majority_cities_and_support_authored_effects() {
+fn founder_follower_yields_include_partial_groups_in_non_majority_cities() {
     use c6_sim::{
         modifier::{FounderYieldScope, Operation::Add, Value},
         yields::Yields,
@@ -2787,7 +2787,7 @@ fn founder_follower_groups_include_non_majority_cities_and_support_authored_effe
     assert_eq!(
         religion::founder_recurring_yields(&rules, &game, actor),
         Yields {
-            science: 350,
+            science: 437,
             ..Yields::ZERO
         }
     );

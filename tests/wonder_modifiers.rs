@@ -1848,7 +1848,7 @@ fn wonder_neighborhood_amenity_rules_require_host_scope_range_and_flat_values() 
 }
 
 #[test]
-fn authored_huey_placement_uses_charted_water_without_disclosing_hidden_connections() {
+fn huey_placement_uses_connected_water_without_publishing_the_hidden_tile() {
     use c6_sim::action_space::Availability;
 
     let (mut rules, mut game) = fixture();
@@ -1904,40 +1904,23 @@ fn authored_huey_placement_uses_charted_water_without_disclosing_hidden_connecti
         player.known_plots.insert(hidden, terrain);
     };
 
-    let conditional = offer(&sim);
-    assert!(matches!(
-        conditional,
-        Some(Availability::Conditional { .. })
-    ));
     assert!(truth(&sim).is_ok());
-
-    sim.validate(OWNER, &command).unwrap();
+    assert!(sim.validate(OWNER, &command).is_ok());
+    assert!(sim.player_view().unwrap().known_plot(hidden).is_none());
 
     for terrain in [Terrain::Coast, Terrain::Ocean] {
         sim.game.board.get_mut(hidden).unwrap().terrain = terrain;
-        assert_eq!(offer(&sim), conditional);
         assert!(truth(&sim).unwrap_err().contains("requirement Lake unmet"));
         assert!(sim.validate(OWNER, &command).is_err());
+        assert_eq!(offer(&sim), None);
+        assert!(sim.player_view().unwrap().known_plot(hidden).is_none());
     }
-
     remember_hidden(&mut sim);
     assert_eq!(offer(&sim), None);
-
     sim.game.board.get_mut(hidden).unwrap().terrain = Terrain::Grassland;
     remember_hidden(&mut sim);
     assert_eq!(offer(&sim), Some(Availability::Known));
     assert!(truth(&sim).is_ok());
-
-    sim.game
-        .players
-        .get_mut(OWNER)
-        .unwrap()
-        .visible
-        .remove(&site);
-    assert!(matches!(
-        offer(&sim),
-        Some(Availability::Unconfirmed { .. })
-    ));
 }
 
 #[test]

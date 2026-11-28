@@ -804,7 +804,7 @@ fn installment_budget_rechecks_policy_income_on_consent() {
     let mut changed = fork(&s);
     select(&mut changed, &[]);
     for (state, outcome, gold, treaty_count) in [
-        (&mut s, diplomacy::OfferOutcome::Accepted, 14_500, 1),
+        (&mut s, diplomacy::OfferOutcome::Accepted, 14_500, 2),
         (
             &mut changed,
             diplomacy::OfferOutcome::Unavailable,

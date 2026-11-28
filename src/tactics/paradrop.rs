@@ -1,43 +1,17 @@
-use super::{Command, is_escorted, military};
+use super::Command;
 use crate::{
-    MovementPoints, air,
-    geography::{self, definition},
+    MovementPoints, geography,
     hex::HexGeometry,
     ids::*,
-    model::{Game, Player, Plot, Unit},
-    query::{self, GreatPersonOccupant, OccupancyLayer, movement},
-    rules::{Domain, Ruleset},
-    territory,
-    visibility::{self, intelligence::PlayerEntityKnowledge},
+    model::{Game, Player, Unit},
+    rules::Ruleset,
+    visibility::intelligence::PlayerEntityKnowledge,
 };
-use std::collections::BTreeSet;
 
 mod stock;
 
 const RANGE: u32 = 7;
 const AIRFIELD_RANGE: u32 = 12;
-
-#[derive(Clone, Copy)]
-enum View<'a> {
-    KnownGame {
-        game: &'a Game,
-        player: &'a Player,
-    },
-    Borrowed {
-        game: &'a Game,
-        player: &'a Player,
-        sightings: Option<&'a PlayerEntityKnowledge>,
-    },
-}
-
-struct Assessment<'a> {
-    rules: &'a Ruleset,
-    actor: PlayerId,
-    geometry: HexGeometry,
-    view: View<'a>,
-}
-
-impl<'a> Assessment<'a> {}
 
 fn launch_sites(geometry: HexGeometry, origin: PlotId) -> impl Iterator<Item = PlotId> {
     std::iter::once(origin).chain(geometry.neighbors(origin))

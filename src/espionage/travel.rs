@@ -1,8 +1,6 @@
 //! Relocation forecasts and committed Spy journeys.
 use super::*;
-use crate::hex::HexGeometry;
 use crate::model::DistrictKind;
-use std::collections::VecDeque;
 
 const CITY_CENTER_TRANSPORT: (u32, TravelMode) = (4, TravelMode::CityCenter);
 const NO_DISTRICT_TRANSPORT: (u32, TravelMode) = (100, TravelMode::Unspecified);

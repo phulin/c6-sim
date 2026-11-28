@@ -575,8 +575,6 @@ impl Link {
     }
 }
 
-pub(super) fn loan_after_promotion(_rules: &Ruleset, _game: &mut Game, _id: UnitId) {}
-
 fn clear_member(game: &mut Game, id: UnitId) {
     let state = game.systems.tactics.units.get_mut(&id).unwrap();
     state.escort = None;

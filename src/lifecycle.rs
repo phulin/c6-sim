@@ -793,7 +793,6 @@ impl CityTransfer {
                 if matches!(kind, PlayerKind::Major | PlayerKind::CityState) {
                     game.flow.revived_players.insert(recipient);
                 }
-                if kind == PlayerKind::Major {}
             }
             revived
         } else {

@@ -1626,7 +1626,6 @@ pub fn install_citystate_rules(rules: &mut Ruleset) {
 pub fn citystate_unit_available(game: &Game, actor: PlayerId, kind: &str) -> bool {
     kind == "nihang" && has_suzerain_ability(game, actor, SuzerainAbility::Lahore)
 }
-pub fn on_citystate_building_completed(_game: &mut Game, _actor: PlayerId, _key: &str) {}
 pub fn nihang_strength(game: &Game, actor: PlayerId) -> i32 {
     live_unit_melee(game, "nihang", actor, 25)
 }
@@ -2115,7 +2114,6 @@ pub fn on_citystate_event(
             item: Production::Building(key),
             ..
         } => {
-            on_citystate_building_completed(game, *actor, key);
             let cost = rules.buildings.get(key.as_str()).map_or(0, |d| d.cost);
             let bonus = citystate_building_completion_yields(game, *city, cost);
             let faith = building_completion_faith(game, *city, cost);
@@ -2636,7 +2634,6 @@ pub(crate) fn settle_great_person_recruitment_quests(
         fail_unavailable_great_person_quests(rules, game, stock_closed_classes);
     }
 }
-pub(crate) fn reconcile_great_person_quests(_rules: &Ruleset, _game: &mut Game) {}
 
 fn fail_unavailable_great_person_quests(
     _rules: &Ruleset,

@@ -936,7 +936,7 @@ fn stock_manual_return_rebases_to_the_paired_parent() {
     assert!(!sim.game.units.get(fighter).unwrap().movement.is_empty());
     assert_return_to_base_offer(&sim, fighter, None);
     let recall_order = Core::System(SystemCommand::Air(recall.clone()));
-    let reason = "use Rebase to return aircraft to their base under stock rules";
+    let reason = "use Rebase to return aircraft to their base";
     let before = serde_json::to_vec(&sim.game).unwrap();
     let error = c6_sim::engine::Error::Invalid(reason.into());
     assert_eq!(sim.validate(actor, &recall_order), Err(error.clone()));

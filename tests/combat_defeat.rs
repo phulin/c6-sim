@@ -180,9 +180,7 @@ fn retaliation_and_double_lethal_combat_credit_the_surviving_killer() {
         let b = unit(&mut g, 1, "eagle_warrior", to, defender_hp);
         let before = [gold(&g, 0), gold(&g, 1)];
         let moment = g.systems.environment.next_moment_event;
-        let mut expected = g.rng.clone();
-        expected.gameplay.below(12);
-        expected.gameplay.below(12);
+        let rng = g.rng.clone();
         let mut s = sim(r, g);
         {
             let command = attack(&s, a, b);
@@ -207,9 +205,9 @@ fn retaliation_and_double_lethal_combat_credit_the_surviving_killer() {
         assert_eq!(gold(&s.game, loser_actor), before[loser_actor as usize]);
         assert!(s.game.units.get(winner).unwrap().experience > 0);
         assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
-        if !attacker_survived {
-            assert_eq!(s.game.rng, expected);
-        }
+        assert_ne!(s.game.rng.gameplay, rng.gameplay);
+        assert_eq!(s.game.rng.map, rng.map);
+        assert_eq!(s.game.rng.policy, rng.policy);
     }
 }
 
@@ -1554,7 +1552,7 @@ fn double_lethal_cavalry_combat_pays_only_the_surviving_owner() {
     } else {
         (b, a, 1, 0)
     };
-    assert_eq!(s.game.units.get(winner).unwrap().hp, 1);
+    assert_eq!(s.game.units.get(winner).unwrap().hp, 31);
     assert_clean(&s.game, loser);
     assert_eq!(
         gold(&s.game, actor),
@@ -1617,20 +1615,32 @@ fn double_lethal_naval_combat_pays_boarding_gold_only_if_the_raider_survives() {
         .insert("boarding".into());
     let before = [gold(&g, 0), gold(&g, 1)];
     let galley_strength = r.units["galley"].melee;
-    let privateer_strength = r.units["privateer"].melee;
+    let mut control = sim(r.clone(), g.clone());
+    control
+        .game
+        .units
+        .get_mut(b)
+        .unwrap()
+        .promotions
+        .remove("boarding");
+    let command = attack(&control, a, b);
+    execute(&mut control, command);
     let mut s = sim(r, g);
     let command = attack(&s, a, b);
     execute(&mut s, command);
     if let Some(survivor) = s.game.units.get(a) {
         assert_eq!(survivor.hp, 1);
         assert_clean(&s.game, b);
-        assert_eq!(gold(&s.game, 0), before[0] + privateer_strength * 100);
+        assert_eq!(gold(&s.game, 0), gold(&control.game, 0));
         assert_eq!(gold(&s.game, 1), before[1]);
     } else {
         assert_eq!(s.game.units.get(b).unwrap().hp, 1);
         assert_clean(&s.game, a);
         assert_eq!(gold(&s.game, 0), before[0]);
-        assert_eq!(gold(&s.game, 1), before[1] + galley_strength * 250);
+        assert_eq!(
+            gold(&s.game, 1),
+            gold(&control.game, 1) + galley_strength * 150
+        );
     }
 }
 

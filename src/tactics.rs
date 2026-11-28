@@ -587,12 +587,6 @@ fn set_infrastructure_damage(
     {
         crate::environment::refresh_plot_free_power(rules, game, plot);
     }
-    if !repair {
-        if let Some(id) = district {
-            crate::air::scatter_pillaged_base(rules, game, crate::air::Base::Aerodrome(id));
-        }
-        crate::air::scatter_pillaged_base(rules, game, crate::air::Base::Airstrip(plot));
-    }
 }
 
 fn pillage_movement_cost(game: &Game, unit: UnitId) -> crate::MovementPoints {

@@ -996,6 +996,7 @@ fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
     complete_physical(&mut s, city, Production::Building("ancestral_hall".into()));
     assert!(s.game.players.get(A).unwrap().free_configuration);
     set(&mut s, &["m1", "m2", "e1", "e3"]);
+    ready_end(&mut s, A);
     finish_round(&mut s);
     let district = s.game.board.get(plots[0]).unwrap().district.unwrap();
     s.game

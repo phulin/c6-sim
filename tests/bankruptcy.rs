@@ -404,7 +404,7 @@ fn stock_tax_normalizes_existing_debt_and_disbands_one_unit() {
 
     assert!(!sim.game.units.contains(first));
     assert!(sim.game.units.contains(second));
-    assert_eq!(sim.game.systems.bankruptcy.last_shortfall[&OWNER], 2_000);
+    assert_eq!(sim.game.systems.bankruptcy.last_shortfall[&OWNER], 2_100);
 }
 
 #[test]
@@ -1219,7 +1219,7 @@ fn stock_free_cities_collect_income_pay_upkeep_and_clear_bankruptcy() {
 }
 
 #[test]
-fn free_cities_and_barbarians_do_not_settle_a_gold_budget() {
+fn free_cities_settle_gold_debt_while_barbarians_are_exempt() {
     use c6_sim::model::PlayerKind;
 
     for kind in [PlayerKind::FreeCities, PlayerKind::Barbarian] {
@@ -1231,7 +1231,7 @@ fn free_cities_and_barbarians_do_not_settle_a_gold_budget() {
         };
         let city = npc_city(&mut sim, owner);
         let plot = sim.game.cities.get(city).unwrap().plot;
-        let unit = add(&mut sim, owner, "archer", plot);
+        add(&mut sim, owner, "archer", plot);
         set_cost(&mut sim, "archer", 2000);
         Arc::make_mut(&mut sim.rules)
             .buildings
@@ -1244,15 +1244,19 @@ fn free_cities_and_barbarians_do_not_settle_a_gold_budget() {
         sim.game.active_player = owner;
         next_activation(&mut sim, owner);
         assert_eq!(sim.game.players.get(owner).unwrap().gold.cents(), before);
-        assert!(sim.game.units.contains(unit));
-        assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, owner), 0);
-        assert!(
-            !sim.game
-                .systems
-                .bankruptcy
-                .last_shortfall
-                .contains_key(&owner)
-        );
+        let penalty = c6_sim::bankruptcy::amenity_penalty(&sim.game, owner);
+        let shortfall = sim.game.systems.bankruptcy.last_shortfall.get(&owner);
+        match kind {
+            PlayerKind::FreeCities => {
+                assert_eq!(penalty, 5);
+                assert!(shortfall.is_some_and(|shortfall| *shortfall > 0));
+            }
+            PlayerKind::Barbarian => {
+                assert_eq!(penalty, 0);
+                assert_eq!(shortfall, None);
+            }
+            _ => unreachable!(),
+        }
     }
 }
 

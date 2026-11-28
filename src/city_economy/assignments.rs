@@ -35,13 +35,12 @@ impl Job {
 
 #[derive(Clone, Copy)]
 struct RankedJob {
-    score: i64,
     plot_order: usize,
     job: Job,
     yields: Yields,
 }
 
-/// Work selected for opening yields and retained for authored city settlement.
+/// Work selected for opening yields and recurring city settlement.
 #[derive(Default)]
 pub(crate) struct CityJobs {
     jobs: Vec<(Job, u32)>,
@@ -330,7 +329,6 @@ fn assess(
                 .map(|plot| {
                     let yields = plot_yields(plot);
                     RankedJob {
-                        score: { 0 },
                         plot_order: plot_order(plot),
                         job: Job::Tile(plot),
                         yields,
@@ -356,7 +354,6 @@ fn assess(
                         yields = specialists::stock_worker_yields(rules, district);
                     }
                     ranked.push(RankedJob {
-                        score: { 0 },
                         plot_order: plot_order(district.plot),
                         job: Job::District { id, slots },
                         yields,
@@ -456,13 +453,6 @@ impl FoodOutput {
             self.tiles[1].saturating_add(self.specialists[1]),
         )
     }
-}
-
-#[derive(Clone, Default)]
-struct JobPlan {
-    score: i128,
-    // A choice of more slots from an earlier ranked job wins a tied score.
-    picks: Vec<JobPick>,
 }
 
 type JobPick = (usize, Reverse<u32>);
@@ -580,8 +570,6 @@ fn best_stock_jobs(
     picks.reverse();
     (picks, workers - (workers_to_place - left) as u32)
 }
-
-impl JobPlan {}
 
 pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
     let workable = workable_plots_with_rules(rules, game, city);
@@ -766,7 +754,6 @@ mod tests {
             (Job::Tile(PlotId(1)), 300, 0),
         ]
         .map(|(job, food, production)| RankedJob {
-            score: 0,
             plot_order: 0,
             job,
             yields: Yields {

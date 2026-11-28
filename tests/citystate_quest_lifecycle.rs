@@ -992,16 +992,10 @@ fn boost_quests_settle_from_events_after_a_research_state_change() {
                 civic: false,
             },
         );
-        if boosted {
-            assert!(pending(&s, A).is_some());
-            assert_eq!(envoys(&s, A), 0);
-            assert!(!resolution(&s, A, false));
-            continue;
-        }
         assert!(pending(&s, A).is_none());
-        assert_eq!(envoys(&s, A), u32::from(boosted));
-        assert!(resolution(&s, A, boosted));
-        assert!(!resolution(&s, A, !boosted));
+        assert_eq!(envoys(&s, A), 0);
+        assert!(resolution(&s, A, false));
+        assert!(!resolution(&s, A, true));
     }
 }
 
@@ -2000,7 +1994,7 @@ fn structural_final_city_loss_discards_before_earlier_queued_research_callbacks(
     }
 }
 #[test]
-fn cityless_issuer_cannot_offer_quests_or_award_envoys() {
+fn cityless_living_issuer_can_settle_an_existing_quest_but_cannot_offer_a_new_one() {
     let mut s = fixture();
     issue(&mut s, A, Quest::TrainUnit("archer".into()));
     s.game.players.get_mut(CS).unwrap().cities.clear();
@@ -2012,7 +2006,7 @@ fn cityless_issuer_cannot_offer_quests_or_award_envoys() {
     assert!(d::validate(&s.rules, &s.game, CS, &stale).is_err());
     d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
     assert!(pending(&s, A).is_none());
-    assert_eq!(envoys(&s, A), 0);
+    assert_eq!(envoys(&s, A), 1);
     assert!(resolution(&s, A, true));
     assert!(!resolution(&s, A, false));
 }

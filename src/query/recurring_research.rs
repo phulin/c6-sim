@@ -1,11 +1,7 @@
-use super::{
-    at_war, modifiers, owner_city_yield_facts, owner_city_yields, stock_yield_with_percent,
-};
+use super::{at_war, modifiers, owner_city_yield_facts, stock_yield_with_percent};
 use crate::{
     civilization::{self, complete},
-    diplomacy::{
-        CULTURE_SHARE_DIVISOR, cultural_alliance_partner, stock_alliance_city_culture_share,
-    },
+    diplomacy::{cultural_alliance_partner, stock_alliance_city_culture_share},
     ids::PlayerId,
     model::Game,
     modifier::{Context, Effect, FounderIncome, Target, founder_recurring_income},

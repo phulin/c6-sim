@@ -651,32 +651,6 @@ fn ready_for_air_attack<'a>(
     }
 }
 
-fn ready_at_base<'a>(
-    rules: &Ruleset,
-    game: &'a Game,
-    actor: PlayerId,
-    id: UnitId,
-) -> Result<(&'a Unit, Base, PlotId), String> {
-    ready_with_access(rules, game, actor, id, |base| {
-        accessible_base_plot(rules, game, actor, base)
-    })
-}
-
-fn ready_with_access<'a>(
-    rules: &Ruleset,
-    game: &'a Game,
-    actor: PlayerId,
-    id: UnitId,
-    resolve_home: impl FnOnce(Base) -> Option<PlotId>,
-) -> Result<(&'a Unit, Base, PlotId), String> {
-    let (unit, base) = ready_based_aircraft(rules, game, actor, id)?;
-    let home = matches_installed_base(game, id, base)
-        .then(|| resolve_home(base))
-        .flatten()
-        .ok_or("unit is not a based aircraft")?;
-    Ok((unit, base, home))
-}
-
 fn ready_owned_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
         .get(id)
@@ -730,7 +704,7 @@ fn recall_base(
     _id: UnitId,
 ) -> Result<Base, &'static str> {
     {
-        return Err("use Rebase to return aircraft to their base under stock rules");
+        return Err("use Rebase to return aircraft to their base");
     }
 }
 
@@ -1953,18 +1927,6 @@ impl StockTransferAirBases {
     }
 }
 
-pub(crate) fn evacuate_transferred_bases(
-    rules: &Ruleset,
-    game: &mut Game,
-    bases: BTreeMap<Base, PlotId>,
-) {
-    for (base, origin) in bases {
-        // Check access after ownership changes. Capacity enforcement belongs to
-        // ordinary reconciliation and pillage, not to the transfer itself.
-        evacuate_base(rules, game, base, Some(origin), None);
-    }
-}
-
 /// Stock bases retain their aircraft until their owner starts an activation.
 /// Carrier destruction and removal of a city's infrastructure are separate.
 pub(crate) fn settle_stock_airfields(
@@ -2102,67 +2064,4 @@ fn evacuate_stock_bases_in_order(
         }
     }
     relocated
-}
-
-/// Pillaged bases evacuate aircraft to the nearest accessible slot within rebase
-/// range. Stable aircraft/base order resolves ties; carrier loss is separate.
-pub(crate) fn scatter_pillaged_base(_rules: &Ruleset, _game: &mut Game, _base: Base) {}
-
-fn evacuate_base(
-    rules: &Ruleset,
-    game: &mut Game,
-    base: Base,
-    origin: Option<PlotId>,
-    retained_capacity: Option<usize>,
-) -> bool {
-    let aircraft: Vec<_> = game
-        .systems
-        .air
-        .aircraft
-        .iter()
-        .filter(|(_, a)| a.base == base)
-        .map(|(id, _)| *id)
-        .collect();
-    let mut retained = 0;
-    let mut changed = false;
-    for id in aircraft {
-        let accessible = game
-            .units
-            .get(id)
-            .is_some_and(|u| base_access(rules, game, u.owner, base));
-        if accessible && retained_capacity.is_none_or(|capacity| retained < capacity) {
-            retained += 1;
-            continue;
-        }
-        let Some(u) = game.units.get(id) else {
-            continue;
-        };
-        let (owner, from, range) = (
-            u.owner,
-            origin.unwrap_or(u.plot),
-            required_unit_definition(rules, &u.kind).movement.max(0) as u32 * 2,
-        );
-        let destination = bases(rules, game, owner)
-            .into_iter()
-            .filter_map(|b| {
-                let (_, plot, capacity) = base_info(rules, game, b)?;
-                let distance = game.board.distance(from, plot)?;
-                (b != base && occupancy(game, b) < capacity && distance <= range)
-                    .then_some((distance, b, plot))
-            })
-            .min();
-        if let Some((_, destination, plot)) = destination {
-            let u = game.units.relocate(id, plot).unwrap();
-            retain_legacy_recovery_after_activity(u);
-            u.mark_activity();
-            u.movement = crate::MovementPoints::ZERO;
-            let a = game.systems.air.aircraft.get_mut(&id).unwrap();
-            a.base = destination;
-            a.patrol = None;
-        } else {
-            remove_unit(rules, game, id);
-        }
-        changed = true;
-    }
-    changed
 }

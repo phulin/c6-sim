@@ -319,7 +319,7 @@ fn worship_building_faith_discount_follows_the_religions_founder() {
 }
 
 #[test]
-fn religious_purchase_deploys_at_the_holy_site_with_movement() {
+fn religious_purchase_deploys_at_the_holy_site_and_spends_movement() {
     let Fixture {
         mut sim,
         actor,
@@ -330,7 +330,7 @@ fn religious_purchase_deploys_at_the_holy_site_with_movement() {
     sim.execute(actor, order(city, "missionary")).unwrap();
     let (_, unit) = purchased(&sim, "missionary");
     assert_eq!(unit.plot, sim.game.districts.get(site).unwrap().plot);
-    assert!(!unit.movement.is_empty());
+    assert!(unit.movement.is_empty());
 }
 
 #[test]

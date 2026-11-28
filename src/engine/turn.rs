@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use crate::{
     city_economy::{BorderCulture, CityJobs},
-    diplomacy::{GovernorKind, Promotion},
     model::{Era, GOLD_Q8_SCALE, Victory},
     query,
     research::ResearchKind,
@@ -358,7 +357,6 @@ fn begin_activation(
         }
         None => {}
     }
-    crate::government::restore_finished_countdown(rules, game, actor);
     game.active_player = actor;
     crate::npc::opening_combat::begin_activation(rules, game, actor);
     events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
@@ -393,7 +391,6 @@ fn begin_activation(
             .city_state_assault_economic
             .publish_gold_income_q8(actor, income_q8);
     }
-    crate::government::restore_finished_countdown(rules, game, actor);
     let actor_alive = game.players.get(actor).is_some_and(|player| player.alive);
     {
         latch_pending_stock_victory(game);

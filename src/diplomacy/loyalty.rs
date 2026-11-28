@@ -11,9 +11,8 @@ use crate::{
         city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
     },
     query::{self, CityYieldFacts, city_yield_facts},
-    rules::{AttackMode, Domain, UnitAcquisition, UnitClass},
 };
-use std::{cell::OnceCell, cmp::Reverse};
+use std::cell::OnceCell;
 
 const LOYALTY_SCALE: i32 = City::LOYALTY_SCALE;
 const MAX_LOYALTY: i32 = City::MAX_LOYALTY_UNITS;

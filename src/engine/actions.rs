@@ -4,7 +4,6 @@ use crate::research::{self, ResearchKind};
 use crate::{
     city_economy, civilization,
     culture::{CombatResultDamage, record_stock_combat},
-    hex::Hex,
     model::{MainPlotOccupant, Player, UnitFormation, UnitUpgradeProgress},
     modifier::UnitAcquisitionSource,
     npc::city_state_assault_war_score::{self, DefendingDistrict, UnitValue},

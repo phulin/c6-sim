@@ -1554,7 +1554,6 @@ fn nihang_strength_uses_current_trainable_buildings_after_restore() {
     };
     assert_eq!(strength(&game), 55);
 
-    d::on_citystate_building_completed(&mut game, owner, "military_academy");
     let saved = serde_json::to_string(&game.systems.diplomacy).unwrap();
     game.systems.diplomacy = serde_json::from_str(&saved).unwrap();
     assert_eq!(strength(&game), 55);

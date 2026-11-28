@@ -1215,7 +1215,6 @@ pub(crate) fn settle_round_relations(rules: &Ruleset, game: &mut Game) -> Vec<St
 
 pub(crate) fn settle_round_quests(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
-    reconcile_great_person_quests(rules, game);
 
     let mut events = Vec::new();
     let quests: Vec<_> = game

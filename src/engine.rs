@@ -1087,14 +1087,6 @@ pub(crate) fn grant_research_with_planning(
     track.clear_completed(key);
     if civic && p.kind == PlayerKind::Major {
         p.free_configuration = true;
-        if changed {
-            crate::government::open_new_governments(
-                rules,
-                p,
-                key,
-                game.systems.government_names.as_ref(),
-            );
-        }
     }
     if changed {
         apply_research_completion_reward(rules, p, kind, key);

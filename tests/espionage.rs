@@ -3410,8 +3410,8 @@ fn scandal_targets_one_ranked_rival_and_supports_city_state_deployment() {
 }
 
 #[test]
-fn authored_pursuit_credit_and_chancery_science_settle_after_escape_choice() {
-    let (mut r, mut g, spy, _, away, d) = fixture();
+fn stock_counterspy_and_chancery_reward_an_intercepted_mission() {
+    let (r, mut g, spy, _, away, d) = fixture();
     let attacker = PlayerId(0);
     let defender = PlayerId(1);
     g.districts.get_mut(d).unwrap().kind = DistrictKind::Campus;
@@ -3463,55 +3463,34 @@ fn authored_pursuit_credit_and_chancery_science_settle_after_escape_choice() {
             district: Some(d),
         },
     );
-    g.rng.gameplay = mission_rng(150..151);
-    g.turn += 8;
-    espionage::on_player_turn(&r, &mut g, attacker);
-    assert!(matches!(
-        g.systems.espionage.spies[&spy].status,
-        MissionState::EscapeChoice { .. }
-    ));
-    assert_eq!(g.systems.espionage.spies[&guard].level, 0);
-    assert_eq!(g.players.get(defender).unwrap().research.overflow, 0);
-    let sim = active_simulator(&r, &g, attacker);
-    let view = sim.player_view().unwrap();
-    assert_eq!(view.spy_status(guard), None);
+    let MissionState::Active { due, .. } = g.systems.espionage.spies[&spy].status else {
+        panic!("operation must be active");
+    };
+    g.turn = due;
+    let mut captured = (0..216)
+        .find_map(|roll| {
+            let mut candidate = g.clone();
+            candidate.rng.gameplay = mission_rng(roll..roll + 1);
+            espionage::on_player_turn(&r, &mut candidate, attacker);
+            matches!(candidate.systems.espionage.spies.get(&spy).map(|spy| &spy.status),
+            Some(MissionState::Captured { captor }) if *captor == defender)
+            .then_some(candidate)
+        })
+        .expect("a stock mission roll captures an exposed spy");
     assert_eq!(
-        view.spy_status(spy),
-        Some(&MissionState::EscapeChoice {
-            city: away,
-            captor: defender
-        }),
+        captured.players.get(defender).unwrap().research.overflow,
+        5000
     );
-    let saved = serde_json::to_value(&g).unwrap();
-    // Counterspy-only pursuit values were scalar IDs in older saves.
-    assert_eq!(
-        saved["systems"]["espionage"]["pursuit"][spy.0.to_string()],
-        serde_json::json!(guard.0)
-    );
-    let mut g: Game = serde_json::from_value(saved).unwrap();
-    espionage::validate_state(&r, &g).unwrap();
-    let seed = (0..1000)
-        .find(|&seed| (80..95).contains(&c6_sim::rng::Rng::new(seed).below(100).unwrap()))
-        .unwrap();
-    g.rng.gameplay = c6_sim::rng::Rng::new(seed);
-    act(
-        &r,
-        &mut g,
-        attacker,
-        Command::Escape {
-            spy,
-            route: EscapeRoute::Foot,
-        },
-    );
-    assert_eq!(g.players.get(defender).unwrap().research.overflow, 5000);
-    let s = &g.systems.espionage.spies[&guard];
-    assert_eq!(s.level, 1);
-    assert_eq!(s.promotion_offers.len(), 3);
-    assert!(s.promotion_pending);
-    assert!(matches!(
-        g.systems.espionage.spies[&spy].status,
-        MissionState::Captured { .. }
-    ));
+    let state = &captured.systems.espionage.spies[&guard];
+    assert_eq!(state.level, 0);
+    assert_eq!(state.promotion_offers.len(), 3);
+    assert!(state.promotion_pending);
+    let espionage = serde_json::to_value(&captured.systems.espionage).unwrap();
+    assert!(espionage["pursuit"].get(spy.0.to_string()).is_none());
+    let saved = serde_json::to_string(&captured).unwrap();
+    captured = serde_json::from_str(&saved).unwrap();
+    espionage::validate_state(&r, &captured).unwrap();
+    assert_eq!(serde_json::to_string(&captured).unwrap(), saved);
 }
 
 #[test]

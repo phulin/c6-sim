@@ -1,5 +1,4 @@
 use super::*;
-use crate::civilization::{ContentKind, is_kind};
 use crate::diplomacy::{GovernorKind, Promotion};
 use crate::model::DistrictKind;
 use crate::modifier::{TradeRouteContext, TradeRouteEndpoint};

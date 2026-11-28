@@ -340,21 +340,6 @@ fn blast_units_at(rules: &Ruleset, game: &Game, plot: PlotId) -> Vec<UnitId> {
     layers.into_iter().flatten().collect()
 }
 
-fn silo_strength(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    game.units
-        .iter()
-        .filter(|(_, u)| {
-            u.owner == actor
-                && u.hp > 0
-                && rules.units.get_kind(&u.kind).is_some_and(|d| d.ranged > 0)
-        })
-        .filter_map(|(id, _)| {
-            crate::query::unescorted_unit_stats(rules, game, id).map(|s| s.ranged)
-        })
-        .max()
-        .unwrap_or(0)
-}
-
 fn stock_missile_intercepted(
     rules: &Ruleset,
     game: &mut Game,

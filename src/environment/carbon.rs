@@ -333,7 +333,6 @@ mod tests {
         let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = living_majors(&game).next().unwrap().0;
-        game.systems.environment.co2_per_point = 1;
         record_carbon_use(&mut game, actor, "coal", 1000, CarbonUsage::Building);
         for (size, units_per_degree) in [
             (MapSize::Duel, 500),

@@ -190,7 +190,7 @@ fn linked_civilian_keeps_its_own_movement_budget() {
     assert!(report.movement.is_none());
     assert_eq!(
         s.game.units.get(provider).unwrap().standing_order,
-        StandingOrder::None
+        StandingOrder::Hold
     );
     assert_eq!(s.game.units.get(civilian).unwrap().movement, Mp::ZERO);
 }

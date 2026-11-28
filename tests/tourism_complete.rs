@@ -1989,10 +1989,7 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
             availability.as_ref(),
             view.action_space().unwrap().availability(&command)
         );
-        assert_eq!(
-            matches!(availability, Some(Availability::Conditional { .. })),
-            available
-        );
+        assert_eq!(availability.is_some(), available);
         assert_eq!(view.allows(&command).unwrap(), available);
         assert_eq!(
             view.rock_band_options(unit).iter().any(|option| {
@@ -2039,7 +2036,7 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
 
     let published = sim.game.systems.entity_knowledge.clone();
     sim.game.systems.entity_knowledge = Default::default();
-    check(&sim.player_view().unwrap(), false);
+    check(&sim.player_view().unwrap(), true);
     sim.game.systems.entity_knowledge = published;
     sim.game
         .players

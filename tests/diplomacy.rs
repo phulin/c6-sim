@@ -4050,8 +4050,8 @@ fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together
     assert!(!game.units.get(military).unwrap().embarked);
     assert_eq!(game.units.get(civilian).unwrap().plot, PlotId(8));
     assert!(!game.units.get(civilian).unwrap().embarked);
-    assert_eq!(c6_sim::tactics::escort(&game, military), None);
-    assert_eq!(c6_sim::tactics::escort(&game, civilian), None);
+    assert_eq!(c6_sim::tactics::escort(&game, military), Some(civilian));
+    assert_eq!(c6_sim::tactics::escort(&game, civilian), Some(military));
     c6_sim::tactics::validate_state(&rules, &game).unwrap();
 }
 
@@ -4166,8 +4166,8 @@ fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
         assert_ne!(split.units.get(member).unwrap().plot, PlotId(8));
     }
     assert_eq!(split.units.get(support).unwrap().plot, PlotId(8));
-    assert!(!tactics::escort_members(&split, military).contains(&support));
-    assert!(!tactics::escort_members(&split, civilian).contains(&support));
+    assert!(tactics::escort_members(&split, military).contains(&support));
+    assert!(tactics::escort_members(&split, civilian).contains(&support));
     tactics::validate_state(&rules, &split).unwrap();
 
     enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);

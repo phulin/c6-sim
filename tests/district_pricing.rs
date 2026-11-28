@@ -637,7 +637,7 @@ fn reservations_consume_integer_and_fractional_average_eligibility_and_keep_lock
 }
 
 #[test]
-fn deferred_zero_history_survives_snapshot_then_free_research_refreshes_it() {
+fn saved_district_prices_refresh_when_free_research_completes() {
     let (rules, mut game, actor, cities) = fixture();
     complete(&rules, &mut game, cities[0], DistrictKind::Campus);
     complete(&rules, &mut game, cities[0], DistrictKind::HolySite);
@@ -654,12 +654,12 @@ fn deferred_zero_history_survives_snapshot_then_free_research_refreshes_it() {
         10_000
     );
     assert!(grant_research(&restored.rules, &mut restored.game, actor, "mining", false).unwrap());
-    // The semantic completion is pending: even a save here retains the old history.
+    // Research completion publishes the refreshed owner quotes before the next decision.
     let json = restored.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(restored.rules.clone(), &json).unwrap();
     assert_eq!(
         quote(&restored.rules, &restored.game, cities[0], "theater_square"),
-        10_000
+        6_000
     );
     restored
         .execute(

@@ -218,7 +218,7 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
 }
 
 #[test]
-fn stock_order_choices_track_budget_without_erasing_fortification() {
+fn stock_skip_choices_hold_a_units_budget_across_snapshot_and_end_turn() {
     let mut sim = fixture_with_rules(Ruleset::stock(), 2);
     let plot = center(&sim);
     let unit = add(&mut sim, OWNER, "warrior", plot);
@@ -255,44 +255,33 @@ fn stock_order_choices_track_budget_without_erasing_fortification() {
         }
     };
     check(&sim, &[&skip, &fortify, &alert, &disband, &explore]);
-    sim.execute(OWNER, fortify.clone()).unwrap();
-    check(&sim, &[&skip, &wake, &disband, &explore]);
-
-    let fortified = sim.game.units.get(unit).unwrap().clone();
-    assert!(fortified.fortified);
-    assert_eq!(fortified.fortified_turns, 0);
+    let before = sim.game.units.get(unit).unwrap().clone();
     let round = sim.game.turn;
-    let report = sim.execute(OWNER, skip.clone()).unwrap();
+    let report = sim.execute(OWNER, skip).unwrap();
     let skipped = sim.game.units.get(unit).unwrap();
     assert_eq!(skipped.standing_order, StandingOrder::Hold);
     assert!(!skipped.needs_orders());
-    assert_eq!(skipped.movement, fortified.movement);
-    assert_eq!(skipped.movement_start, fortified.movement_start);
-    assert_eq!(skipped.attacks_remaining, fortified.attacks_remaining);
-    assert_eq!(skipped.activity, fortified.activity);
-    assert_eq!(skipped.recovery_eligible, fortified.recovery_eligible);
-    assert_eq!(skipped.fortified, fortified.fortified);
-    assert_eq!(skipped.fortified_turns, fortified.fortified_turns);
+    assert_eq!(skipped.movement, before.movement);
+    assert_eq!(skipped.attacks_remaining, before.attacks_remaining);
     assert_eq!(report.round, round);
     assert_eq!(report.next_player, Some(OWNER));
-    check(&sim, &[&wake, &disband, &explore]);
 
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    check(&replay, &[&wake, &disband, &explore]);
-    sim.execute(OWNER, wake).unwrap();
-    let awake = sim.game.units.get(unit).unwrap();
-    assert!(awake.needs_orders());
-    assert_eq!(awake.movement, fortified.movement);
-    assert_eq!(awake.attacks_remaining, fortified.attacks_remaining);
-    assert_eq!(awake.activity, fortified.activity);
-    assert_eq!(awake.fortified_turns, fortified.fortified_turns);
-
+    assert_eq!(
+        replay.game.units.get(unit).unwrap().standing_order,
+        StandingOrder::Hold
+    );
     replay.execute(OWNER, Command::EndTurn).unwrap();
     assert_eq!(replay.game.active_player, PlayerId(1));
     let ended = replay.game.units.get(unit).unwrap();
-    assert_eq!(ended.standing_order, StandingOrder::None);
-    assert_eq!(ended.movement, fortified.movement);
+    assert_eq!(ended.standing_order, StandingOrder::Hold);
+    assert_eq!(ended.movement, before.movement);
+    activate(&mut replay);
+    assert_eq!(
+        replay.game.units.get(unit).unwrap().standing_order,
+        StandingOrder::None
+    );
 }
 
 #[test]

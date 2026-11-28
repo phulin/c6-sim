@@ -712,10 +712,8 @@ fn pax_britannica_foreign_continent_grant_records_base_strength() {
 
 #[test]
 fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
-    let (mut r, mut g, c) = fixture();
-    let legacy = r.policies["gov_classical_republic"].clone();
-    r.policies.insert("custom_legacy".into(), legacy);
-    let plaza = district(&mut g, c, DistrictKind::GovernmentPlaza, PlotId(64), &[]);
+    let (r, mut g, c) = fixture();
+    district(&mut g, c, DistrictKind::GovernmentPlaza, PlotId(64), &[]);
     assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_err());
     g.players.get_mut(PlayerId(0)).unwrap().government = "classical_republic".into();
     g.players.get_mut(PlayerId(0)).unwrap().government_history =
@@ -729,11 +727,11 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     );
     assert!(ordinary::building_allowed(&r, &g, c, "ancestral_hall").is_ok());
     assert!(ordinary::building_allowed(&r, &g, c, "royal_society").is_err());
-    g.districts
-        .get_mut(plaza)
-        .unwrap()
-        .buildings
-        .install("ancestral_hall".into());
+    let order = Production::Building("ancestral_hall".into());
+    c6_sim::production::select(&r, &mut g, c, order.clone()).unwrap();
+    let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &order).unwrap();
+    c6_sim::production::add(&r, &mut g, c, cost).unwrap();
+    assert!(engine::complete_city_production(&r, &mut g, c, &mut vec![]));
     let e = GameEvent::ProductionCompleted {
         actor: PlayerId(0),
         city: c,
@@ -756,7 +754,7 @@ fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
         &g.players.get_mut(PlayerId(0)).unwrap().government,
     );
     assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_classical_republic").is_ok());
-    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "custom_legacy").is_err());
+    assert!(ordinary::policy_allowed(&r, &g, PlayerId(0), "gov_autocracy").is_err());
 }
 #[test]
 fn capture_uses_current_ownership_for_persistent_wonder_effects() {

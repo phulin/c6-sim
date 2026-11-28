@@ -748,7 +748,6 @@ fn refresh(
     refresh_all_cliffs: bool,
     resource_reveals: Option<&ResourceRevealRequirements<'_>>,
 ) {
-    let mut encountered_major = false;
     let plot_count = game.board.plots.len();
     sites.prepare_short_footprints(rules, game, changed_entities);
     let mut military_partners = BTreeMap::<_, Vec<_>>::new();
@@ -1195,7 +1194,6 @@ fn refresh(
             scoped_plot_knowledge = false;
         }
         if met_major {
-            encountered_major = true;
             let met = &game.players.get(id).unwrap().met;
             if game.players.iter().all(|(rival, p)| {
                 rival == id || !p.alive || p.kind != PlayerKind::Major || met.contains(&rival)
@@ -1208,7 +1206,6 @@ fn refresh(
         }
     }
     game.systems.entity_knowledge = entity_knowledge;
-    if encountered_major {}
     let surveyed_continents = (sites.tracks_plot_changes
         && game.systems.geography.continent_names.len() > 1)
         .then(|| {

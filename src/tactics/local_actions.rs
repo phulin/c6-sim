@@ -8,7 +8,7 @@ use crate::{
     fortifications::{self, FortifiedSiteId},
     geography::{self, Sight},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Game, Plot, Terrain, Unit},
+    model::{Game, Plot, Unit},
     query,
     rules::{Domain, Ruleset},
     visibility::intelligence::PublicUnit,

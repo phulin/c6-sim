@@ -136,7 +136,7 @@ pub(super) fn truth_district_purchase_cost(
     item: &Production,
     currency: Currency,
 ) -> Option<i32> {
-    let Production::District { kind, plot, .. } = item else {
+    let Production::District { kind, .. } = item else {
         return None;
     };
     let terms = district_purchase_terms(rules, game, city)?;

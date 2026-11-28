@@ -278,7 +278,6 @@ pub struct State {
     pub disaster_intensity: DisasterIntensity,
     pub next_moment_event: u64,
     pub pending_unit_rewards: BTreeMap<PlayerId, Vec<String>>,
-    pub co2_per_point: i32,
     pub power_dispatch: BTreeMap<PlayerId, PowerDispatch>,
     pub reactor_age: BTreeMap<DistrictId, u32>,
     pub historic_moments: BTreeMap<PlayerId, BTreeSet<String>>,
@@ -533,20 +532,6 @@ fn initialize_hazards(
     game.systems.environment.volcano_sites = Some(volcano_sites);
     game.systems.environment.volcano_active_until.clear();
     game.systems.environment.volcano_erupting_through.clear();
-    // Custom dimensions use nearest stock map area; explicit setup may override.
-    let area = game.board.width * game.board.height;
-    game.systems.environment.co2_per_point = [
-        (1144u32, 250_000),
-        (2376, 500_000),
-        (3404, 750_000),
-        (4536, 1_000_000),
-        (5760, 1_250_000),
-        (6996, 1_500_000),
-    ]
-    .into_iter()
-    .min_by_key(|(size, _)| size.abs_diff(area))
-    .unwrap()
-    .1;
     let speed = speed_percent(game);
     for (id, p) in game.players.iter() {
         if p.kind == PlayerKind::Major {
@@ -2129,7 +2114,6 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     carbon::validate_carbon(game)?;
     state.deforestation.validate(game)?;
     if state.speed_percent > 1000
-        || state.co2_per_point < 0
         || state.weather.iter().any(|w| {
             game.board.get(w.plot).is_none()
                 || w.remaining >= STORM_LIFETIME

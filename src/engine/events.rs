@@ -825,8 +825,6 @@ fn publish(
             break;
         }
     }
-    // Resolve all queued recruitments before failing any remaining Great Person quests.
-    crate::diplomacy::reconcile_great_person_quests(rules, game);
     crate::resources::reconcile_luxury_amenities(rules, game);
     if !finish_if_no_surviving_majors(game, trace)
         && let Some(victory) = crate::systems::victory_after_action(game)

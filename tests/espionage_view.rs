@@ -1025,14 +1025,15 @@ fn stock_travel_forecast_uses_disclosed_destination_districts_and_game_speed() {
 }
 
 #[test]
-fn travel_quotes_use_known_road_sea_and_air_access() {
-    let (mut rules, mut game, spy, home, away, _) = travel_fixture();
+fn physical_routes_do_not_change_the_stock_city_center_spy_quote() {
+    let (rules, mut game, spy, _, away, hub) = travel_fixture();
+    game.districts.get_mut(hub).unwrap().kind = "campus".into();
     let actor = PlayerId(0);
     let quote = |game: &Game| travel_quote(&rules, game, actor, spy, away);
-    let foot = quote(&game);
-    assert_eq!(foot.mode, TravelMode::Foot);
-    assert_eq!(foot.transport_turns, 2);
-    assert_eq!(foot.establishment_turns, 2);
+    let baseline = quote(&game);
+    assert_eq!(baseline.mode, TravelMode::CityCenter);
+    assert_eq!(baseline.transport_turns, 4);
+    assert_eq!(baseline.establishment_turns, 3);
 
     for i in 1..10 {
         let plot = PlotId(i);
@@ -1043,132 +1044,49 @@ fn travel_quotes_use_known_road_sea_and_air_access() {
             .unwrap()
             .known_plots
             .insert(plot, tile.clone());
-    }
-    let road = quote(&game);
-    assert_eq!(road.mode, TravelMode::Road);
-    assert_eq!(road.transport_turns, 1);
-    game.board.get_mut(PlotId(4)).unwrap().route_pillaged = true;
-    assert_eq!(quote(&game), road);
-    let mut ignorant = game.clone();
-    act(
-        &rules,
-        &mut ignorant,
-        actor,
-        Command::Travel { spy, city: away },
-    );
-    assert!(matches!(ignorant.systems.espionage.spies[&spy].status,
-        MissionState::Traveling { journey: Some(Journey::WithArrival { mode, arrival_turn }), .. }
-        if mode == road.mode && arrival_turn == game.turn + road.transport_turns));
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .insert(PlotId(4));
-    assert_eq!(quote(&game), foot);
-
-    let water = game.board.width;
-    for plot in [PlotId(water), PlotId(water + 10)] {
-        let tile = game.board.get_mut(plot).unwrap();
+        let water = PlotId(game.board.width + i);
+        let tile = game.board.get_mut(water).unwrap();
         tile.terrain = Terrain::Ocean;
         game.players
             .get_mut(actor)
             .unwrap()
             .known_plots
-            .insert(plot, tile.clone());
+            .insert(water, tile.clone());
     }
-    assert_eq!(quote(&game), foot);
-    for i in 1..10 {
-        game.board.get_mut(PlotId(water + i)).unwrap().terrain = Terrain::Ocean;
-    }
-    assert_eq!(quote(&game), foot);
-    for i in 1..10 {
-        let plot = PlotId(water + i);
-        let tile = game.board.get(plot).unwrap().clone();
-        game.players
-            .get_mut(actor)
-            .unwrap()
-            .known_plots
-            .insert(plot, tile);
-    }
-    let sea = quote(&game);
-    assert_eq!(sea.mode, TravelMode::Sea);
-    assert_eq!(sea.transport_turns, 1);
-    for (city, plot) in [(home, PlotId(11)), (away, PlotId(12))] {
-        let airport = game.districts.insert(District {
-            city,
-            plot,
-            kind: DistrictKind::Aerodrome,
-            ..Default::default()
-        });
-        game.cities.get_mut(city).unwrap().districts.push(airport);
-    }
-    assert_eq!(quote(&game).mode, TravelMode::Sea);
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .insert(PlotId(12));
-    assert_eq!(quote(&game).mode, TravelMode::Air);
-    assert!(
-        at_actor(&rules, &game, PlayerId(1))
-            .player_view()
-            .unwrap()
-            .spy_travel_quote(spy, away)
-            .is_none()
-    );
-
-    let onward = PlotId(14);
-    let third = game.cities.insert(City {
-        plot: onward,
-        owner: PlayerId(1),
-        ..Default::default()
-    });
-    let known = game.board.get_mut(onward).unwrap();
-    known.city = Some(third);
-    known.owner = Some(PlayerId(1));
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .known_plots
-        .insert(onward, known.clone());
-    assert_eq!(
-        travel_quote(&rules, &game, actor, spy, third).transport_turns,
-        3
-    );
+    assert_eq!(quote(&game), baseline);
+    let before = game.turn;
     act(
         &rules,
         &mut game,
         actor,
         Command::Travel { spy, city: away },
     );
-    game.turn += 3;
-    espionage::on_player_turn(&rules, &mut game, actor);
-    assert_eq!(
-        travel_quote(&rules, &game, actor, spy, third).transport_turns,
-        1
-    );
+    assert!(matches!(game.systems.espionage.spies[&spy].status,
+        MissionState::Traveling { due, journey: Some(Journey::StockDeployment), .. }
+        if due == before + baseline.transport_turns + baseline.establishment_turns));
 }
 
 #[test]
-fn travel_commitment_locks_arrival_and_establishment_across_save_resume() {
+fn travel_commitment_locks_the_deployment_deadline_across_save_resume() {
     use c6_sim::{Command as EngineCommand, Simulator, systems::SystemCommand};
 
-    let (mut rules, mut game, spy, _, away, district) = travel_fixture();
+    let (rules, mut game, spy, _, away, district) = travel_fixture();
     let actor = PlayerId(0);
+    game.districts.get_mut(district).unwrap().kind = "campus".into();
     game.systems.environment.speed_percent = 67;
     let quote = travel_quote(&rules, &game, actor, spy, away);
     assert_eq!(
         quote,
         TravelQuote {
-            mode: TravelMode::Foot,
+            mode: TravelMode::CityCenter,
             transport_turns: 2,
-            establishment_turns: 1,
+            establishment_turns: 2,
             certainty: TravelQuoteCertainty::Estimate,
         }
     );
     let start = Command::Start {
         spy,
-        mission: Mission::SiphonFunds,
+        mission: Mission::StealTechBoost,
         district: Some(district),
     };
     let travel = Command::Travel { spy, city: away };
@@ -1184,46 +1102,23 @@ fn travel_commitment_locks_arrival_and_establishment_across_save_resume() {
     let status = sim.game.systems.espionage.spies[&spy].status.clone();
     let MissionState::Traveling {
         due,
-        journey:
-            Some(
-                journey @ Journey::WithArrival {
-                    arrival_turn: arrival,
-                    ..
-                },
-            ),
+        journey: Some(Journey::StockDeployment),
         ..
     } = status
     else {
         panic!("{status:?}")
     };
     assert_eq!(
-        serde_json::to_value(journey).unwrap(),
-        serde_json::json!({"mode": "Foot", "arrival_turn": arrival})
+        due,
+        sim.game.turn + quote.transport_turns + quote.establishment_turns
     );
-    assert_eq!(arrival, sim.game.turn + quote.transport_turns);
-    assert_eq!(due, arrival + quote.establishment_turns);
     assert!(espionage::validate(&sim.rules, &sim.game, actor, &travel).is_err());
-
-    let mut invalid = sim.game.clone();
-    if let MissionState::Traveling { due, .. } = &mut invalid
-        .systems
-        .espionage
-        .spies
-        .get_mut(&spy)
-        .unwrap()
-        .status
-    {
-        *due = arrival - 1;
-    }
-    assert!(espionage::validate_state(&sim.rules, &invalid).is_err());
 
     let mut game: Game = serde_json::from_value(serde_json::to_value(sim.game).unwrap()).unwrap();
     game.systems.environment.speed_percent = 300;
-    game.turn = arrival;
+    game.turn = due - 1;
     espionage::on_player_turn(&sim.rules, &mut game, actor);
-    assert!(matches!(game.systems.espionage.spies[&spy].status,
-        MissionState::Establishing { city, due: locked, journey: leg, .. }
-        if city == away && locked == due && leg == journey));
+    assert_eq!(game.systems.espionage.spies[&spy].status, status);
     assert!(game.systems.espionage.spies[&spy].intel.is_empty());
     assert!(!choices(&sim.rules, &game, actor).contains(&start));
     assert!(espionage::validate(&sim.rules, &game, actor, &start).is_err());
@@ -1231,16 +1126,11 @@ fn travel_commitment_locks_arrival_and_establishment_across_save_resume() {
 
     let mut resumed: Game = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
     resumed.turn = due;
+    espionage::on_player_turn(&sim.rules, &mut resumed, PlayerId(1));
+    assert_eq!(resumed.systems.espionage.spies[&spy].status, status);
     espionage::on_player_turn(&sim.rules, &mut resumed, actor);
     assert!(choices(&sim.rules, &resumed, actor).contains(&start));
     assert!(espionage::validate(&sim.rules, &resumed, actor, &start).is_ok());
-
-    game.diplomacy.relation_mut(actor, PlayerId(1)).alliance = true;
-    espionage::reconcile(&sim.rules, &mut game);
-    assert_eq!(
-        game.systems.espionage.spies[&spy].status,
-        MissionState::Home
-    );
 }
 
 #[test]

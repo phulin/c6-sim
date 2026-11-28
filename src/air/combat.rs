@@ -460,27 +460,6 @@ fn aa_support(rules: &Ruleset, game: &Game, defender: UnitId, target: PlotId) ->
     })
 }
 
-pub(super) fn missile_defense(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    target: PlotId,
-    launcher: Launcher,
-) -> Option<i32> {
-    let submarine = matches!(launcher, Launcher::NuclearSubmarine(_));
-    game.units
-        .iter()
-        .filter(|(_, u)| {
-            u.hp > 0
-                && can_intercept_with_aa(rules, u)
-                && crate::systems::is_at_war(game, actor, u.owner)
-                && game.board.distance(u.plot, target).is_some_and(|d| d <= 1)
-                && !(submarine && matches!(u.kind.as_str(), "anti_air_gun" | "battleship"))
-        })
-        .map(|(id, _)| aa_base(rules, game, id) + aa_support(rules, game, id, target))
-        .max()
-}
-
 pub(super) fn stock_missile_defender(
     rules: &Ruleset,
     game: &Game,

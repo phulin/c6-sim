@@ -605,7 +605,7 @@ fn stock_city_transfer_removes_portugals_feitorias_from_a_foreign_city() {
 }
 
 #[test]
-fn captured_feitoria_uses_the_stock_owner_and_builder_rules() {
+fn captured_feitoria_is_removed_on_transfer_to_either_major() {
     let (custom, mut base, _, b, _, nau) = fixture();
     build(&custom, &mut base, nau, 2);
     let third = base.players.insert(Player {
@@ -613,12 +613,12 @@ fn captured_feitoria_uses_the_stock_owner_and_builder_rules() {
         alive: true,
         ..Default::default()
     });
-    for (recipient, remains) in [(third, false), (PlayerId(0), true)] {
+    for recipient in [third, PlayerId(0)] {
         let mut game = base.clone();
         c6_sim::engine::transfer_city(&custom, &mut game, b, recipient).unwrap();
         let plot = game.board.get(PlotId(2)).unwrap();
         assert_eq!(plot.owner, Some(recipient));
-        assert_eq!(plot.improvement.is_some(), remains);
+        assert!(plot.improvement.is_none());
     }
 }
 

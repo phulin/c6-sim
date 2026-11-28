@@ -131,7 +131,6 @@ pub(crate) fn finish_settlement(game: &mut Game, actor: PlayerId) {
         *remaining_owner_settlements = remaining_owner_settlements.saturating_sub(1);
     }
 }
-pub(crate) fn restore_finished_countdown(_rules: &Ruleset, _game: &mut Game, _actor: PlayerId) {}
 
 pub(crate) fn expire_stock_anarchy(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
     let expired = match game.players.get(actor).unwrap().government_phase {
@@ -488,11 +487,7 @@ pub(crate) fn prepare_adoption<'r>(
         return Err("government unavailable".into());
     }
     let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor, compiled);
-    let quote = adoption_quote(rules, game, player, repair, || {
-        player
-            .free_government_destinations
-            .contains_kind(&destination)
-    })?;
+    let quote = adoption_quote(game, player, repair)?;
     Ok((
         Adoption {
             destination,
@@ -517,10 +512,7 @@ pub(crate) fn government_options(
             if !destination_available(player, key.as_str(), government) {
                 return None;
             }
-            let quote = adoption_quote(rules, game, player, repair, || {
-                player.free_government_destinations.contains(key)
-            })
-            .ok()?;
+            let quote = adoption_quote(game, player, repair).ok()?;
             quote.affordable.then(|| (key.clone(), quote))
         })
         .collect()
@@ -533,10 +525,7 @@ pub(crate) fn has_affordable_government_destination(
 ) -> bool {
     rules.governments.iter().any(|(key, government)| {
         destination_available(player, key.as_str(), government)
-            && adoption_quote(rules, game, player, false, || {
-                player.free_government_destinations.contains(key)
-            })
-            .is_ok_and(|quote| quote.affordable)
+            && adoption_quote(game, player, false).is_ok_and(|quote| quote.affordable)
     })
 }
 
@@ -570,17 +559,13 @@ fn stock_adoption_available(p: &crate::model::Player, turn: u32) -> Result<(), S
 }
 
 fn adoption_quote(
-    _rules: &Ruleset,
     game: &Game,
     player: &crate::model::Player,
     repair: bool,
-    _free_destination: impl FnOnce() -> bool,
 ) -> Result<ConfigurationQuote, String> {
     require_configuration_player(player)?;
-    {
-        stock_adoption_available(player, game.turn)?;
-        return Ok(make_quote(player, 0, true, repair));
-    }
+    stock_adoption_available(player, game.turn)?;
+    Ok(make_quote(player, 0, true, repair))
 }
 
 pub(crate) fn quote_with_repair(
@@ -744,16 +729,6 @@ pub(crate) fn unlocked_government_destinations(
             .filter(|(key, government)| destination_available(player, key.as_str(), government))
             .map(|(key, _)| key.clone())
             .collect();
-    }
-}
-pub(crate) fn open_new_governments(
-    _rules: &Ruleset,
-    _p: &mut crate::model::Player,
-    _civic: &str,
-    _names: Option<&Arc<GovernmentNames>>,
-) {
-    {
-        return;
     }
 }
 pub(crate) fn clear_configuration_access(p: &mut crate::model::Player) {

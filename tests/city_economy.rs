@@ -966,13 +966,16 @@ fn another_citys_purchase_leaves_the_saved_nomination_until_culture_refreshes_it
 #[test]
 fn cached_border_preview_is_pure_before_and_after_a_partial_payment() {
     let (rules, mut game, _, city) = fixture();
-    let preview = fresh_nomination(&rules, &mut game, city).unwrap();
+    assert!(economy::advance_borders(&rules, &mut game, city, 0).is_empty());
+    let preview = economy::next_border_tile(&rules, &game, city).unwrap();
     let rng = game.rng.clone();
     assert_eq!(
         economy::next_border_tile(&rules, &game, city),
         Some(preview)
     );
+    assert_eq!(game.rng, rng);
     assert!(economy::advance_borders(&rules, &mut game, city, 100).is_empty());
+    let rng = game.rng.clone();
     assert_eq!(
         economy::next_border_tile(&rules, &game, city),
         Some(preview)
