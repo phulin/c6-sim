@@ -8,6 +8,7 @@ pub(crate) mod city_state_assault_roster;
 pub(crate) mod city_state_assault_team;
 pub(crate) mod city_state_assault_valuation;
 pub(crate) mod city_state_assault_trade;
+pub(crate) mod city_state_assault_knowledge;
 pub(crate) mod city_state_defense;
 pub(crate) mod city_state_improvements;
 pub(crate) mod city_state_threat;
@@ -35,6 +36,7 @@ pub(crate) use camps::{
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use city_state_assault::CityStateAssaults;
 pub use city_state_assault_trade::CityStateTradeConnections;
+pub use city_state_assault_knowledge::CityStateAssaultKnowledge;
 pub use city_state_defense::CityStateDefenses;
 pub use city_state_threat::CityStateThreats;
 pub use opening_combat::OpeningCombatKnowledge;
@@ -195,6 +197,8 @@ pub struct State {
     pub city_state_assaults: CityStateAssaults,
     #[serde(default, skip_serializing_if = "CityStateTradeConnections::is_empty")]
     pub city_state_trade_connections: CityStateTradeConnections,
+    #[serde(default, skip_serializing_if = "CityStateAssaultKnowledge::is_empty")]
+    pub city_state_assault_knowledge: CityStateAssaultKnowledge,
 }
 
 impl State {
