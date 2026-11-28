@@ -77,6 +77,7 @@ fn building(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) -> Distri
         plot: PlotId(1),
         buildings: [key.into()].into(),
         pillaged: false,
+        naval_access_while_pillaged: false,
         construction: ConstructionStatus::Complete,
         construction_cost: 0,
         construction_cost_is_fixed: false,

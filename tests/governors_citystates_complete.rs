@@ -731,6 +731,7 @@ fn building_dependent_envoy_tiers() {
         plot: PlotId(1),
         buildings: ["library".into(), "university".into(), "research_lab".into()].into(),
         pillaged: false,
+        naval_access_while_pillaged: false,
         construction: Default::default(),
         construction_cost: 0,
         construction_cost_is_fixed: false,
