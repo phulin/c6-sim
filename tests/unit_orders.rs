@@ -2845,6 +2845,19 @@ fn disbanding_a_cityless_owners_last_carrier_removes_cargo_and_defeats_the_owner
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
 }
 
+// The route fixtures clear features and natural wonders before changing terrain.
+fn refresh_route_fixture_naval_access(sim: &mut Simulator) {
+    let board = &sim.game.board;
+    for (_, city) in sim.game.cities.iter_mut() {
+        city.naval_access = Some(
+            board
+                .neighbors(city.plot)
+                .into_iter()
+                .any(|plot| board.get(plot).is_some_and(query::is_water)),
+        );
+    }
+}
+
 fn move_to_fixture() -> (Simulator, [PlotId; 7]) {
     move_to_fixture_with_majors(2)
 }
@@ -2865,6 +2878,7 @@ fn move_to_fixture_with_majors(majors: u32) -> (Simulator, [PlotId; 7]) {
         plot.river = false;
         plot.original_vegetation = Default::default();
     }
+    refresh_route_fixture_naval_access(&mut sim);
     let width = sim.game.board.width;
     let line = (0..sim.game.board.height)
         .map(|row| std::array::from_fn(|i| PlotId(row * width + 4 + i as u32)))
@@ -3834,6 +3848,7 @@ fn exploration_corridor(corridor: Terrain, wall: Terrain) -> (Simulator, [PlotId
             plot.terrain = wall;
         }
     }
+    refresh_route_fixture_naval_access(&mut sim);
     let player = sim.game.players.get_mut(OWNER).unwrap();
     player.known_plots = sim
         .game

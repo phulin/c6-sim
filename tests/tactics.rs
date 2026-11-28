@@ -410,6 +410,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         loyalty: 100,
         hp: 200,
         territory: [center, campus].into(),
+        naval_access: Some(false),
         ..Default::default()
     });
     let city_center = g.districts.insert(District {
