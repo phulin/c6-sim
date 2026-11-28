@@ -104,7 +104,7 @@ pub(super) fn reveal(
     mut visit: impl FnMut(PlotId),
 ) {
     let board = &game.board;
-    let geometry = board.geometry();
+    let geometry = ground.map_or_else(|| board.geometry(), |ground| ground.geometry);
     let Some(origin) = geometry.hex(center) else {
         return;
     };

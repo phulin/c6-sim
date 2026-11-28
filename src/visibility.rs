@@ -647,9 +647,19 @@ fn collect_base_sight(
     let ground_sight = sites.ground_sight();
     for &owner in needed_bases {
         let mut visible = SightPlots::new(game.board.plots.len());
+        let player = game.players.get(owner);
+        // All owners collect current sight. Only living majors discover names
+        // from unit additions, and only Barbarians consume scout reports.
+        let sight_interests = sight_interests.filter(|interests| {
+            player.is_some_and(|player| {
+                player.kind == PlayerKind::Barbarian
+                    || player.alive
+                        && player.kind == PlayerKind::Major
+                        && interests.has_discoveries()
+            })
+        });
         let bonuses = std::cell::LazyCell::new(|| {
-            game.players
-                .get(owner)
+            player
                 .map(|player| crate::civilization::complete::CivilizationSight::new(rules, player))
         });
         for (unit_id, unit) in sites.units_of(game, std::iter::once(owner)) {
@@ -1420,15 +1430,17 @@ impl CliffSight {
 
 /// Temporary radius membership with only the visited plots to sort for publication.
 struct SightPlots {
-    marks: Vec<bool>,
+    marks: Vec<u8>,
     plots: Vec<PlotId>,
     additions: Vec<UnitSightAddition>,
 }
 
+const SIGHT_VISIBLE: u8 = 1;
+
 impl SightPlots {
     fn new(plot_count: usize) -> Self {
         Self {
-            marks: vec![false; plot_count],
+            marks: vec![0; plot_count],
             plots: Vec::new(),
             additions: Vec::new(),
         }
@@ -1437,16 +1449,16 @@ impl SightPlots {
     fn contains(&self, plot: PlotId) -> bool {
         self.marks
             .get(plot.index())
-            .copied()
+            .map(|mark| mark & SIGHT_VISIBLE != 0)
             .unwrap_or_else(|| self.plots.contains(&plot))
     }
 
     fn record(&mut self, plot: PlotId) {
         if let Some(mark) = self.marks.get_mut(plot.index()) {
-            if *mark {
+            if *mark & SIGHT_VISIBLE != 0 {
                 return;
             }
-            *mark = true;
+            *mark |= SIGHT_VISIBLE;
         }
         self.plots.push(plot);
     }
@@ -1454,14 +1466,30 @@ impl SightPlots {
     #[inline]
     fn reveal_if(&mut self, plot: PlotId, clear: impl FnOnce() -> bool) {
         if let Some(mark) = self.marks.get_mut(plot.index()) {
-            if *mark || !clear() {
+            if *mark & SIGHT_VISIBLE != 0 || !clear() {
                 return;
             }
-            *mark = true;
+            *mark |= SIGHT_VISIBLE;
         } else if self.plots.contains(&plot) || !clear() {
             return;
         }
         self.plots.push(plot);
+    }
+
+    /// Mark a short stock source before tracing its independent footprint.
+    /// Other sources at this origin can differ by range or the Sentry promotion.
+    fn new_stock_source(&mut self, center: PlotId, range: u32, ignore_woods: bool) -> bool {
+        if !matches!(range, 2 | 3) {
+            return true;
+        }
+        let Some(mark) = self.marks.get_mut(center.index()) else {
+            return true;
+        };
+        // Bit zero records plot visibility. Four more bits distinguish footprints.
+        let source = 1 << (range - 1 + 2 * u32::from(ignore_woods));
+        let fresh = *mark & source == 0;
+        *mark |= source;
+        fresh
     }
 
     fn into_ordered(self) -> BTreeSet<PlotId> {
@@ -1596,13 +1624,17 @@ fn reveal_exploration(
     ordered_rings: bool,
 ) {
     if !matches!(source.line, SightLine::Flying) && stock_sight::applies(game, range) {
+        let ignore_woods = matches!(source.line, SightLine::ThroughWoods);
+        if !visible.new_stock_source(source.plot, range, ignore_woods) {
+            return;
+        }
         stock_sight::reveal(
             rules,
             game,
             source.plot,
             range,
             ground,
-            matches!(source.line, SightLine::ThroughWoods),
+            ignore_woods,
             |plot| visible.record(plot),
         );
     } else {
@@ -3381,6 +3413,26 @@ mod tests {
             sight.into_ordered(),
             BTreeSet::from([first, second, out_of_bounds])
         );
+    }
+
+    #[test]
+    fn coincident_stock_sources_keep_independent_range_and_sentry_marks() {
+        let center = PlotId(1);
+        let mut sight = SightPlots::new(4);
+        assert!(sight.new_stock_source(center, 2, false));
+        assert!(!sight.contains(center));
+        sight.record(center);
+        for (range, sentry) in [(2, false), (3, false), (2, true), (3, true)] {
+            assert_eq!(
+                sight.new_stock_source(center, range, sentry),
+                range != 2 || sentry
+            );
+            assert!(!sight.new_stock_source(center, range, sentry));
+            assert!(sight.contains(center));
+        }
+        let mut independent = SightPlots::new(4);
+        assert!(independent.new_stock_source(center, 2, false));
+        assert_eq!(sight.plots, [center]);
     }
 
     #[test]
