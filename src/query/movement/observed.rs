@@ -558,7 +558,7 @@ pub(crate) struct Navigation<'a> {
     query: StepQuery<'a, 'a>,
     player: &'a Player,
     tunnels: OnceCell<Vec<PlotId>>,
-    cost_profile: OnceCell<Option<MovementCostProfile>>,
+    cost_profile: OnceCell<Option<StepCostProfile>>,
 }
 
 impl<'a> Navigation<'a> {

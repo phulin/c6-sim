@@ -155,6 +155,53 @@ fn a_mixed_road_without_two_bridge_ends_uses_the_full_river_and_terrain_cost() {
 }
 
 #[test]
+fn individual_terrain_promotions_apply_only_on_their_matching_land() {
+    for stock in [false, true] {
+        let mut sim = fixture();
+        if !stock {
+            std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
+            sim.game.ruleset_id = sim.rules.id.clone();
+        }
+        let hills = TO;
+        let woods = sim
+            .game
+            .board
+            .neighbors(FROM)
+            .into_iter()
+            .find(|&plot| plot != hills)
+            .unwrap();
+        sim.game.board.get_mut(hills).unwrap().hills = true;
+        sim.game.board.get_mut(woods).unwrap().feature = Some(Feature::Woods);
+        let scout = unit(&mut sim, "scout", FROM, ACTOR, Mp::from_whole(3));
+        sim.game.units.get_mut(scout).unwrap().movement = Mp::ONE;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+        for (promotion, hills_cost, woods_cost) in [("alpine", 1, 2), ("ranger", 2, 1)] {
+            let promotions = &mut sim.game.units.get_mut(scout).unwrap().promotions;
+            promotions.clear();
+            promotions.insert(promotion.into());
+            let view = sim.player_view().unwrap();
+            let destinations = view.move_unit_destinations(scout);
+            for (plot, expected) in [(hills, hills_cost), (woods, woods_cost)] {
+                let expected = Mp::from_whole(expected);
+                assert_eq!(cost(&sim, scout, plot), expected, "{stock} {promotion}");
+                let affordable = expected == Mp::ONE;
+                assert_eq!(
+                    destinations.contains(&plot),
+                    affordable,
+                    "{stock} {promotion}"
+                );
+                assert_eq!(
+                    view.move_unit_remaining(scout, plot),
+                    affordable.then_some(Mp::ZERO),
+                    "{stock} {promotion}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn stock_city_center_caps_entry_and_waives_the_river_surcharge_in_both_directions() {
     let mut sim = fixture();
     found_city_center(&mut sim, ACTOR);

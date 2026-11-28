@@ -9,7 +9,7 @@ use crate::{
     ids::{PlayerId, PlotId, ReligionId, UnitId},
     model::{Feature, Game, Plot, Terrain, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef, compiled_units::UnitKind},
-    tactics,
+    tactics::{self, PromotionId},
 };
 use serde::{Deserialize, Serialize};
 use std::{cell::OnceCell, cmp::Reverse};
@@ -44,7 +44,7 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
         .map(MovementPoints::from_whole)
         .or_else(|| {
             unit.promotions
-                .contains("amphibious")
+                .contains_id(PromotionId::Amphibious)
                 .then_some(MovementPoints::ONE)
         });
     Some(MovementCostProfile {
@@ -133,13 +133,11 @@ impl StepTerrain<'_> {
 }
 
 pub(crate) fn unique_terrain_discount(unit: &Unit, plot: &Plot) -> bool {
-    matches!(unit.kind.as_str(), "oromo_cavalry" | "khevsur") && plot.hills
-        || unit.kind == "ngao_mbeba" && wooded(plot)
+    TerrainDiscounts::unique(unit).applies_to(plot.hills, wooded(plot))
 }
 
 pub(crate) fn promotion_terrain_discount(unit: &Unit, plot: &Plot) -> bool {
-    unit.promotions.contains("ranger") && wooded(plot)
-        || unit.promotions.contains("alpine") && plot.hills
+    TerrainDiscounts::promoted(unit).applies_to(plot.hills, wooded(plot))
 }
 
 fn wooded(plot: &Plot) -> bool {
@@ -801,6 +799,68 @@ impl StepPricing {
 }
 
 #[derive(Clone, Copy)]
+struct TerrainDiscounts(u8);
+
+impl TerrainDiscounts {
+    // The first three bits also index the terrain, feature, and river phases.
+    const HILLS: u8 = 1 << 0;
+    const WOODS: u8 = 1 << 1;
+    const RIVER: u8 = 1 << 2;
+    const HELICOPTER: u8 = 1 << 3;
+
+    fn unique(unit: &Unit) -> Self {
+        Self(match unit.kind.as_str() {
+            "oromo_cavalry" | "khevsur" => Self::HILLS,
+            "ngao_mbeba" => Self::WOODS,
+            "helicopter" => Self::HELICOPTER,
+            _ => 0,
+        })
+    }
+
+    fn promoted(unit: &Unit) -> Self {
+        let promotions = &unit.promotions;
+        Self(
+            u8::from(promotions.contains_id(PromotionId::Alpine)) * Self::HILLS
+                | u8::from(promotions.contains_id(PromotionId::Ranger)) * Self::WOODS,
+        )
+    }
+
+    fn applies_to(self, hills: bool, woods: bool) -> bool {
+        hills && self.0 & Self::HILLS != 0 || woods && self.0 & Self::WOODS != 0
+    }
+}
+
+// Keep query-only discounts out of the public, serializable cost profile.
+struct StepCostProfile {
+    base: MovementCostProfile,
+    terrain_discounts: OnceCell<TerrainDiscounts>,
+}
+
+impl StepCostProfile {
+    fn new(base: MovementCostProfile) -> Self {
+        Self {
+            base,
+            terrain_discounts: OnceCell::new(),
+        }
+    }
+
+    fn read(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Self> {
+        cost_profile(rules, game, id).map(Self::new)
+    }
+
+    fn terrain_discounts(&self, unit: &Unit) -> TerrainDiscounts {
+        *self.terrain_discounts.get_or_init(|| {
+            let amphibious = unit.promotions.contains_id(PromotionId::Amphibious);
+            TerrainDiscounts(
+                TerrainDiscounts::unique(unit).0
+                    | TerrainDiscounts::promoted(unit).0
+                    | u8::from(amphibious) * TerrainDiscounts::RIVER,
+            )
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
 struct StockEdgePrice {
     // Terrain, feature, river, shore. Each phase has a separate ignore rule.
     surcharges: [i32; 4],
@@ -809,33 +869,40 @@ struct StockEdgePrice {
 }
 
 impl StockEdgePrice {
+    const SHORE: u8 = 1 << 3;
+
     fn new(
         unit: &Unit,
-        profile: MovementCostProfile,
+        profile: &StepCostProfile,
         step: &StepTerrain<'_>,
         river: bool,
         shore_discount: Option<bool>,
         escort_mobility: bool,
     ) -> Self {
         let tile = step.to;
-        let ignores_all_terrain = profile.ignores_terrain || unit.kind == "helicopter";
-        let ignores_hills = profile.ignores_hills
-            || matches!(unit.kind.as_str(), "oromo_cavalry" | "khevsur")
-            || unit.promotions.contains("alpine");
-        let ignores_woods =
-            wooded(tile) && (unit.kind == "ngao_mbeba" || unit.promotions.contains("ranger"));
-        let ignores_river = unit.promotions.contains("amphibious");
-        let ignores_shores = shore_discount.unwrap_or(false);
-        let ignored = [ignores_hills, ignores_woods, ignores_river, ignores_shores]
-            .into_iter()
-            .enumerate()
-            .fold(0, |mask, (phase, ignore)| {
-                mask | (u8::from(ignore || (phase < 3 && ignores_all_terrain)) << phase)
-            });
-        let feature = wooded(tile)
+        let woods = wooded(tile);
+        let feature = woods
             || tile
                 .feature
                 .is_some_and(|feature| feature == Feature::Marsh || feature.is_fire_affected());
+        let discounts = profile.terrain_discounts(unit).0;
+        let ignores_all_terrain =
+            profile.base.ignores_terrain || discounts & TerrainDiscounts::HELICOPTER != 0;
+        let mut ignored = if ignores_all_terrain {
+            TerrainDiscounts::HILLS | TerrainDiscounts::WOODS | TerrainDiscounts::RIVER
+        } else {
+            let mut ignored = discounts & (TerrainDiscounts::HILLS | TerrainDiscounts::RIVER);
+            if profile.base.ignores_hills {
+                ignored |= TerrainDiscounts::HILLS;
+            }
+            if woods {
+                ignored |= discounts & TerrainDiscounts::WOODS;
+            }
+            ignored
+        };
+        if shore_discount == Some(true) {
+            ignored |= Self::SHORE;
+        }
         Self {
             surcharges: [
                 i32::from(tile.hills),
@@ -870,18 +937,19 @@ impl StockEdgePrice {
 
 fn step_cost(
     unit: &Unit,
-    profile: MovementCostProfile,
+    profile: &StepCostProfile,
     step: &StepTerrain<'_>,
     pricing: StepPricing,
     zone_of_control: bool,
 ) -> StepCost {
+    let base = &profile.base;
     let (from_water, to_water) = step.bridge.cliff_surfaces(
         unit.embarked,
         super::is_water(step.from),
         super::is_water(step.to),
     );
     let stock_bridge = step.bridge.stock();
-    let transition = profile.land_transition && !stock_bridge && from_water != to_water;
+    let transition = base.land_transition && !stock_bridge && from_water != to_water;
     let stock = !matches!(pricing, StepPricing::Individual);
     let stock_formation = matches!(pricing, StepPricing::StockFormation { .. });
     let to_city_center = stock && step.to.city.is_some();
@@ -892,7 +960,7 @@ fn step_cost(
         && !to_city_center
         && (!stock_formation || !from_water && !to_water);
     let mut stock_price = None;
-    let price = if profile.naval {
+    let price = if base.naval {
         MovementPoints::ONE
     } else if step.bridge.directional_connection(unit.embarked) {
         let route = |p: &Plot| {
@@ -907,9 +975,9 @@ fn step_cost(
             .unwrap_or(MovementPoints::ONE)
     } else if transition {
         let directional_cost = if to_water {
-            profile.embark_cost
+            base.embark_cost
         } else {
-            profile.disembark_cost
+            base.disembark_cost
         };
         let shore_discount = Some(
             step.embark_facility
@@ -947,23 +1015,26 @@ fn step_cost(
         let phases = StockEdgePrice::new(unit, profile, step, river, None, escort_mobility);
         stock_price = Some(phases);
         phases.price()
-    } else if profile.ignores_terrain
-        || unique_terrain_discount(unit, step.to)
-        || promotion_terrain_discount(unit, step.to)
-    {
-        MovementPoints::ONE
     } else {
-        let base = if river { 3 } else { 1 };
-        MovementPoints::from_whole(
-            base + i32::from(step.to.hills && !profile.ignores_hills)
-                + wonder_surcharge(step.natural_wonder)
-                + i32::from(
-                    wooded(step.to)
-                        || step.to.feature.is_some_and(|feature| {
-                            feature == Feature::Marsh || feature.is_fire_affected()
-                        }),
-                ),
-        )
+        let hills = step.to.hills;
+        let woods = wooded(step.to);
+        if base.ignores_terrain
+            || (hills || woods) && profile.terrain_discounts(unit).applies_to(hills, woods)
+        {
+            MovementPoints::ONE
+        } else {
+            let feature = woods
+                || step
+                    .to
+                    .feature
+                    .is_some_and(|feature| feature == Feature::Marsh || feature.is_fire_affected());
+            MovementPoints::from_whole(
+                1 + 2 * i32::from(river)
+                    + i32::from(hills && !base.ignores_hills)
+                    + wonder_surcharge(step.natural_wonder)
+                    + i32::from(feature),
+            )
+        }
     };
     StepCost {
         price: StepCost::cap_city_center_price(price, to_city_center),
@@ -971,7 +1042,7 @@ fn step_cost(
         adjacent_tunnel_operational: None,
         city_center: to_city_center,
         spend_up_to_price: transition,
-        stop: profile.affected_by_zone_of_control && zone_of_control,
+        stop: base.affected_by_zone_of_control && zone_of_control,
         strict: false,
     }
 }
@@ -1040,11 +1111,11 @@ pub(crate) fn melee_entry_cost(
     let cost = |id| {
         let unit = game.units.get(id)?;
         let definition = rules.units.get_kind(&unit.kind)?;
-        let profile = cost_profile(rules, game, id)?;
+        let profile = StepCostProfile::read(rules, game, id)?;
         let step = truth_step_terrain(rules, game, unit, to, definition.domain).ok()?;
         Some(step_cost(
             unit,
-            profile,
+            &profile,
             &step,
             StepPricing::for_unit(rules, game, id),
             false,
@@ -1079,12 +1150,12 @@ pub(crate) fn direct_terrain_price(
         return None;
     }
     let capabilities = super::movement_capabilities(rules, game, id)?;
-    let profile = cost_profile(rules, game, id)?;
+    let profile = StepCostProfile::read(rules, game, id)?;
     let step = truth_step_terrain(rules, game, unit, to, capabilities.domain).ok()?;
     step.direct_entry_allowed(&capabilities, unit).then(|| {
         step_cost(
             unit,
-            profile,
+            &profile,
             &step,
             StepPricing::for_individual(rules),
             false,
@@ -1637,11 +1708,11 @@ pub(crate) fn quote_homeland_step(
     to: PlotId,
     ignored_combat: &[UnitId],
 ) -> Option<(MemberStep, Landing)> {
-    let profile = cost_profile(rules, game, id)?;
-    let (cost, entry) = member_cost_for(
+    let profile = StepCostProfile::read(rules, game, id)?;
+    let (cost, entry) = member_cost_with_profile(
         rules,
         game,
-        (id, unit, profile),
+        (id, unit, &profile),
         to,
         EntryOptions {
             classify_hidden: true,
@@ -1719,11 +1790,11 @@ fn member_cost(
     classify_hidden: bool,
 ) -> Result<(StepCost, bool), String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
-    let profile = cost_profile(rules, game, id).ok_or("unknown movement capabilities")?;
-    let (cost, entry) = member_cost_for(
+    let profile = StepCostProfile::read(rules, game, id).ok_or("unknown movement capabilities")?;
+    let (cost, entry) = member_cost_with_profile(
         rules,
         game,
-        (id, unit, profile),
+        (id, unit, &profile),
         to,
         EntryOptions {
             classify_hidden,
@@ -1745,6 +1816,17 @@ fn member_cost_for(
     to: PlotId,
     options: EntryOptions<'_>,
 ) -> Result<(StepCost, Entry), String> {
+    let profile = StepCostProfile::new(profile);
+    member_cost_with_profile(rules, game, (id, unit, &profile), to, options)
+}
+
+fn member_cost_with_profile(
+    rules: &Ruleset,
+    game: &Game,
+    (id, unit, profile): (UnitId, &Unit, &StepCostProfile),
+    to: PlotId,
+    options: EntryOptions<'_>,
+) -> Result<(StepCost, Entry), String> {
     let definition = rules
         .units
         .get_kind(&unit.kind)
@@ -1762,7 +1844,7 @@ fn member_cost_for(
     }
     let step = truth_step_terrain(rules, game, unit, to, definition.domain)?;
     let zone_of_control = rules.id != STOCK_RULESET_ID
-        && profile.affected_by_zone_of_control
+        && profile.base.affected_by_zone_of_control
         && ZoneOfControlTarget::target(
             definition,
             unit,
@@ -2316,15 +2398,27 @@ fn fact_step_cost(
     adjacent: bool,
     tunnel: impl Fn() -> bool,
 ) -> Option<StepCost> {
+    let profile = StepCostProfile::new(profile);
+    fact_step_cost_with_profile(rules, facts, (id, unit, &profile), to, adjacent, tunnel)
+}
+
+fn fact_step_cost_with_profile(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    (id, unit, profile): (UnitId, &Unit, &StepCostProfile),
+    to: PlotId,
+    adjacent: bool,
+    tunnel: impl Fn() -> bool,
+) -> Option<StepCost> {
     fact_step_cost_with_terrain(rules, facts, (id, unit, profile), adjacent, tunnel, || {
-        fact_step_terrain(rules, facts, unit, to, profile)
+        fact_step_terrain(rules, facts, unit, to, &profile.base)
     })
 }
 
 fn fact_step_cost_with_terrain<'a>(
     rules: &Ruleset,
     facts: Facts<'_>,
-    (id, unit, profile): (UnitId, &Unit, MovementCostProfile),
+    (id, unit, profile): (UnitId, &Unit, &StepCostProfile),
     adjacent: bool,
     tunnel: impl Fn() -> bool,
     terrain: impl FnOnce() -> Option<StepTerrain<'a>>,
@@ -2366,12 +2460,12 @@ pub(crate) fn borrowed_direct_terrain_price(
         return None;
     }
     let capabilities = super::movement_capabilities(rules, game, id)?;
-    let profile = cost_profile(rules, game, id)?;
-    let step = fact_step_terrain(rules, facts, unit, to, profile)?;
+    let profile = StepCostProfile::read(rules, game, id)?;
+    let step = fact_step_terrain(rules, facts, unit, to, &profile.base)?;
     step.direct_entry_allowed(&capabilities, unit).then(|| {
         step_cost(
             unit,
-            profile,
+            &profile,
             &step,
             StepPricing::for_individual(rules),
             false,
@@ -2385,7 +2479,7 @@ fn fact_step_terrain<'a>(
     facts: Facts<'a>,
     unit: &Unit,
     to: PlotId,
-    profile: MovementCostProfile,
+    profile: &MovementCostProfile,
 ) -> Option<StepTerrain<'a>> {
     Some(StepTerrain {
         from: facts.tile(unit.plot)?,
@@ -2477,7 +2571,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
         &self,
         unit: &Unit,
         domain: Domain,
-        profile: MovementCostProfile,
+        profile: &MovementCostProfile,
     ) -> Option<StepTerrain<'a>> {
         if self.actual_terrain {
             return truth_step_terrain(self.rules, self.facts.game, unit, self.to, domain).ok();
@@ -2505,7 +2599,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
 pub(crate) struct RouteMemberFacts<'r> {
     id: UnitId,
     definition: &'r UnitDef,
-    profile: OnceCell<Option<MovementCostProfile>>,
+    profile: OnceCell<Option<StepCostProfile>>,
     capabilities: OnceCell<Option<super::MovementCapabilities>>,
 }
 
@@ -2568,14 +2662,17 @@ impl<'r> RouteMemberFacts<'r> {
         }: RouteEdge,
     ) -> Option<(StepCost, bool)> {
         let (rules, facts) = (edge_facts.rules, edge_facts.facts);
-        let profile = (*self.profile.get_or_init(|| facts.profile(rules, self.id)))?;
+        let profile = self
+            .profile
+            .get_or_init(|| StepCostProfile::read(rules, facts.game, self.id))
+            .as_ref()?;
         let cost = fact_step_cost_with_terrain(
             rules,
             facts,
             (self.id, unit, profile),
             adjacent,
             || tunnel,
-            || edge_facts.terrain(unit, self.domain(), profile),
+            || edge_facts.terrain(unit, self.domain(), &profile.base),
         )?;
         let embarked = self.domain() == Domain::Land
             && edge_facts
@@ -2788,7 +2885,7 @@ impl<'a> StepQuery<'a, '_> {
         occupants: impl Fn(&mut OccupantTest<'a, '_>) -> bool,
         tunnels: &[PlotId],
         quote_remaining: bool,
-        cost_profile: &OnceCell<Option<MovementCostProfile>>,
+        cost_profile: &OnceCell<Option<StepCostProfile>>,
     ) -> StepAssessment {
         if !self.has_movement()
             || self.geometry.hex(to).is_none()
@@ -2906,7 +3003,7 @@ impl<'a> StepQuery<'a, '_> {
         own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
         quote_remaining: bool,
         complete: bool,
-        cost_profile: Option<&OnceCell<Option<MovementCostProfile>>>,
+        cost_profile: Option<&OnceCell<Option<StepCostProfile>>>,
     ) -> StepAssessment {
         let current = self.facts.visible(self.unit.plot) && self.facts.visible(to);
         let stock = self.rules.id == STOCK_RULESET_ID;
@@ -2921,11 +3018,15 @@ impl<'a> StepQuery<'a, '_> {
             if adjacent && !current || !adjacent && !tunnel {
                 return None;
             }
-            let read_profile = || self.facts.profile(self.rules, member);
-            let profile = cost_profile
-                .filter(|_| member == self.id)
-                .map_or_else(read_profile, |profile| *profile.get_or_init(read_profile))?;
-            let mut cost = fact_step_cost(
+            let read_profile = || StepCostProfile::read(self.rules, self.facts.game, member);
+            let single_edge_profile;
+            let profile = if let Some(profile) = cost_profile.filter(|_| member == self.id) {
+                profile.get_or_init(read_profile).as_ref()?
+            } else {
+                single_edge_profile = read_profile()?;
+                &single_edge_profile
+            };
+            let mut cost = fact_step_cost_with_profile(
                 self.rules,
                 self.facts,
                 (member, unit, profile),
@@ -2933,7 +3034,7 @@ impl<'a> StepQuery<'a, '_> {
                 adjacent,
                 || tunnel,
             )?;
-            if quote_control && profile.affected_by_zone_of_control {
+            if quote_control && profile.base.affected_by_zone_of_control {
                 cost.stop |= self
                     .facts
                     .tile(to)
@@ -2944,7 +3045,7 @@ impl<'a> StepQuery<'a, '_> {
                             definition,
                             unit,
                             super::is_water(tile)
-                                && (!profile.land_transition
+                                && (!profile.base.land_transition
                                     || bridge.land_arrives_embarked(unit.embarked, true)),
                         )
                     })
