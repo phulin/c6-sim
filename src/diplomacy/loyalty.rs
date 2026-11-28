@@ -17,6 +17,7 @@ use std::{cell::OnceCell, cmp::Reverse, collections::BTreeSet};
 
 const LOYALTY_SCALE: i32 = City::LOYALTY_SCALE;
 const MAX_LOYALTY: i32 = City::MAX_LOYALTY_UNITS;
+const CITY_STATE_LOYALTY: i32 = 20;
 
 /// Loyalty forecast per owner activation. Fractional offsets are in units of 1/256.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,7 +282,7 @@ fn loyalty_breakdown_with_facts(
             }),
         governor_auras: governors::governor_loyalty_auras(rules, game, city),
         city_state: if p.kind == PlayerKind::CityState {
-            20
+            CITY_STATE_LOYALTY
         } else {
             0
         },
@@ -355,7 +356,197 @@ fn population_loyalty_units(own: i64, foreign: i64) -> i32 {
 }
 
 const DISTANCE_PRESSURE: [i64; 11] = [256, 230, 204, 179, 153, 128, 102, 76, 51, 25, 0];
-const PRESSURE_SCALE: i64 = 256;
+const PRESSURE_SCALE: i64 = LOYALTY_SCALE as i64;
+const PRESSURE_RADIUS: i32 = DISTANCE_PRESSURE.len() as i32 - 1;
+
+fn visit_pressure_cities(game: &Game, target: PlotId, mut visit: impl FnMut(CityId, &City, u32)) {
+    let geometry = game.board.geometry();
+    let Some(center) = geometry.hex(target) else {
+        return;
+    };
+    visit_plot_rings(center, PRESSURE_RADIUS, |hex: Hex| {
+        // Native horizontal wrapping skips exact negative multiples of the map width.
+        // Narrow maps may revisit plots, each time using the wrapped distance.
+        let column = i64::from(hex.q) + i64::from(hex.r.div_euclid(2));
+        if game.board.wrap_x && column < 0 && column % i64::from(game.board.width) == 0 {
+            return;
+        }
+        let Some(plot) = geometry.id_at(hex) else {
+            return;
+        };
+        let Some(id) = game.board.get(plot).and_then(|p| p.city) else {
+            return;
+        };
+        if let Some(city) = game.cities.get(id) {
+            visit(id, city, geometry.distance(target, plot).unwrap());
+        }
+    });
+}
+
+fn per_citizen_pressure_bonuses(rules: &Ruleset, game: &Game, id: CityId, player: &Player) -> i64 {
+    let capital = PRESSURE_SCALE * i64::from(player.capital == Some(id));
+    let project = crate::production::district_projects::loyalty_pressure_units(rules, game, id);
+    capital + project
+}
+
+/// A Grand Vizier assignment blocks pressure during establishment as well.
+fn capture_pressure_ignored(game: &Game, attacker: PlayerId, source: PlayerId) -> bool {
+    alliance_no_pressure(game, attacker, source)
+        || game.players.get(attacker).is_some_and(|player| {
+            player.governors.iter().any(|governor| {
+                governor.kind == GovernorKind::Ibrahim
+                    && governor.promotions.contains_id(Promotion::GrandVizier)
+                    && governor
+                        .city
+                        .zip(game.players.get(source).and_then(|p| p.capital))
+                        .is_some_and(|(assigned, capital)| assigned == capital)
+            })
+        })
+}
+
+fn pressure_rejected(game: &Game, id: CityId, city: &City, source: PlayerId) -> bool {
+    city.liberator == Some(source)
+        || game
+            .systems
+            .diplomacy
+            .defection_rejections
+            .get(&id)
+            .is_some_and(|rejected| rejected.contains(&source))
+}
+
+fn capture_nearby_loyalty(
+    rules: &Ruleset,
+    game: &Game,
+    attacker: PlayerId,
+    recipient: &Player,
+    target: CityId,
+    city: &City,
+) -> i64 {
+    let in_range = |other: &City| {
+        game.board
+            .distance(city.plot, other.plot)
+            .is_some_and(|distance| distance <= PRESSURE_RADIUS as u32)
+    };
+    let work_counts = OnceCell::new();
+    let mut loyalty = 0;
+    for (source, player) in game.players.iter().filter(|(_, player)| player.alive) {
+        let domestic = source == attacker;
+        if !domestic
+            && (recipient.team.is_some() && recipient.team == player.team
+                || capture_pressure_ignored(game, attacker, source))
+        {
+            continue;
+        }
+        if !pressure_rejected(game, target, city, source) {
+            let (promotion, points) = if domestic {
+                (Promotion::GarrisonCommander, 4)
+            } else {
+                (Promotion::Emissary, -2)
+            };
+            for governor in &player.governors {
+                if governor.kind == promotion.kind()
+                    && governor.promotions.contains_id(promotion)
+                    && governor
+                        .city
+                        .and_then(|id| game.cities.get(id))
+                        .is_some_and(in_range)
+                {
+                    loyalty += points;
+                }
+            }
+        }
+        if !domestic
+            && recipient.met.contains(&source)
+            && crate::civilization::court_love::has(rules, game, source)
+        {
+            let counts =
+                work_counts.get_or_init(|| crate::civilization::court_love::work_counts(game));
+            for &id in &player.cities {
+                if id != target
+                    && let Some(other) = game.cities.get(id)
+                    && in_range(other)
+                    && !pressure_rejected(game, id, other, source)
+                {
+                    loyalty -= i64::from(counts.get(&id).copied().unwrap_or_default());
+                }
+            }
+        }
+    }
+    loyalty
+}
+
+/// The stock City Assault plot Loyalty estimate in units of 1/256.
+///
+/// Evaluates a living City-State taking a foreign city on the current board.
+/// The center enters the attacker's pressure bucket with its existing city facts.
+/// Separate stored age pressure, per-work citizen pressure, and static per-player
+/// nearby influence default to zero with the simulator's ordinary stock inputs.
+pub(crate) fn hypothetical_capture_loyalty_q8(
+    rules: &Ruleset,
+    game: &Game,
+    attacker: PlayerId,
+    target: CityId,
+) -> Option<i32> {
+    if rules.id != crate::content::STOCK_RULESET_ID || game.ruleset_id != rules.id {
+        return None;
+    }
+    let recipient = game.players.get(attacker)?;
+    let city = game.cities.get(target)?;
+    let plot = game.board.get(city.plot)?;
+    if !recipient.alive
+        || recipient.kind != PlayerKind::CityState
+        || city.owner == attacker
+        || plot.city != Some(target)
+        || !game.players.get(city.owner)?.alive
+    {
+        return None;
+    }
+    let plot_owner = plot.owner?;
+    let mut domestic = 0;
+    let mut foreign = 0;
+    let dominance = crate::culture::DominanceFacts::new(game);
+    visit_pressure_cities(game, city.plot, |id, source, distance| {
+        let Some(player) = game.players.get(source.owner).filter(|p| p.alive) else {
+            return;
+        };
+        let effective_owner = if id == target { attacker } else { source.owner };
+        if effective_owner != attacker
+            && (!matches!(player.kind, PlayerKind::Major | PlayerKind::FreeCities)
+                || player.kind == PlayerKind::Major && !recipient.met.contains(&effective_owner)
+                || recipient.team.is_some() && recipient.team == player.team
+                || pressure_rejected(game, target, city, effective_owner)
+                || capture_pressure_ignored(game, attacker, effective_owner))
+        {
+            return;
+        }
+        let mut local = 0;
+        if effective_owner == attacker || player.kind != PlayerKind::FreeCities {
+            let per_citizen = if player.capital.is_some() {
+                let age = crate::environment::loyalty_pressure_multiplier(game, source.owner);
+                i64::from(age) * PRESSURE_SCALE / 100
+                    + per_citizen_pressure_bonuses(rules, game, id, player)
+            } else {
+                PRESSURE_SCALE
+            };
+            local = i64::from(source.population) * per_citizen;
+        }
+        if source.owner != plot_owner && dominance.dominates(source.owner, plot_owner) {
+            local = local * 125 / 100;
+        }
+        let attenuated = local * DISTANCE_PRESSURE[distance as usize] / PRESSURE_SCALE;
+        let modifier = crate::congress::emergency_loyalty_pressure_delta(game, source.owner);
+        let value = attenuated.max(0) + i64::from(modifier) * PRESSURE_SCALE;
+        if effective_owner == attacker {
+            domestic += value;
+        } else {
+            foreign += value;
+        }
+    });
+    let population = population_loyalty_units(domestic, foreign);
+    let nearby = capture_nearby_loyalty(rules, game, attacker, recipient, target, city);
+    let total = i64::from(population) + (i64::from(CITY_STATE_LOYALTY) + nearby) * PRESSURE_SCALE;
+    Some(total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+}
 
 /// Signed citizen pressure in units of 1/256, grouped by source owner.
 pub fn citizen_pressure(rules: &Ruleset, game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
@@ -393,12 +584,9 @@ impl<'a> CitizenPressure<'a> {
                     i64::from(emergency) * PRESSURE_SCALE,
                 )
             });
-            let capital = PRESSURE_SCALE * i64::from(player.capital == Some(id));
-            let project = crate::production::district_projects::loyalty_pressure_units(
-                self.rules, self.game, id,
-            );
             (
-                (age + capital + project) * i64::from(source.population),
+                (age + per_citizen_pressure_bonuses(self.rules, self.game, id, player))
+                    * i64::from(source.population),
                 emergency,
             )
         })
@@ -416,28 +604,8 @@ impl<'a> CitizenPressure<'a> {
         let Some(owner) = game.players.get(c.owner) else {
             return BTreeMap::new();
         };
-        let rejections = game.systems.diplomacy.defection_rejections.get(&city);
-        let geometry = game.board.geometry();
-        let Some(center) = geometry.hex(c.plot) else {
-            return BTreeMap::new();
-        };
         let mut pressure = BTreeMap::new();
-        let visit = |hex: Hex| {
-            // Native horizontal wrapping skips exact negative multiples of the map width.
-            // Narrow maps may revisit plots, each time using the wrapped distance.
-            let column = i64::from(hex.q) + i64::from(hex.r.div_euclid(2));
-            if game.board.wrap_x && column < 0 && column % i64::from(game.board.width) == 0 {
-                return;
-            }
-            let Some(plot) = geometry.id_at(hex) else {
-                return;
-            };
-            let Some(source_id) = game.board.get(plot).and_then(|p| p.city) else {
-                return;
-            };
-            let Some(source) = game.cities.get(source_id) else {
-                return;
-            };
+        visit_pressure_cities(game, c.plot, |source_id, source, distance| {
             let Some(player) = game.players.get(source.owner).filter(|p| p.alive) else {
                 return;
             };
@@ -446,14 +614,12 @@ impl<'a> CitizenPressure<'a> {
                     || owner.team.is_some() && owner.team == player.team
                     || owner.kind != PlayerKind::FreeCities
                         && !(owner.met.contains(&source.owner) && player.met.contains(&c.owner))
-                    || c.liberator == Some(source.owner)
-                    || rejections.is_some_and(|r| r.contains(&source.owner))
+                    || pressure_rejected(game, city, c, source.owner)
                     || alliance_no_pressure(game, c.owner, source.owner)
                     || ibrahim_blocks_pressure(game, c.owner, source.owner))
             {
                 return;
             }
-            let distance = geometry.distance(c.plot, plot).unwrap();
             let factor = DISTANCE_PRESSURE[distance as usize];
             let (mut local, emergency) = self.source_pressure(source_id, source, player);
             if self.dominance.dominates(source.owner, c.owner) {
@@ -464,8 +630,7 @@ impl<'a> CitizenPressure<'a> {
                 *pressure.entry(source.owner).or_default() += value;
                 record_source(source.owner, value);
             }
-        };
-        visit_plot_rings(center, (DISTANCE_PRESSURE.len() - 1) as i32, visit);
+        });
         pressure
     }
 }
@@ -926,7 +1091,76 @@ pub(super) fn heal_moksha_units(game: &mut Game) {
 
 #[cfg(test)]
 mod tests {
-    use super::population_loyalty_units;
+    use super::*;
+    use crate::{
+        congress::{ArmedKind, ArmedResult},
+        content::stock_ruleset,
+        culture::{Slot, Work, WorkKind},
+        environment::{Age, PlayerEra},
+        hex::Board,
+        setup::{GameConfig, new_game},
+    };
+
+    const ATTACKER: PlayerId = PlayerId(0);
+    const DEFENDER: PlayerId = PlayerId(1);
+    const RIVAL: PlayerId = PlayerId(2);
+    const FREE_CITIES: PlayerId = PlayerId(3);
+    const OTHER_CITY_STATE: PlayerId = PlayerId(4);
+    const CENTER: PlotId = PlotId(261);
+
+    fn capture_fixture() -> (Ruleset, Game) {
+        let rules = stock_ruleset();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(25, 21, false, Plot::default());
+        game.players = Default::default();
+        game.cities = Default::default();
+        for kind in [
+            PlayerKind::CityState,
+            PlayerKind::Major,
+            PlayerKind::Major,
+            PlayerKind::FreeCities,
+            PlayerKind::CityState,
+        ] {
+            game.players.insert(Player {
+                alive: true,
+                kind,
+                ..Default::default()
+            });
+        }
+        (rules, game)
+    }
+
+    fn city(game: &mut Game, owner: PlayerId, plot: PlotId, population: u32) -> CityId {
+        let id = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population,
+            ..Default::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(id);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.city = Some(id);
+        tile.owner = Some(owner);
+        id
+    }
+
+    fn meet(game: &mut Game, source: PlayerId) {
+        game.players.get_mut(ATTACKER).unwrap().met.insert(source);
+        game.players.get_mut(source).unwrap().met.insert(ATTACKER);
+    }
+
+    fn capture_result(rules: &Ruleset, game: &Game, target: CityId) -> i32 {
+        hypothetical_capture_loyalty_q8(rules, game, ATTACKER, target).unwrap()
+    }
 
     #[test]
     fn citizen_pressure_interpolates_between_equal_and_triple_pressure() {
@@ -946,5 +1180,178 @@ mod tests {
             assert_eq!(population_loyalty_units(own, foreign), expected);
             assert_eq!(population_loyalty_units(foreign, own), -expected);
         }
+    }
+
+    #[test]
+    fn hypothetical_capture_uses_the_center_and_checks_foreign_eligibility() {
+        let (rules, mut game) = capture_fixture();
+        let target = city(&mut game, DEFENDER, CENTER, 1);
+        city(&mut game, DEFENDER, PlotId(CENTER.0 + 1), 10);
+        city(&mut game, OTHER_CITY_STATE, PlotId(CENTER.0 + 2), 99);
+        city(&mut game, FREE_CITIES, PlotId(CENTER.0 + 3), 99);
+        meet(&mut game, OTHER_CITY_STATE);
+        assert_eq!(capture_result(&rules, &game, target), 40 * LOYALTY_SCALE);
+
+        meet(&mut game, DEFENDER);
+        assert_eq!(capture_result(&rules, &game, target), 0);
+        for id in [ATTACKER, DEFENDER] {
+            game.players.get_mut(id).unwrap().team = Some(1);
+        }
+        assert_eq!(capture_result(&rules, &game, target), 40 * LOYALTY_SCALE);
+        game.players.get_mut(DEFENDER).unwrap().team = None;
+        game.systems
+            .diplomacy
+            .defection_rejections
+            .insert(target, [DEFENDER].into());
+        assert_eq!(capture_result(&rules, &game, target), 40 * LOYALTY_SCALE);
+
+        assert_eq!(
+            hypothetical_capture_loyalty_q8(&rules, &game, DEFENDER, target),
+            None
+        );
+        game.players.get_mut(ATTACKER).unwrap().alive = false;
+        assert_eq!(
+            hypothetical_capture_loyalty_q8(&rules, &game, ATTACKER, target),
+            None
+        );
+    }
+
+    #[test]
+    fn hypothetical_capture_keeps_actual_capital_age_project_and_dominance() {
+        let (rules, mut game) = capture_fixture();
+        let target = city(&mut game, DEFENDER, CENTER, 2);
+        city(&mut game, RIVAL, PlotId(CENTER.0 + 1), 3);
+        meet(&mut game, RIVAL);
+        game.players.get_mut(DEFENDER).unwrap().capital = Some(target);
+        game.cities.get_mut(target).unwrap().production =
+            Some(Production::Project("bread_and_circuses".into()));
+        game.systems.environment.eras.insert(
+            DEFENDER,
+            PlayerEra {
+                age: Age::Dark,
+                ..Default::default()
+            },
+        );
+        assert_eq!(capture_result(&rules, &game, target), 7_300);
+
+        game.systems
+            .culture
+            .cultural_dominance
+            .insert(RIVAL, [ATTACKER].into());
+        assert_eq!(capture_result(&rules, &game, target), 7_300);
+        game.systems
+            .culture
+            .cultural_dominance
+            .insert(RIVAL, [DEFENDER].into());
+        assert_eq!(capture_result(&rules, &game, target), 6_360);
+
+        game.systems.culture.cultural_dominance.clear();
+        game.players.get_mut(DEFENDER).unwrap().capital = None;
+        assert_eq!(capture_result(&rules, &game, target), 4_240);
+    }
+
+    #[test]
+    fn hypothetical_capture_preserves_repeated_wrapped_citizen_pressure() {
+        let (rules, mut game) = capture_fixture();
+        game.board = Board::new(5, 1, true, Plot::default());
+        let target = city(&mut game, DEFENDER, PlotId(2), 1);
+        city(&mut game, RIVAL, PlotId(0), 1);
+        meet(&mut game, RIVAL);
+
+        assert_eq!(capture_result(&rules, &game, target), 7_900);
+        game.board.wrap_x = false;
+        assert_eq!(capture_result(&rules, &game, target), 5_760);
+    }
+
+    #[test]
+    fn hypothetical_capture_keeps_signed_pressure_at_distance_ten() {
+        let (rules, mut game) = capture_fixture();
+        let target = city(&mut game, DEFENDER, CENTER, 1);
+        city(&mut game, RIVAL, PlotId(CENTER.0 + 5), 2);
+        city(&mut game, FREE_CITIES, PlotId(CENTER.0 + 10), 99);
+        meet(&mut game, RIVAL);
+        assert_eq!(capture_result(&rules, &game, target), 20 * LOYALTY_SCALE);
+
+        game.systems.congress.emergency_results.push(ArmedResult {
+            kind: ArmedKind::Nuclear,
+            target: DEFENDER,
+            city: target,
+            restored_owner: DEFENDER,
+            members: [FREE_CITIES].into(),
+            contributors: Default::default(),
+            members_won: false,
+        });
+        assert_eq!(capture_result(&rules, &game, target), 40 * LOYALTY_SCALE);
+    }
+
+    #[test]
+    fn hypothetical_capture_reads_assigned_governors_at_the_center_and_distance_ten() {
+        let (rules, mut game) = capture_fixture();
+        let target = city(&mut game, DEFENDER, CENTER, 1);
+        let host = city(&mut game, OTHER_CITY_STATE, PlotId(CENTER.0 + 10), 99);
+        game.players
+            .get_mut(RIVAL)
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: GovernorKind::Amani.into(),
+                city: Some(host),
+                promotions: [Promotion::Emissary.key().into()].into_iter().collect(),
+                established_turn: game.turn + 5,
+                ..Default::default()
+            });
+        assert_eq!(capture_result(&rules, &game, target), 38 * LOYALTY_SCALE);
+
+        game.players
+            .get_mut(ATTACKER)
+            .unwrap()
+            .governors
+            .push(Governor {
+                kind: GovernorKind::Victor.into(),
+                city: Some(target),
+                promotions: [Promotion::GarrisonCommander.key().into()]
+                    .into_iter()
+                    .collect(),
+                established_turn: game.turn + 5,
+                ..Default::default()
+            });
+        assert_eq!(capture_result(&rules, &game, target), 42 * LOYALTY_SCALE);
+
+        game.cities.get_mut(target).unwrap().liberator = Some(RIVAL);
+        assert_eq!(capture_result(&rules, &game, target), 44 * LOYALTY_SCALE);
+    }
+
+    #[test]
+    fn hypothetical_capture_checks_contact_and_source_rejection_for_court_of_love() {
+        let (rules, mut game) = capture_fixture();
+        let target = city(&mut game, DEFENDER, CENTER, 1);
+        let source = city(&mut game, DEFENDER, PlotId(CENTER.0 + 10), 99);
+        game.players.get_mut(DEFENDER).unwrap().leader = "eleanor".into();
+        for (city, index) in [(target, 0), (source, 0), (source, 1), (source, 2)] {
+            game.systems.culture.works.push(Work {
+                name: "Great Work".into(),
+                creator: "Writer".into(),
+                kind: WorkKind::Writing,
+                era: Era::Classical,
+                origin: DEFENDER,
+                location: Slot {
+                    city,
+                    building: "amphitheater".into(),
+                    index,
+                }
+                .into(),
+            });
+        }
+        game.systems.culture.destroyed_works.insert(3);
+        assert_eq!(capture_result(&rules, &game, target), 40 * LOYALTY_SCALE);
+
+        meet(&mut game, DEFENDER);
+        assert_eq!(capture_result(&rules, &game, target), 38 * LOYALTY_SCALE);
+
+        game.systems
+            .diplomacy
+            .defection_rejections
+            .insert(source, [DEFENDER].into());
+        assert_eq!(capture_result(&rules, &game, target), 40 * LOYALTY_SCALE);
     }
 }
