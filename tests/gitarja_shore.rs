@@ -240,8 +240,10 @@ fn installed_trait_and_unit_class_are_authoritative() {
         let rules = std::sync::Arc::make_mut(&mut sim.rules);
         let mut leader = rules.leaders[LeaderKind::Gitarja].clone();
         if custom {
-            // The other seat still uses Trajan's stock Rome definition.
-            rules.leaders.insert(LeaderKind::Jadwiga, leader);
+            let mut replacement = rules.leaders[LeaderKind::Jadwiga].clone();
+            replacement.civilizations.push(CivilizationKind::Indonesia);
+            replacement.abilities = leader.abilities;
+            rules.leaders.insert(LeaderKind::Jadwiga, replacement);
             sim.game.players.get_mut(ACTOR).unwrap().leader = Some(LeaderKind::Jadwiga);
             let mut unit = rules.units["missionary"].clone();
             unit.name = "Custom religious unit".into();
