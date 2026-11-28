@@ -314,6 +314,69 @@ fn strategic_trade_uses_available_offer_stock_and_settles_the_accepted_quote() {
 }
 
 #[test]
+fn authored_strategic_deal_settles_installed_and_named_balances() {
+    let mut rules = stock_ruleset();
+    rules.id = "authored-strategic-deal".into();
+    let (mut rules, mut game) = fixture_with_rules(rules, false);
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    // Rules may add resources after the stored balance catalog was built.
+    let ore = rules.resources["iron"].clone();
+    rules.resources.insert("custom_ore".into(), ore);
+    let seller = game.players.get_mut(a).unwrap();
+    seller.resources.insert("iron".into(), 10);
+    seller.resources.insert("custom_ore".into(), 8);
+    let buyer = game.players.get_mut(b).unwrap();
+    buyer.resources = serde_json::from_str(r#"{"niter":9}"#).unwrap();
+
+    let give = Terms {
+        resources: [("iron".into(), 4), ("custom_ore".into(), 2)].into(),
+        ..Terms::default()
+    };
+    let receive = Terms {
+        resources: [("niter".into(), 3)].into(),
+        ..Terms::default()
+    };
+    d::apply_checked(
+        &rules,
+        &mut game,
+        a,
+        Command::Propose {
+            target: b,
+            give: give.clone(),
+            receive: receive.clone(),
+            duration: 30,
+        },
+    )
+    .unwrap();
+    d::apply_checked(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    )
+    .unwrap();
+
+    let seller = &game.players.get(a).unwrap().resources;
+    let buyer = &game.players.get(b).unwrap().resources;
+    assert_eq!(
+        (seller["custom_ore"], seller["iron"], seller["niter"]),
+        (6, 6, 3)
+    );
+    assert_eq!(
+        (buyer["custom_ore"], buyer["iron"], buyer["niter"]),
+        (2, 4, 6)
+    );
+    let offer = &game.systems.diplomacy.offers[0];
+    assert_eq!(offer.outcome, Some(d::OfferOutcome::Accepted));
+    assert_eq!(offer.give, give);
+    assert_eq!(offer.receive, receive);
+}
+
+#[test]
 fn governors_establish_promote_and_lose_effects_when_reassigned() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);

@@ -96,7 +96,7 @@ impl ResourceBalances {
         BalanceKey::from_name(self.names(), key)
     }
 
-    pub(super) fn get_resolved(&self, key: BalanceKey<'_>) -> Option<&i32> {
+    pub(crate) fn get_resolved(&self, key: BalanceKey<'_>) -> Option<&i32> {
         match key {
             BalanceKey::Installed(id) => self.bound.as_ref()?.slots[id.index()].as_ref(),
             BalanceKey::Named(key) => self.named.get(key),
@@ -186,7 +186,7 @@ impl ResourceBalances {
         self.deduct_resolved(self.resolve(resource), amount);
     }
 
-    fn deduct_resolved(&mut self, key: BalanceKey<'_>, amount: i32) {
+    pub(crate) fn deduct_resolved(&mut self, key: BalanceKey<'_>, amount: i32) {
         debug_assert!(amount >= 0);
         let balance = match key {
             BalanceKey::Installed(id) => self.bound.as_mut().unwrap().slots[id.index()].as_mut(),
