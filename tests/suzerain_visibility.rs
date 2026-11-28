@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
@@ -202,10 +203,9 @@ fn effective_envoys_grant_sight_and_ties_war_and_capture_retract_it() {
     p.met.insert(CITY_STATE);
     p.unassigned_envoys = 1;
     p.governors.push(Governor {
-        kind: "amani".into(),
         city: Some(second_city),
         established_turn: sim.game.turn,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Amani)
     });
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(!sees(&sim.game, PLAYER, center));

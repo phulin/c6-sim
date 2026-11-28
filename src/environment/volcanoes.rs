@@ -513,6 +513,7 @@ pub(super) fn volcanic_footprint(game: &Game, epicenter: PlotId, severity: u32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diplomacy::{GovernorKind, Promotion};
     use crate::model::ImprovementKind;
     use crate::{
         hex::Board,
@@ -762,10 +763,9 @@ mod tests {
             .unwrap()
             .governors
             .push(Governor {
-                kind: "liang".into(),
                 city: Some(city),
-                promotions: ["reinforced_materials".into()].into(),
-                ..Governor::default()
+                promotions: [Promotion::ReinforcedMaterials].into(),
+                ..Governor::new(GovernorKind::Liang)
             });
 
         // Nine damage rolls, three successful HP magnitudes, three fertility rolls.

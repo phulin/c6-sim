@@ -1,4 +1,5 @@
 use c6_sim::model::ProjectKind;
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
@@ -288,18 +289,17 @@ fn district_reservation_survives_research_and_restore_with_current_purchase_pric
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
     player.governors.push(Governor {
-        kind: "reyna".into(),
         city: Some(city),
         promotions: [
-            "harbormaster".into(),
-            "tax_collector".into(),
-            "contractor".into(),
+            Promotion::Harbormaster,
+            Promotion::TaxCollector,
+            Promotion::Contractor,
         ]
         .into(),
         established_turn: sim.game.turn,
-        ..Governor::default()
+        ..Governor::new(GovernorKind::Reyna)
     });
-    sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+    sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Reyna);
     let plot = sim
         .game
         .cities

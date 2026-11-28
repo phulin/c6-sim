@@ -7,7 +7,8 @@ use crate::modifier::{
 use std::sync::LazyLock;
 
 mod identity;
-pub use identity::{GovernorIdentity, GovernorPromotionSet};
+pub use identity::GovernorPromotionSet;
+pub(crate) use identity::{governor_key, optional_governor_key};
 
 // The loaded stock promotion catalog includes a starting promotion for
 // every Governor, including Ibrahim.
@@ -37,18 +38,28 @@ impl Player {
 }
 
 impl Governor {
-    /// Remaining owner activations to establish at this city under stock rules.
-    /// Authored and older records quote the delay using their round-based clock.
-    /// Unknown governor kinds have no defined delay. Eligibility and neutralization
-    /// recovery must be checked separately. This query requires authoritative history:
-    /// owner observations omit fogged foreign history, whose absence is not a full-delay quote.
-    pub fn return_establishment_delay(&self, city: CityId, turn: u32) -> Option<u32> {
-        let kind = self.kind.known()?;
-        Some(self.return_delay_for_kind(city, turn, kind))
+    pub fn new(kind: GovernorKind) -> Self {
+        Self {
+            kind,
+            city: None,
+            promotions: GovernorPromotionSet::default(),
+            established_turn: 0,
+            established_departures: BTreeMap::new(),
+            stock_establishment: None,
+        }
     }
 
-    fn return_delay_for_kind(&self, city: CityId, turn: u32, kind: GovernorKind) -> u32 {
-        let full_delay = kind.establishment();
+    /// Remaining owner activations to establish at this city under stock rules.
+    /// Authored and older records quote the delay using their round-based clock.
+    /// Eligibility and neutralization recovery must be checked separately.
+    /// This query requires authoritative history:
+    /// owner observations omit fogged foreign history, whose absence is not a full-delay quote.
+    pub fn return_establishment_delay(&self, city: CityId, turn: u32) -> Option<u32> {
+        Some(self.establishment_delay(city, turn))
+    }
+
+    fn establishment_delay(&self, city: CityId, turn: u32) -> u32 {
+        let full_delay = self.kind.establishment();
         if let Some(establishment) = &self.stock_establishment {
             return full_delay
                 .saturating_sub(establishment.tenure.get(&city).copied().unwrap_or(0));
@@ -74,7 +85,7 @@ impl Governor {
         if self.stock_establishment.is_none() {
             return self.established_turn <= turn;
         }
-        self.return_establishment_delay(city, turn) == Some(0)
+        self.establishment_delay(city, turn) == 0
     }
 
     /// Remaining time after neutralization, measured in owner activations for stock rules.
@@ -88,19 +99,18 @@ impl Governor {
         )
     }
 
-    fn begin_tracking_stock_establishment(&mut self, kind: GovernorKind, turn: u32) {
+    fn begin_tracking_stock_establishment(&mut self, turn: u32) {
         if self.stock_establishment.is_some() {
             return;
         }
-        let threshold = kind.establishment();
+        let threshold = self.kind.establishment();
         let tenure = self
             .established_departures
             .keys()
             .copied()
             .chain(self.city)
             .filter_map(|city| {
-                let progress =
-                    threshold.saturating_sub(self.return_delay_for_kind(city, turn, kind));
+                let progress = threshold.saturating_sub(self.establishment_delay(city, turn));
                 (progress > 0).then_some((city, progress))
             })
             .collect();
@@ -111,12 +121,12 @@ impl Governor {
         self.established_departures.clear();
     }
 
-    fn advance_stock_establishment(&mut self, kind: GovernorKind, turn: u32) -> Option<CityId> {
+    fn advance_stock_establishment(&mut self, turn: u32) -> Option<CityId> {
         let previous_turn = turn.saturating_sub(1);
-        self.begin_tracking_stock_establishment(kind, previous_turn);
+        self.begin_tracking_stock_establishment(previous_turn);
         let was_established = self.is_established(previous_turn);
         let establishment = self.stock_establishment.as_mut().unwrap();
-        let threshold = kind.establishment();
+        let threshold = self.kind.establishment();
         let assigned = self.city;
         establishment.tenure.retain(|&city, progress| {
             if Some(city) != assigned {
@@ -183,27 +193,8 @@ pub(crate) fn observed_governor(player: &Player, kind: GovernorKind) -> Option<G
 /// Save progress earned in the current city, including credit carried into this stay.
 fn depart_governor(governor: &mut Governor, turn: u32) -> Option<CityId> {
     let city = governor.city?;
-    if let Some(kind) = governor.kind.known() {
-        governor.begin_tracking_stock_establishment(kind, turn);
-        governor.city = None;
-        governor.established_turn = 0;
-        return Some(city);
-    }
+    governor.begin_tracking_stock_establishment(turn);
     governor.city = None;
-    let remaining = governor.established_turn.saturating_sub(turn);
-    let threshold = governor.kind.known().map_or(0, GovernorKind::establishment);
-    let progress = threshold.saturating_sub(remaining);
-    if remaining == 0 && threshold != 0 {
-        governor
-            .established_departures
-            .insert(city, GovernorDeparture::Established(turn));
-    } else if progress != 0 {
-        governor
-            .established_departures
-            .insert(city, GovernorDeparture::Partial { turn, progress });
-    } else {
-        governor.established_departures.remove(&city);
-    }
     governor.established_turn = 0;
     Some(city)
 }
@@ -727,7 +718,7 @@ impl GovernorPlan {
                 check_assignment(current, game.turn, city)?;
                 let destination = if let Some(city) = city {
                     valid_governor_city(game, actor, kind, city)?;
-                    let delay = current.return_delay_for_kind(city, game.turn, kind);
+                    let delay = current.establishment_delay(city, game.turn);
                     Some(GovernorPlacement {
                         city,
                         established_turn: game.turn.saturating_add(delay),
@@ -822,14 +813,13 @@ impl GovernorPlan {
                 let player = game.players.get_mut(actor).unwrap();
                 player.spend_governor_title();
                 player.governors.push(Governor {
-                    kind: kind.into(),
                     city: Some(city),
                     established_turn,
                     stock_establishment: true.then(StockGovernorEstablishment::default),
-                    ..Governor::default()
+                    ..Governor::new(kind)
                 });
                 mark_owned_governor_city(game, actor, kind, city);
-                crate::congress::on_governor_changed(game, actor, kind.key());
+                crate::congress::on_governor_changed(game, actor, kind);
             }
             GovernorChange::Assign {
                 governor,
@@ -844,7 +834,7 @@ impl GovernorPlan {
                 let player = game.players.get_mut(actor).unwrap();
                 player.spend_governor_title();
                 player.governors[governor].promotions.insert_id(promotion);
-                crate::congress::on_governor_changed(game, actor, kind.key());
+                crate::congress::on_governor_changed(game, actor, kind);
             }
         }
         let mut events = Vec::new();
@@ -883,9 +873,7 @@ fn apply_assignment(
 
     let p = game.players.get_mut(actor).unwrap();
     let g = &mut p.governors[governor];
-    {
-        g.begin_tracking_stock_establishment(kind, game.turn);
-    }
+    g.begin_tracking_stock_establishment(game.turn);
     if let Some(old) = depart_governor(g, game.turn).and_then(|id| game.cities.get_mut(id))
         && old.owner == actor
     {
@@ -907,7 +895,7 @@ fn mark_owned_governor_city(game: &mut Game, actor: PlayerId, kind: GovernorKind
     if let Some(c) = game.cities.get_mut(city)
         && c.owner == actor
     {
-        c.governor = Some(kind.key().into());
+        c.governor = Some(kind);
     }
 }
 
@@ -921,7 +909,7 @@ pub(crate) fn neutralize_governor(
     let Some(owner) = game.cities.get(city).map(|c| c.owner) else {
         return false;
     };
-    let Some(kind) = neutralizable_governor(game, city).map(|g| g.kind.clone()) else {
+    let Some(kind) = neutralizable_governor(game, city).map(|g| g.kind) else {
         return false;
     };
     neutralize_assigned_governor(rules, game, owner, kind, turns)
@@ -931,7 +919,7 @@ pub(crate) fn neutralize_assigned_governor(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    kind: GovernorIdentity,
+    kind: GovernorKind,
     turns: u32,
 ) -> bool {
     let Some(governor) = game
@@ -986,9 +974,7 @@ pub(crate) fn neutralizable_governor(game: &Game, city: CityId) -> Option<&Gover
 pub(crate) fn restore_legacy_stock_governor_establishment(game: &mut Game) {
     for (_, player) in game.players.iter_mut() {
         for governor in &mut player.governors {
-            if let Some(kind) = governor.kind.known() {
-                governor.begin_tracking_stock_establishment(kind, game.turn);
-            }
+            governor.begin_tracking_stock_establishment(game.turn);
         }
     }
 }
@@ -1004,9 +990,8 @@ pub(super) fn advance_stock_governors(
         .governors
         .iter_mut()
         .filter_map(|governor| {
-            let kind = governor.kind.known()?;
-            let city = governor.advance_stock_establishment(kind, game.turn)?;
-            Some((kind, city))
+            let city = governor.advance_stock_establishment(game.turn)?;
+            Some((governor.kind, city))
         })
         .collect()
 }
@@ -1215,8 +1200,8 @@ pub(crate) fn modify_city_yields_for_build(
     }
     if let Some(g) = established_governor(game, city) {
         let pop = (c.population.min(i32::MAX as u32 / 100) as i32) * 100;
-        match g.kind.known() {
-            Some(GovernorKind::Pingala) => {
+        match g.kind {
+            GovernorKind::Pingala => {
                 if g.promotions.contains_id(Promotion::Connoisseur) {
                     base.culture = base.culture.saturating_add(pop);
                 }
@@ -1228,7 +1213,7 @@ pub(crate) fn modify_city_yields_for_build(
                     adjustments.stock_research_percent.science += 15;
                 }
             }
-            Some(GovernorKind::Moksha) => {
+            GovernorKind::Moksha => {
                 base.faith = base.faith.saturating_add(
                     c.districts
                         .iter()
@@ -1249,7 +1234,7 @@ pub(crate) fn modify_city_yields_for_build(
                         * 200,
                 )
             }
-            Some(GovernorKind::Reyna) => {
+            GovernorKind::Reyna => {
                 base.gold = base.gold.saturating_add(
                     game.trade_routes
                         .iter()
@@ -1656,19 +1641,13 @@ pub fn regional_industrial_stacks(game: &Game, city: CityId) -> bool {
     )
 }
 pub fn validate_governor_promotions(governor: &Governor) -> Result<(), String> {
-    let first_unknown = governor.promotions.first_unknown();
-    for promotion in governor.promotions.known_in_key_order() {
-        if governor.kind != promotion.kind()
-            || first_unknown.is_some_and(|key| key < promotion.key())
-        {
+    for promotion in governor.promotions.iter() {
+        if governor.kind != promotion.kind() {
             return Err("invalid governor promotion".into());
         }
         if !has_promotion_prerequisite(governor, promotion) {
             return Err("persisted governor promotion prerequisite missing".into());
         }
-    }
-    if first_unknown.is_some() {
-        return Err("invalid governor promotion".into());
     }
     Ok(())
 }

@@ -1,4 +1,5 @@
 //! Resource harvest yields and the external-policy contract.
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::action_space::resolves;
@@ -151,12 +152,11 @@ fn rice_harvest_caps_only_above_the_next_growth_threshold() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "magnus".into(),
             city: Some(city),
             established_turn: sim.game.turn,
-            ..Default::default()
+            ..Governor::new(GovernorKind::Magnus)
         });
-    sim.game.cities.get_mut(city).unwrap().governor = Some("magnus".into());
+    sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Magnus);
     let harvest = amount(&sim, actor, ResourceKind::Rice) * 150 / 10_000 * 100;
     let stored = 1500 + 2400 - harvest;
     assert!((0..1500).contains(&stored));
@@ -189,10 +189,9 @@ fn gold_goes_to_owner_and_magnus_requires_establishment_at_beneficiary() {
             .unwrap()
             .governors
             .push(Governor {
-                kind: "magnus".into(),
                 city: Some(city),
                 established_turn: turn + u32::from(!established),
-                ..Default::default()
+                ..Governor::new(GovernorKind::Magnus)
             });
         let gold = sim.game.players.get(actor).unwrap().gold.cents();
         sim.execute(actor, command(builder, city)).unwrap();
@@ -514,10 +513,9 @@ fn quick_and_epic_speed_floor_before_magnus() {
             .unwrap()
             .governors
             .push(Governor {
-                kind: "magnus".into(),
                 city: Some(city),
                 established_turn: 0,
-                ..Default::default()
+                ..Governor::new(GovernorKind::Magnus)
             });
         let gold = sim.game.players.get(actor).unwrap().gold.cents();
         sim.execute(actor, command(builder, city)).unwrap();

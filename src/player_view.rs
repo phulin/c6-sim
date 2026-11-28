@@ -1086,6 +1086,7 @@ fn city_name_constraint() -> NameConstraint {
 mod tests {
     use crate::model::{PolicyKind, ResourceKind};
     use super::*;
+    use crate::diplomacy::{GovernorKind, Promotion};
     use crate::model::DistrictKind;
     use crate::model::ImprovementKind;
     use crate::{
@@ -2597,10 +2598,9 @@ mod tests {
             let player = sim.game.players.get_mut(actor).unwrap();
             player.cities.reverse();
             player.governors.push(crate::model::Governor {
-                kind: "victor".into(),
                 city: Some(city),
-                promotions: ["garrison_commander".into(), "embrasure".into()].into(),
-                ..Default::default()
+                promotions: [Promotion::GarrisonCommander, Promotion::Embrasure].into(),
+                ..crate::model::Governor::new(GovernorKind::Victor)
             });
             let target = add_unit(&mut sim.game, rival, PlotId(40), "giant_death_robot", 100);
             refresh_visibility(&sim.rules, &mut sim.game);

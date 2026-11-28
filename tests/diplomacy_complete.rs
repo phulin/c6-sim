@@ -260,11 +260,10 @@ fn grievance_decay_uses_the_offender_policy_and_established_ibrahim_and_holder_a
     debtor.civics.insert("democracy".into());
     debtor.policies = [PolicyKind::CyberWarfare].into_iter().collect();
     debtor.governors.push(Governor {
-        kind: "ibrahim".into(),
         city: Some(capital),
-        promotions: ["capou_agha".into()].into(),
+        promotions: [Promotion::CapouAgha].into(),
         established_turn: 3,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Ibrahim)
     });
     game.systems
         .environment

@@ -1,4 +1,5 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -250,15 +251,17 @@ fn district_purchases_report_expulsion_at_the_culture_bomb_boundary() {
         player.technologies.insert(tech.into());
         player.gold.set_cents(100_000);
         player.governors.push(Governor {
-            kind: "reyna".into(),
             city: Some(own),
             established_turn: sim.game.turn,
-            promotions: ["harbormaster", "tax_collector", "contractor"]
-                .map(str::to_owned)
-                .into(),
-            ..Governor::default()
+            promotions: [
+                Promotion::Harbormaster,
+                Promotion::TaxCollector,
+                Promotion::Contractor,
+            ]
+            .into(),
+            ..Governor::new(GovernorKind::Reyna)
         });
-        sim.game.cities.get_mut(own).unwrap().governor = Some("reyna".into());
+        sim.game.cities.get_mut(own).unwrap().governor = Some(GovernorKind::Reyna);
         match kind {
             DistrictKind::Campus => sim.game.systems.congress.active.push(Enactment {
                 resolution: Resolution::BorderControl,

@@ -1185,11 +1185,10 @@ mod tests {
             .unwrap()
             .governors
             .push(Governor {
-                kind: GovernorKind::Amani.into(),
                 city: Some(host),
-                promotions: [Promotion::Emissary.key().into()].into_iter().collect(),
+                promotions: [Promotion::Emissary].into(),
                 established_turn: game.turn + 5,
-                ..Default::default()
+                ..Governor::new(GovernorKind::Amani)
             });
         assert_eq!(capture_result(&rules, &game, target), 38 * LOYALTY_SCALE);
 
@@ -1198,13 +1197,10 @@ mod tests {
             .unwrap()
             .governors
             .push(Governor {
-                kind: GovernorKind::Victor.into(),
                 city: Some(target),
-                promotions: [Promotion::GarrisonCommander.key().into()]
-                    .into_iter()
-                    .collect(),
+                promotions: [Promotion::GarrisonCommander].into(),
                 established_turn: game.turn + 5,
-                ..Default::default()
+                ..Governor::new(GovernorKind::Victor)
             });
         assert_eq!(capture_result(&rules, &game, target), 42 * LOYALTY_SCALE);
 

@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
@@ -771,10 +772,9 @@ fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
     let destination_plot = game.cities.get(destination).unwrap().plot;
     let route = start(&rules, &mut game, trader, destination);
     let governor = Governor {
-        kind: "magnus".into(),
         city: Some(origin),
         established_turn: game.turn + 1,
-        ..Governor::default()
+        ..Governor::new(GovernorKind::Magnus)
     };
     game.players
         .get_mut(former_owner)
@@ -782,7 +782,7 @@ fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
         .governors
         .push(governor);
     let city = game.cities.get_mut(origin).unwrap();
-    city.governor = Some("magnus".into());
+    city.governor = Some(GovernorKind::Magnus);
     city.worked_plots.insert(origin_plot);
     city.production = Some(Production::Unit("warrior".into()));
     game.systems.pending_captures.insert(

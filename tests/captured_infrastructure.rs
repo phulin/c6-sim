@@ -1,4 +1,5 @@
 //! Ownership normalization is an approximate public-prose profile, not native parity.
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -813,16 +814,15 @@ fn stock_transfer_uses_improvement_allowance_from_another_recipient_city() {
     inherited_improvement(&mut game, city, park, ImprovementKind::CityPark, false);
     game.board.get_mut(fishery).unwrap().terrain = Terrain::Coast;
     let mut liang = Governor {
-        kind: "liang".into(),
         city: Some(other),
         established_turn: game.turn,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Liang)
     };
     liang
         .promotions
         .insert_id(diplomacy::Promotion::Aquaculture);
     game.players.get_mut(NEW).unwrap().governors.push(liang);
-    game.cities.get_mut(other).unwrap().governor = Some("liang".into());
+    game.cities.get_mut(other).unwrap().governor = Some(GovernorKind::Liang);
 
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
 

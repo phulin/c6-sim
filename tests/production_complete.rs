@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ResourceKind;
@@ -384,18 +385,17 @@ fn district_purchase_uses_the_advertised_placed_site_and_current_quote() {
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("writing".into());
     player.governors.push(Governor {
-        kind: "reyna".into(),
         city: Some(city),
         promotions: [
-            "harbormaster".into(),
-            "tax_collector".into(),
-            "contractor".into(),
+            Promotion::Harbormaster,
+            Promotion::TaxCollector,
+            Promotion::Contractor,
         ]
         .into(),
         established_turn: game.turn,
-        ..Governor::default()
+        ..Governor::new(GovernorKind::Reyna)
     });
-    game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+    game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Reyna);
     c6_sim::district_pricing::refresh(&rules, &mut game, actor);
     let plot = game
         .cities
@@ -584,11 +584,10 @@ fn first_updater_uses_the_live_discount_and_zero_work_can_repeat_the_charge() {
         p.civics.extend(definition.requirements.civic.clone());
         p.resources.insert(payment.resource.clone(), booked);
         p.governors.push(Governor {
-            kind: "magnus".into(),
-            promotions: ["black_marketeer".into()].into(),
+            promotions: [Promotion::BlackMarketeer].into(),
             city: initially_discounted.then_some(city),
             established_turn: game.turn,
-            ..Default::default()
+            ..Governor::new(GovernorKind::Magnus)
         });
         production::select(&rules, &mut game, city, Production::Unit(kind.into())).unwrap();
         game.players.get_mut(actor).unwrap().governors[0].city =

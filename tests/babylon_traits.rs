@@ -1,4 +1,5 @@
 //! Independent public-rules profile; these checks do not establish native parity.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
@@ -934,22 +935,21 @@ fn governor_district_purchase_grants_once_without_requiring_building_purchase_pr
         .technologies
         .insert("writing".into());
     s.game.players.get_mut(a).unwrap().governors.push(Governor {
-        kind: "reyna".into(),
         city: Some(city),
         established_turn: s.game.turn,
         promotions: [
-            "harbormaster".into(),
-            "tax_collector".into(),
-            "contractor".into(),
+            Promotion::Harbormaster,
+            Promotion::TaxCollector,
+            Promotion::Contractor,
         ]
         .into(),
         stock_establishment: Some(StockGovernorEstablishment {
-            tenure: [(city, c6_sim::diplomacy::GovernorKind::Reyna.establishment())].into(),
+            tenure: [(city, GovernorKind::Reyna.establishment())].into(),
             ..Default::default()
         }),
-        ..Governor::default()
+        ..Governor::new(GovernorKind::Reyna)
     });
-    s.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+    s.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Reyna);
     s.game.players.get_mut(a).unwrap().gold.set_cents(1_000_000);
     Arc::make_mut(&mut s.rules)
         .buildings

@@ -1,4 +1,5 @@
 //! Independent approximate public-reference government profile; no native parity claim.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -303,7 +304,7 @@ fn assigned_vs_established_governor_and_population_clauses() {
             .clear();
         adopt(&mut s, key);
         let base = query::city_yields(&s.rules, &s.game, c);
-        s.game.cities.get_mut(c).unwrap().governor = Some("reyna".into());
+        s.game.cities.get_mut(c).unwrap().governor = Some(GovernorKind::Reyna);
         assert_eq!(query::city_yields(&s.rules, &s.game, c) - base, expected);
         s.game.cities.get_mut(c).unwrap().governor = None;
         assert_eq!(query::city_yields(&s.rules, &s.game, c), base);
@@ -311,18 +312,17 @@ fn assigned_vs_established_governor_and_population_clauses() {
     let (mut s, c, _) = fixture(Ruleset::stock());
     neutral(&mut s);
     adopt(&mut s, GovernmentKind::MerchantRepublic);
-    s.game.cities.get_mut(c).unwrap().governor = Some("reyna".into());
+    s.game.cities.get_mut(c).unwrap().governor = Some(GovernorKind::Reyna);
     s.game
         .players
         .get_mut(PlayerId(0))
         .unwrap()
         .governors
         .push(Governor {
-            kind: "reyna".into(),
             city: Some(c),
             established_turn: s.game.turn + 5,
             promotions: Default::default(),
-            ..Governor::default()
+            ..Governor::new(GovernorKind::Reyna)
         });
     let base = query::city_yields(&s.rules, &s.game, c).gold;
     s.game.players.get_mut(PlayerId(0)).unwrap().governors[0].established_turn = s.game.turn;
@@ -687,14 +687,22 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
     for (government, governor, promotions, currency) in [
         (
             GovernmentKind::Democracy,
-            "reyna",
-            vec!["harbormaster", "tax_collector", "contractor"],
+            GovernorKind::Reyna,
+            [
+                Promotion::Harbormaster,
+                Promotion::TaxCollector,
+                Promotion::Contractor,
+            ],
             Currency::Gold,
         ),
         (
             GovernmentKind::Theocracy,
-            "moksha",
-            vec!["grand_inquisitor", "laying_on_of_hands", "divine_architect"],
+            GovernorKind::Moksha,
+            [
+                Promotion::GrandInquisitor,
+                Promotion::LayingOnOfHands,
+                Promotion::DivineArchitect,
+            ],
             Currency::Faith,
         ),
     ] {
@@ -708,18 +716,17 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
             .unwrap()
             .technologies
             .insert("writing".into());
-        s.game.cities.get_mut(c).unwrap().governor = Some(governor.into());
+        s.game.cities.get_mut(c).unwrap().governor = Some(governor);
         s.game
             .players
             .get_mut(PlayerId(0))
             .unwrap()
             .governors
             .push(Governor {
-                kind: governor.into(),
                 city: Some(c),
                 established_turn: s.game.turn,
-                promotions: promotions.into_iter().map(Into::into).collect(),
-                ..Governor::default()
+                promotions: promotions.into(),
+                ..Governor::new(governor)
             });
         district(&mut s, c, p[0], DistrictKind::Suguba);
         let plot = p

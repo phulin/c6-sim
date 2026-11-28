@@ -1,4 +1,5 @@
 use super::*;
+use crate::diplomacy::{GovernorKind, Promotion};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::{
@@ -558,10 +559,9 @@ fn improvement_destruction_respects_ownership_liang_and_impassable_resistance() 
                     .unwrap()
                     .governors
                     .push(Governor {
-                        kind: "liang".into(),
                         city: Some(city),
-                        promotions: ["reinforced_materials".to_owned()].into(),
-                        ..Governor::default()
+                        promotions: [Promotion::ReinforcedMaterials].into(),
+                        ..Governor::new(GovernorKind::Liang)
                     });
             }
         }

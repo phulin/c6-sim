@@ -1,4 +1,5 @@
 //! Public-description coverage for this independent approximate simulator.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
@@ -650,18 +651,17 @@ fn embarked_units_skip_the_ordinary_bonus_on_nonfriendly_water() {
 fn moksha_requires_round_recovery_and_applies_to_land_and_religious_units() {
     let (mut sim, city, dock, plot) = fixture();
     sim.game.districts.get_mut(dock).unwrap().kind = DistrictKind::Harbor;
-    sim.game.cities.get_mut(city).unwrap().governor = Some("moksha".into());
+    sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Moksha);
     sim.game
         .players
         .get_mut(OWNER)
         .unwrap()
         .governors
         .push(c6_sim::model::Governor {
-            kind: "moksha".into(),
             city: Some(city),
-            promotions: ["citadel_of_god".into(), "laying_on_of_hands".into()].into(),
+            promotions: [Promotion::CitadelOfGod, Promotion::LayingOnOfHands].into(),
             established_turn: sim.game.turn,
-            ..Default::default()
+            ..c6_sim::model::Governor::new(GovernorKind::Moksha)
         });
     let sea = sim.game.districts.get(dock).unwrap().plot;
     sim.game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;

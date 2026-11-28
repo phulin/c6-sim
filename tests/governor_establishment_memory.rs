@@ -408,8 +408,8 @@ fn snapshots_queries_rejected_commands_and_legacy_history() {
         .insert(CityId(u32::MAX), 2);
     assert!(Simulator::new(s.rules.clone(), invalid).is_err());
     assert_eq!(
-        Governor::default().return_establishment_delay(home, s.game.turn),
-        None
+        Governor::new(kind).return_establishment_delay(home, s.game.turn),
+        Some(kind.establishment())
     );
 }
 #[test]
@@ -649,7 +649,7 @@ fn conditional_foreign_ibrahim_assignment_is_rechecked_after_city_transfer() {
     assert_eq!(s.snapshot_json().unwrap(), before);
     assert_eq!(governor(&s, kind).city, Some(home));
     assert_eq!(
-        s.game.cities.get(home).unwrap().governor.as_deref(),
-        Some("ibrahim")
+        s.game.cities.get(home).unwrap().governor,
+        Some(GovernorKind::Ibrahim)
     );
 }

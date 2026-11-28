@@ -1,6 +1,7 @@
 #[path = "support/founding.rs"]
 mod founding;
 use c6_sim::city_economy::FoodBank;
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -2143,18 +2144,17 @@ fn the_first_completed_dam_clears_competing_production_and_queued_sites() {
                 let player = sim.game.players.get_mut(actor).unwrap();
                 player.gold.set_cents(1_000_000);
                 player.governors.push(Governor {
-                    kind: "reyna".into(),
                     city: Some(city),
                     promotions: [
-                        "harbormaster".into(),
-                        "tax_collector".into(),
-                        "contractor".into(),
+                        Promotion::Harbormaster,
+                        Promotion::TaxCollector,
+                        Promotion::Contractor,
                     ]
                     .into(),
                     established_turn: sim.game.turn,
-                    ..Governor::default()
+                    ..Governor::new(GovernorKind::Reyna)
                 });
-                sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+                sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Reyna);
                 c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
                 sim.execute(
                     actor,

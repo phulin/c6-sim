@@ -1,4 +1,5 @@
 //! Public-reference approximate rules; these tests make no native-parity claim.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, ImprovementKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -150,11 +151,10 @@ fn live_operation_reyna_radius_and_ownership_share_generation() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "reyna".into(),
             city: Some(c),
-            promotions: ["renewable_subsidizer".into()].into(),
+            promotions: [Promotion::RenewableSubsidizer].into(),
             established_turn: s.game.turn,
-            ..Governor::default()
+            ..Governor::new(GovernorKind::Reyna)
         });
     assert_eq!(tourism(&s, c), 36);
     assert_eq!(diplomacy::renewable_extra_power(&s.game, c), 4);

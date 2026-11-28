@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -1385,11 +1386,10 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
     assert_eq!(points[&Class::Artist], 400);
     assert_eq!(points[&Class::Musician], 300);
     g.players.get_mut(actor).unwrap().governors.push(Governor {
-        kind: "pingala".into(),
         city: Some(c),
-        promotions: ["grants".into()].into(),
+        promotions: [Promotion::Grants].into(),
         established_turn: 0,
-        ..Governor::default()
+        ..Governor::new(GovernorKind::Pingala)
     });
     let points = culture::great_people_points_per_turn(&r, &g, actor);
     assert_eq!(points[&Class::Scientist], 800);

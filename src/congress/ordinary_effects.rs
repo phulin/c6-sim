@@ -145,9 +145,9 @@ pub fn on_condemn(game: &mut Game, actor: PlayerId, religion: ReligionId) {
         * 25;
     add_favor(game, actor, favor);
 }
-pub fn on_governor_changed(game: &mut Game, actor: PlayerId, kind: &str) {
+pub fn on_governor_changed(game: &mut Game, actor: PlayerId, kind: crate::diplomacy::GovernorKind) {
     let favor = laws(game, Resolution::GovernanceDoctrine)
-        .filter(|e| e.side == Side::A && matches!(e.target,Target::Governor(g) if g.key()==kind))
+        .filter(|e| e.side == Side::A && e.target == Target::Governor(kind))
         .count() as i32
         * 15;
     add_favor(game, actor, favor);

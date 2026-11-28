@@ -2,6 +2,7 @@
 mod configuration_fixture;
 
 use super::city_state_opening::found_city_state_capital;
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::{
@@ -152,10 +153,9 @@ fn established_amani_affects_the_lead_for_actual_placements() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "amani".into(),
             city: Some(city),
             established_turn: sim.game.turn + 1,
-            ..Default::default()
+            ..Governor::new(GovernorKind::Amani)
         });
     let opening_size = size(&sim, city);
     sim.game.turn += 1;

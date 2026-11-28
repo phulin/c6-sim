@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ImprovementKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -111,10 +112,9 @@ fn liang_prevents_ignition_and_spread_in_her_citys_territory() {
     let player = game.players.get_mut(owner).unwrap();
     player.cities.push(city);
     player.governors.push(Governor {
-        kind: "liang".into(),
         city: Some(city),
-        promotions: ["reinforced_materials".into()].into(),
-        ..Governor::default()
+        promotions: [Promotion::ReinforcedMaterials].into(),
+        ..Governor::new(GovernorKind::Liang)
     });
     game.board.get_mut(protected).unwrap().owner = Some(owner);
     ignite(&rules, &mut game, protected);

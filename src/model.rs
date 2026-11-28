@@ -315,9 +315,10 @@ pub struct Player {
     pub expedition_project_sources: crate::space_race::ExpeditionProjectSources,
     pub modifiers: Vec<Modifier>,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Governor {
-    pub kind: crate::diplomacy::GovernorIdentity,
+    #[serde(with = "crate::diplomacy::governor_key")]
+    pub kind: crate::diplomacy::GovernorKind,
     pub city: Option<CityId>,
     pub promotions: crate::diplomacy::GovernorPromotionSet,
     /// Establishment round, or the recovery deadline when unassigned. Stock gameplay uses tenure.
@@ -421,7 +422,8 @@ pub struct City {
     /// Missing in saves from before majority settlement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub religion_status: Option<CityReligionStatus>,
-    pub governor: Option<Key>,
+    #[serde(default, with = "crate::diplomacy::optional_governor_key")]
+    pub governor: Option<crate::diplomacy::GovernorKind>,
     pub occupied: bool,
     /// Owner at the start of the city's latest occupation, retained after peace or cession.
     #[serde(default, skip_serializing_if = "Option::is_none")]

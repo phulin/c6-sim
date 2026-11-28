@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -1786,12 +1787,11 @@ fn divine_spark_adds_local_points_before_the_city_multiplier() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "pingala".into(),
             city: Some(city),
-            promotions: ["grants".into()].into(),
-            ..Default::default()
+            promotions: [Promotion::Grants].into(),
+            ..Governor::new(GovernorKind::Pingala)
         });
-    game.cities.get_mut(city).unwrap().governor = Some("pingala".into());
+    game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Pingala);
     let mut without_pantheon = game.clone();
     without_pantheon.players.get_mut(owner).unwrap().pantheon = None;
     let city_points =

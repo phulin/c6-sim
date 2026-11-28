@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
@@ -709,11 +710,10 @@ fn national_park_choices_do_not_disclose_foreign_forestry_management() {
     let rival_state = sim.game.players.get_mut(rival).unwrap();
     rival_state.cities.push(city);
     rival_state.governors.push(Governor {
-        kind: "reyna".into(),
-        promotions: ["forestry_management".into()].into(),
+        promotions: [Promotion::ForestryManagement].into(),
         city: Some(city),
         established_turn: sim.game.turn,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Reyna)
     });
     let lower = plots[3];
     sim.game.board.get_mut(lower).unwrap().appeal = -2;

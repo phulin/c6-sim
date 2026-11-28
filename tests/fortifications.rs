@@ -227,8 +227,8 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
 
     s.game.units.get_mut(lookout).unwrap().plot = view(&s, center).plot;
     unit(&mut s, 0, "archer", district_plot);
-    let governor = GovernorKind::Victor.key();
-    s.game.cities.get_mut(city).unwrap().governor = Some(governor.into());
+    let governor = GovernorKind::Victor;
+    s.game.cities.get_mut(city).unwrap().governor = Some(governor);
     let established_turn = s.game.turn + 1;
     s.game
         .players
@@ -236,11 +236,10 @@ fn district_siege_and_defense_logistics_apply_to_each_site_separately() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: governor.into(),
             city: Some(city),
             established_turn,
-            promotions: [Promotion::DefenseLogistics.key().into()].into(),
-            ..Default::default()
+            promotions: [Promotion::DefenseLogistics].into(),
+            ..Governor::new(governor)
         });
     assert!(f::under_siege(&s.rules, &s.game, center));
     s.game.turn = established_turn;
@@ -942,11 +941,10 @@ fn city_state_defense_uses_the_largest_living_envoy_total() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "amani".into(),
-            promotions: ["puppeteer".into()].into(),
+            promotions: [c6_sim::diplomacy::Promotion::Puppeteer].into(),
             city: Some(city),
             established_turn: turn,
-            ..Governor::default()
+            ..Governor::new(c6_sim::diplomacy::GovernorKind::Amani)
         });
     assert_eq!(defense(&sim), base + 12);
 }

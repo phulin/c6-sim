@@ -282,9 +282,8 @@ fn older_snapshot_keeps_unspent_titles_without_inventing_spending_history() {
     let player = game.players.get_mut(ACTOR).unwrap();
     player.governor_titles = 48;
     player.governors.push(c6_sim::model::Governor {
-        kind: GovernorKind::Pingala.key().into(),
-        promotions: [Promotion::Researcher.key().into()].into(),
-        ..Default::default()
+        promotions: [Promotion::Researcher].into(),
+        ..c6_sim::model::Governor::new(GovernorKind::Pingala)
     });
     let sim = Simulator::new(rules.clone(), game).unwrap();
     let mut snapshot: serde_json::Value =

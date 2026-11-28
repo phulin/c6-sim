@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
@@ -628,10 +629,9 @@ fn religious_strength_and_moksha_pressure_have_executable_consumers() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "moksha".into(),
             city: Some(a),
             established_turn: 0,
-            ..Default::default()
+            ..Governor::new(GovernorKind::Moksha)
         });
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     religion::on_player_turn(&r, &mut control, PlayerId(0));

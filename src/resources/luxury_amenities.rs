@@ -367,6 +367,7 @@ pub(crate) fn validate_luxury_amenities(rules: &Ruleset, game: &Game) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diplomacy::{GovernorKind, Promotion};
     use crate::{
         congress::{Enactment, Resolution, Side, Target},
         hex::Board,
@@ -515,10 +516,9 @@ mod tests {
             .unwrap()
             .governors
             .push(Governor {
-                kind: "amani".into(),
                 city: Some(host),
-                promotions: ["affluence".into()].into(),
-                ..Default::default()
+                promotions: [Promotion::Affluence].into(),
+                ..Governor::new(GovernorKind::Amani)
             });
         note_city_state_luxury_change(&mut game, city_state);
         assert!(reconcile_luxury_amenities(&rules, &mut game));

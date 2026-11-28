@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -976,15 +977,14 @@ fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "magnus".into(),
             city: Some(city),
-            promotions: ["surplus_logistics".into()].into(),
-            ..Governor::default()
+            promotions: [Promotion::SurplusLogistics].into(),
+            ..Governor::new(GovernorKind::Magnus)
         });
     let balance = query::amenities(&rules, &game, city);
     let food = query::city_yields(&rules, &game, city).food;
     let c = game.cities.get_mut(city).unwrap();
-    c.governor = Some("magnus".into());
+    c.governor = Some(GovernorKind::Magnus);
     c.amenities_bonus += 5 - balance;
     c.housing_bonus += 20;
     c.food = FoodBank::from_hundredths(300);

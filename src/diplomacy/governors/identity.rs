@@ -1,94 +1,93 @@
 use super::{GovernorKind, Promotion};
-use crate::model::Key;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
-use std::{collections::BTreeSet, fmt, sync::LazyLock};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser::SerializeSeq};
+use std::{borrow::Cow, fmt};
 
-/// A governor's saved rule key, with stock names stored as typed IDs.
-#[derive(Clone, PartialEq, Eq)]
-pub struct GovernorIdentity(Identity);
-
-#[derive(Clone, PartialEq, Eq)]
-enum Identity {
-    Known(GovernorKind),
-    Named(Box<str>),
+fn parse_governor_key<E: Error>(key: &str) -> Result<GovernorKind, E> {
+    GovernorKind::from_key(key).ok_or_else(|| E::custom(format!("unknown governor kind `{key}`")))
 }
 
-impl GovernorIdentity {
-    pub fn known(&self) -> Option<GovernorKind> {
-        match &self.0 {
-            Identity::Known(kind) => Some(*kind),
-            Identity::Named(_) => None,
-        }
+// Saved cities and Governor records use lowercase keys. Commands and Congress
+// targets retain their enum serialization.
+pub(crate) mod governor_key {
+    use super::*;
+
+    pub(crate) fn serialize<S: Serializer>(
+        kind: &GovernorKind,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(kind.key())
     }
 
-    pub fn as_str(&self) -> &str {
-        match &self.0 {
-            Identity::Known(kind) => kind.key(),
-            Identity::Named(key) => key,
-        }
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<GovernorKind, D::Error> {
+        parse_governor_key(&Cow::<str>::deserialize(deserializer)?)
     }
 }
 
-impl Default for GovernorIdentity {
-    fn default() -> Self {
-        Self(Identity::Named("".into()))
+pub(crate) mod optional_governor_key {
+    use super::*;
+
+    pub(crate) fn serialize<S: Serializer>(
+        kind: &Option<GovernorKind>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        kind.map(GovernorKind::key).serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<GovernorKind>, D::Error> {
+        Option::<Cow<str>>::deserialize(deserializer)?
+            .as_deref()
+            .map(parse_governor_key)
+            .transpose()
     }
 }
 
-impl fmt::Debug for GovernorIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_str(), formatter)
-    }
-}
-
-impl PartialEq<GovernorKind> for GovernorIdentity {
-    fn eq(&self, kind: &GovernorKind) -> bool {
-        self.known() == Some(*kind)
-    }
-}
-
-impl From<GovernorKind> for GovernorIdentity {
-    fn from(kind: GovernorKind) -> Self {
-        Self(Identity::Known(kind))
-    }
-}
-
-impl From<&str> for GovernorIdentity {
-    fn from(key: &str) -> Self {
-        match GovernorKind::from_key(key) {
-            Some(kind) => kind.into(),
-            None => Self(Identity::Named(key.into())),
-        }
-    }
-}
-
-impl From<Key> for GovernorIdentity {
-    fn from(key: Key) -> Self {
-        match GovernorKind::from_key(&key) {
-            Some(kind) => kind.into(),
-            None => Self(Identity::Named(key.into_boxed_str())),
-        }
-    }
-}
-
-impl Serialize for GovernorIdentity {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for GovernorIdentity {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Key::deserialize(deserializer).map(Self::from)
-    }
-}
-
-// Option enumeration uses the existing branch order. Saved sets use lexical order.
-static PROMOTIONS_BY_KEY: LazyLock<[Promotion; Promotion::ALL.len()]> = LazyLock::new(|| {
-    let mut promotions = Promotion::ALL;
-    promotions.sort_unstable_by_key(|promotion| promotion.key());
-    promotions
-});
+// Saved sets use lexical key order. Options use Promotion::ALL in branch order.
+const PROMOTIONS_BY_KEY: [Promotion; Promotion::ALL.len()] = [
+    Promotion::Affluence,
+    Promotion::AirDefenseInitiative,
+    Promotion::Aquaculture,
+    Promotion::ArmsRaceProponent,
+    Promotion::BlackMarketeer,
+    Promotion::CapouAgha,
+    Promotion::CitadelOfGod,
+    Promotion::Connoisseur,
+    Promotion::Contractor,
+    Promotion::Curator,
+    Promotion::DefenseLogistics,
+    Promotion::DivineArchitect,
+    Promotion::Embrasure,
+    Promotion::Emissary,
+    Promotion::ForeignInvestor,
+    Promotion::ForestryManagement,
+    Promotion::GarrisonCommander,
+    Promotion::GrandInquisitor,
+    Promotion::GrandVizier,
+    Promotion::Grants,
+    Promotion::Harbormaster,
+    Promotion::HeadFalconer,
+    Promotion::Industrialist,
+    Promotion::KhassOdaBashi,
+    Promotion::LayingOnOfHands,
+    Promotion::LocalInformants,
+    Promotion::ParksAndRecreation,
+    Promotion::PatronSaint,
+    Promotion::Provision,
+    Promotion::Puppeteer,
+    Promotion::ReinforcedMaterials,
+    Promotion::RenewableSubsidizer,
+    Promotion::Researcher,
+    Promotion::Serasker,
+    Promotion::SpaceInitiative,
+    Promotion::SurplusLogistics,
+    Promotion::TaxCollector,
+    Promotion::VerticalIntegration,
+    Promotion::WaterWorks,
+    Promotion::ZoningCommissioner,
+];
 
 const _: () = assert!(Promotion::ALL.len() <= u64::BITS as usize);
 
@@ -105,68 +104,38 @@ impl Promotion {
     }
 }
 
-/// Governor promotion membership, serialized in lexical key order.
+/// Stock Governor promotion membership, serialized in lexical key order.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct GovernorPromotionSet {
-    known: u64,
-    extra: BTreeSet<Key>,
-}
+pub struct GovernorPromotionSet(u64);
 
 impl GovernorPromotionSet {
     pub fn contains_id(&self, promotion: Promotion) -> bool {
-        self.known & promotion.bit() != 0
+        self.0 & promotion.bit() != 0
     }
 
     pub fn insert_id(&mut self, promotion: Promotion) -> bool {
-        let previous = self.known;
-        self.known |= promotion.bit();
-        self.known != previous
-    }
-
-    pub fn contains(&self, key: &str) -> bool {
-        match Promotion::from_key(key) {
-            Some(promotion) => self.contains_id(promotion),
-            None => self.extra.contains(key),
-        }
-    }
-
-    pub fn insert(&mut self, key: Key) -> bool {
-        match Promotion::from_key(&key) {
-            Some(promotion) => self.insert_id(promotion),
-            None => self.extra.insert(key),
-        }
+        let previous = self.0;
+        self.0 |= promotion.bit();
+        self.0 != previous
     }
 
     pub fn clear(&mut self) {
-        self.known = 0;
-        self.extra.clear();
+        self.0 = 0;
     }
 
     pub fn len(&self) -> usize {
-        self.known.count_ones() as usize + self.extra.len()
+        self.0.count_ones() as usize
     }
 
     pub fn is_empty(&self) -> bool {
-        self.known == 0 && self.extra.is_empty()
+        self.0 == 0
     }
 
-    pub(super) fn known_in_key_order(&self) -> impl Iterator<Item = Promotion> {
+    pub fn iter(&self) -> impl Iterator<Item = Promotion> {
         PROMOTIONS_BY_KEY
             .iter()
             .copied()
             .filter(|&promotion| self.contains_id(promotion))
-    }
-
-    pub(super) fn first_unknown(&self) -> Option<&str> {
-        self.extra.first().map(Key::as_str)
-    }
-
-    pub fn iter<'a>(&'a self) -> impl Iterator<Item = &'a str> {
-        crate::ids::merge_names(
-            self.known_in_key_order()
-                .map(|promotion| -> &'a str { promotion.key() }),
-            self.extra.iter().map(Key::as_str),
-        )
     }
 }
 
@@ -176,24 +145,24 @@ impl fmt::Debug for GovernorPromotionSet {
     }
 }
 
-impl<const N: usize> From<[Key; N]> for GovernorPromotionSet {
-    fn from(keys: [Key; N]) -> Self {
-        keys.into_iter().collect()
+impl<const N: usize> From<[Promotion; N]> for GovernorPromotionSet {
+    fn from(promotions: [Promotion; N]) -> Self {
+        promotions.into_iter().collect()
     }
 }
 
-impl FromIterator<Key> for GovernorPromotionSet {
-    fn from_iter<T: IntoIterator<Item = Key>>(keys: T) -> Self {
-        let mut promotions = Self::default();
-        promotions.extend(keys);
-        promotions
+impl FromIterator<Promotion> for GovernorPromotionSet {
+    fn from_iter<T: IntoIterator<Item = Promotion>>(promotions: T) -> Self {
+        let mut membership = Self::default();
+        membership.extend(promotions);
+        membership
     }
 }
 
-impl Extend<Key> for GovernorPromotionSet {
-    fn extend<T: IntoIterator<Item = Key>>(&mut self, keys: T) {
-        for key in keys {
-            self.insert(key);
+impl Extend<Promotion> for GovernorPromotionSet {
+    fn extend<T: IntoIterator<Item = Promotion>>(&mut self, promotions: T) {
+        for promotion in promotions {
+            self.insert_id(promotion);
         }
     }
 }
@@ -201,8 +170,8 @@ impl Extend<Key> for GovernorPromotionSet {
 impl Serialize for GovernorPromotionSet {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.len()))?;
-        for key in self.iter() {
-            sequence.serialize_element(key)?;
+        for promotion in self.iter() {
+            sequence.serialize_element(promotion.key())?;
         }
         sequence.end()
     }
@@ -210,7 +179,13 @@ impl Serialize for GovernorPromotionSet {
 
 impl<'de> Deserialize<'de> for GovernorPromotionSet {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::deserialize(deserializer).map(|keys| keys.into_iter().collect())
+        Vec::<Cow<str>>::deserialize(deserializer)?
+            .into_iter()
+            .map(|key| {
+                Promotion::from_key(&key)
+                    .ok_or_else(|| D::Error::custom(format!("unknown governor promotion `{key}`")))
+            })
+            .collect()
     }
 }
 
@@ -218,19 +193,23 @@ impl<'de> Deserialize<'de> for GovernorPromotionSet {
 mod tests {
     use super::*;
     use crate::{
-        diplomacy::validate_governor_promotions,
+        diplomacy::Command,
         ids::CityId,
-        model::{Governor, StockGovernorEstablishment},
+        model::{City, Governor},
     };
     use serde_json::json;
+    use std::collections::BTreeSet;
 
     #[test]
     fn every_stock_governor_and_promotion_key_roundtrips() {
         for kind in GovernorKind::ALL {
-            let key = json!(kind.key());
-            let identity: GovernorIdentity = serde_json::from_value(key.clone()).unwrap();
-            assert_eq!(identity.known(), Some(kind));
-            assert_eq!(serde_json::to_value(identity).unwrap(), key);
+            let governor = Governor::new(kind);
+            let saved = serde_json::to_value(governor).unwrap();
+            assert_eq!(saved["kind"], kind.key());
+            assert_eq!(
+                serde_json::from_value::<Governor>(saved).unwrap().kind,
+                kind
+            );
         }
 
         let mut membership = GovernorPromotionSet::default();
@@ -241,67 +220,115 @@ mod tests {
         }
         let expected: BTreeSet<_> = Promotion::ALL.map(Promotion::key).into();
         assert_eq!(membership.len(), expected.len());
-        assert!(membership.iter().eq(expected.into_iter()));
+        assert!(membership.iter().map(Promotion::key).eq(expected));
+        let saved = serde_json::to_value(&membership).unwrap();
+        assert_eq!(
+            serde_json::from_value::<GovernorPromotionSet>(saved).unwrap(),
+            membership
+        );
     }
 
     #[test]
-    fn legacy_governor_snapshot_preserves_unknown_keys_and_promotion_order() {
+    fn legacy_governor_snapshot_preserves_lexical_order_and_history_shape() {
         let snapshot = json!({
             "kind": "victor",
             "city": 2,
-            "promotions": ["embrasure", "custom_title", "garrison_commander", "embrasure"],
+            "promotions": ["garrison_commander", "embrasure", "embrasure"],
             "established_turn": 12,
         });
-        let mut governor: Governor = serde_json::from_value(snapshot).unwrap();
+        let governor: Governor = serde_json::from_value(snapshot).unwrap();
         assert_eq!(governor.kind, GovernorKind::Victor);
         assert_eq!(governor.return_establishment_delay(CityId(2), 10), Some(2));
-        assert!(governor.promotions.contains_id(Promotion::Embrasure));
-        assert!(governor.promotions.contains("custom_title"));
-        let expected = json!({
-            "kind": "victor",
-            "city": 2,
-            "promotions": ["custom_title", "embrasure", "garrison_commander"],
-            "established_turn": 12,
-            "established_departures": {},
-        });
-        assert_eq!(serde_json::to_value(&governor).unwrap(), expected);
         assert_eq!(
-            validate_governor_promotions(&governor).unwrap_err(),
-            "invalid governor promotion"
+            serde_json::to_value(&governor).unwrap(),
+            json!({
+                "kind": "victor",
+                "city": 2,
+                "promotions": ["embrasure", "garrison_commander"],
+                "established_turn": 12,
+                "established_departures": {},
+            }),
         );
-
-        governor.kind = "custom_governor".into();
-        assert_eq!(governor.kind.known(), None);
-        assert_eq!(governor.return_establishment_delay(CityId(2), 12), None);
-        assert!(governor.is_established(12));
-        governor.stock_establishment = Some(StockGovernorEstablishment::default());
-        assert!(!governor.is_established(12));
-        let mut expected = expected;
-        expected["kind"] = json!("custom_governor");
-        expected["stock_establishment"] = json!({"tenure": {}, "recovery_remaining": 0});
-        assert_eq!(serde_json::to_value(&governor).unwrap(), expected);
-        let restored: Governor = serde_json::from_value(expected).unwrap();
-        assert_eq!(restored.kind, governor.kind);
-        assert_eq!(restored.promotions, governor.promotions);
-        governor.promotions.clear();
-        assert!(governor.promotions.is_empty());
+        crate::diplomacy::validate_governor_promotions(&governor).unwrap();
     }
 
     #[test]
-    fn invalid_governor_promotions_keep_lexical_error_order() {
+    fn city_marker_and_command_keep_their_wire_formats() {
+        let command = Command::PromoteGovernor {
+            kind: GovernorKind::Victor,
+            promotion: Promotion::GarrisonCommander,
+        };
+        let saved = json!({"PromoteGovernor": {
+            "kind": "Victor",
+            "promotion": "GarrisonCommander",
+        }});
+        assert_eq!(serde_json::to_value(command).unwrap(), saved);
+        let city = City {
+            governor: Some(GovernorKind::Victor),
+            ..City::default()
+        };
+        let mut saved = serde_json::to_value(&city).unwrap();
+        assert_eq!(saved["governor"], "victor");
+        assert_eq!(
+            serde_json::from_value::<City>(saved.clone())
+                .unwrap()
+                .governor,
+            city.governor
+        );
+        saved["governor"] = json!(null);
+        assert_eq!(
+            serde_json::from_value::<City>(saved.clone())
+                .unwrap()
+                .governor,
+            None
+        );
+        saved.as_object_mut().unwrap().remove("governor");
+        assert_eq!(
+            serde_json::from_value::<City>(saved).unwrap().governor,
+            None
+        );
+    }
+
+    #[test]
+    fn validation_checks_typed_promotions_in_lexical_order() {
+        use crate::diplomacy::validate_governor_promotions;
+
         let mut governor = Governor {
-            kind: GovernorKind::Victor.into(),
-            promotions: ["air_defense_initiative".into(), "unknown".into()].into(),
-            ..Default::default()
+            promotions: [Promotion::AirDefenseInitiative, Promotion::Grants].into(),
+            ..Governor::new(GovernorKind::Victor)
         };
         assert_eq!(
             validate_governor_promotions(&governor).unwrap_err(),
             "persisted governor promotion prerequisite missing"
         );
-        governor.promotions.insert("a_custom_title".into());
+        governor.promotions.insert_id(Promotion::Affluence);
         assert_eq!(
             validate_governor_promotions(&governor).unwrap_err(),
             "invalid governor promotion"
+        );
+    }
+
+    #[test]
+    fn unknown_saved_governor_and_promotion_keys_are_rejected() {
+        let mut saved = json!({
+            "kind": "custom_governor",
+            "city": null,
+            "promotions": [],
+            "established_turn": 0,
+        });
+        let error = serde_json::from_value::<Governor>(saved.clone()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown governor kind `custom_governor`")
+        );
+        saved["kind"] = json!("victor");
+        saved["promotions"] = json!(["custom_promotion"]);
+        let error = serde_json::from_value::<Governor>(saved).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown governor promotion `custom_promotion`")
         );
     }
 }

@@ -1738,7 +1738,7 @@ fn clear_war_assignments(game: &mut Game, actor: PlayerId, target: PlayerId) {
                     .and_then(|id| game.cities.get(id))
                     .is_some_and(|c| c.owner == other)
             })
-            .filter_map(|g| g.kind.known())
+            .map(|g| g.kind)
             .filter(|kind| matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim))
             .collect();
         for kind in assigned {

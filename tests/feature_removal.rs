@@ -1,4 +1,5 @@
 //! Feature clearing and charged worker operations.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ResourceKind;
 use crate::adjacent_worker::adjacent_worker;
 use c6_sim::city_economy::FoodBank;
@@ -140,10 +141,9 @@ fn stock_rainforest_credits_nearest_city_production_before_food_growth() {
         .unwrap()
         .governors
         .push(c6_sim::model::Governor {
-            kind: "magnus".into(),
             city: Some(city),
             established_turn: sim.game.turn,
-            ..Default::default()
+            ..c6_sim::model::Governor::new(GovernorKind::Magnus)
         });
     let item = c6_sim::model::Production::Unit("scout".into());
     sim.execute(
@@ -287,10 +287,9 @@ fn research_speed_magnus_and_congress_use_both_scaled_yields() {
         p.technologies
             .extend(sim.rules.technologies.keys().cloned());
         p.governors.push(Governor {
-            kind: "magnus".into(),
             city: Some(city),
             established_turn: sim.game.turn,
-            ..Default::default()
+            ..Governor::new(GovernorKind::Magnus)
         });
         sim.game.cities.get_mut(city).unwrap().population = 20;
         sim.game.systems.environment.speed_percent = speed;
@@ -512,18 +511,17 @@ fn district_purchase_records_only_new_destructive_sites() {
         }
         p.gold.set_cents(10000000);
         p.governors.push(Governor {
-            kind: "reyna".into(),
             city: Some(city),
             promotions: [
-                "harbormaster".into(),
-                "tax_collector".into(),
-                "contractor".into(),
+                Promotion::Harbormaster,
+                Promotion::TaxCollector,
+                Promotion::Contractor,
             ]
             .into(),
             established_turn: sim.game.turn,
-            ..Governor::default()
+            ..Governor::new(GovernorKind::Reyna)
         });
-        sim.game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+        sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Reyna);
         let item = Production::District {
             kind: DistrictKind::Campus,
             plot,

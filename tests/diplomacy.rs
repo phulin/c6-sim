@@ -503,11 +503,10 @@ fn suzerain_can_overtake_an_earlier_tie_after_amani_establishes() {
         alive: true,
         envoys: [(cs, 1)].into(),
         governors: vec![Governor {
-            kind: "amani".into(),
             city: Some(host),
-            promotions: ["puppeteer".into()].into(),
+            promotions: [Promotion::Puppeteer].into(),
             established_turn: 5,
-            ..Governor::default()
+            ..Governor::new(GovernorKind::Amani)
         }],
         ..Player::default()
     });

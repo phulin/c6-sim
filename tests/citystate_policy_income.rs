@@ -1,5 +1,6 @@
 //! Independent public-reference approximation, without native-parity claims.
 use c6_sim::city_economy::FoodBank;
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::religion::BeliefId;
 #[path = "support/policy_configuration.rs"]
@@ -397,10 +398,9 @@ fn counts_use_live_typed_targets_real_assignments_ties_and_wartime_envoys() {
         ..Default::default()
     });
     s.game.players.get_mut(A).unwrap().governors.push(Governor {
-        kind: "amani".into(),
         city: Some(city),
         established_turn: 0,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Amani)
     });
     s.game.players.get_mut(PlayerId(1)).unwrap().envoys.clear();
     assert_eq!(income(&s).science, 200);

@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::GovernorKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ResourceKind;
@@ -183,10 +184,9 @@ fn suzerainty_rechecks_threshold_tie_loss_and_virtual_envoys() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "amani".into(),
             city: Some(city),
             established_turn: sim.game.turn,
-            ..Default::default()
+            ..Governor::new(GovernorKind::Amani)
         });
     assert_eq!(c6_sim::diplomacy::effective_envoys(&sim.game, a, cs), 5);
     assert!(offered(&sim, a, u));

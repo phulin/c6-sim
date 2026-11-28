@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
@@ -1265,11 +1266,10 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
         .extend(["mass_media".into(), "political_philosophy".into()]);
     owner.government = Some(GovernmentKind::ClassicalRepublic);
     owner.governors.push(Governor {
-        kind: "pingala".into(),
         city: Some(host),
-        promotions: ["grants".into()].into(),
+        promotions: [Promotion::Grants].into(),
         established_turn: 0,
-        ..Governor::default()
+        ..Governor::new(GovernorKind::Pingala)
     });
     let legacy: WonderEffect =
         serde_json::from_str(r#"{"GreatPeople":{"class":"Writer","points":137}}"#).unwrap();

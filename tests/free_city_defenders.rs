@@ -71,10 +71,9 @@ fn pressured_city_state() -> (Simulator, PlayerId, CityId, PlayerId) {
     challenger.research.selected = Some("pottery".into());
     challenger.civic_research.selected = Some("code_of_laws".into());
     challenger.governors.push(Governor {
-        kind: GovernorKind::Amani.into(),
         city: Some(source),
-        promotions: [Promotion::Emissary.key().into()].into_iter().collect(),
-        ..Default::default()
+        promotions: [Promotion::Emissary].into(),
+        ..Governor::new(GovernorKind::Amani)
     });
     game.players
         .get_mut(OUTGOING)
@@ -83,7 +82,7 @@ fn pressured_city_state() -> (Simulator, PlayerId, CityId, PlayerId) {
         .insert(city_state);
     let source_city = game.cities.get_mut(source).unwrap();
     source_city.population = 45;
-    source_city.governor = Some(GovernorKind::Amani.key().into());
+    source_city.governor = Some(GovernorKind::Amani);
     production::select(&sim.rules, game, source, Production::Unit("warrior".into())).unwrap();
     diplomacy::ensure_city_states(game);
     diplomacy::grant_envoys(&sim.rules, game, CHALLENGER, city_state, 1);
@@ -109,10 +108,9 @@ fn city_state_loyalty_uses_the_largest_living_effective_envoy_delegation() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: GovernorKind::Amani.into(),
             city: Some(city),
-            promotions: [Promotion::Puppeteer.key().into()].into_iter().collect(),
-            ..Default::default()
+            promotions: [Promotion::Puppeteer].into(),
+            ..Governor::new(GovernorKind::Amani)
         });
     assert_eq!(
         diplomacy::effective_envoys(&sim.game, OUTGOING, city_state),

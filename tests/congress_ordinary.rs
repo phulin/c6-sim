@@ -322,7 +322,7 @@ fn governor_appointment_and_promotion_award_favor_and_neutralization_removes_ass
     assert!(
         replay.players.get(ACTOR).unwrap().governors[0]
             .promotions
-            .contains("researcher")
+            .contains_id(Promotion::Researcher)
     );
 }
 

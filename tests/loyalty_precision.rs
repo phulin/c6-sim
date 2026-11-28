@@ -1,6 +1,7 @@
 #[path = "support/fortified_sites.rs"]
 mod support;
 
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::{
     Command, Simulator,
     civilization::traits,
@@ -413,10 +414,9 @@ fn stock_free_city_credits_emissary_and_great_works_at_ten_tiles() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "amani".into(),
             city: Some(governor_city),
-            promotions: ["emissary".into()].into(),
-            ..Default::default()
+            promotions: [Promotion::Emissary].into(),
+            ..Governor::new(GovernorKind::Amani)
         });
     for city in [work_city, outside_range] {
         game.systems.culture.works.push(Work {

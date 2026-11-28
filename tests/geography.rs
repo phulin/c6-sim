@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
@@ -564,16 +565,15 @@ fn forestry_management_stacks_after_establishment_and_excludes_improved_sources(
         .unwrap()
         .governors
         .push(Governor {
-            kind: "reyna".into(),
             city: Some(city),
             established_turn: game.turn + 1,
-            ..Default::default()
+            ..Governor::new(GovernorKind::Reyna)
         });
     assert_eq!(appeal(&rules, &game, recipient), 0);
     game.turn += 1;
     assert_eq!(appeal(&rules, &game, recipient), 0);
     let reyna = &mut game.players.get_mut(player).unwrap().governors[0];
-    reyna.promotions.insert("forestry_management".into());
+    reyna.promotions.insert_id(Promotion::ForestryManagement);
     reyna.established_turn = game.turn + 1;
     assert_eq!(appeal(&rules, &game, recipient), 0);
     game.turn += 1;
@@ -627,10 +627,9 @@ fn forestry_management_tracks_live_source_territory_across_recipient_borders() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "reyna".into(),
             city: Some(reyna_city),
-            promotions: ["forestry_management".into()].into(),
-            ..Default::default()
+            promotions: [Promotion::ForestryManagement].into(),
+            ..Governor::new(GovernorKind::Reyna)
         });
     assert_eq!(appeal_value(&game, recipient), 2);
     game.board.get_mut(recipient).unwrap().owner = Some(player);

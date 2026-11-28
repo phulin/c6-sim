@@ -392,10 +392,9 @@ fn reassigning_amani_closes_borders_immediately() {
     let p = sim.game.players.get_mut(FORMER).unwrap();
     p.envoys.insert(CITY_STATE, 1);
     p.governors.push(Governor {
-        kind: "amani".into(),
         city: Some(host),
         established_turn: sim.game.turn,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Amani)
     });
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
@@ -427,11 +426,10 @@ fn puppeteer_recalculates_access_when_promoted() {
     let p = sim.game.players.get_mut(RIVAL).unwrap();
     p.governor_titles = 1;
     p.governors.push(Governor {
-        kind: "amani".into(),
         city: Some(host),
         established_turn: sim.game.turn,
-        promotions: ["local_informants".into()].into(),
-        ..Default::default()
+        promotions: [Promotion::LocalInformants].into(),
+        ..Governor::new(GovernorKind::Amani)
     });
     let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(FORMER));
@@ -456,14 +454,13 @@ fn amani_establishment_resolves_on_her_owners_activation() {
     let (mut sim, host) = fixture();
     let p = sim.game.players.get_mut(RIVAL).unwrap();
     p.governors.push(Governor {
-        kind: "amani".into(),
         city: Some(host),
         established_turn: sim.game.turn + 1,
         stock_establishment: Some(StockGovernorEstablishment {
             tenure: [(host, GovernorKind::Amani.establishment() - 1)].into(),
             ..Default::default()
         }),
-        ..Default::default()
+        ..Governor::new(GovernorKind::Amani)
     });
     let former = sim.game.players.get_mut(FORMER).unwrap();
     former.research.selected = Some("pottery".into());
@@ -521,10 +518,9 @@ fn governance_doctrine_checks_access_after_all_amani_assignments_are_removed() {
             let p = sim.game.players.get_mut(id).unwrap();
             p.envoys.insert(CITY_STATE, count);
             p.governors.push(Governor {
-                kind: "amani".into(),
                 city: Some(host),
                 established_turn: sim.game.turn,
-                ..Default::default()
+                ..Governor::new(GovernorKind::Amani)
             });
         }
         let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);

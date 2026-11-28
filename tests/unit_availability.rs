@@ -1,4 +1,5 @@
 //! Independent approximate public-reference availability; no native parity claim.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
@@ -643,11 +644,10 @@ fn successor_affordability_uses_city_resource_discounts_and_purchase_currency() 
     player.faith = 10_000_000.into();
     player.resources.insert(ResourceKind::Iron, stock);
     player.governors.push(Governor {
-        kind: "magnus".into(),
-        promotions: ["black_marketeer".into()].into(),
+        promotions: [Promotion::BlackMarketeer].into(),
         city: Some(city),
         established_turn: s.game.turn,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Magnus)
     });
     refresh_visibility(&s.rules, &mut s.game);
 

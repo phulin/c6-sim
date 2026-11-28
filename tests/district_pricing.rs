@@ -1,3 +1,4 @@
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     civilization::CivilizationSelection,
@@ -440,26 +441,35 @@ fn installed_scaling_and_population_capacity_are_independent_and_custom_data_own
 }
 
 fn governor(game: &mut Game, actor: PlayerId, city: CityId, faith: bool) {
-    let kind = if faith { "moksha" } else { "reyna" };
-    let promotions: Vec<String> = if faith {
-        ["laying_on_of_hands", "citadel_of_god", "divine_architect"]
+    let kind = if faith {
+        GovernorKind::Moksha
     } else {
-        ["harbormaster", "tax_collector", "contractor"]
-    }
-    .map(String::from)
-    .into();
+        GovernorKind::Reyna
+    };
+    let promotions = if faith {
+        [
+            Promotion::LayingOnOfHands,
+            Promotion::CitadelOfGod,
+            Promotion::DivineArchitect,
+        ]
+    } else {
+        [
+            Promotion::Harbormaster,
+            Promotion::TaxCollector,
+            Promotion::Contractor,
+        ]
+    };
     game.players
         .get_mut(actor)
         .unwrap()
         .governors
         .push(Governor {
-            kind: kind.into(),
             city: Some(city),
-            promotions: promotions.into_iter().collect(),
+            promotions: promotions.into(),
             established_turn: game.turn,
-            ..Governor::default()
+            ..Governor::new(kind)
         });
-    game.cities.get_mut(city).unwrap().governor = Some(kind.into());
+    game.cities.get_mut(city).unwrap().governor = Some(kind);
 }
 
 #[test]

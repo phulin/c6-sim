@@ -1,4 +1,5 @@
 use c6_sim::model::ResourceKind;
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
@@ -684,13 +685,12 @@ fn black_marketeer_rounds_after_the_academy_formation_discount() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert("nationalism".into());
     player.governors.push(Governor {
-        kind: "magnus".into(),
         city: Some(city),
-        promotions: ["provision", "black_marketeer"].map(String::from).into(),
+        promotions: [Promotion::Provision, Promotion::BlackMarketeer].into(),
         established_turn: sim.game.turn,
-        ..Default::default()
+        ..Governor::new(GovernorKind::Magnus)
     });
-    sim.game.cities.get_mut(city).unwrap().governor = Some("magnus".into());
+    sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Magnus);
     configuration_fixture::repair(&mut sim, actor);
     let rank = UnitFormation::CorpsOrFleet;
     let swordsman = Production::Unit(UnitOrder::new("swordsman", rank));

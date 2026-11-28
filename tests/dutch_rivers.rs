@@ -1,4 +1,5 @@
 //! Public-rule simulator regressions; these do not establish native game parity.
+use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -481,22 +482,21 @@ fn legal_gold_purchase_of_new_or_paused_harbor_triggers_completion() {
         let p = sim.game.players.get_mut(DUTCH).unwrap();
         p.gold.set_cents(1_000_000);
         p.governors.push(Governor {
-            kind: "reyna".into(),
             city: Some(own),
             promotions: [
-                "harbormaster".into(),
-                "tax_collector".into(),
-                "contractor".into(),
+                Promotion::Harbormaster,
+                Promotion::TaxCollector,
+                Promotion::Contractor,
             ]
             .into(),
             established_turn: sim.game.turn,
             stock_establishment: Some(StockGovernorEstablishment {
-                tenure: [(own, c6_sim::diplomacy::GovernorKind::Reyna.establishment())].into(),
+                tenure: [(own, GovernorKind::Reyna.establishment())].into(),
                 ..Default::default()
             }),
-            ..Governor::default()
+            ..Governor::new(GovernorKind::Reyna)
         });
-        sim.game.cities.get_mut(own).unwrap().governor = Some("reyna".into());
+        sim.game.cities.get_mut(own).unwrap().governor = Some(GovernorKind::Reyna);
         let cmd = Command::Purchase {
             city: own,
             item,

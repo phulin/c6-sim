@@ -1156,7 +1156,7 @@ pub(crate) fn neutralize_governors_of_kind(
     };
     let previous = peaceful_suzerains(game, hosts.iter().copied(), game.turn);
     for actor in actors {
-        neutralize_assigned_governor(rules, game, actor, kind.into(), turns);
+        neutralize_assigned_governor(rules, game, actor, kind, turns);
     }
     settle_suzerainty_change(rules, game, previous, events);
     {
@@ -1474,7 +1474,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         let mut seen = std::collections::BTreeSet::new();
         for g in &p.governors {
             validate_governor_promotions(g)?;
-            let kind = g.kind.known().ok_or("unknown governor kind")?;
+            let kind = g.kind;
             if !seen.insert(kind) {
                 return Err("duplicate governor".into());
             }
@@ -1484,7 +1484,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                     return Err("two governors assigned to one city".into());
                 }
                 if game.cities.get(city).unwrap().owner == actor
-                    && game.cities.get(city).unwrap().governor.as_deref() != Some(kind.key())
+                    && game.cities.get(city).unwrap().governor != Some(kind)
                 {
                     return Err("city governor marker disagrees with assignment".into());
                 }

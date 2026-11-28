@@ -740,11 +740,10 @@ fn promoted_queries_require_establishment_and_actual_context() {
         .unwrap()
         .governors
         .push(Governor {
-            kind: "reyna".into(),
             city: Some(c),
-            promotions: ["contractor".into(), "renewable_subsidizer".into()].into(),
+            promotions: [Promotion::Contractor, Promotion::RenewableSubsidizer].into(),
             established_turn: 5,
-            ..Governor::default()
+            ..Governor::new(GovernorKind::Reyna)
         });
     assert_eq!(d::district_purchase_currency(&g, c), None);
     g.turn = 5;
@@ -849,14 +848,17 @@ fn special_improvement_conditions_apply_after_loss_of_suzerainty() {
 #[test]
 fn persisted_promotions_require_their_actual_branch() {
     let mut governor = Governor {
-        kind: "victor".into(),
-        promotions: ["air_defense_initiative".into(), "garrison_commander".into()].into(),
-        ..Governor::default()
+        promotions: [
+            Promotion::AirDefenseInitiative,
+            Promotion::GarrisonCommander,
+        ]
+        .into(),
+        ..Governor::new(GovernorKind::Victor)
     };
     assert!(d::validate_governor_promotions(&governor).is_err());
     governor
         .promotions
-        .extend(["defense_logistics".into(), "embrasure".into()]);
+        .extend([Promotion::DefenseLogistics, Promotion::Embrasure]);
     d::validate_governor_promotions(&governor).unwrap();
 }
 #[test]
@@ -889,15 +891,13 @@ fn governor_effect_families_read_city_context() {
     let actor = PlayerId(0);
     let assign = |g: &mut Game, kind: GovernorKind| {
         g.players.get_mut(actor).unwrap().governors = vec![Governor {
-            kind: kind.key().into(),
             city: Some(c),
             promotions: Promotion::ALL
-                .iter()
+                .into_iter()
                 .filter(|p| p.kind() == kind)
-                .map(|p| p.key().into())
                 .collect(),
             established_turn: 0,
-            ..Governor::default()
+            ..Governor::new(kind)
         }];
     };
     assign(&mut g, GovernorKind::Magnus);
@@ -970,10 +970,9 @@ fn city_state_standings_and_private_diplomacy_follow_the_active_players_knowledg
         .unwrap()
         .governors
         .push(Governor {
-            kind: "magnus".into(),
             city: None,
-            promotions: ["black_marketeer".into()].into(),
-            ..Governor::default()
+            promotions: [Promotion::BlackMarketeer].into(),
+            ..Governor::new(GovernorKind::Magnus)
         });
     g.systems
         .diplomacy
@@ -1035,7 +1034,7 @@ fn city_state_standings_and_private_diplomacy_follow_the_active_players_knowledg
     sim.game.active_player = foreign;
     let view = sim.player_view().unwrap();
     let governor = view.owned_governor(GovernorKind::Magnus).unwrap();
-    assert!(governor.promotions.contains("black_marketeer"));
+    assert!(governor.promotions.contains_id(Promotion::BlackMarketeer));
     assert_eq!(
         view.city_state_quest(cs),
         Some(&d::Quest::TrainUnit("warrior".into()))

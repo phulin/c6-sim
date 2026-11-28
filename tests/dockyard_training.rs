@@ -224,7 +224,7 @@ fn ships_train_from_production_and_purchase_including_carriers_not_land() {
 }
 
 fn dockyard_with_promotion_sources() -> (Simulator, CityId, DistrictId) {
-    use c6_sim::diplomacy::{self, Alliance, AllianceKind, GovernorKind};
+    use c6_sim::diplomacy::{self, Alliance, AllianceKind, GovernorKind, Promotion};
 
     let (mut sim, city, dockyard) = fixture();
     let actor = sim.game.active_player;
@@ -246,14 +246,13 @@ fn dockyard_with_promotion_sources() -> (Simulator, CityId, DistrictId) {
         .unwrap()
         .governors
         .push(Governor {
-            kind: GovernorKind::Victor.into(),
             city: Some(city),
-            promotions: ["garrison_commander".into(), "embrasure".into()]
+            promotions: [Promotion::GarrisonCommander, Promotion::Embrasure]
                 .into_iter()
                 .collect(),
-            ..Default::default()
+            ..Governor::new(GovernorKind::Victor)
         });
-    sim.game.cities.get_mut(city).unwrap().governor = Some("victor".into());
+    sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Victor);
     assert!(diplomacy::alliance_free_promotion(&sim.game, actor));
     assert_eq!(diplomacy::trained_unit_experience(&sim.game, city), 15);
     (sim, city, dockyard)
