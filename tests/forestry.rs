@@ -97,9 +97,14 @@ fn ready(sim: &mut Simulator, unit: UnitId) {
 }
 #[test]
 fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
+    let (origin, actor, _, builder, plot) = fixture();
+    let branch = || Simulator {
+        rules: origin.rules.clone(),
+        game: origin.game.clone(),
+    };
     for terrain in [Terrain::Grassland, Terrain::Plains, Terrain::Tundra] {
         for hills in [false, true] {
-            let (mut sim, actor, _, builder, plot) = fixture();
+            let mut sim = branch();
             let t = sim.game.board.get_mut(plot).unwrap();
             t.terrain = terrain;
             t.hills = hills;
@@ -109,7 +114,7 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
         }
     }
     for gate in 0..15 {
-        let (mut sim, actor, _, builder, plot) = fixture();
+        let mut sim = branch();
         match gate {
             0 => {
                 sim.game
@@ -149,9 +154,9 @@ fn planting_admission_matches_known_choices_and_rejection_is_atomic() {
         if gate != 12 {
             assert!(!known(&sim, actor, builder), "gate {gate}");
         }
-        let before = sim.snapshot_json().unwrap();
+        let before = serde_json::to_vec(&sim.game).unwrap();
         assert!(sim.execute(actor, plant(builder)).is_err(), "gate {gate}");
-        assert_eq!(before, sim.snapshot_json().unwrap());
+        assert_eq!(before, serde_json::to_vec(&sim.game).unwrap());
     }
 }
 #[test]
