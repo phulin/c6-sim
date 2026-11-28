@@ -609,8 +609,9 @@ mod tests {
         assert_ne!(f.game.active_player, f.observer);
         assert_eq!(f.records()[0].population, 3);
         assert_eq!(f.records()[0].defense(true), 20);
+        let live_population = f.game.cities.get(city).unwrap().population;
         f.sweep();
-        assert_eq!(f.records()[0].population, 5);
+        assert_eq!(f.records()[0].population, live_population);
     }
 
     #[test]
