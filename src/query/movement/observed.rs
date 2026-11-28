@@ -787,14 +787,14 @@ mod tests {
     #[test]
     fn observed_zone_of_control_uses_the_published_source_location() {
         let (rules, mut game, from, to) = fixture();
-        let mover = unit(&mut game, ACTOR, "warrior", from);
+        let mover = unit(&mut game, ACTOR, UnitKind::Warrior, from);
         let source = game
             .board
             .neighbors(to)
             .into_iter()
             .find(|&plot| game.board.distance(from, plot) == Some(2))
             .unwrap();
-        let enemy = unit(&mut game, OTHER, "warrior", source);
+        let enemy = unit(&mut game, OTHER, UnitKind::Warrior, source);
         game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
         game.rebuild_bookkeeping();
         refresh_visibility(&rules, &mut game);
