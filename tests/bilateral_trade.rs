@@ -30,7 +30,10 @@ fn leader(g: &mut Game, id: u32, name: &str) {
 }
 fn improvements(g: &mut Game, b: CityId) {
     let owner = g.cities.get(b).unwrap().owner;
-    for (plot, kind) in [(PlotId(2), ImprovementKind::Camp), (PlotId(3), ImprovementKind::Pasture)] {
+    for (plot, kind) in [
+        (PlotId(2), ImprovementKind::Camp),
+        (PlotId(3), ImprovementKind::Pasture),
+    ] {
         g.cities.get_mut(b).unwrap().territory.insert(plot);
         let tile = g.board.get_mut(plot).unwrap();
         tile.owner = Some(owner);
@@ -459,7 +462,7 @@ fn establish_wisselbanken_route(
     sim.execute(
         actor,
         Command::SetGovernment {
-            government: "classical_republic".into(),
+            government: GovernmentKind::ClassicalRepublic,
         },
     )
     .unwrap();

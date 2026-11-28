@@ -3,6 +3,7 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::{
     MovementPoints,
@@ -796,7 +797,7 @@ fn research_triggers_probe(
                     .filter(|(_, item)| item.era < Era::Renaissance)
                     .map(|(key, _)| key.clone()),
             );
-            player.government = "merchant_republic".into();
+            player.government = Some(GovernmentKind::MerchantRepublic);
             research_boosts::record(
                 &mut game,
                 actor,

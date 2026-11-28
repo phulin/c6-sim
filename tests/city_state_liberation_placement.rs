@@ -3,6 +3,7 @@ mod configuration_fixture;
 #[path = "support/fortified_sites.rs"]
 mod support;
 
+use c6_sim::model::GovernmentKind;
 use c6_sim::{
     Simulator,
     air::{Aircraft, Base},
@@ -32,7 +33,7 @@ fn fixture(kind: PlayerKind) -> (Simulator, CityId) {
         sim.game.players.insert(Player {
             kind,
             civilization: civilization.into(),
-            government: "chiefdom".into(),
+            government: Some(GovernmentKind::Chiefdom),
             met: [LIBERATOR, OCCUPIER].into(),
             ..Default::default()
         }),
@@ -194,8 +195,8 @@ fn final_city_fixture(era: Era) -> (Simulator, CityId) {
             kind: PlayerKind::CityState,
             name: "Geneva".into(),
             civilization: "geneva".into(),
-            government: "chiefdom".into(),
-            government_history: c6_sim::government::initial_history("chiefdom"),
+            government: Some(GovernmentKind::Chiefdom),
+            government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
             alive: true,
             met: [LIBERATOR, OCCUPIER].into(),
             ..Default::default()

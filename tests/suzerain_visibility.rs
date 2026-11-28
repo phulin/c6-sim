@@ -1,3 +1,4 @@
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
@@ -279,7 +280,7 @@ fn first_contact_cascade_settles_before_the_moving_player_observes() {
     let p = sim.game.players.get_mut(PLAYER).unwrap();
     p.leader = "tamar".into();
     p.civilization = "georgia".into();
-    p.government = "classical_republic".into();
+    p.government = Some(GovernmentKind::ClassicalRepublic);
     p.civics.insert("political_philosophy".into());
     p.policies = [
         "diplomatic_league".into(),

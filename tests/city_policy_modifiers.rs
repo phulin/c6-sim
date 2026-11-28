@@ -1,4 +1,5 @@
 use c6_sim::model::BuildingKind;
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::{
     Command, GameConfig, Simulator,
@@ -19,7 +20,7 @@ const OWNER: PlayerId = PlayerId(0);
 
 fn fixture() -> (Ruleset, Game) {
     let mut rules = Ruleset::stock();
-    let chiefdom = rules.governments.get_mut("chiefdom").unwrap();
+    let chiefdom = rules.governments.get_mut(GovernmentKind::Chiefdom).unwrap();
     chiefdom.military_slots = 0;
     chiefdom.economic_slots = 2;
     let mut game = new_game(

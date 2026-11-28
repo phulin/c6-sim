@@ -213,10 +213,10 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     let p = g.players.get_mut(PlayerId(0)).unwrap();
     p.technologies.insert("computers".into());
     p.civics.insert("environmentalism".into());
-    p.government = "synthetic_technocracy".into();
+    p.government = Some(GovernmentKind::SyntheticTechnocracy);
     p.civics.insert("social_media".into());
     p.policies.insert("online_communities".into());
-    g.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
+    g.players.get_mut(PlayerId(1)).unwrap().government = Some(GovernmentKind::SyntheticTechnocracy);
     g.systems
         .culture
         .people_effects
@@ -231,7 +231,7 @@ fn stacks_with_government_merchant_policy_and_open_borders_once() {
     g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
     assert_eq!(pressure(&r, &g, 1), 500);
     // Rival government penalty remains independent of the route clause.
-    g.players.get_mut(PlayerId(1)).unwrap().government = "communism".into();
+    g.players.get_mut(PlayerId(1)).unwrap().government = Some(GovernmentKind::Communism);
     g.players.get_mut(PlayerId(0)).unwrap().leader = "tokugawa".into();
     assert_eq!(pressure(&r, &g, 1), 369); // 2 nominal Tourism × 185% in Q8.
 }

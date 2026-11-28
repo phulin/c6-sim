@@ -26,7 +26,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
     rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     // A control with no inherent yield, happiness, military or slot bonus.
     rules.governments.insert(
-        "neutral".into(),
+        GovernmentKind::Theocracy,
         c6_sim::rules::GovernmentDef {
             economic_slots: 1,
             ..Default::default()
@@ -76,27 +76,17 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
     }
     (s, c, plots)
 }
-fn adopt(s: &mut Simulator, key: &str) {
+fn adopt(s: &mut Simulator, key: GovernmentKind) {
     let actor = s.game.active_player;
-    if s.rules.civics.contains_key(key) {
-        s.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .civics
-            .insert(key.into());
+    if let Some(civic) = s.rules.governments[key].requirements.civic.clone() {
+        s.game.players.get_mut(actor).unwrap().civics.insert(civic);
     }
     // Fixture adoptions build the comparison state without settling a world turn.
     let player = s.game.players.get_mut(actor).unwrap();
     player.free_configuration = true;
     player.last_government_adoption_turn = None;
-    s.execute(
-        actor,
-        Command::SetGovernment {
-            government: key.into(),
-        },
-    )
-    .unwrap();
+    s.execute(actor, Command::SetGovernment { government: key })
+        .unwrap();
 }
 fn district(s: &mut Simulator, city: CityId, plot: PlotId, key: DistrictKind) -> DistrictId {
     let id = s.game.districts.insert(District {
@@ -135,10 +125,10 @@ fn end(s: &mut Simulator) {
 fn neutral(s: &mut Simulator) {
     // Benefit comparisons install a fresh control fixture, not a historical return.
     let p = s.game.players.get_mut(s.game.active_player).unwrap();
-    p.government = "neutral".into();
-    p.government_history = c6_sim::government::initial_history("neutral");
+    p.government = Some(GovernmentKind::Theocracy);
+    p.government_history = c6_sim::government::initial_history(Some(GovernmentKind::Theocracy));
     p.last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&s.rules, "neutral");
+        c6_sim::government::initial_tier_history(&s.rules, Some(GovernmentKind::Theocracy));
     p.government_phase = c6_sim::government::GovernmentPhase::Stable;
     p.policies.clear();
 }
@@ -180,13 +170,11 @@ fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
         .civics
         .insert("near_future_governance".into());
     for (key, slots) in [
-        ("digital_democracy", [1, 1, 3, 5]),
-        ("synthetic_technocracy", [1, 3, 1, 5]),
-        ("corporate_libertarianism", [3, 1, 1, 5]),
+        (GovernmentKind::DigitalDemocracy, [1, 1, 3, 5]),
+        (GovernmentKind::SyntheticTechnocracy, [1, 3, 1, 5]),
+        (GovernmentKind::CorporateLibertarianism, [3, 1, 1, 5]),
     ] {
-        let command = Command::SetGovernment {
-            government: key.into(),
-        };
+        let command = Command::SetGovernment { government: key };
         assert!(s.validate(actor, &command).is_err());
         s.game
             .players
@@ -202,24 +190,28 @@ fn correct_unlocks_slots_policy_reset_and_no_invented_yield_multipliers() {
         );
         assert_eq!(
             s.rules.governments[key].requirements.civic.as_deref(),
-            Some(key)
+            Some(key.as_str())
         );
         neutral(&mut s);
     }
     let base = query::city_yields(&s.rules, &s.game, c);
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     assert_eq!(
         query::city_yields(&s.rules, &s.game, c).science,
         base.science
     );
     // Match the happiness contribution to isolate flat Culture from the removed 20%.
     let mut r = (*s.rules).clone();
-    r.governments.get_mut("neutral").unwrap().modifiers =
-        s.rules.governments["digital_democracy"].modifiers.clone();
+    r.governments
+        .get_mut(GovernmentKind::Theocracy)
+        .unwrap()
+        .modifiers = s.rules.governments[GovernmentKind::DigitalDemocracy]
+        .modifiers
+        .clone();
     s.rules = Arc::new(r);
     neutral(&mut s);
     let base = query::city_yields(&s.rules, &s.game, c);
-    adopt(&mut s, "digital_democracy");
+    adopt(&mut s, GovernmentKind::DigitalDemocracy);
     assert_eq!(
         query::city_yields(&s.rules, &s.game, c).culture,
         base.culture
@@ -246,7 +238,7 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
     production::add(&s.rules, &mut s.game, c, 77).unwrap();
     let mut control = paired(&s);
     let before = query::city_yields(&s.rules, &s.game, c);
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     let after = query::city_yields(&s.rules, &s.game, c);
     assert_eq!(after, before);
     let mut enhanced = paired(&s);
@@ -347,7 +339,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     order(
         &mut s,
         c,
@@ -421,7 +413,7 @@ fn space_project_and_continuous_process_use_same_project_rate() {
         .unwrap()
         .technologies
         .insert("rocketry".into());
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     let key = SpaceProject::EarthSatellite.key();
     order(&mut s, c, Production::Project(key.into()));
     let base = query::city_yields(&s.rules, &s.game, c).production;
@@ -456,7 +448,7 @@ fn space_project_and_continuous_process_use_same_project_rate() {
     order(&mut s, c, Production::Project("test_process".into()));
     neutral(&mut s);
     let normal = query::city_yields(&s.rules, &s.game, c);
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     let enhanced = query::city_yields(&s.rules, &s.game, c);
     assert_eq!(enhanced.production, 0);
     assert!(enhanced.gold > normal.gold);
@@ -472,11 +464,16 @@ fn digital_amenities_and_culture_share_operational_specialty_count() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
     let normal_amenities = query::amenities(&s.rules, &s.game, c);
-    adopt(&mut s, "digital_democracy");
+    adopt(&mut s, GovernmentKind::DigitalDemocracy);
     assert_eq!(query::amenities(&s.rules, &s.game, c), normal_amenities + 2);
     let mut rules = (*s.rules).clone();
-    rules.governments.get_mut("neutral").unwrap().modifiers =
-        rules.governments["digital_democracy"].modifiers.clone();
+    rules
+        .governments
+        .get_mut(GovernmentKind::Theocracy)
+        .unwrap()
+        .modifiers = rules.governments[GovernmentKind::DigitalDemocracy]
+        .modifiers
+        .clone();
     s.rules = Arc::new(rules);
     for (n, key) in [
         DistrictKind::Campus,
@@ -507,7 +504,7 @@ fn digital_amenities_and_culture_share_operational_specialty_count() {
         d.construction = production::ConstructionStatus::Complete;
     }
     let base = query::city_yields(&s.rules, &s.game, c).culture;
-    adopt(&mut s, "digital_democracy");
+    adopt(&mut s, GovernmentKind::DigitalDemocracy);
     assert_eq!(
         ordinary_content::specialty_district_count(&s.rules, &s.game, c),
         3
@@ -579,7 +576,7 @@ fn digital_unit_penalty_changes_real_attack() {
         .melee;
     let mut control = paired(&s);
     let city_strength = c6_sim::tactics::city_defense_strength(&s.rules, &s.game, c);
-    adopt(&mut s, "digital_democracy");
+    adopt(&mut s, GovernmentKind::DigitalDemocracy);
     assert_eq!(
         c6_sim::tactics::city_defense_strength(&s.rules, &s.game, c),
         city_strength
@@ -634,7 +631,7 @@ fn digital_combat_eligibility_excludes_documented_special_classes() {
         .iter()
         .map(|id| query::unit_stats(&s.rules, &s.game, *id).unwrap())
         .collect();
-    adopt(&mut s, "digital_democracy");
+    adopt(&mut s, GovernmentKind::DigitalDemocracy);
     for (i, id) in units.iter().enumerate() {
         let stats = query::unit_stats(&s.rules, &s.game, *id).unwrap();
         let penalty = if i < 4 { 3 } else { 0 };
@@ -667,7 +664,7 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
     neutral(&mut s);
     let baseline = query::city_yields(&s.rules, &s.game, c);
     let baseline_science = query::player_recurring_science(&s.rules, &s.game, PlayerId(0));
-    adopt(&mut s, "corporate_libertarianism");
+    adopt(&mut s, GovernmentKind::CorporateLibertarianism);
     let zero = query::city_yields(&s.rules, &s.game, c);
     assert_eq!(zero.production, baseline.production);
     // The government penalty applies to recurring empire Science after city output.
@@ -681,7 +678,7 @@ fn corporate_citywide_production_science_and_unique_operational_districts() {
     let campus = district(&mut s, c, p[2], DistrictKind::Campus);
     neutral(&mut s);
     let baseline = query::city_yields(&s.rules, &s.game, c);
-    adopt(&mut s, "corporate_libertarianism");
+    adopt(&mut s, GovernmentKind::CorporateLibertarianism);
     assert_eq!(
         query::city_yields(&s.rules, &s.game, c).production,
         scaled_city_production(baseline.production, 120)
@@ -749,7 +746,7 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
             pillaged: i == 2,
         });
     }
-    adopt(&mut s, "corporate_libertarianism");
+    adopt(&mut s, GovernmentKind::CorporateLibertarianism);
     let income = unit_economy::resource_income(&s.rules, &s.game, PlayerId(0));
     assert_eq!(income[&ResourceKind::Iron], 6);
     assert_eq!(income[&ResourceKind::Coal], 4);
@@ -846,14 +843,15 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .unwrap()
         .civics
         .insert("environmentalism".into());
-    adopt(&mut s, "synthetic_technocracy");
-    s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
+    s.game.players.get_mut(PlayerId(1)).unwrap().government =
+        Some(GovernmentKind::SyntheticTechnocracy);
     s.game
         .players
         .get_mut(PlayerId(1))
         .unwrap()
         .government_history = c6_sim::government::initial_history(
-        &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+        s.game.players.get_mut(PlayerId(1)).unwrap().government,
     );
     s.game
         .players
@@ -861,7 +859,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
         .unwrap()
         .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
         &s.rules,
-        &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+        s.game.players.get_mut(PlayerId(1)).unwrap().government,
     );
     s.game
         .players
@@ -882,7 +880,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
     let mut rules = (*s.rules).clone();
     rules
         .governments
-        .get_mut("synthetic_technocracy")
+        .get_mut(GovernmentKind::SyntheticTechnocracy)
         .unwrap()
         .abilities
         .tourism_percent = 0;
@@ -890,18 +888,17 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
     assert_eq!(i64::from(total) * 150, i64::from(full) * 140);
     for different in [false, true] {
         for borders in [false, true] {
-            s.game.players.get_mut(PlayerId(1)).unwrap().government = if different {
-                "democracy"
+            s.game.players.get_mut(PlayerId(1)).unwrap().government = Some(if different {
+                GovernmentKind::Democracy
             } else {
-                "synthetic_technocracy"
-            }
-            .into();
+                GovernmentKind::SyntheticTechnocracy
+            });
             s.game
                 .players
                 .get_mut(PlayerId(1))
                 .unwrap()
                 .government_history = c6_sim::government::initial_history(
-                &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+                s.game.players.get_mut(PlayerId(1)).unwrap().government,
             );
             s.game
                 .players
@@ -909,7 +906,7 @@ fn synthetic_tourism_applies_to_normal_and_adjacency_with_rival_modifiers() {
                 .unwrap()
                 .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
                 &s.rules,
-                &s.game.players.get_mut(PlayerId(1)).unwrap().government,
+                s.game.players.get_mut(PlayerId(1)).unwrap().government,
             );
             s.game.systems.diplomacy.treaties.clear();
             if borders {
@@ -950,14 +947,14 @@ fn grant_tourism_open_borders(game: &mut Game) {
 fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     let mut rules = (*s.rules).clone();
-    let mut custom = rules.governments["synthetic_technocracy"].clone();
+    let mut custom = rules.governments[GovernmentKind::SyntheticTechnocracy].clone();
     custom.requirements = Default::default();
     custom.abilities.power_per_city = 7;
     custom.abilities.project_production_percent = 41;
     custom.abilities.tourism_percent = -17;
-    rules.governments.insert("custom_government".into(), custom);
+    rules.governments.insert(GovernmentKind::Oligarchy, custom);
     s.rules = Arc::new(rules);
-    adopt(&mut s, "custom_government");
+    adopt(&mut s, GovernmentKind::Oligarchy);
     assert_eq!(
         environment::renewable_generation(&s.rules, &s.game, c).government,
         7
@@ -1011,7 +1008,7 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
     let mut changed = (*s.rules).clone();
     changed
         .governments
-        .get_mut("custom_government")
+        .get_mut(GovernmentKind::Oligarchy)
         .unwrap()
         .abilities = GovernmentAbilities::default();
     assert!(Simulator::from_snapshot_json(Arc::new(changed.clone()), &json).is_err());
@@ -1020,7 +1017,7 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
         environment::renewable_generation(&changed, &s.game, c).government,
         0
     );
-    changed.governments.remove("custom_government");
+    changed.governments.remove(GovernmentKind::Oligarchy);
     assert_eq!(query::production_yield(&changed, &s.game, c, 103), 103);
     assert_eq!(
         environment::renewable_generation(&changed, &s.game, c).government,
@@ -1033,8 +1030,6 @@ fn installed_capabilities_custom_removed_scaled_and_snapshot_rng_purity() {
         0
     );
 }
-
-
 
 #[test]
 fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
@@ -1050,12 +1045,12 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
         .entry(c)
         .or_default()
         .insert(culture::CityBonusKind::AdjacencyTourism, 1);
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     let rival = s.game.players.get_mut(PlayerId(1)).unwrap();
-    rival.government = "synthetic_technocracy".into();
-    rival.government_history = c6_sim::government::initial_history(&rival.government);
+    rival.government = Some(GovernmentKind::SyntheticTechnocracy);
+    rival.government_history = c6_sim::government::initial_history(rival.government);
     rival.last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&s.rules, &rival.government);
+        c6_sim::government::initial_tier_history(&s.rules, rival.government);
     grant_tourism_open_borders(&mut s.game);
     let foreign_plot = p[2];
     let foreign = s.game.cities.insert(City {
@@ -1105,7 +1100,7 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
     let mut unpenalized = (*s.rules).clone();
     unpenalized
         .governments
-        .get_mut("synthetic_technocracy")
+        .get_mut(GovernmentKind::SyntheticTechnocracy)
         .unwrap()
         .abilities
         .tourism_percent = 0;
@@ -1124,7 +1119,7 @@ fn government_return_suppresses_tier4_power_production_and_reopens_slots() {
         .unwrap()
         .technologies
         .insert("writing".into());
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     order(
         &mut s,
         c,
@@ -1136,8 +1131,8 @@ fn government_return_suppresses_tier4_power_production_and_reopens_slots() {
         environment::renewable_generation(&s.rules, &s.game, c).government,
         3
     );
-    adopt(&mut s, "digital_democracy");
-    adopt(&mut s, "synthetic_technocracy");
+    adopt(&mut s, GovernmentKind::DigitalDemocracy);
+    adopt(&mut s, GovernmentKind::SyntheticTechnocracy);
     assert_eq!(
         environment::renewable_generation(&s.rules, &s.game, c).government,
         0

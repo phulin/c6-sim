@@ -5,6 +5,7 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::GovernmentKind;
 
 use c6_sim::{
     Simulator,
@@ -64,7 +65,7 @@ fn fixture(rules: &Ruleset) -> Game {
             name: "Power fixture".into(),
             civilization: "rome".into(),
             leader: rules.civilizations["rome"].default_leader.as_str().into(),
-            government: "chiefdom".into(),
+            government: Some(GovernmentKind::Chiefdom),
             alive: true,
             era: Era::Future,
             space_race: SpaceRacePhase::Expedition(Expedition {

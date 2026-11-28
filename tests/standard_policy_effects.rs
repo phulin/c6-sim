@@ -20,10 +20,10 @@ fn simulator() -> Simulator {
     .unwrap();
     game.world.era = Era::Future;
     let p = game.players.get_mut(PlayerId(0)).unwrap();
-    p.government = "democracy".into();
-    p.government_history = c6_sim::government::initial_history(&p.government);
+    p.government = Some(GovernmentKind::Democracy);
+    p.government_history = c6_sim::government::initial_history(p.government);
     p.last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&rules, &p.government);
+        c6_sim::government::initial_tier_history(&rules, p.government);
     p.civics.extend(rules.civics.keys().cloned());
     p.civic_research.selected = None;
     Simulator { rules, game }
@@ -32,10 +32,10 @@ fn simulator() -> Simulator {
 fn slot(sim: &mut Simulator, keys: &[&str]) {
     let actor = PlayerId(0);
     // Each effect fixture intentionally uses a complete small wildcard government.
-    let government = sim.game.players.get(actor).unwrap().government.clone();
+    let government = sim.game.players.get(actor).unwrap().government.unwrap();
     let definition = Arc::make_mut(&mut sim.rules)
         .governments
-        .get_mut(government.as_str())
+        .get_mut(government)
         .unwrap();
     definition.military_slots = 0;
     definition.economic_slots = 0;

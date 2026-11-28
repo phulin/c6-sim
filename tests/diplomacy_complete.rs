@@ -256,7 +256,7 @@ fn grievance_decay_uses_the_offender_policy_and_established_ibrahim_and_holder_a
     holder.capital = Some(capital);
     holder.leader = "gorgo".into();
     let debtor = game.players.get_mut(offender).unwrap();
-    debtor.government = "democracy".into();
+    debtor.government = Some(GovernmentKind::Democracy);
     debtor.civics.insert("democracy".into());
     debtor.policies = ["cyber_warfare".into()].into_iter().collect();
     debtor.governors.push(Governor {

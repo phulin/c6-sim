@@ -39,9 +39,13 @@ fn rules() -> Ruleset {
             },
         );
     }
-    for key in ["gov_a", "gov_b", "gov_c"] {
+    for key in [
+        GovernmentKind::MerchantRepublic,
+        GovernmentKind::Monarchy,
+        GovernmentKind::Theocracy,
+    ] {
         r.governments.insert(
-            key.into(),
+            key,
             GovernmentDef {
                 military_slots: 1,
                 economic_slots: 1,
@@ -99,16 +103,18 @@ fn adoption_is_free_through_a_policy_repair_but_locks_out_a_second_change() {
     let amount = 50_000;
     s.game.players.get_mut(A).unwrap().gold.set_cents(amount);
     assert_eq!(quote(&s, Kind::Government).gold_cost, 0);
-    s.execute(A, government_order("gov_a")).unwrap();
+    s.execute(A, government_order(GovernmentKind::MerchantRepublic))
+        .unwrap();
     assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
     assert!(government::configuration_quote(&s.rules, &s.game, A, Kind::Government).is_err());
-    reject_pure(&mut s, government_order("gov_b"));
+    reject_pure(&mut s, government_order(GovernmentKind::Monarchy));
     set(&mut s, &["m1", "e1"]);
     assert_eq!(s.game.players.get(A).unwrap().gold.cents(), amount);
     finish_round(&mut s);
     assert!(grant(&mut s, "foreign_trade", true));
     assert_eq!(quote(&s, Kind::Government).gold_cost, 0);
-    s.execute(A, government_order("gov_b")).unwrap();
+    s.execute(A, government_order(GovernmentKind::Monarchy))
+        .unwrap();
     assert_eq!(s.game.players.get(A).unwrap().gold.cents(), amount);
 }
 
@@ -117,10 +123,13 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
     use ordinary_content::PolicyEffect;
 
     let mut r = rules();
-    let old = r.governments.get_mut("chiefdom").unwrap();
+    let old = r.governments.get_mut(GovernmentKind::Chiefdom).unwrap();
     old.military_slots = 3;
     old.wildcard_slots = 1;
-    r.governments.get_mut("gov_a").unwrap().wildcard_slots = 3;
+    r.governments
+        .get_mut(GovernmentKind::MerchantRepublic)
+        .unwrap()
+        .wildcard_slots = 3;
     r.policies.get_mut("m2").unwrap().requirements.civic = Some("craftsmanship".into());
     let mut m3 = r.policies["m2"].clone();
     m3.effects.push(PolicyEffect::NoSettlers);
@@ -140,7 +149,7 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
     s.execute(
         A,
         Command::SetGovernment {
-            government: "gov_a".into(),
+            government: GovernmentKind::MerchantRepublic,
         },
     )
     .unwrap();
@@ -199,7 +208,7 @@ fn adoption_visits_base_slots_before_a_leader_slot_grant() {
     s.execute(
         A,
         Command::SetGovernment {
-            government: "gov_a".into(),
+            government: GovernmentKind::MerchantRepublic,
         },
     )
     .unwrap();
@@ -219,7 +228,7 @@ fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert_eq!(snapshot, s.snapshot_json().unwrap());
     assert_eq!(quote(&s, Kind::Government).gold_cost, 0);
-    let adopt = government_order("gov_a");
+    let adopt = government_order(GovernmentKind::MerchantRepublic);
     assert!(
         s.player_view()
             .unwrap()
@@ -419,7 +428,7 @@ fn configuration_quotes_complete_families_and_zero_catalog_do_not_deadlock() {
     assert_eq!(policies.maximum_cards, 2);
     assert_eq!(policies.quote, quote(&s, Kind::Policies));
     assert_eq!(
-        view.government_option("gov_a"),
+        view.government_option(GovernmentKind::MerchantRepublic),
         Some(quote(&s, Kind::Government)),
     );
     let space = view.action_space().unwrap();
@@ -502,7 +511,7 @@ fn advertised_configuration_follows_authoritative_obligation_priorities() {
         city,
         disposition: CaptureDisposition::Keep,
     });
-    let government = government_order("gov_a");
+    let government = government_order(GovernmentKind::MerchantRepublic);
     let research = Command::ChooseResearch {
         technology: "mining".into(),
     };
@@ -532,8 +541,16 @@ fn advertised_configuration_follows_authoritative_obligation_priorities() {
 fn end_turn_expires_old_opportunity_and_incoming_completion_opens_new_one() {
     use c6_sim::research::{self, ResearchKind};
     let mut r = rules();
-    r.governments.get_mut("gov_a").unwrap().requirements.civic = Some("foreign_trade".into());
-    r.governments.get_mut("gov_b").unwrap().requirements.civic = Some("craftsmanship".into());
+    r.governments
+        .get_mut(GovernmentKind::MerchantRepublic)
+        .unwrap()
+        .requirements
+        .civic = Some("foreign_trade".into());
+    r.governments
+        .get_mut(GovernmentKind::Monarchy)
+        .unwrap()
+        .requirements
+        .civic = Some("craftsmanship".into());
     let mut s = fixture(r);
     found_city(&mut s);
     grant(&mut s, "code_of_laws", true);
@@ -542,7 +559,15 @@ fn end_turn_expires_old_opportunity_and_incoming_completion_opens_new_one() {
     ready_end(&mut s, A);
     finish_round(&mut s);
     assert!(!s.game.players.get(A).unwrap().free_configuration);
-    assert!(government::government_configuration_quote(&s.rules, &s.game, A, "gov_a").is_err());
+    assert!(
+        government::government_configuration_quote(
+            &s.rules,
+            &s.game,
+            A,
+            GovernmentKind::MerchantRepublic
+        )
+        .is_err()
+    );
 
     let cost =
         research::full_cost(&s.rules, &s.game, ResearchKind::Civic, "craftsmanship").unwrap();
@@ -563,7 +588,7 @@ fn end_turn_expires_old_opportunity_and_incoming_completion_opens_new_one() {
             .contains("craftsmanship")
     );
     assert!(s.game.players.get(A).unwrap().free_configuration);
-    for destination in ["gov_a", "gov_b"] {
+    for destination in [GovernmentKind::MerchantRepublic, GovernmentKind::Monarchy] {
         assert_eq!(
             government::government_configuration_quote(&s.rules, &s.game, A, destination)
                 .unwrap()
@@ -745,7 +770,7 @@ fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
     s.execute(
         A,
         Command::SetGovernment {
-            government: "oligarchy".into(),
+            government: GovernmentKind::Oligarchy,
         },
     )
     .unwrap();
@@ -866,7 +891,7 @@ fn slot_wonder_rules() -> Ruleset {
         );
     }
     r.governments
-        .insert("gov_a".into(), GovernmentDef::default());
+        .insert(GovernmentKind::MerchantRepublic, GovernmentDef::default());
     for key in [
         WonderKind::Alhambra,
         WonderKind::BigBen,
@@ -969,7 +994,7 @@ fn repeated_wildcard_detach_removes_the_first_record_and_survives_replay() {
         sim.execute(
             A,
             Command::SetGovernment {
-                government: "gov_a".into(),
+                government: GovernmentKind::MerchantRepublic,
             },
         )
         .unwrap();
@@ -1034,7 +1059,7 @@ fn multi_wonder_transfer_uses_buildings_registration_order_for_policy_carry() {
     s.execute(
         A,
         Command::SetGovernment {
-            government: "gov_a".into(),
+            government: GovernmentKind::MerchantRepublic,
         },
     )
     .unwrap();
@@ -1100,7 +1125,7 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     grant(&mut s, "code_of_laws", true);
     for (_, p) in s.game.players.iter_mut() {
         p.civics.insert("political_philosophy".into());
-        p.government = "oligarchy".into();
+        p.government = Some(GovernmentKind::Oligarchy);
         p.diplomatic_favor = 1000;
     }
     set(&mut s, &["m1", "m2", "e1", "e2"]);
@@ -1117,7 +1142,7 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
         let vote = C::Vote {
             agenda: 0,
             side: Side::A,
-            target: Target::Government("oligarchy".into()),
+            target: Target::Government(GovernmentKind::Oligarchy),
             votes: 1,
         };
         c::validate(&s.rules, &s.game, actor, &vote).unwrap();
@@ -1244,7 +1269,7 @@ fn policy_diagnostics_keep_owned_custom_reasons_and_anarchy_precedence() {
     s.execute(
         A,
         Command::SetGovernment {
-            government: "gov_a".into(),
+            government: GovernmentKind::MerchantRepublic,
         },
     )
     .unwrap();
@@ -1252,7 +1277,7 @@ fn policy_diagnostics_keep_owned_custom_reasons_and_anarchy_precedence() {
     s.execute(
         A,
         Command::SetGovernment {
-            government: "chiefdom".into(),
+            government: GovernmentKind::Chiefdom,
         },
     )
     .unwrap();
@@ -1274,7 +1299,7 @@ fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
         .filter_map(|command| match command {
             Command::SetGovernment { government } => {
                 let quote =
-                    government::government_configuration_quote(&s.rules, &s.game, A, &government)
+                    government::government_configuration_quote(&s.rules, &s.game, A, government)
                         .unwrap();
                 Some((government, quote))
             }
@@ -1282,16 +1307,8 @@ fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
         })
         .collect::<Vec<_>>();
     assert_eq!(view.government_options(), advertised);
-    for government in s
-        .rules
-        .governments
-        .keys()
-        .map(String::as_str)
-        .chain(["missing"])
-    {
-        let command = Command::SetGovernment {
-            government: government.into(),
-        };
+    for &government in GovernmentKind::ALL {
+        let command = Command::SetGovernment { government };
         let selectable = space.contains(&command);
         assert_eq!(view.allows(&command).unwrap(), selectable, "{command:?}");
         assert_eq!(s.validate(A, &command).is_ok(), selectable, "{command:?}");
@@ -1299,7 +1316,7 @@ fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
             view.government_option(government).as_ref(),
             advertised
                 .iter()
-                .find_map(|(key, quote)| (key == government).then_some(quote)),
+                .find_map(|(key, quote)| (*key == government).then_some(quote)),
             "{command:?}"
         );
     }
@@ -1363,9 +1380,11 @@ fn scoped_configuration_choices_match_action_space_across_free_paid_and_anarchy(
     assert_eq!(replacement.quote, quote(&s, Kind::Policies));
     assert_eq!(replacement.quote.gold_cost, 0);
     set(&mut s, &["m2", "e1"]);
-    s.execute(A, government_order("gov_a")).unwrap();
+    s.execute(A, government_order(GovernmentKind::MerchantRepublic))
+        .unwrap();
     s.game.turn += 1;
-    s.execute(A, government_order("chiefdom")).unwrap();
+    s.execute(A, government_order(GovernmentKind::Chiefdom))
+        .unwrap();
     assert!(s.game.players.get(A).unwrap().in_anarchy());
     assert!(assert_configuration_choices(&s).is_none());
     assert!(s.player_view().unwrap().government_options().is_empty());
@@ -1381,10 +1400,8 @@ fn stock_configuration_fixture() -> Simulator {
     s
 }
 
-fn government_order(key: &str) -> Command {
-    Command::SetGovernment {
-        government: key.into(),
-    }
+fn government_order(key: GovernmentKind) -> Command {
+    Command::SetGovernment { government: key }
 }
 
 fn first_policy_order(s: &Simulator) -> Command {
@@ -1419,20 +1436,21 @@ fn stock_first_adoption_and_idle_civic_access_are_distinct() {
     let mut s = stock_configuration_fixture();
     let p = s.game.players.get_mut(A).unwrap();
     p.free_configuration = false;
-    p.government.clear();
+    p.government = None;
     p.government_history.clear();
     let snapshot = s.snapshot_json().unwrap();
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert_eq!(s.game.players.get(A).unwrap().active_government(), None);
-    s.execute(A, government_order("chiefdom")).unwrap();
+    s.execute(A, government_order(GovernmentKind::Chiefdom))
+        .unwrap();
     assert_eq!(
         s.game.players.get(A).unwrap().active_government(),
-        Some("chiefdom")
+        Some(GovernmentKind::Chiefdom)
     );
     assert!(!s.game.players.get(A).unwrap().free_configuration);
     let fill = first_policy_order(&s);
     s.execute(A, fill).unwrap();
-    reject_pure(&mut s, government_order("autocracy"));
+    reject_pure(&mut s, government_order(GovernmentKind::Autocracy));
 
     s.execute(A, Command::EndTurn).unwrap();
     s.game.players.get_mut(A).unwrap().civic_research.selected = None;
@@ -1442,7 +1460,7 @@ fn stock_first_adoption_and_idle_civic_access_are_distinct() {
     assert!(
         s.player_view()
             .unwrap()
-            .government_option("autocracy")
+            .government_option(GovernmentKind::Autocracy)
             .is_some()
     );
 }
@@ -1458,7 +1476,9 @@ fn stock_legacy_snapshot_uses_its_civic_unlock_for_old_destinations() {
         serde_json::json!(["autocracy"]);
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &old.to_string()).unwrap();
     reject_pure(&mut restored, Command::UnlockPolicies);
-    restored.execute(A, government_order("oligarchy")).unwrap();
+    restored
+        .execute(A, government_order(GovernmentKind::Oligarchy))
+        .unwrap();
     assert!(restored.game.players.get(A).unwrap().free_configuration);
 }
 

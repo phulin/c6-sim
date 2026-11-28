@@ -1,6 +1,7 @@
 //! Tourism uses hundredths, with independent lifetime pressure and Q8 carry per opponent.
 use super::*;
 use crate::congress::{WorkTourismEffect, work_tourism_effect};
+use crate::model::GovernmentKind;
 use crate::model::ImprovementKind;
 
 use crate::hex::Board;
@@ -800,18 +801,18 @@ fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: 
             .map(|(_, percent)| i64::from(percent))
             .sum::<i64>()
 }
-fn advanced_government(k: &str) -> bool {
+fn advanced_government(k: GovernmentKind) -> bool {
     matches!(
         k,
-        "democracy"
-            | "fascism"
-            | "communism"
-            | "digital_democracy"
-            | "synthetic_technocracy"
-            | "corporate_libertarianism"
+        GovernmentKind::Democracy
+            | GovernmentKind::Fascism
+            | GovernmentKind::Communism
+            | GovernmentKind::DigitalDemocracy
+            | GovernmentKind::SyntheticTechnocracy
+            | GovernmentKind::CorporateLibertarianism
     )
 }
-pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
+pub fn government_tourism_percent(a: GovernmentKind, b: GovernmentKind) -> i32 {
     if a == b {
         0
     } else {
@@ -824,12 +825,13 @@ pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
 }
 
 fn rival_government_tourism_percent(rules: &Ruleset, source: &Player, target: &Player) -> i32 {
-    if !rules.governments.contains_key(source.government.as_str())
-        || !rules.governments.contains_key(target.government.as_str())
-    {
+    let (Some(source), Some(target)) = (source.government, target.government) else {
+        return 0;
+    };
+    if !rules.governments.contains_key(source) || !rules.governments.contains_key(target) {
         return 0;
     }
-    government_tourism_percent(&source.government, &target.government)
+    government_tourism_percent(source, target)
 }
 
 pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {

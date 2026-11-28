@@ -1,106 +1,95 @@
-//! Dense government identities scoped to an installed ruleset.
-use super::{Ruleset, rule_keys::rule_kind};
-use crate::ids::Id;
-use std::{
-    borrow::Borrow,
-    sync::{Arc, OnceLock},
-};
+//! Stock government identities.
+use super::stock_kinds::stock_kind;
 
-// These lexical positions also index the compact stock adoption history.
-pub(crate) const STOCK_NAMES: [&str; 13] = [
-    "autocracy",
-    "chiefdom",
-    "classical_republic",
-    "communism",
-    "corporate_libertarianism",
-    "democracy",
-    "digital_democracy",
-    "fascism",
-    "merchant_republic",
-    "monarchy",
-    "oligarchy",
-    "synthetic_technocracy",
-    "theocracy",
-];
-static STOCK_CATALOG: OnceLock<Arc<GovernmentNames>> = OnceLock::new();
-
-rule_kind!(
-    /// A government's stable ruleset key.
-    GovernmentKind,
-    GovernmentTypeId,
-    GovernmentNames
+stock_kind!(
+    /// A stock government.
+    GovernmentKind, "government" {
+        Autocracy = "autocracy",
+        Chiefdom = "chiefdom",
+        ClassicalRepublic = "classical_republic",
+        Communism = "communism",
+        CorporateLibertarianism = "corporate_libertarianism",
+        Democracy = "democracy",
+        DigitalDemocracy = "digital_democracy",
+        Fascism = "fascism",
+        MerchantRepublic = "merchant_republic",
+        Monarchy = "monarchy",
+        Oligarchy = "oligarchy",
+        SyntheticTechnocracy = "synthetic_technocracy",
+        Theocracy = "theocracy",
+    }
 );
 
-impl Borrow<str> for GovernmentKind {
-    fn borrow(&self) -> &str {
-        self.as_str()
-    }
-}
+/// Preserve the empty key written by older snapshots for factions without a government.
+pub(crate) mod optional_government_key {
+    use super::GovernmentKind;
+    use serde::{Deserialize, Deserializer, Serializer};
 
-impl PartialEq<str> for GovernmentKind {
-    fn eq(&self, other: &str) -> bool {
-        self.as_str() == other
-    }
-}
-
-impl GovernmentKind {
-    pub fn clear(&mut self) {
-        *self = Self::default();
+    pub(crate) fn serialize<S: Serializer>(
+        kind: &Option<GovernmentKind>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(kind.map_or("", GovernmentKind::as_str))
     }
 
-    pub(crate) fn in_catalog(key: &str, names: Option<&Arc<GovernmentNames>>) -> Self {
-        names
-            .and_then(|names| names.resolve(key).map(|id| Self(names.bound_key(id))))
-            .unwrap_or_else(|| key.into())
-    }
-
-    pub(crate) fn stock_index(&self) -> Option<usize> {
-        self.0.bound_id(STOCK_CATALOG.get()?).map(Id::index)
-    }
-
-    pub(crate) fn needs_binding(&self, names: &Arc<GovernmentNames>) -> bool {
-        match &self.0 {
-            super::rule_keys::RuleKey::Bound { .. } => self.0.bound_id(names).is_none(),
-            _ => names.resolve(self.as_str()).is_some(),
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<GovernmentKind>, D::Error> {
+        let key = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        if key.is_empty() {
+            Ok(None)
+        } else {
+            key.parse().map(Some).map_err(serde::de::Error::custom)
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn bound_id(&self, names: &Arc<GovernmentNames>) -> Option<GovernmentTypeId> {
-        self.0.bound_id(names)
-    }
-}
-
-impl GovernmentNames {
-    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        if rules.governments.keys().map(String::as_str).eq(STOCK_NAMES) {
-            return Arc::clone(STOCK_CATALOG.get_or_init(|| {
-                Self::from_keys(STOCK_NAMES.into_iter().map(String::from).collect())
-            }));
-        }
-        Self::from_map(&rules.governments)
-    }
-
-    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.matches_map(&rules.governments)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::GovernmentKind::{self, Autocracy, Chiefdom, Oligarchy};
     use crate::{
         Command, Simulator,
-        rules::GovernmentDef,
+        rules::{GovernmentDef, Ruleset},
         setup::{GameConfig, new_game},
     };
+    use std::sync::Arc;
 
     #[test]
-    fn managed_government_transitions_rebind_named_snapshots_and_edited_catalogs() {
-        const AUTHORED: &str = "custom_government";
+    fn stock_government_keys_roundtrip_in_lexical_order() {
+        let rules = Ruleset::stock();
+        assert!(
+            rules
+                .governments
+                .keys()
+                .eq(GovernmentKind::ALL.iter().copied())
+        );
+        let keys = GovernmentKind::ALL
+            .iter()
+            .map(|kind| kind.as_str())
+            .collect::<Vec<_>>();
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+
+        let encoded = serde_json::to_string(&rules).unwrap();
+        let restored: Ruleset = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(serde_json::to_string(&restored).unwrap(), encoded);
+        assert!(serde_json::from_str::<GovernmentKind>(r#""unknown_government""#).is_err());
+
+        let json = r#"{"SetGovernment":{"government":"autocracy"}}"#;
+        let command: Command = serde_json::from_str(json).unwrap();
+        assert!(matches!(
+            command,
+            Command::SetGovernment {
+                government: Autocracy
+            }
+        ));
+        assert_eq!(serde_json::to_string(&command).unwrap(), json);
+    }
+
+    #[test]
+    fn adoption_keeps_stock_identity_across_edited_rules_and_legacy_snapshots() {
         let mut rules = Ruleset::stock();
         rules.governments.insert(
-            AUTHORED.into(),
+            Oligarchy,
             GovernmentDef {
                 tier: 1,
                 ..Default::default()
@@ -108,9 +97,8 @@ mod tests {
         );
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let actor = game.active_player;
-        let names = game.systems.government_names.as_ref().unwrap();
         let player = game.players.get_mut(actor).unwrap();
-        assert_eq!(player.government.bound_id(names), names.resolve("chiefdom"));
+        assert_eq!(player.government, Some(Chiefdom));
         player.free_configuration = true;
 
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -118,50 +106,54 @@ mod tests {
             .execute(
                 actor,
                 Command::SetGovernment {
-                    government: AUTHORED.into(),
+                    government: Oligarchy,
                 },
             )
             .unwrap();
-        let old_names = Arc::clone(sim.game.systems.government_names.as_ref().unwrap());
-        let old_kind = sim.game.players.get(actor).unwrap().government.clone();
-        assert_eq!(old_kind.bound_id(&old_names), old_names.resolve(AUTHORED));
-        let player = serde_json::to_value(sim.game.players.get(actor).unwrap()).unwrap();
-        assert_eq!(player["government"], AUTHORED);
+
+        let player = sim.game.players.get(actor).unwrap();
+        let player_json = serde_json::to_value(player).unwrap();
+        assert_eq!(player_json["government"], "oligarchy");
         assert_eq!(
-            player["government_history"],
-            serde_json::json!({"chiefdom": 1, "custom_government": 1})
+            player_json["government_history"],
+            serde_json::json!({"chiefdom": 1, "oligarchy": 1})
         );
         assert_eq!(
-            player["last_adopted_government_by_tier"],
-            serde_json::json!({"1": AUTHORED})
+            player_json["last_adopted_government_by_tier"],
+            serde_json::json!({"1": "oligarchy"})
         );
 
         let snapshot = sim.snapshot_json().unwrap();
         let mut restored =
             Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
         assert_eq!(restored.snapshot_json().unwrap(), snapshot);
-        let names = restored.game.systems.government_names.as_ref().unwrap();
-        let player = restored.game.players.get(actor).unwrap();
-        assert_eq!(player.government.bound_id(names), names.resolve(AUTHORED));
-        assert_eq!(
-            player.last_adopted_government_by_tier[&1].bound_id(names),
-            names.resolve(AUTHORED)
-        );
 
         Arc::make_mut(&mut restored.rules)
             .governments
-            .insert("aaa_new_government".into(), GovernmentDef::default());
+            .remove(Autocracy);
         drop(restored.decision_session());
-        let names = restored.game.systems.government_names.as_ref().unwrap();
         let player = restored.game.players.get(actor).unwrap();
-        assert_ne!(names.resolve(AUTHORED), old_names.resolve(AUTHORED));
-        assert_eq!(old_kind.bound_id(names), None);
-        assert_eq!(player.government, old_kind);
-        assert_eq!(player.government.bound_id(names), names.resolve(AUTHORED));
-        assert_eq!(
-            player.last_adopted_government_by_tier[&1].bound_id(names),
-            names.resolve(AUTHORED)
+        assert_eq!(player.government, Some(Oligarchy));
+        assert_eq!(player.last_adopted_government_by_tier[&1], Oligarchy);
+        assert_eq!(player.government_history[Oligarchy], 1);
+        assert!(
+            restored
+                .validate(
+                    actor,
+                    &Command::SetGovernment {
+                        government: Autocracy
+                    }
+                )
+                .is_err()
         );
-        assert_eq!(player.government_history[AUTHORED], 1);
+    }
+
+    #[test]
+    fn governmentless_player_uses_legacy_empty_key() {
+        let player = crate::model::Player::default();
+        let encoded = serde_json::to_value(player).unwrap();
+        assert_eq!(encoded["government"], "");
+        let restored: crate::model::Player = serde_json::from_value(encoded).unwrap();
+        assert_eq!(restored.government, None);
     }
 }

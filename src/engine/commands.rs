@@ -1,4 +1,5 @@
 use crate::ids::{CityId, DistrictId, PlayerId, PlotId, UnitId};
+use crate::model::GovernmentKind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,7 +146,7 @@ pub enum Command {
         focus: CitizenFocus,
     },
     SetGovernment {
-        government: String,
+        government: GovernmentKind,
     },
     UnlockPolicies,
     SetPolicies {

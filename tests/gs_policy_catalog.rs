@@ -2,6 +2,7 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::action_space::resolves;
+use c6_sim::model::GovernmentKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     culture::{self, Class, Payment},
@@ -115,7 +116,7 @@ fn military_organization_grants_actual_great_general_movement() {
     let mut rules = Ruleset::stock();
     rules
         .governments
-        .get_mut("chiefdom")
+        .get_mut(GovernmentKind::Chiefdom)
         .unwrap()
         .wildcard_slots = 1;
     let mut s = fixture(rules);
@@ -251,7 +252,7 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     let mut rules = Ruleset::stock();
     rules
         .governments
-        .get_mut("chiefdom")
+        .get_mut(GovernmentKind::Chiefdom)
         .unwrap()
         .wildcard_slots = 1;
     let mut s = fixture(rules);

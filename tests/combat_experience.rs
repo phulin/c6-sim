@@ -46,10 +46,10 @@ fn fixture_with_speed(
         p.visible.extend((0..len).map(|i| PlotId(i as u32)));
         p.leader = "trajan".into();
         p.civilization = "rome".into();
-        p.government = "oligarchy".into();
-        p.government_history = c6_sim::government::initial_history(&p.government);
+        p.government = Some(GovernmentKind::Oligarchy);
+        p.government_history = c6_sim::government::initial_history(p.government);
         p.last_adopted_government_by_tier =
-            c6_sim::government::initial_tier_history(&r, &p.government);
+            c6_sim::government::initial_tier_history(&r, p.government);
     }
     if caesar {
         g.players.get_mut(PlayerId(0)).unwrap().leader = "julius_caesar".into();
@@ -189,7 +189,7 @@ fn ordinary_unit_combat_experience_uses_the_selected_uninjured_strengths() {
             .or_default()
             .formation = defender_formation;
         for (owner, id) in [(PlayerId(0), attacker), (PlayerId(1), defender)] {
-            g.players.get_mut(owner).unwrap().government = "chiefdom".into();
+            g.players.get_mut(owner).unwrap().government = Some(GovernmentKind::Chiefdom);
             g.units.get_mut(id).unwrap().training_experience_percent = 0;
             g.systems
                 .culture

@@ -448,7 +448,8 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
         require(
             crate::government::can_lack_government(rules, p)
-                || rules.governments.contains_key(p.government.as_str()),
+                || p.government
+                    .is_some_and(|kind| rules.governments.contains_key(kind)),
             "unknown player government",
         )?;
         crate::government::validate(rules, p, game.turn)?;
@@ -1654,7 +1655,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         rules.units.contains_key("settler")
             && rules.units.contains_key("warrior")
             && rules.districts.contains_key(DistrictKind::CityCenter)
-            && rules.governments.contains_key("chiefdom"),
+            && rules
+                .governments
+                .contains_key(crate::model::GovernmentKind::Chiefdom),
         "rules missing required starting definitions",
     )?;
     crate::research::layout::validate_config(rules)?;
@@ -1837,7 +1840,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             "invalid resource harvest definition",
         )?;
     }
-    for (key, d) in &rules.governments {
+    for (key, d) in rules.governments.iter() {
         require(d.tier <= 4, "government tier outside 0–4")?;
         let a = &d.abilities;
         require(

@@ -684,17 +684,17 @@ fn influence_quote_and_settlement_cover_all_government_tiers_and_speeds() {
     let rules = std::sync::Arc::new(rules);
     let actor = PlayerId(0);
     for (government, gain, standard_threshold, envoys) in [
-        ("chiefdom", 100, 100, 1),
-        ("classical_republic", 300, 100, 1),
-        ("merchant_republic", 500, 150, 2),
-        ("democracy", 700, 200, 3),
-        ("digital_democracy", 900, 250, 4),
+        (GovernmentKind::Chiefdom, 100, 100, 1),
+        (GovernmentKind::ClassicalRepublic, 300, 100, 1),
+        (GovernmentKind::MerchantRepublic, 500, 150, 2),
+        (GovernmentKind::Democracy, 700, 200, 3),
+        (GovernmentKind::DigitalDemocracy, 900, 250, 4),
     ] {
         for (saved_speed, percent) in [(50, 50), (67, 67), (0, 100), (150, 150), (300, 300)] {
             let mut game = game.clone();
             game.systems.environment.speed_percent = saved_speed;
             let player = game.players.get_mut(actor).unwrap();
-            player.government = government.into();
+            player.government = Some(government);
             player.unassigned_envoys = 0;
             let threshold = standard_threshold * percent;
             let bank = threshold - gain as i32 - 1;
@@ -1087,26 +1087,29 @@ fn final_city_loss_clears_envoys_and_liberation_restores_era_suzerainty() {
 }
 
 #[test]
-fn renamed_governments_use_their_installed_influence_tier() {
+fn customized_governments_use_their_installed_influence_tier() {
     for stock in [
-        "chiefdom",
-        "classical_republic",
-        "monarchy",
-        "democracy",
-        "digital_democracy",
+        GovernmentKind::Chiefdom,
+        GovernmentKind::ClassicalRepublic,
+        GovernmentKind::Monarchy,
+        GovernmentKind::Democracy,
+        GovernmentKind::DigitalDemocracy,
     ] {
         let (mut rules, game, _) = fixture();
         rules
             .governments
-            .insert("renamed".into(), rules.governments[stock].clone());
+            .insert(GovernmentKind::Theocracy, rules.governments[stock].clone());
         let mut control = game.clone();
         let mut renamed = game;
-        for (game, key) in [(&mut control, stock), (&mut renamed, "renamed")] {
+        for (game, key) in [
+            (&mut control, stock),
+            (&mut renamed, GovernmentKind::Theocracy),
+        ] {
             let p = game.players.get_mut(PlayerId(0)).unwrap();
-            p.government = key.into();
-            p.government_history = c6_sim::government::initial_history(key);
+            p.government = Some(key);
+            p.government_history = c6_sim::government::initial_history(Some(key));
             p.last_adopted_government_by_tier =
-                c6_sim::government::initial_tier_history(&rules, key);
+                c6_sim::government::initial_tier_history(&rules, Some(key));
             p.unassigned_envoys = 0;
             game.systems
                 .diplomacy

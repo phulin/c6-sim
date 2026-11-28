@@ -1,5 +1,6 @@
 //! External decisions from owned state and explicitly disclosed diplomatic facts.
 use super::*;
+use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
 use crate::{
     action_space::{
@@ -220,8 +221,12 @@ impl PeerFacts<'_> {
             CasusBelli::HolyWar if self.player.religion.is_none() => None,
             CasusBelli::Ideological
                 if !matches!(
-                    self.player.government.as_str(),
-                    "democracy" | "fascism" | "communism"
+                    self.player.government,
+                    Some(
+                        GovernmentKind::Democracy
+                            | GovernmentKind::Fascism
+                            | GovernmentKind::Communism
+                    )
                 ) =>
             {
                 None

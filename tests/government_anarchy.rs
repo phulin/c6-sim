@@ -20,9 +20,9 @@ fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
     r.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
     r.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     r.governments
-        .insert("test_a".into(), GovernmentDef::default());
+        .insert(GovernmentKind::Autocracy, GovernmentDef::default());
     r.governments
-        .insert("test_b".into(), GovernmentDef::default());
+        .insert(GovernmentKind::Oligarchy, GovernmentDef::default());
     r.projects.insert(
         "test_project".into(),
         ProjectDef {
@@ -62,16 +62,14 @@ fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
     .unwrap();
     (s, city)
 }
-fn adopt(s: &mut Simulator, key: &str) {
+fn adopt(s: &mut Simulator, key: GovernmentKind) {
     // Fixture adoptions build the comparison state without settling a world turn.
     let player = s.game.players.get_mut(s.game.active_player).unwrap();
     player.free_configuration = true;
     player.last_government_adoption_turn = None;
     s.execute(
         s.game.active_player,
-        Command::SetGovernment {
-            government: key.into(),
-        },
+        Command::SetGovernment { government: key },
     )
     .unwrap();
 }
@@ -80,8 +78,8 @@ fn end(s: &mut Simulator) {
     crate::end_free_cities_turn_if_active(s);
 }
 fn return_chiefdom(s: &mut Simulator) {
-    adopt(s, "test_a");
-    adopt(s, "chiefdom");
+    adopt(s, GovernmentKind::Autocracy);
+    adopt(s, GovernmentKind::Chiefdom);
 }
 
 #[test]
@@ -226,14 +224,18 @@ fn founding_fathers_favor_uses_effective_slots_during_anarchy() {
     let actor = PlayerId(0);
     s.game.players.get_mut(actor).unwrap().civilization = "america".into();
     let mut rules = (*s.rules).clone();
-    rules.governments.get_mut("test_a").unwrap().wildcard_slots = 2;
     rules
         .governments
-        .get_mut("test_a")
+        .get_mut(GovernmentKind::Autocracy)
+        .unwrap()
+        .wildcard_slots = 2;
+    rules
+        .governments
+        .get_mut(GovernmentKind::Autocracy)
         .unwrap()
         .diplomatic_slots = 1;
     s.rules = Arc::new(rules);
-    adopt(&mut s, "test_a");
+    adopt(&mut s, GovernmentKind::Autocracy);
     let before = s.game.players.get(actor).unwrap().diplomatic_favor;
     let slots = ordinary_content::policy_slots(&s.rules, &s.game, actor).unwrap();
     end(&mut s);
@@ -242,8 +244,8 @@ fn founding_fathers_favor_uses_effective_slots_during_anarchy() {
         s.game.players.get(actor).unwrap().diplomatic_favor - before,
         (slots[2] + slots[3]) as i32
     );
-    adopt(&mut s, "test_b");
-    adopt(&mut s, "test_a");
+    adopt(&mut s, GovernmentKind::Oligarchy);
+    adopt(&mut s, GovernmentKind::Autocracy);
     let before = s.game.players.get(actor).unwrap().diplomatic_favor;
     end(&mut s);
     end(&mut s);

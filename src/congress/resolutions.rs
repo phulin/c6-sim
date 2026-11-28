@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::GovernmentKind;
 
 use crate::{
     espionage::Mission,
@@ -51,19 +52,19 @@ const DISTRICTS: [DistrictKind; 14] = [
     DistrictKind::DiplomaticQuarter,
     DistrictKind::Preserve,
 ];
-const GOVERNMENTS: [&str; 12] = [
-    "autocracy",
-    "oligarchy",
-    "classical_republic",
-    "monarchy",
-    "theocracy",
-    "merchant_republic",
-    "fascism",
-    "communism",
-    "democracy",
-    "corporate_libertarianism",
-    "digital_democracy",
-    "synthetic_technocracy",
+const GOVERNMENTS: [GovernmentKind; 12] = [
+    GovernmentKind::Autocracy,
+    GovernmentKind::Oligarchy,
+    GovernmentKind::ClassicalRepublic,
+    GovernmentKind::Monarchy,
+    GovernmentKind::Theocracy,
+    GovernmentKind::MerchantRepublic,
+    GovernmentKind::Fascism,
+    GovernmentKind::Communism,
+    GovernmentKind::Democracy,
+    GovernmentKind::CorporateLibertarianism,
+    GovernmentKind::DigitalDemocracy,
+    GovernmentKind::SyntheticTechnocracy,
 ];
 const PROJECTS: [&str; 10] = [
     SpaceProject::EarthSatellite.key(),
@@ -239,7 +240,7 @@ pub fn targets(rules: &Ruleset, game: &Game, resolution: Resolution) -> Vec<Targ
                     .get(*key)
                     .is_some_and(|g| g.wildcard_slots > 0)
             })
-            .map(|key| Target::Government(key.into()))
+            .map(Target::Government)
             .collect(),
         Resolution::Sovereignty => [
             CityStateType::Scientific,
@@ -395,7 +396,9 @@ pub(super) fn stored_target_valid(
         | (Resolution::HeritageOrganization, Target::Work(_))
         | (Resolution::TreatyOrganization | Resolution::Sovereignty, Target::CityState(_))
         | (Resolution::DeforestationTreaty, Target::Feature(_)) => true,
-        (Resolution::WorldIdeology, Target::Government(key)) => rules.governments.contains_key(key),
+        (Resolution::WorldIdeology, Target::Government(key)) => {
+            rules.governments.contains_key(*key)
+        }
         (Resolution::GlobalEnergyTreaty, Target::Building(key)) => {
             rules.buildings.contains_key(*key) && POWER_PLANTS.contains(key)
         }
@@ -738,7 +741,7 @@ mod tests {
             ),
             (
                 Resolution::WorldIdeology,
-                Target::Government,
+                (|key: String| Target::Government(key.parse().unwrap())) as fn(String) -> Target,
                 "autocracy oligarchy classical_republic monarchy theocracy merchant_republic \
                  fascism communism democracy corporate_libertarianism digital_democracy synthetic_technocracy",
             ),
@@ -1033,7 +1036,7 @@ mod tests {
             ),
             (
                 Resolution::WorldIdeology,
-                Target::Government("chiefdom".into()),
+                Target::Government(GovernmentKind::Chiefdom),
             ),
             (
                 Resolution::PublicWorks,

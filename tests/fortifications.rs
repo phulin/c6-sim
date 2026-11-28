@@ -2,6 +2,7 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -2885,20 +2886,18 @@ fn recovery_uses_project_modifiers_once_without_limes_building_bonus() {
     s.game.active_player = PlayerId(1);
     s.game.cities.get_mut(c).unwrap().outer_defense.damage = 30;
     let mut rules = (*s.rules).clone();
-    let mut gov = rules.governments["chiefdom"].clone();
+    let mut gov = rules.governments[GovernmentKind::Chiefdom].clone();
     gov.abilities.project_production_percent = 50;
     gov.requirements = Default::default();
-    rules
-        .governments
-        .insert("repair_test_government".into(), gov);
+    rules.governments.insert(GovernmentKind::Autocracy, gov);
     s.rules = std::sync::Arc::new(rules);
-    s.game.players.get_mut(PlayerId(1)).unwrap().government = "repair_test_government".into();
+    s.game.players.get_mut(PlayerId(1)).unwrap().government = Some(GovernmentKind::Autocracy);
     s.game
         .players
         .get_mut(PlayerId(1))
         .unwrap()
         .government_history
-        .insert("repair_test_government".into(), 1);
+        .insert(GovernmentKind::Autocracy, 1);
     s.execute(PlayerId(1), repair(c)).unwrap();
     assert_eq!(
         c6_sim::query::production_yield(&s.rules, &s.game, c, 100),
@@ -3114,7 +3113,7 @@ fn nonmajor_attacks_use_the_original_capital_claim_and_break_outer_defenses() {
                 alive: true,
                 civilization: "rome".into(),
                 leader: "trajan".into(),
-                government: "chiefdom".into(),
+                government: Some(GovernmentKind::Chiefdom),
                 ..Default::default()
             });
             transfer_city(&sim.rules, &mut sim.game, target, occupier).unwrap();
@@ -3189,7 +3188,7 @@ fn nonmajor_city_defeat_uses_founder_and_saved_owner_protections() {
             assert_eq!(
                 sim.game.players.insert(Player {
                     alive: true,
-                    government: "chiefdom".into(),
+                    government: Some(GovernmentKind::Chiefdom),
                     ..Default::default()
                 }),
                 previous,
@@ -3279,10 +3278,10 @@ fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_unit
             ..Default::default()
         };
         if kind == PlayerKind::CityState {
-            player.government = "chiefdom".into();
-            player.government_history = c6_sim::government::initial_history(&player.government);
+            player.government = Some(GovernmentKind::Chiefdom);
+            player.government_history = c6_sim::government::initial_history(player.government);
             player.last_adopted_government_by_tier =
-                c6_sim::government::initial_tier_history(&sim.rules, &player.government);
+                c6_sim::government::initial_tier_history(&sim.rules, player.government);
         }
         let id = sim.game.players.insert(player);
         c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, id);

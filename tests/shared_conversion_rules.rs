@@ -153,8 +153,8 @@ fn fez(rules: &Ruleset, g: &mut Game, owner: PlayerId) -> PlayerId {
         kind: PlayerKind::CityState,
         alive: true,
         civilization: "city_state".into(),
-        government: "chiefdom".into(),
-        government_history: c6_sim::government::initial_history("chiefdom"),
+        government: Some(GovernmentKind::Chiefdom),
+        government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         last_adopted_government_by_tier: Default::default(),
         ..Default::default()
     });

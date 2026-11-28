@@ -1,5 +1,6 @@
 use super::*;
 use crate::action_space::{InstallmentCommitment, Quantity, TermsBudget};
+use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2624,9 +2625,17 @@ fn validate_casus_belli(
                 && p.broken.is_some_and(|t| game.turn.saturating_sub(t) <= 30)
         }),
         CasusBelli::Ideological => {
-            ["democracy", "communism", "fascism"].contains(&p.government.as_str())
-                && ["democracy", "communism", "fascism"].contains(&q.government.as_str())
-                && p.government != q.government
+            matches!(
+                p.government,
+                Some(
+                    GovernmentKind::Democracy | GovernmentKind::Communism | GovernmentKind::Fascism
+                )
+            ) && matches!(
+                q.government,
+                Some(
+                    GovernmentKind::Democracy | GovernmentKind::Communism | GovernmentKind::Fascism
+                )
+            ) && p.government != q.government
         }
     };
     if eligible {

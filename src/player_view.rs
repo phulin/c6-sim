@@ -14,6 +14,7 @@ mod required_systems;
 mod space_race;
 mod tactics;
 mod trade;
+use crate::model::GovernmentKind;
 use crate::{
     MovementPoints,
     action_space::{
@@ -399,7 +400,7 @@ impl<'g> PlayerView<'g> {
             Command::PromoteUnit { .. } => Ok(false),
             Command::UpgradeUnit { unit } => Ok(self.upgrade_option(*unit).is_some()),
             Command::SetGovernment { government } => {
-                Ok(self.government_option(government).is_some())
+                Ok(self.government_option(*government).is_some())
             }
             Command::UnlockPolicies => Ok(self.policy_unlock_option().is_some()),
             Command::SetPolicies { policies } => Ok(self.can_configure_government()
@@ -504,7 +505,7 @@ impl<'g> PlayerView<'g> {
     }
 
     /// Selectable government changes and their Gold quotes, in government key order.
-    pub fn government_options(&self) -> Vec<(String, ConfigurationQuote)> {
+    pub fn government_options(&self) -> Vec<(GovernmentKind, ConfigurationQuote)> {
         if !self.can_configure_government() {
             return Vec::new();
         }
@@ -518,7 +519,7 @@ impl<'g> PlayerView<'g> {
     }
 
     /// The Gold quote for a selectable change to this government.
-    pub fn government_option(&self, government: &str) -> Option<ConfigurationQuote> {
+    pub fn government_option(&self, government: GovernmentKind) -> Option<ConfigurationQuote> {
         if !self.can_configure_government() {
             return None;
         }
@@ -1608,7 +1609,11 @@ mod tests {
         fn borrowed_trade_orders_apply_the_policy_barrier_for_unknown_government() {
             let mut f = TradeFixture::new();
             f.remember_destination();
-            f.sim.game.players.get_mut(f.actor).unwrap().government = "unknown_government".into();
+            let missing = GovernmentKind::Autocracy;
+            std::sync::Arc::make_mut(&mut f.sim.rules)
+                .governments
+                .remove(missing);
+            f.sim.game.players.get_mut(f.actor).unwrap().government = Some(missing);
             let view = f.sim.player_view().unwrap();
             assert!(
                 matches!(view.action_space(), Err(Error::Invalid(message)) if message == "unknown government")

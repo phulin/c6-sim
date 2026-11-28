@@ -940,7 +940,7 @@ fn snapshot_preserves_a_great_person_left_on_a_submerged_coast() {
 fn equip_great_person_movement_policies(sim: &mut Simulator, owner: PlayerId) {
     Arc::make_mut(&mut sim.rules)
         .governments
-        .get_mut("chiefdom")
+        .get_mut(GovernmentKind::Chiefdom)
         .unwrap()
         .wildcard_slots = 2;
     let player = sim.game.players.get_mut(owner).unwrap();

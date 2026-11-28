@@ -1,6 +1,6 @@
 //! Independent approximate public-reference government profile; no native parity claim.
-use c6_sim::model::DistrictKind;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::DistrictKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -27,7 +27,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
     rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
     // A control with no inherent yield, happiness, military or slot bonus.
     rules.governments.insert(
-        "neutral".into(),
+        GovernmentKind::Oligarchy,
         c6_sim::rules::GovernmentDef {
             economic_slots: 1,
             ..Default::default()
@@ -77,7 +77,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
     }
     (s, c, plots)
 }
-fn adopt(s: &mut Simulator, key: &str) {
+fn adopt(s: &mut Simulator, key: GovernmentKind) {
     let actor = s.game.active_player;
     let civic = s.rules.governments[key].requirements.civic.clone();
     if let Some(civic) = civic {
@@ -87,13 +87,8 @@ fn adopt(s: &mut Simulator, key: &str) {
     let player = s.game.players.get_mut(actor).unwrap();
     player.free_configuration = true;
     player.last_government_adoption_turn = None;
-    s.execute(
-        actor,
-        Command::SetGovernment {
-            government: key.into(),
-        },
-    )
-    .unwrap();
+    s.execute(actor, Command::SetGovernment { government: key })
+        .unwrap();
     configuration_fixture::repair(s, s.game.active_player);
 }
 fn district(s: &mut Simulator, city: CityId, plot: PlotId, kind: DistrictKind) -> DistrictId {
@@ -133,10 +128,10 @@ fn end(s: &mut Simulator) {
 fn neutral(s: &mut Simulator) {
     // Benefit comparisons install a fresh control fixture, not a historical return.
     let p = s.game.players.get_mut(s.game.active_player).unwrap();
-    p.government = "neutral".into();
-    p.government_history = c6_sim::government::initial_history("neutral");
+    p.government = Some(GovernmentKind::Oligarchy);
+    p.government_history = c6_sim::government::initial_history(Some(GovernmentKind::Oligarchy));
     p.last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&s.rules, "neutral");
+        c6_sim::government::initial_tier_history(&s.rules, Some(GovernmentKind::Oligarchy));
     p.government_phase = c6_sim::government::GovernmentPhase::Stable;
     p.policies.clear();
     configuration_fixture::repair(s, s.game.active_player);
@@ -152,7 +147,7 @@ fn slot_collectivism(s: &mut Simulator) {
     let actor = s.game.active_player;
     Arc::make_mut(&mut s.rules)
         .governments
-        .get_mut("neutral")
+        .get_mut(GovernmentKind::Oligarchy)
         .unwrap()
         .wildcard_slots = 1;
     neutral(s);
@@ -277,14 +272,14 @@ fn serialized_legacy_and_typed_plot_modifiers_keep_effect_order() {
 fn assigned_vs_established_governor_and_population_clauses() {
     for (key, expected) in [
         (
-            "theocracy",
+            GovernmentKind::Theocracy,
             Yields {
                 faith: 150,
                 ..Yields::ZERO
             },
         ),
         (
-            "communism",
+            GovernmentKind::Communism,
             Yields {
                 production: ProductionWork::from_raw_q8(180 * 256 / 100).hundredths(),
                 ..Yields::ZERO
@@ -311,7 +306,7 @@ fn assigned_vs_established_governor_and_population_clauses() {
     }
     let (mut s, c, _) = fixture(Ruleset::stock());
     neutral(&mut s);
-    adopt(&mut s, "merchant_republic");
+    adopt(&mut s, GovernmentKind::MerchantRepublic);
     s.game.cities.get_mut(c).unwrap().governor = Some("reyna".into());
     s.game
         .players
@@ -331,7 +326,7 @@ fn assigned_vs_established_governor_and_population_clauses() {
     let mut control = paired(&s);
     Arc::make_mut(&mut control.rules)
         .governments
-        .get_mut("merchant_republic")
+        .get_mut(GovernmentKind::MerchantRepublic)
         .unwrap()
         .abilities
         .established_governor_gold_percent = 0;
@@ -357,7 +352,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     }
     let item = Production::Unit("builder".into());
     let base = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
-    adopt(&mut s, "democracy");
+    adopt(&mut s, GovernmentKind::Democracy);
     let cost = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
     assert_eq!(cost, base * 85 / 100);
     let command = Command::Purchase {
@@ -405,7 +400,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
         .unwrap()
         .gold
         .set_cents(100_000);
-    adopt(&mut s, "theocracy");
+    adopt(&mut s, GovernmentKind::Theocracy);
     assert_eq!(
         culture::naturalist_cost(&s.rules, &s.game, PlayerId(0)),
         naturalist * 85 / 100
@@ -437,7 +432,7 @@ fn democracy_gold_purchase_advertisement_affordability_and_debit_and_theocracy_s
     let mut control = paired(&s);
     Arc::make_mut(&mut control.rules)
         .governments
-        .get_mut("theocracy")
+        .get_mut(GovernmentKind::Theocracy)
         .unwrap()
         .abilities
         .faith_purchase_discount = 0;
@@ -616,7 +611,7 @@ fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
         .unwrap()
         .buildings
         .install(BuildingKind::RenaissanceWalls);
-    adopt(&mut s, "monarchy");
+    adopt(&mut s, GovernmentKind::Monarchy);
     let initial = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
     end(&mut s);
     assert_eq!(
@@ -629,7 +624,7 @@ fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
         initial + 4
     );
     // Legacy card preserves only wall clauses under a different government.
-    adopt(&mut s, "democracy");
+    adopt(&mut s, GovernmentKind::Democracy);
     s.game
         .systems
         .ordinary_content
@@ -649,7 +644,7 @@ fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
         s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
         prior + 5
     );
-    adopt(&mut s, "monarchy");
+    adopt(&mut s, GovernmentKind::Monarchy);
     assert!(s.game.players.get(PlayerId(0)).unwrap().in_anarchy());
     let before = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
     let json = s.snapshot_json().unwrap();
@@ -676,7 +671,7 @@ fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
     let mut changed = (*s.rules).clone();
     changed
         .governments
-        .get_mut("monarchy")
+        .get_mut(GovernmentKind::Monarchy)
         .unwrap()
         .abilities
         .favor_per_turn = 99;
@@ -687,13 +682,13 @@ fn purchase_composition_district_truth_and_debit_for_gold_and_faith() {
     use c6_sim::engine::Currency;
     for (government, governor, promotions, currency) in [
         (
-            "democracy",
+            GovernmentKind::Democracy,
             "reyna",
             vec!["harbormaster", "tax_collector", "contractor"],
             Currency::Gold,
         ),
         (
-            "theocracy",
+            GovernmentKind::Theocracy,
             "moksha",
             vec!["grand_inquisitor", "laying_on_of_hands", "divine_architect"],
             Currency::Faith,
@@ -791,7 +786,7 @@ fn congress_and_city_purchase_percent_stack_in_documented_stages() {
     district(&mut s, c, p[0], DistrictKind::Suguba);
     let item = Production::Unit("warrior".into());
     let stock = query::purchase_cost(&s.rules, &s.game, PlayerId(0), c, &item, false).unwrap();
-    adopt(&mut s, "democracy");
+    adopt(&mut s, GovernmentKind::Democracy);
     s.game.systems.congress.active.push(Enactment {
         resolution: Resolution::MercenaryCompanies,
         side: Side::B,
@@ -805,7 +800,7 @@ fn congress_and_city_purchase_percent_stack_in_documented_stages() {
     let mut removed = paired(&s);
     Arc::make_mut(&mut removed.rules)
         .governments
-        .get_mut("democracy")
+        .get_mut(GovernmentKind::Democracy)
         .unwrap()
         .abilities
         .gold_purchase_discount = 0;
@@ -817,13 +812,13 @@ fn congress_and_city_purchase_percent_stack_in_documented_stages() {
 #[test]
 fn tier_favor_replaces_flat_upkeep_placeholder_including_chiefdom_and_tier_four() {
     for (key, favor) in [
-        ("chiefdom", 0),
-        ("digital_democracy", 4),
-        ("synthetic_technocracy", 4),
-        ("corporate_libertarianism", 4),
+        (GovernmentKind::Chiefdom, 0),
+        (GovernmentKind::DigitalDemocracy, 4),
+        (GovernmentKind::SyntheticTechnocracy, 4),
+        (GovernmentKind::CorporateLibertarianism, 4),
     ] {
         let (mut s, _, _) = fixture(Ruleset::stock());
-        if key != "chiefdom" {
+        if key != GovernmentKind::Chiefdom {
             neutral(&mut s);
             adopt(&mut s, key);
         }
@@ -848,7 +843,7 @@ fn theocracy_special_faith_purchases_debit_advertised_prices_and_preserve_reject
         .unwrap()
         .gold
         .set_cents(100_000);
-    adopt(&mut s, "theocracy");
+    adopt(&mut s, GovernmentKind::Theocracy);
     s.game.units = Default::default();
     for (_, player) in s.game.players.iter_mut() {
         player.units.clear();

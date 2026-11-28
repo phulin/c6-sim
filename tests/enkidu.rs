@@ -308,7 +308,7 @@ fn coastal_infrastructure_raid_shares_pillage_and_credits_scaled_loot_to_the_rai
         });
 
         let player = g.players.get_mut(actor).unwrap();
-        player.government = "classical_republic".into();
+        player.government = Some(GovernmentKind::ClassicalRepublic);
         player.civics.insert("military_training".into());
         let baseline = tactics::pillage_reward(
             &r,

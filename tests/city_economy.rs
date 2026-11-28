@@ -1591,7 +1591,7 @@ fn center_is_automatic_once_and_population_yields_use_fractional_rates() {
     p.civilization.clear();
     p.leader.clear();
     p.policies.clear();
-    p.government.clear();
+    p.government = None;
     p.modifiers.clear();
     p.capital = None;
     let c = game.cities.get_mut(city).unwrap();

@@ -29,6 +29,7 @@ pub use compiled_civilizations::{
     CivilizationCatalog, CivilizationKind, LeaderCatalog, LeaderKind,
 };
 pub use compiled_districts::DistrictKind;
+pub use compiled_governments::GovernmentKind;
 pub use compiled_improvements::ImprovementKind;
 pub use compiled_resources::ResourceKind;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
@@ -101,7 +102,7 @@ pub struct Ruleset {
     pub buildings: stock_kinds::KindMap<BuildingKind, BuildingDef>,
     pub improvements: stock_kinds::KindMap<ImprovementKind, ImprovementDef>,
     pub resources: stock_kinds::KindMap<ResourceKind, ResourceDef>,
-    pub governments: BTreeMap<Key, GovernmentDef>,
+    pub governments: stock_kinds::KindMap<GovernmentKind, GovernmentDef>,
     pub policies: PolicyCatalog,
     pub wonders: stock_kinds::KindMap<WonderKind, WonderDef>,
     pub projects: BTreeMap<Key, ProjectDef>,
@@ -948,7 +949,7 @@ pub struct PolicyDef {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PolicyEligibility {
-    pub government: Option<Key>,
+    pub government: Option<GovernmentKind>,
     pub min_era: Era,
     pub max_era: Era,
     pub dark_age: bool,
@@ -959,7 +960,7 @@ pub struct PolicyEligibility {
     /// Requires an open world race. Great Prophets also require personal recruitment eligibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires_open_great_person_race: Option<crate::culture::Class>,
-    pub legacy_government: Option<Key>,
+    pub legacy_government: Option<GovernmentKind>,
 }
 impl Default for PolicyEligibility {
     fn default() -> Self {

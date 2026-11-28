@@ -1,6 +1,7 @@
 #[path = "support/fortified_sites.rs"]
 mod support;
 
+use c6_sim::model::GovernmentKind;
 use c6_sim::{
     engine::{AttackMode, AttackTarget, Simulator},
     ids::{PlayerId, PlotId},
@@ -47,7 +48,7 @@ fn city_centers_take_double_war_weariness_from_ground_attacks() {
 fn defense_of_the_motherland_does_not_reduce_district_weariness() {
     let (mut sim, _, city, _, _) = fixture();
     let owner = sim.game.players.get_mut(CITY_OWNER).unwrap();
-    owner.government = "communism".into();
+    owner.government = Some(GovernmentKind::Communism);
     owner.civics.insert("communism".into());
     owner.policies = ["defense_of_motherland".into()].into();
     assert!(

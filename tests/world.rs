@@ -353,15 +353,15 @@ fn derived_economy_obeys_catalog_and_active_modifiers() {
         query::city_yields(&rules, &game, city).production,
         before.production + 50
     );
-    game.players.get_mut(owner).unwrap().government = "monarchy".into();
+    game.players.get_mut(owner).unwrap().government = Some(GovernmentKind::Monarchy);
     game.players.get_mut(owner).unwrap().government_history =
-        c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
+        c6_sim::government::initial_history(game.players.get_mut(owner).unwrap().government);
     game.players
         .get_mut(owner)
         .unwrap()
         .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
         &rules,
-        &game.players.get_mut(owner).unwrap().government,
+        game.players.get_mut(owner).unwrap().government,
     );
     // Monarchy has no flat Housing grant in a city without operational walls.
     assert_eq!(query::housing(&rules, &game, city), housing);
@@ -602,15 +602,15 @@ fn trade_capacity_applies_global_and_active_local_sources_once() {
     game.world.wonders.clear();
     game.players.get_mut(owner).unwrap().modifiers.clear();
     game.players.get_mut(owner).unwrap().policies.clear();
-    game.players.get_mut(owner).unwrap().government = "chiefdom".into();
+    game.players.get_mut(owner).unwrap().government = Some(GovernmentKind::Chiefdom);
     game.players.get_mut(owner).unwrap().government_history =
-        c6_sim::government::initial_history(&game.players.get_mut(owner).unwrap().government);
+        c6_sim::government::initial_history(game.players.get_mut(owner).unwrap().government);
     game.players
         .get_mut(owner)
         .unwrap()
         .last_adopted_government_by_tier = c6_sim::government::initial_tier_history(
         &rules,
-        &game.players.get_mut(owner).unwrap().government,
+        game.players.get_mut(owner).unwrap().government,
     );
     assert_eq!(query::trade_capacity(&rules, &game, owner), 1);
     game.players

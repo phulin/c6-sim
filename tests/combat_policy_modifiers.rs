@@ -1,3 +1,4 @@
+use c6_sim::model::GovernmentKind;
 use c6_sim::{
     GameConfig,
     engine::AttackTarget,
@@ -83,7 +84,7 @@ fn slot(game: &mut Game, cards: &[&str], era: Era) {
     game.world.era = era;
     game.systems.environment.eras.entry(OWNER).or_default().age = Age::Dark;
     let player = game.players.get_mut(OWNER).unwrap();
-    player.government = "democracy".into();
+    player.government = Some(GovernmentKind::Democracy);
     player.civics.extend([
         "code_of_laws".into(),
         "democracy".into(),

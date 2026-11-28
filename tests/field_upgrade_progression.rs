@@ -6,6 +6,7 @@ mod owner_activation;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
 use super::city_state_opening::found_city_state_capital;
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ResourceKind;
 use c6_sim::{
     Command, GameConfig, MovementPoints, Simulator,
@@ -343,7 +344,7 @@ fn stock_field_upgrade_dispatches_defeat_before_registering_the_replacement() {
         ]);
         Arc::make_mut(&mut sim.rules)
             .governments
-            .get_mut("chiefdom")
+            .get_mut(GovernmentKind::Chiefdom)
             .unwrap()
             .abilities
             .experience_percent = 20;

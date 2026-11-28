@@ -702,16 +702,20 @@ fn award_stock_legacy(rules: &Ruleset, game: &mut Game, actor: PlayerId, tier: u
     let identity = player
         .last_adopted_government_by_tier
         .get(&tier)
-        .unwrap_or(&player.government);
-    if let Some((key, _)) = rules.policies.iter().find(|(_, policy)| {
-        policy.eligibility.legacy_government.as_deref() == Some(identity.as_str())
-    }) && game
-        .systems
-        .ordinary_content
-        .legacy_cards
-        .entry(actor)
-        .or_default()
-        .insert(key.clone())
+        .copied()
+        .or(player.government);
+    if let Some(identity) = identity
+        && let Some((key, _)) = rules
+            .policies
+            .iter()
+            .find(|(_, policy)| policy.eligibility.legacy_government == Some(identity))
+        && game
+            .systems
+            .ordinary_content
+            .legacy_cards
+            .entry(actor)
+            .or_default()
+            .insert(key.clone())
     {
         crate::government::grant_policy_configuration(rules, game, actor);
     }
@@ -756,11 +760,6 @@ pub(crate) fn plaza_buildings_destroyed(rules: &Ruleset, game: &mut Game, distri
 }
 
 fn legacy_policy_tier(rules: &Ruleset, key: &str) -> Option<u8> {
-    let government = rules
-        .policies
-        .get(key)?
-        .eligibility
-        .legacy_government
-        .as_ref()?;
-    Some(government_tier(rules, government))
+    let government = rules.policies.get(key)?.eligibility.legacy_government?;
+    Some(government_tier(rules, Some(government)))
 }

@@ -1,6 +1,7 @@
 //! City housing sources and the arithmetic shared by display and growth.
 use super::{city_context, modifiers};
 use crate::model::BuildingKind;
+use crate::model::GovernmentKind;
 use crate::{
     civilization::traits::Trait,
     diplomacy::{Promotion, SuzerainAbility},
@@ -46,9 +47,9 @@ pub enum HousingSource<'a> {
         belief: &'a str,
         building: BuildingKind,
     },
-    Government(&'a str),
+    Government(GovernmentKind),
     GovernmentWall {
-        government: &'a str,
+        government: GovernmentKind,
         wall: BuildingKind,
     },
     Policy(&'a str),

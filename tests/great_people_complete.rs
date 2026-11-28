@@ -2317,7 +2317,7 @@ fn congress_can_block_recurring_and_project_points_for_a_class() {
     player.technologies.insert("writing".into());
     let government = rules
         .governments
-        .get_mut(player.government.as_str())
+        .get_mut(player.government.unwrap())
         .unwrap();
     government.abilities.great_people_percent = 15;
     let faith = player.faith.hundredths();

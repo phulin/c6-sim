@@ -1,6 +1,7 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -422,7 +423,7 @@ fn stock_gold_rounds_corps_upkeep_before_the_owner_adjustment() {
     rules.units.get_mut("warrior").unwrap().maintenance = 300;
     rules
         .governments
-        .get_mut("chiefdom")
+        .get_mut(GovernmentKind::Chiefdom)
         .unwrap()
         .wildcard_slots = 1;
     let upkeep =

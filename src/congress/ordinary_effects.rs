@@ -1,5 +1,6 @@
 //! Concrete Congress queries and immediate callbacks; every effect has a typed consumer.
 use super::*;
+use crate::model::GovernmentKind;
 fn laws(game: &Game, resolution: Resolution) -> impl Iterator<Item = &Enactment> {
     game.systems
         .congress
@@ -66,16 +67,20 @@ pub(crate) fn on_event(
     }
     Vec::new()
 }
-pub fn government_wildcard_delta(game: &Game, government: &str) -> i32 {
+pub fn government_wildcard_delta(game: &Game, government: GovernmentKind) -> i32 {
     government_wildcard_delta_at_turn(game, government, game.turn)
 }
-pub(crate) fn government_wildcard_delta_at_turn(game: &Game, government: &str, turn: u32) -> i32 {
+pub(crate) fn government_wildcard_delta_at_turn(
+    game: &Game,
+    government: GovernmentKind,
+    turn: u32,
+) -> i32 {
     game.systems
         .congress
         .active
         .iter()
         .filter(|e| e.resolution == Resolution::WorldIdeology && e.expires > turn)
-        .filter(|e| e.target == Target::Government(government.into()))
+        .filter(|e| e.target == Target::Government(government))
         .map(|e| if e.side == Side::A { 1 } else { -1 })
         .sum()
 }

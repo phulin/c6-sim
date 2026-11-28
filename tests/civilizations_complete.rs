@@ -436,37 +436,37 @@ fn queens_bibliotheque_obeys_real_government_tiers_prerequisites_and_exclusion()
     let (r, mut g, a, c) = fixture("sweden", "kristina");
     let plaza = add_district(&mut g, c, DistrictKind::GovernmentPlaza);
     let item = Production::Building(BuildingKind::QueensBibliotheque);
-    g.players.get_mut(a).unwrap().government = "monarchy".into();
+    g.players.get_mut(a).unwrap().government = Some(GovernmentKind::Monarchy);
     g.players.get_mut(a).unwrap().government_history =
-        c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
+        c6_sim::government::initial_history(g.players.get_mut(a).unwrap().government);
     g.players
         .get_mut(a)
         .unwrap()
         .last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
+        c6_sim::government::initial_tier_history(&r, g.players.get_mut(a).unwrap().government);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
     g.districts
         .get_mut(plaza)
         .unwrap()
         .buildings
         .install(BuildingKind::AncestralHall);
-    g.players.get_mut(a).unwrap().government = "classical_republic".into();
+    g.players.get_mut(a).unwrap().government = Some(GovernmentKind::ClassicalRepublic);
     g.players.get_mut(a).unwrap().government_history =
-        c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
+        c6_sim::government::initial_history(g.players.get_mut(a).unwrap().government);
     g.players
         .get_mut(a)
         .unwrap()
         .last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
+        c6_sim::government::initial_tier_history(&r, g.players.get_mut(a).unwrap().government);
     assert!(c6_sim::query::can_produce(&r, &g, c, &item).is_err());
-    g.players.get_mut(a).unwrap().government = "monarchy".into();
+    g.players.get_mut(a).unwrap().government = Some(GovernmentKind::Monarchy);
     g.players.get_mut(a).unwrap().government_history =
-        c6_sim::government::initial_history(&g.players.get_mut(a).unwrap().government);
+        c6_sim::government::initial_history(g.players.get_mut(a).unwrap().government);
     g.players
         .get_mut(a)
         .unwrap()
         .last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&r, &g.players.get_mut(a).unwrap().government);
+        c6_sim::government::initial_tier_history(&r, g.players.get_mut(a).unwrap().government);
     c6_sim::query::can_produce(&r, &g, c, &item).unwrap();
     g.districts
         .get_mut(plaza)

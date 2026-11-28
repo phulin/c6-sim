@@ -370,8 +370,8 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     let third = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
-        government: "chiefdom".into(),
-        government_history: c6_sim::government::initial_history("chiefdom"),
+        government: Some(GovernmentKind::Chiefdom),
+        government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         met: [A].into(),
         ..Default::default()
     });

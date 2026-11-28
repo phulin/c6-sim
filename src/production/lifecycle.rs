@@ -1599,7 +1599,7 @@ mod tests {
         .unwrap();
         let actor = PlayerId(0);
         let player = game.players.get_mut(actor).unwrap();
-        player.government = "synthetic_technocracy".into();
+        player.government = Some(crate::model::GovernmentKind::SyntheticTechnocracy);
         player.technologies.insert("steel".into());
         player.technologies.insert("future_tech".into());
         let plot = PlotId(0);

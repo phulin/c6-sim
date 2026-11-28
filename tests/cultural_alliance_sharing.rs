@@ -375,10 +375,11 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
         .insert("enlightenment".into());
     let player = sim.game.players.get_mut(C).unwrap();
     player.civics.insert("suffrage".into());
-    player.government = "democracy".into();
-    player.government_history = c6_sim::government::initial_history("democracy");
+    player.government = Some(GovernmentKind::Democracy);
+    player.government_history =
+        c6_sim::government::initial_history(Some(GovernmentKind::Democracy));
     player.last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&sim.rules, "democracy");
+        c6_sim::government::initial_tier_history(&sim.rules, Some(GovernmentKind::Democracy));
     sim.game
         .systems
         .diplomacy
@@ -505,7 +506,7 @@ fn sharing_follows_ownership_anarchy_war_death_and_expiry() {
     let shared_culture = recurring_culture(&sim, A);
     assert!(shared_culture > normal_culture);
     assert_eq!(culture::tourism(&sim.rules, &sim.game, A), 40);
-    sim.game.players.get_mut(C).unwrap().government = "democracy".into();
+    sim.game.players.get_mut(C).unwrap().government = Some(GovernmentKind::Democracy);
     // A has no own Tourism. B's 2 Tourism still contributes 102/256 towards C.
     assert_eq!(
         culture::tourism_to_with_rules(&sim.rules, &sim.game, A, C),

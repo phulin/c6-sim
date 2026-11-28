@@ -162,7 +162,7 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     sim.game.board.get_mut(plot).unwrap().district = Some(plaza);
     next_activation(&mut sim, OWNER);
     next_activation(&mut sim, OWNER);
-    sim.game.players.get_mut(OWNER).unwrap().government = "monarchy".into();
+    sim.game.players.get_mut(OWNER).unwrap().government = Some(GovernmentKind::Monarchy);
     assert_eq!(round_favor(&sim, OWNER), 2);
 
     sim.game.systems.congress.scored.push(ScoredCompetition {
@@ -350,7 +350,7 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
     assert_eq!(favor(&sim, OWNER) - before, 3);
     next_activation(&mut sim, OWNER);
     assert_eq!(favor(&sim, OWNER) - before, 9);
-    sim.game.players.get_mut(OWNER).unwrap().government = "classical_republic".into();
+    sim.game.players.get_mut(OWNER).unwrap().government = Some(GovernmentKind::ClassicalRepublic);
     sim.game.systems.congress.active[0].side = Side::B;
     assert_eq!(round_favor(&sim, OWNER), 3);
     sim.game.systems.congress.active[0].expires = sim.game.turn;
@@ -375,7 +375,7 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
     let mut rules = Ruleset::stock();
     rules
         .governments
-        .get_mut("chiefdom")
+        .get_mut(GovernmentKind::Chiefdom)
         .unwrap()
         .abilities
         .favor_per_turn = 2;

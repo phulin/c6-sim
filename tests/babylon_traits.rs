@@ -162,19 +162,19 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
         .unwrap()
         .modifiers
         .push(modifier(Target::City, 20));
-    s.game.players.get_mut(a).unwrap().government = "communism".into();
+    s.game.players.get_mut(a).unwrap().government = Some(GovernmentKind::Communism);
     s.game
         .players
         .get_mut(a)
         .unwrap()
         .government_history
-        .insert("communism".into(), 1);
+        .insert(GovernmentKind::Communism, 1);
     s.game
         .players
         .get_mut(a)
         .unwrap()
         .last_adopted_government_by_tier
-        .insert(3, "communism".into());
+        .insert(3, GovernmentKind::Communism);
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -40);
     let local = query::city_yields(&s.rules, &s.game, city).science;
     assert_eq!(
@@ -191,14 +191,14 @@ fn recurring_empire_stage_uses_installed_government_and_preserves_instant_credit
     assert_eq!(s.game.rng, rng);
     Arc::make_mut(&mut s.rules)
         .governments
-        .get_mut("communism")
+        .get_mut(GovernmentKind::Communism)
         .unwrap()
         .modifiers
         .clear();
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -50);
     Arc::make_mut(&mut s.rules)
         .governments
-        .get_mut("communism")
+        .get_mut(GovernmentKind::Communism)
         .unwrap()
         .modifiers
         .push(modifier(Target::Player, 37));
@@ -752,7 +752,7 @@ fn geneva_alliance_and_corporate_science_share_the_empire_bucket() {
             boost_elapsed: 0,
         },
     );
-    s.game.players.get_mut(a).unwrap().government = "corporate_libertarianism".into();
+    s.game.players.get_mut(a).unwrap().government = Some(GovernmentKind::CorporateLibertarianism);
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -35); // -50 +15 +10 -10
     s.game.diplomacy.relation_mut(a, partner).at_war = true;
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -60);

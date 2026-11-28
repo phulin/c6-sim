@@ -2,6 +2,7 @@
 use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::GovernmentKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InfrastructureEffect {
     GovernorTitle,
@@ -373,8 +374,9 @@ pub fn installed_infrastructure_rule(
     });
     INFRASTRUCTURE.get(first)
 }
-pub fn government_tier(rules: &Ruleset, key: &str) -> u8 {
-    rules.governments.get(key).map_or(0, |d| d.tier)
+pub fn government_tier(rules: &Ruleset, kind: Option<GovernmentKind>) -> u8 {
+    kind.and_then(|kind| rules.governments.get(kind))
+        .map_or(0, |d| d.tier)
 }
 pub fn building_allowed(
     rules: &Ruleset,
@@ -402,8 +404,7 @@ pub(crate) fn building_allowed_with_river(
     if d.tier
         > government_tier(
             rules,
-            &game
-                .players
+            game.players
                 .get(c.owner)
                 .ok_or("unknown infrastructure owner")?
                 .government,

@@ -63,7 +63,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
     c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     (s, city, neighbors[0])
 }
-fn adopt(s: &mut Simulator, key: &str) {
+fn adopt(s: &mut Simulator, key: GovernmentKind) {
     if let Some(civic) = &s.rules.governments[key].requirements.civic {
         let civic = civic.clone();
         unlock(s, &civic);
@@ -72,13 +72,8 @@ fn adopt(s: &mut Simulator, key: &str) {
     let player = s.game.players.get_mut(ACTOR).unwrap();
     player.free_configuration = true;
     player.last_government_adoption_turn = None;
-    s.execute(
-        ACTOR,
-        Command::SetGovernment {
-            government: key.into(),
-        },
-    )
-    .unwrap();
+    s.execute(ACTOR, Command::SetGovernment { government: key })
+        .unwrap();
     configuration_fixture::repair(s, s.game.active_player);
 }
 fn order(s: &mut Simulator, city: CityId, item: Production) {
@@ -150,7 +145,7 @@ fn assert_roundtrip(s: &Simulator) {
 fn restored_old_plaza_title_tiers_preserve_prior_claims() {
     use ordinary_content::PlazaTitleSource;
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    adopt(&mut s, "oligarchy");
+    adopt(&mut s, GovernmentKind::Oligarchy);
     plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -192,7 +187,7 @@ fn restored_old_plaza_title_tiers_preserve_prior_claims() {
         engine::transfer_city(&restored.rules, &mut restored.game, city, recipient).unwrap();
     }
     flush(&mut restored, city);
-    adopt(&mut restored, "monarchy");
+    adopt(&mut restored, GovernmentKind::Monarchy);
     plaza(&mut restored, city, plot);
     complete(
         &mut restored,
@@ -223,13 +218,13 @@ fn restored_old_plaza_title_tiers_preserve_prior_claims() {
 #[test]
 fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     let mut rules = Ruleset::stock();
-    let mut government = rules.governments["monarchy"].clone();
+    let mut government = rules.governments[GovernmentKind::Monarchy].clone();
     government.requirements = Default::default();
     rules
         .governments
-        .insert("custom_government".into(), government);
+        .insert(GovernmentKind::Theocracy, government);
     let mut card = rules.policies["gov_monarchy"].clone();
-    card.eligibility.legacy_government = Some("custom_government".into());
+    card.eligibility.legacy_government = Some(GovernmentKind::Theocracy);
     rules.policies.insert("custom_legacy".into(), card);
     for (key, replaces) in [
         (BuildingKind::Grove, BuildingKind::ForeignMinistry),
@@ -248,7 +243,7 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
         );
     }
     let (mut s, city, plot) = fixture(rules);
-    adopt(&mut s, "autocracy");
+    adopt(&mut s, GovernmentKind::Autocracy);
     plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -264,7 +259,7 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
         )
         .is_err()
     );
-    adopt(&mut s, "custom_government");
+    adopt(&mut s, GovernmentKind::Theocracy);
     complete(&mut s, city, Production::Building(BuildingKind::Sanctuary));
     assert!(cards(&s).contains(&"custom_legacy".into()));
     assert_roundtrip(&s);
@@ -272,7 +267,7 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     s.game.players.get_mut(ACTOR).unwrap().civilization = "sweden".into();
     s.game.players.get_mut(ACTOR).unwrap().leader = "kristina".into();
-    adopt(&mut s, "merchant_republic");
+    adopt(&mut s, GovernmentKind::MerchantRepublic);
     plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -311,7 +306,7 @@ fn aliases_and_queens_bibliotheque_share_definition_owned_tiers() {
 #[test]
 fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    adopt(&mut s, "monarchy");
+    adopt(&mut s, GovernmentKind::Monarchy);
     let id = plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -365,7 +360,7 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
         work(BuildingKind::Amphitheater.into()),
     ]);
     // A paused investment also belongs to the removed physical building site.
-    adopt(&mut s, "democracy");
+    adopt(&mut s, GovernmentKind::Democracy);
     production::select(
         &s.rules,
         &mut s.game,
@@ -411,7 +406,7 @@ fn transfer_destroys_plaza_sites_buildings_work_slots_and_pending_investments() 
 #[test]
 fn agency_rebuild_grants_another_spy_and_repair_preserves_rewards() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    adopt(&mut s, "monarchy");
+    adopt(&mut s, GovernmentKind::Monarchy);
     let id = plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -482,7 +477,7 @@ fn agency_rebuild_grants_another_spy_and_repair_preserves_rewards() {
 #[test]
 fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    adopt(&mut s, "oligarchy");
+    adopt(&mut s, GovernmentKind::Oligarchy);
     let id = plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -490,7 +485,7 @@ fn actual_capture_removes_plaza_before_external_keep_and_liberation() {
         Production::Building(BuildingKind::AncestralHall),
     );
     found_extra(&mut s, ACTOR);
-    adopt(&mut s, "monarchy");
+    adopt(&mut s, GovernmentKind::Monarchy);
     unlock(&mut s, "mysticism");
     configuration_fixture::select(&mut s, ACTOR, &["gov_oligarchy", "inspiration"]);
     let player = s.game.players.get_mut(ACTOR).unwrap();
@@ -657,7 +652,7 @@ fn found_extra(s: &mut Simulator, owner: PlayerId) -> CityId {
 #[test]
 fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    adopt(&mut s, "classical_republic");
+    adopt(&mut s, GovernmentKind::ClassicalRepublic);
     plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -727,7 +722,7 @@ fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
 #[test]
 fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_rewards() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    adopt(&mut s, "monarchy");
+    adopt(&mut s, GovernmentKind::Monarchy);
     let id = plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -824,10 +819,10 @@ fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_re
 fn production_uses_government_at_completion_and_lower_tier_cannot_continue() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     plaza(&mut s, city, plot);
-    adopt(&mut s, "classical_republic");
+    adopt(&mut s, GovernmentKind::ClassicalRepublic);
     let item = Production::Building(BuildingKind::AncestralHall);
     order(&mut s, city, item.clone());
-    adopt(&mut s, "oligarchy");
+    adopt(&mut s, GovernmentKind::Oligarchy);
     let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
     production::add(&s.rules, &mut s.game, city, cost).unwrap();
     assert!(engine::complete_city_production(
@@ -838,10 +833,10 @@ fn production_uses_government_at_completion_and_lower_tier_cannot_continue() {
     ));
     flush(&mut s, city);
     assert_eq!(cards(&s), ["gov_oligarchy"]);
-    adopt(&mut s, "monarchy");
+    adopt(&mut s, GovernmentKind::Monarchy);
     let item = Production::Building(BuildingKind::ForeignMinistry);
     order(&mut s, city, item.clone());
-    adopt(&mut s, "autocracy");
+    adopt(&mut s, GovernmentKind::Autocracy);
     let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
     production::add(&s.rules, &mut s.game, city, cost).unwrap();
     let before = s.snapshot_json().unwrap();
@@ -858,7 +853,7 @@ fn production_uses_government_at_completion_and_lower_tier_cannot_continue() {
 #[test]
 fn queued_completion_keeps_recorded_actor_when_recipient_already_has_a_plaza() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
-    adopt(&mut s, "oligarchy");
+    adopt(&mut s, GovernmentKind::Oligarchy);
     let removed = plaza(&mut s, city, plot);
     let other = found_extra(&mut s, PlayerId(1));
     let other_plot = s

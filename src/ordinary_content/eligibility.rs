@@ -2,6 +2,7 @@
 use super::*;
 use crate::action_space::{PolicyLoadoutOptions, PolicyOption};
 use crate::culture::{self, Class};
+use crate::model::GovernmentKind;
 use crate::model::{DistrictKind, InstalledPolicies};
 use std::cmp::Reverse;
 
@@ -29,7 +30,7 @@ pub(crate) fn validate_policy_definition(
             .government
             .iter()
             .chain(&eligibility.legacy_government)
-            .any(|government| !rules.governments.contains_key(government))
+            .any(|government| !rules.governments.contains_key(*government))
         || eligibility
             .obsolete_by
             .iter()
@@ -289,7 +290,7 @@ impl<'a> PolicyAssessment<'a> {
         if let Some(reason) = &card.unsupported_reason {
             return Err(PolicyRejection::Unsupported(reason));
         }
-        if card.government.as_ref().is_some_and(|k| p.government != *k) {
+        if card.government.is_some_and(|k| p.government != Some(k)) {
             return Err(PolicyRejection::Message("policy requires its government"));
         }
         if !carrying
@@ -307,7 +308,7 @@ impl<'a> PolicyAssessment<'a> {
             self.check_race(class)?;
         }
         if let Some(government) = &card.legacy_government
-            && (p.government == *government
+            && (p.government == Some(*government)
                 || !game
                     .systems
                     .ordinary_content
@@ -343,7 +344,7 @@ pub struct PolicyLoadoutView {
     pub government_quote: Option<crate::government::ConfigurationQuote>,
     /// Eligible destinations currently available for free adoption.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub free_government_destinations: BTreeSet<Key>,
+    pub free_government_destinations: BTreeSet<GovernmentKind>,
 }
 pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u32; 4], String> {
     policy_slots_at_turn(rules, game, actor, game.turn)
@@ -559,13 +560,10 @@ pub(crate) fn policy_slots_at_turn(
     turn: u32,
 ) -> Result<[u32; 4], String> {
     let p = game.players.get(actor).ok_or("unknown policy player")?;
-    if p.in_anarchy() || p.government.is_empty() {
+    let Some(kind) = p.active_government() else {
         return Ok([0; 4]);
-    }
-    let gov = rules
-        .governments
-        .get(p.government.as_str())
-        .ok_or("unknown government")?;
+    };
+    let gov = rules.governments.get(kind).ok_or("unknown government")?;
     let generic = p.policy_slot_grants.as_ref().map_or_else(
         || slot_grant_counts(legacy_policy_slot_grants(rules, game, actor, p)),
         |grants| slot_grant_counts(grants.iter().copied()),
@@ -575,9 +573,7 @@ pub(crate) fn policy_slots_at_turn(
         *slot = slot.saturating_add(extra);
     }
     slots[3] = slots[3].saturating_add_signed(crate::congress::government_wildcard_delta_at_turn(
-        game,
-        &p.government,
-        turn,
+        game, kind, turn,
     ));
     use crate::civilization::traits::{Trait, trait_check};
     let has = trait_check(rules, p);
@@ -594,10 +590,10 @@ pub(crate) fn policy_slots_at_turn(
 
 fn policy_slot_order(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<(usize, u32)> {
     let player = game.players.get(actor).unwrap();
-    let Some(government) = player
-        .active_government()
-        .and_then(|key| rules.governments.get(key))
-    else {
+    let Some(kind) = player.active_government() else {
+        return Vec::new();
+    };
+    let Some(government) = rules.governments.get(kind) else {
         return Vec::new();
     };
     let mut order: Vec<_> = government_slot_counts(government)
@@ -611,7 +607,7 @@ fn policy_slot_order(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<(usiz
         order.extend(legacy_policy_slot_grants(rules, game, actor, player).map(to_group));
     }
 
-    let wildcard_delta = crate::congress::government_wildcard_delta(game, &player.government);
+    let wildcard_delta = crate::congress::government_wildcard_delta(game, kind);
     if wildcard_delta > 0 {
         order.push((3, wildcard_delta as u32));
     } else {
@@ -1182,7 +1178,7 @@ mod tests {
                         resource: Some(ResourceKind::Iron),
                     },
                     eligibility: PolicyEligibility {
-                        government: Some("chiefdom".into()),
+                        government: Some(GovernmentKind::Chiefdom),
                         obsolete_by: vec!["later".into()],
                         ..Default::default()
                     },
@@ -1261,7 +1257,7 @@ mod tests {
         player.civics.insert("craftsmanship".into());
         player.resources.insert(ResourceKind::Iron, 0);
         player.gold.set_cents(100_000);
-        player.government = "autocracy".into();
+        player.government = Some(GovernmentKind::Autocracy);
         check(
             &rules,
             &game,
@@ -1279,7 +1275,7 @@ mod tests {
             &compiled,
             Some("policy requires its government"),
         );
-        game.players.get_mut(actor).unwrap().government = "chiefdom".into();
+        game.players.get_mut(actor).unwrap().government = Some(GovernmentKind::Chiefdom);
         check(&rules, &game, &compiled, Some("policy is obsolete"));
         game.players
             .get_mut(actor)

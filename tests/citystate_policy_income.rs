@@ -125,8 +125,8 @@ fn cs(s: &mut Simulator, envoys: u32) -> PlayerId {
     let id = s.game.players.insert(Player {
         kind: PlayerKind::CityState,
         alive: true,
-        government: "chiefdom".into(),
-        government_history: c6_sim::government::initial_history("chiefdom"),
+        government: Some(GovernmentKind::Chiefdom),
+        government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         ..Default::default()
     });
     diplomacy::ensure_city_states(&mut s.game);
@@ -435,7 +435,7 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
     let player = anarchy.game.players.get_mut(A).unwrap();
     *player
         .government_history
-        .get_mut(&player.government)
+        .get_mut(player.government.unwrap())
         .unwrap() = 2;
     player.policies.clear();
     player.government_phase = GovernmentPhase::StockAnarchy {
@@ -524,7 +524,7 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
     let mut over = fork(&s);
     Arc::make_mut(&mut over.rules)
         .governments
-        .get_mut(over.game.players.get(A).unwrap().government.as_str())
+        .get_mut(over.game.players.get(A).unwrap().government.unwrap())
         .unwrap()
         .wildcard_slots = 0;
     assert_eq!(income(&over), Yields::ZERO);

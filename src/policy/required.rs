@@ -423,7 +423,11 @@ mod tests {
     fn unavailable_policy_loadout_returns_error_without_rng() {
         let (mut sim, _) = first_city();
         let actor = sim.game.active_player;
-        sim.game.players.get_mut(actor).unwrap().government = "unknown".into();
+        let missing = crate::model::GovernmentKind::Autocracy;
+        std::sync::Arc::make_mut(&mut sim.rules)
+            .governments
+            .remove(missing);
+        sim.game.players.get_mut(actor).unwrap().government = Some(missing);
         let view = sim.player_view().unwrap();
         assert!(view.obligations().contains(&Obligation::PolicyLoadout));
         let mut policy = RandomPolicy::new(17);

@@ -2,6 +2,7 @@ use super::{Condition, Historical, History, Metric, incremental::ImprovementInde
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::GovernmentKind;
 use crate::model::ImprovementKind;
 use crate::{
     civilization::{ContentKind, replacement_for},
@@ -702,9 +703,11 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .count() as u32,
         PowerPlants => evaluation.operating_buildings().power_plant_districts,
         GovernmentSlots => *evaluation.government_slots.get_or_init(|| {
-            rules.governments.get(p.government.as_str()).map_or(0, |g| {
-                g.military_slots + g.economic_slots + g.diplomatic_slots + g.wildcard_slots
-            })
+            p.government
+                .and_then(|kind| rules.governments.get(kind))
+                .map_or(0, |g| {
+                    g.military_slots + g.economic_slots + g.diplomatic_slots + g.wildcard_slots
+                })
         }),
         Artifacts => game
             .systems
@@ -736,13 +739,27 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .iter()
             .filter(|park| game.cities.get(park.city).is_some_and(|c| c.owner == actor))
             .count() as u32,
-        GovernmentTier => match p.government.as_str() {
-            "chiefdom" => 0,
-            "autocracy" | "oligarchy" | "classical_republic" => 1,
-            "monarchy" | "theocracy" | "merchant_republic" => 2,
-            "democracy" | "fascism" | "communism" => 3,
-            "digital_democracy" | "synthetic_technocracy" | "corporate_libertarianism" => 4,
-            _ => 0,
+        GovernmentTier => match p.government {
+            Some(GovernmentKind::Chiefdom) => 0,
+            Some(
+                GovernmentKind::Autocracy
+                | GovernmentKind::Oligarchy
+                | GovernmentKind::ClassicalRepublic,
+            ) => 1,
+            Some(
+                GovernmentKind::Monarchy
+                | GovernmentKind::Theocracy
+                | GovernmentKind::MerchantRepublic,
+            ) => 2,
+            Some(
+                GovernmentKind::Democracy | GovernmentKind::Fascism | GovernmentKind::Communism,
+            ) => 3,
+            Some(
+                GovernmentKind::DigitalDemocracy
+                | GovernmentKind::SyntheticTechnocracy
+                | GovernmentKind::CorporateLibertarianism,
+            ) => 4,
+            None => 0,
         },
         Policies => p.policies.len() as u32,
         ClassUnits(class) => evaluation
@@ -865,16 +882,18 @@ mod tests {
         assert_eq!(government_slots(&rules, &game), 2);
         rules
             .governments
-            .get_mut("chiefdom")
+            .get_mut(GovernmentKind::Chiefdom)
             .unwrap()
             .wildcard_slots = 5;
         assert_eq!(government_slots(&rules, &game), 7);
 
         let player = game.players.get_mut(actor).unwrap();
-        player.government = "authored_government".into();
+        let missing = GovernmentKind::Autocracy;
+        rules.governments.remove(missing);
+        player.government = Some(missing);
         assert_eq!(government_slots(&rules, &game), 0);
         rules.governments.insert(
-            "authored_government".into(),
+            missing,
             crate::rules::GovernmentDef {
                 military_slots: 1,
                 economic_slots: 2,

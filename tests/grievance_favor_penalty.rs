@@ -1,3 +1,4 @@
+use c6_sim::model::GovernmentKind;
 use c6_sim::{
     civilization::CivilizationSelection,
     congress::{self, EmergencyCommand, ScoredCompetition, ScoredKind},
@@ -104,7 +105,7 @@ fn grievance_favor_offsets_signed_balances_across_living_majors() {
 #[test]
 fn grievance_deduction_composes_with_favor_income_and_nobel_scoring() {
     let (rules, mut game) = fixture();
-    game.players.get_mut(OWNER).unwrap().government = "democracy".into();
+    game.players.get_mut(OWNER).unwrap().government = Some(GovernmentKind::Democracy);
     game.systems.environment.emissions.insert(OWNER, 4_000);
     game.systems.congress.scored.push(ScoredCompetition {
         kind: ScoredKind::NobelPeace,

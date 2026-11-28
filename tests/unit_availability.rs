@@ -2,6 +2,7 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::GovernmentKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -917,7 +918,7 @@ fn owner_activation_carries_observation_balloon_production_to_drone() {
     .unwrap();
     Arc::make_mut(&mut s.rules)
         .governments
-        .get_mut("chiefdom")
+        .get_mut(GovernmentKind::Chiefdom)
         .unwrap()
         .wildcard_slots = 1;
     s.game

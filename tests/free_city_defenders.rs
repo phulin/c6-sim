@@ -1,6 +1,7 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::BuildingKind;
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/fortified_sites.rs"]
@@ -39,8 +40,8 @@ fn pressured_city_state() -> (Simulator, PlayerId, CityId, PlayerId) {
         civilization: "geneva".into(),
         kind: PlayerKind::CityState,
         alive: true,
-        government: "chiefdom".into(),
-        government_history: c6_sim::government::initial_history("chiefdom"),
+        government: Some(GovernmentKind::Chiefdom),
+        government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         met: [CHALLENGER, OUTGOING].into(),
         ..Default::default()
     });

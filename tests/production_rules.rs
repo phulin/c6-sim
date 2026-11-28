@@ -180,11 +180,11 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
             effect: Effect::ProductionPercent(percent),
         })
         .collect();
-    let government = player.government.to_string();
+    let government = player.government.unwrap();
     let set_government_percent = |rules: &mut Ruleset, percent| {
         rules
             .governments
-            .get_mut(&government)
+            .get_mut(government)
             .unwrap()
             .abilities
             .unit_production_percent = percent;
@@ -238,7 +238,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
         [
             (
                 format!("government:{government}:units").as_str(),
-                Source::Government(government.clone()),
+                Source::Government(government),
                 -125
             ),
             ("policy:agoge:0", Source::Policy("agoge".into()), 50),

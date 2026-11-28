@@ -990,11 +990,14 @@ pub fn new_game_with_roster(
             alive: true,
             gold: { crate::model::Treasury::from_stock_q8(starting_gold * 256) },
             faith: (starting_faith * 100).into(),
-            government: "chiefdom".into(),
+            government: Some(crate::model::GovernmentKind::Chiefdom),
             governor_titles_spent: (kind == PlayerKind::Major).then_some(0),
-            government_history: crate::government::initial_history("chiefdom"),
+            government_history: crate::government::initial_history(Some(
+                crate::model::GovernmentKind::Chiefdom,
+            )),
             last_adopted_government_by_tier: crate::government::initial_tier_history(
-                rules, "chiefdom",
+                rules,
+                Some(crate::model::GovernmentKind::Chiefdom),
             ),
             ..Player::default()
         });
@@ -1316,7 +1319,6 @@ pub fn new_game_with_roster(
         crate::visibility::discover_opening_geography(rules, &mut game, &opening_placements);
     }
     crate::engine::initialize_first_activation(rules, &mut game);
-    game.bind_government_types(rules);
     game.rebuild_bookkeeping();
     Ok(game)
 }

@@ -291,7 +291,7 @@ fn nihang_faith_recruitment_applies_speed_facility_and_currency_modifiers() {
     );
     Arc::make_mut(&mut s.rules)
         .governments
-        .get_mut("chiefdom")
+        .get_mut(GovernmentKind::Chiefdom)
         .unwrap()
         .abilities
         .faith_purchase_discount = 25;
@@ -740,14 +740,10 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     let actor = s.game.active_player;
     configuration_fixture::select(&mut s, actor, &[]);
     let player = s.game.players.get(actor).unwrap();
-    let government = player.government.clone();
+    let government = player.government.unwrap();
     let policy = player.policies.first().unwrap().clone();
     let rules = Arc::make_mut(&mut s.rules);
-    let government = &mut rules
-        .governments
-        .get_mut(government.as_str())
-        .unwrap()
-        .abilities;
+    let government = &mut rules.governments.get_mut(government).unwrap().abilities;
     government.gold_purchase_discount = 15;
     government.faith_purchase_discount = 17;
     rules

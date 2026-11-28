@@ -1,5 +1,6 @@
 use c6_sim::model::ResourceKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 #[path = "support/fortified_sites.rs"]
 mod support;
@@ -47,8 +48,8 @@ fn add_major(sim: &mut Simulator) -> PlayerId {
         alive: true,
         civilization: "rome".into(),
         leader: "trajan".into(),
-        government: "chiefdom".into(),
-        government_history: c6_sim::government::initial_history("chiefdom"),
+        government: Some(GovernmentKind::Chiefdom),
+        government_history: c6_sim::government::initial_history(Some(GovernmentKind::Chiefdom)),
         ..Default::default()
     })
 }
@@ -92,8 +93,10 @@ fn nonmajor_city_combat_agrees_between_attack_and_move_to() {
                 direct.game.players.insert(Player {
                     kind,
                     alive: true,
-                    government: "chiefdom".into(),
-                    government_history: c6_sim::government::initial_history("chiefdom"),
+                    government: Some(GovernmentKind::Chiefdom),
+                    government_history: c6_sim::government::initial_history(Some(
+                        GovernmentKind::Chiefdom,
+                    )),
                     ..Default::default()
                 })
             };

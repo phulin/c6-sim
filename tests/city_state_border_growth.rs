@@ -2,6 +2,7 @@
 mod configuration_fixture;
 
 use super::city_state_opening::found_city_state_capital;
+use c6_sim::model::GovernmentKind;
 use c6_sim::{
     Command, Simulator,
     city_economy::{self as economy, BorderCulture, Command as EconomyCommand},
@@ -126,7 +127,7 @@ fn trailing_and_tied_envoys_leave_borders_until_a_dispatch_takes_the_lead() {
 fn diplomatic_league_bonus_counts_for_influence_then_the_next_dispatch_claims_one_tile() {
     let (mut sim, city) = fixture();
     let player = sim.game.players.get_mut(A).unwrap();
-    player.government = "classical_republic".into();
+    player.government = Some(GovernmentKind::ClassicalRepublic);
     player.civics.insert("political_philosophy".into());
     sim.game.active_player = A;
     configuration_fixture::select(&mut sim, A, &["diplomatic_league"]);

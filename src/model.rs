@@ -1,9 +1,9 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
-    BuildingKind, CivilizationKind, InstalledPolicies, LeaderKind,
-    compiled_districts::DistrictKind, compiled_governments::GovernmentKind,
-    compiled_improvements::ImprovementKind, compiled_projects::ProjectKind,
-    compiled_resources::ResourceKind, compiled_units::UnitKind, compiled_wonders::WonderKind,
+    BuildingKind, CivilizationKind, GovernmentKind, InstalledPolicies, LeaderKind,
+    compiled_districts::DistrictKind, compiled_improvements::ImprovementKind,
+    compiled_projects::ProjectKind, compiled_resources::ResourceKind, compiled_units::UnitKind,
+    compiled_wonders::WonderKind,
 };
 use crate::{
     hex::Board,
@@ -11,10 +11,7 @@ use crate::{
     modifier::{Modifier, YieldChannel},
     resources::ResourceBalances,
     rng::RngStreams,
-    rules::{
-        PolicySlot, Ruleset, compiled_governments::GovernmentNames,
-        compiled_projects::ProjectNames, compiled_units::UnitTypeNames,
-    },
+    rules::{PolicySlot, Ruleset, compiled_projects::ProjectNames, compiled_units::UnitTypeNames},
     store::Store,
 };
 use serde::{Deserialize, Serialize};
@@ -238,7 +235,8 @@ pub struct Player {
     pub civics: ResearchMembership<CivicId>,
     pub boosted_techs: ResearchMembership<TechnologyId>,
     pub boosted_civics: ResearchMembership<CivicId>,
-    pub government: GovernmentKind,
+    #[serde(with = "crate::rules::compiled_governments::optional_government_key")]
+    pub government: Option<GovernmentKind>,
     pub government_history: crate::government::GovernmentHistory,
     /// Adoption order within each installed tier; counts cannot reconstruct it.
     pub last_adopted_government_by_tier: BTreeMap<u8, GovernmentKind>,
@@ -2627,19 +2625,6 @@ impl Game {
             }
         }
         names
-    }
-
-    pub(crate) fn bind_government_types(&mut self, rules: &Ruleset) {
-        let names = self
-            .systems
-            .government_names
-            .get_or_insert_with(|| GovernmentNames::new(rules));
-        if !names.matches(rules) {
-            *names = GovernmentNames::new(rules);
-        }
-        for (_, player) in self.players.iter_mut() {
-            player.bind_government_types(names);
-        }
     }
 
     pub(crate) fn bind_project_types(&mut self, rules: &Ruleset) -> Arc<ProjectNames> {

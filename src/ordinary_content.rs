@@ -538,7 +538,7 @@ pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), S
             let identity = rules
                 .policies
                 .get(key)
-                .and_then(|p| p.eligibility.legacy_government.as_ref())
+                .and_then(|p| p.eligibility.legacy_government)
                 .ok_or("earned policy is not an installed legacy card")?;
             let tier = rules
                 .governments

@@ -649,7 +649,6 @@ impl Simulator {
         crate::research::restore_legacy_queues(&rules, &mut game);
         game.bind_unit_types(&rules);
         game.bind_policy_types(&rules);
-        game.bind_government_types(&rules);
         game.bind_project_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_tourists(&mut game);
@@ -738,7 +737,6 @@ impl Simulator {
         self.game.bind_civilization_and_leader_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
-        self.game.bind_government_types(&self.rules);
         let project_names = self.game.ensure_project_types(&self.rules);
         let boost_catalog =
             crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());

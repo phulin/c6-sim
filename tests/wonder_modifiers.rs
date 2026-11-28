@@ -1,3 +1,4 @@
+use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::ResourceKind;
 #[path = "support/vegetation.rs"]
@@ -1262,7 +1263,7 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
     owner
         .civics
         .extend(["mass_media".into(), "political_philosophy".into()]);
-    owner.government = "classical_republic".into();
+    owner.government = Some(GovernmentKind::ClassicalRepublic);
     owner.governors.push(Governor {
         kind: "pingala".into(),
         city: Some(host),

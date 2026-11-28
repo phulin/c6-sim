@@ -404,16 +404,16 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
     let (rules, mut game) = fixture();
     {
         let player = game.players.get_mut(ACTOR).unwrap();
-        player.government = "chiefdom".into();
-        player.government_history = c6_sim::government::initial_history(&player.government);
+        player.government = Some(GovernmentKind::Chiefdom);
+        player.government_history = c6_sim::government::initial_history(player.government);
         player.last_adopted_government_by_tier =
-            c6_sim::government::initial_tier_history(&rules, &player.government);
+            c6_sim::government::initial_tier_history(&rules, player.government);
         player.civics.insert("code_of_laws".into());
         player.civic_research.selected = None;
     }
     game.systems.congress.active.push(Enactment {
         resolution: Resolution::WorldIdeology,
-        target: Target::Government("chiefdom".into()),
+        target: Target::Government(GovernmentKind::Chiefdom),
         side: Side::A,
         expires: game.turn + 30,
     });
@@ -859,10 +859,10 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
     let foreign = PlayerId(1);
     {
         let p = game.players.get_mut(foreign).unwrap();
-        p.government = "classical_republic".into();
-        p.government_history = c6_sim::government::initial_history(&p.government);
+        p.government = Some(GovernmentKind::ClassicalRepublic);
+        p.government_history = c6_sim::government::initial_history(p.government);
         p.last_adopted_government_by_tier =
-            c6_sim::government::initial_tier_history(&rules, &p.government);
+            c6_sim::government::initial_tier_history(&rules, p.government);
         p.civics
             .extend(["code_of_laws".into(), "political_philosophy".into()]);
         p.policies.insert("discipline".into());
@@ -875,7 +875,7 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
         &rules,
         &mut game,
         Resolution::WorldIdeology,
-        Target::Government("classical_republic".into()),
+        Target::Government(GovernmentKind::ClassicalRepublic),
         Side::B,
     );
     assert_eq!(
@@ -903,7 +903,7 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
             .validate(
                 foreign,
                 &EngineCommand::SetGovernment {
-                    government: "chiefdom".into()
+                    government: GovernmentKind::Chiefdom
                 }
             )
             .is_ok()
@@ -948,10 +948,10 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
         let p = game.players.get_mut(ACTOR).unwrap();
         p.civilization = "greece".into();
         p.leader = "pericles".into();
-        p.government = "chiefdom".into();
-        p.government_history = c6_sim::government::initial_history(&p.government);
+        p.government = Some(GovernmentKind::Chiefdom);
+        p.government_history = c6_sim::government::initial_history(p.government);
         p.last_adopted_government_by_tier =
-            c6_sim::government::initial_tier_history(&rules, &p.government);
+            c6_sim::government::initial_tier_history(&rules, p.government);
     }
     assert_eq!(
         c6_sim::ordinary_content::policy_slots(&rules, &game, ACTOR).unwrap()[3],
@@ -959,7 +959,7 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
     );
     game.systems.congress.active.push(Enactment {
         resolution: Resolution::WorldIdeology,
-        target: Target::Government("chiefdom".into()),
+        target: Target::Government(GovernmentKind::Chiefdom),
         side: Side::B,
         expires: game.turn + 30,
     });
@@ -971,10 +971,10 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
         let p = game.players.get_mut(ACTOR).unwrap();
         p.civilization = "america".into();
         p.leader = "teddy_roosevelt".into();
-        p.government = "classical_republic".into();
-        p.government_history = c6_sim::government::initial_history(&p.government);
+        p.government = Some(GovernmentKind::ClassicalRepublic);
+        p.government_history = c6_sim::government::initial_history(p.government);
         p.last_adopted_government_by_tier =
-            c6_sim::government::initial_tier_history(&rules, &p.government);
+            c6_sim::government::initial_tier_history(&rules, p.government);
     }
     let baseline = c6_sim::ordinary_content::policy_slots(&rules, &game, ACTOR).unwrap()[3];
     assert_eq!(baseline, 2);
@@ -982,7 +982,7 @@ fn negative_ideology_adjusts_civilization_and_converted_wildcard_totals() {
         &rules,
         &mut game,
         Resolution::WorldIdeology,
-        Target::Government("classical_republic".into()),
+        Target::Government(GovernmentKind::ClassicalRepublic),
         Side::B,
     );
     assert_eq!(

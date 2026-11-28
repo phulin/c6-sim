@@ -1,4 +1,5 @@
 //! Explicit external fixture choices. Neutral fillers isolate other mechanics from card perks.
+use c6_sim::model::GovernmentKind;
 use c6_sim::{
     Command, Simulator,
     ids::PlayerId,
@@ -136,9 +137,9 @@ pub fn neutral_government(
     actor: PlayerId,
     slots: [u32; 4],
 ) {
-    let key = format!("fixture_neutral_government_{}", actor.0);
+    let kind = [GovernmentKind::Autocracy, GovernmentKind::Oligarchy][actor.0 as usize];
     rules.governments.insert(
-        key.clone(),
+        kind,
         c6_sim::rules::GovernmentDef {
             military_slots: slots[0],
             economic_slots: slots[1],
@@ -148,8 +149,8 @@ pub fn neutral_government(
         },
     );
     let p = game.players.get_mut(actor).unwrap();
-    p.government_history = c6_sim::government::initial_history(&key);
+    p.government_history = c6_sim::government::initial_history(Some(kind));
     p.last_adopted_government_by_tier = Default::default();
     p.government_phase = Default::default();
-    p.government = key.into();
+    p.government = Some(kind);
 }

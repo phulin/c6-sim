@@ -90,10 +90,10 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
     }
     let player = game.players.get_mut(ACTOR).unwrap();
     player.capital = Some(cities[0]);
-    player.government = "democracy".into();
-    player.government_history = c6_sim::government::initial_history(&player.government);
+    player.government = Some(GovernmentKind::Democracy);
+    player.government_history = c6_sim::government::initial_history(player.government);
     player.last_adopted_government_by_tier =
-        c6_sim::government::initial_tier_history(&rules, &player.government);
+        c6_sim::government::initial_tier_history(&rules, player.government);
     configuration_fixture::repair_state(&mut rules, &mut game, ACTOR);
     let plaza_plot = PlotId(14);
     game.cities

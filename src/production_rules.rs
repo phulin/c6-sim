@@ -2,6 +2,7 @@
 //!
 //! The evaluator matches production rules against domain state and explicit facts.
 //! The adapter resolves world facts.
+use crate::model::GovernmentKind;
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
@@ -22,7 +23,7 @@ pub mod catalog;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProductionRuleSource {
     Policy(Key),
-    Government(Key),
+    Government(GovernmentKind),
     Civilization(Key),
     Leader(Key),
     CityStateLeader,
@@ -341,7 +342,7 @@ impl ProductionContext<'_> {
         match &rule.source {
             ProductionRuleSource::Policy(_) | ProductionRuleSource::Wonder(_) => 0,
             ProductionRuleSource::Government(k) => {
-                i32::from(self.player.active_government() == Some(k.as_str()))
+                i32::from(self.player.active_government() == Some(*k))
             }
             ProductionRuleSource::Civilization(k) => i32::from(self.player.civilization == *k),
             ProductionRuleSource::Leader(k) => i32::from(self.player.leader == *k),
@@ -408,7 +409,7 @@ fn total_percent(
         total.add_government(def.abilities.unit_production_percent, || {
             (
                 format!("government:{key}:units"),
-                ProductionRuleSource::Government(key.into()),
+                ProductionRuleSource::Government(key),
             )
         });
     }

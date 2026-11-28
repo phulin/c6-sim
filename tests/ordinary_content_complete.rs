@@ -508,9 +508,9 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
     let p = g.players.get_mut(PlayerId(0)).unwrap();
     p.civilization = "america".into();
     p.leader = "teddy_roosevelt".into();
-    p.government = "democracy".into();
-    p.government_history = c6_sim::government::initial_history(&p.government);
-    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &p.government);
+    p.government = Some(GovernmentKind::Democracy);
+    p.government_history = c6_sim::government::initial_history(p.government);
+    p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, p.government);
     for key in [
         WonderKind::Alhambra,
         WonderKind::BigBen,
@@ -519,7 +519,7 @@ fn policy_projection_and_loadout_validation_share_slots_and_missing_effect_reaso
     ] {
         g.world.wonders.insert(key, c);
     }
-    let gov = &r.governments["democracy"];
+    let gov = &r.governments[GovernmentKind::Democracy];
     assert_eq!(
         ordinary::policy_slots(&r, &g, PlayerId(0)).unwrap(),
         [

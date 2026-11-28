@@ -672,7 +672,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 game,
                 actor,
                 p,
-                government,
+                *government,
                 policy_rules,
             )?;
             require(
