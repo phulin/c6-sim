@@ -2627,7 +2627,7 @@ fn stock_naval_training_checks_a_pillaged_harbor_against_stored_center_access() 
 
 #[test]
 fn stock_naval_training_factory_chooses_center_geometrically_before_validation() {
-    use c6_sim::{engine, production};
+    use c6_sim::{Simulator, engine, production};
     use std::collections::BTreeSet;
 
     for (water_size, expect_at_harbor) in [(9, true), (10, false)] {
@@ -2666,15 +2666,25 @@ fn stock_naval_training_factory_chooses_center_geometrically_before_validation()
             city,
             &mut Vec::new()
         ));
-        let owner = game.players.get(actor).unwrap();
-        assert_eq!(owner.units.len(), 2);
+        let unit = UnitId(resident.0 + 1);
         assert_eq!(
-            game.units.get(owner.units[1]).map(|unit| unit.plot),
+            game.units.get(unit).map(|unit| unit.plot),
             expect_at_harbor.then_some(harbor)
         );
         let bank = &game.cities.get(city).unwrap().production_bank;
         assert_eq!(bank.invested(&item), 0);
         assert_eq!(bank.overflow, 17);
+        let sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        assert_eq!(
+            sim.player_view()
+                .unwrap()
+                .owned_unplaced_unit(unit)
+                .is_some(),
+            !expect_at_harbor
+        );
     }
 }
 
