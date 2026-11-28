@@ -302,7 +302,7 @@ mod tests {
     use c6_sim::model::ResourceKind;
     use c6_sim::{
         engine::{AttackMode, AttackTarget, Production},
-        model::{BuildingKind, CivilizationKind, LeaderKind, MapSize},
+        model::{BuildingKind, CivilizationKind, LeaderKind, MapSize, UnitKind},
         research::ResearchKey,
         setup::{GameConfig, MapProfile, new_game},
     };
@@ -315,11 +315,11 @@ mod tests {
         Simulator::new(rules, game).unwrap()
     }
 
-    fn unit(sim: &Simulator, owner: PlayerId, name: &str) -> UnitId {
+    fn unit(sim: &Simulator, owner: PlayerId, kind: UnitKind) -> UnitId {
         sim.game
             .units
             .iter()
-            .find(|(_, unit)| unit.owner == owner && unit.kind == name)
+            .find(|(_, unit)| unit.owner == owner && unit.kind == kind)
             .unwrap()
             .0
     }
@@ -339,11 +339,11 @@ mod tests {
             ..GameConfig::default()
         });
         let actor = sim.game.active_player;
-        let settler = unit(&sim, actor, "settler");
+        let settler = unit(&sim, actor, UnitKind::Settler);
         let city = CityId(u32::try_from(sim.game.cities.len()).unwrap());
         let plot = sim.game.units.get(settler).unwrap().plot;
         let next_actor = PlayerId(1);
-        let incoming_warrior = unit(&sim, next_actor, "warrior");
+        let incoming_warrior = unit(&sim, next_actor, UnitKind::Warrior);
         sim.game.units.get_mut(incoming_warrior).unwrap().movement = c6_sim::MovementPoints::ZERO;
         let turn = sim.game.turn;
         let trace = json!([
@@ -390,8 +390,8 @@ mod tests {
         });
         let actor = sim.game.active_player;
         let enemy = PlayerId(1);
-        let attacker = unit(&sim, actor, "warrior");
-        let defender = unit(&sim, enemy, "warrior");
+        let attacker = unit(&sim, actor, UnitKind::Warrior);
+        let defender = unit(&sim, enemy, UnitKind::Warrior);
         let from = sim.game.units.get(attacker).unwrap().plot;
         let to = sim
             .game
@@ -485,10 +485,10 @@ mod tests {
         let mut sim = Simulator::new(rules, game).unwrap();
         let owner = PlayerId(0);
         let other = PlayerId(1);
-        let settler = unit(&sim, owner, "settler");
-        let warrior = unit(&sim, owner, "warrior");
-        let other_settler = unit(&sim, other, "settler");
-        let other_warrior = unit(&sim, other, "warrior");
+        let settler = unit(&sim, owner, UnitKind::Settler);
+        let warrior = unit(&sim, owner, UnitKind::Warrior);
+        let other_settler = unit(&sim, other, UnitKind::Settler);
+        let other_warrior = unit(&sim, other, UnitKind::Warrior);
         let city = CityId(0);
         let city_plot = PlotId(502); // (18, 11) in a 44-plot row.
         let worked_plot = PlotId(459); // (19, 10).
