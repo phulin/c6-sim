@@ -1,3 +1,6 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
+
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator, environment,
@@ -208,10 +211,7 @@ fn iced_coast_is_unworkable_and_rejects_harbor_placement() {
 }
 
 fn set_phase(sim: &mut Simulator, phase: u8) {
-    sim.game.systems.environment.co2_per_point = 1000;
-    sim.game.world.co2 = 1250 * (i32::from(phase) + 1);
-    environment::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(sim.game.systems.environment.climate_phase, phase);
+    vegetation_fixture::advance_climate_to(&sim.rules, &mut sim.game, phase);
 }
 
 #[test]

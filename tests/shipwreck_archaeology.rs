@@ -605,11 +605,10 @@ fn submergence_removes_site_without_rewards_or_replacement_and_replays() {
         .or_default()
         .lowland = Some(1);
     vegetation_fixture::neutral_climate(&mut sim.game);
-    sim.game.systems.environment.co2_per_point = 250_000;
-    sim.game.world.co2 = 750_000;
+
     c6_sim::cliffs::reconcile(&mut sim.game.board);
     let score = sim.game.players.get(actor).unwrap().era_score;
-    environment::on_round(&sim.rules, &mut sim.game);
+    vegetation_fixture::advance_climate_to(&sim.rules, &mut sim.game, 2);
     assert!(sim.game.systems.environment.hazards[&plot].flooded);
     assert!(!sim.game.systems.environment.hazards[&plot].submerged);
     assert_eq!(
@@ -619,8 +618,7 @@ fn submergence_removes_site_without_rewards_or_replacement_and_replays() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     for next in [&mut sim, &mut replay] {
-        next.game.world.co2 = 1_250_000;
-        environment::on_round(&next.rules, &mut next.game);
+        vegetation_fixture::advance_climate_to(&next.rules, &mut next.game, 4);
         assert!(next.game.systems.environment.hazards[&plot].submerged);
         assert!(!next.game.systems.culture.sites.contains_key(&plot));
         assert!(next.game.systems.culture.exhausted_sites.contains(&plot));

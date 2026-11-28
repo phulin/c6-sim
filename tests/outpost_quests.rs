@@ -367,7 +367,7 @@ fn climate_submergence_fails_quest_without_clear_reward() {
     let plot = target(&s, 4);
     npc::place_camp(&mut s.game, plot).unwrap();
     issue(&mut s, A, plot);
-    s.game.systems.environment.co2_per_point = 250_000;
+
     vegetation_fixture::neutral_climate(&mut s.game);
     s.game
         .systems
@@ -376,9 +376,8 @@ fn climate_submergence_fails_quest_without_clear_reward() {
         .entry(plot)
         .or_default()
         .lowland = Some(1);
-    s.game.world.co2 = 1_250_000;
     let gold = s.game.players.get(A).unwrap().gold.cents();
-    c6_sim::environment::on_round(&s.rules, &mut s.game);
+    vegetation_fixture::advance_climate_to(&s.rules, &mut s.game, 4);
     assert!(s.game.systems.environment.hazards[&plot].submerged);
     assert!(!s.game.world.camps.contains_key(&plot));
     assert!(failed(&s, A));

@@ -2163,12 +2163,10 @@ fn stock_patronage_game() -> c6_sim::Simulator {
 
 #[test]
 fn race_candidate_and_pass_discounts_read_legacy_string_keys() {
-    use c6_sim::culture::Payment;
-
     let sim = stock_patronage_game();
     let actor = sim.game.active_player;
     let class = Class::Scientist;
-    let mut authored = culture::candidate(&sim.game, class).unwrap().clone();
+    let authored = culture::candidate(&sim.game, class).unwrap().clone();
     let mut old_save: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
     let people = &mut old_save["game"]["systems"]["culture"]["people_effects"];
@@ -2181,21 +2179,7 @@ fn race_candidate_and_pass_discounts_read_legacy_string_keys() {
     });
     let mut restored =
         c6_sim::Simulator::from_snapshot_json(sim.rules, &old_save.to_string()).unwrap();
-    assert!(culture::candidate(&restored.game, class).is_none());
-    for command in [
-        Command::Pass { class },
-        Command::Recruit {
-            class,
-            payment: Payment::Points,
-        },
-    ] {
-        assert!(
-            restored
-                .validate(actor, &stacking_command(command))
-                .is_err()
-        );
-    }
-
+    assert!(culture::candidate(&restored.game, class).is_some());
     let people = &restored.game.systems.culture.people_effects;
     assert_eq!(people.races[&class].definition.id(), None);
     assert_eq!(people.pass_discounts.get("hypatia"), Some(&200));

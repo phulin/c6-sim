@@ -189,8 +189,8 @@ fn stock_building_with_pillaged_prerequisite_is_skipped_and_keeps_its_work() {
 }
 
 #[test]
-fn authored_building_with_pillaged_prerequisite_keeps_waiting_at_the_front() {
-    let mut rules = Ruleset::stock();
+fn building_with_pillaged_prerequisite_can_be_requeued_after_repair() {
+    let rules = Ruleset::stock();
     let (mut sim, actor, city, campus) = university_fixture(rules);
     let university = building("university");
     let scout = unit("scout");
@@ -201,13 +201,23 @@ fn authored_building_with_pillaged_prerequisite_keeps_waiting_at_the_front() {
 
     finish_active(&mut sim, city);
     let c = current(&sim, city);
-    assert!(c.production.is_none());
-    assert_eq!(c.production_bank.queue, [university, scout]);
-    assert!(
-        production::queue_head_status(&sim.rules, &sim.game, city)
-            .unwrap()
-            .is_err()
-    );
+    assert_eq!(c.production, Some(scout.clone()));
+    assert!(c.production_bank.queue.is_empty());
+    assert!(sim.validate(actor, &append(city, &university)).is_err());
+    let repair = Production::Repair(RepairTarget::Building {
+        district: campus,
+        building: "library".into(),
+    });
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: repair,
+        },
+    )
+    .unwrap();
+    finish_active(&mut sim, city);
+    assert!(sim.validate(actor, &append(city, &university)).is_ok());
 }
 
 #[test]

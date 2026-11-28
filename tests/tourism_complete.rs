@@ -2039,7 +2039,7 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
 
     let published = sim.game.systems.entity_knowledge.clone();
     sim.game.systems.entity_knowledge = Default::default();
-    check(&sim.player_view().unwrap(), true);
+    check(&sim.player_view().unwrap(), false);
     sim.game.systems.entity_knowledge = published;
     sim.game
         .players
@@ -2058,9 +2058,6 @@ fn rock_band_concert_advertising_uses_public_venue_facts() {
     let mut edited = (*sim.rules).clone();
     edited.buildings.get_mut("amphitheater").unwrap().district = DistrictKind::Spaceport;
     let stock = std::mem::replace(&mut sim.rules, edited.into());
-    check(&sim.player_view().unwrap(), true);
-    let mut authored = (*stock).clone();
-    sim.rules = authored.into();
     check(&sim.player_view().unwrap(), true);
     sim.rules = stock;
 

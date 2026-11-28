@@ -266,7 +266,7 @@ pub enum Event {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    /// Authored weather and active weather loaded from older saves.
+    /// Active weather restored from the earlier weather record.
     pub weather: Vec<ActiveWeather>,
     /// Scheduled moving storms in creation order, including completed tracks.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1896,7 +1896,7 @@ fn update_world_era_countdown(game: &mut Game) -> Option<Era> {
     (game.turn >= transition_turn).then_some(next)
 }
 
-/// Settle the environment for standalone callers, including authored ongoing effects.
+/// Settle the climate, random events and world era for a completed round.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let sea_level = settle_round_climate(game);
     settle_round_random_events(rules, game, sea_level);
@@ -1907,9 +1907,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 
 pub(crate) fn settle_round_climate(game: &mut Game) -> Option<u8> {
     sample_carbon_round(game);
-    if carbon::authored_world_carbon(game).is_some() {
-        return None;
-    }
     if game.turn < scheduler::disaster_opening_turn(game)
         || game.systems.environment.last_climate_update == Some(game.turn)
     {
@@ -1985,13 +1982,6 @@ pub(crate) fn settle_round_world_era(rules: &Ruleset, game: &mut Game) {
 }
 
 pub(crate) fn settle_round_random_events(rules: &Ruleset, game: &mut Game, sea_level: Option<u8>) {
-    // Legacy authored CO₂ amounts may explicitly set several phases at once.
-    if carbon::authored_world_carbon(game).is_some() {
-        let phase = climate_phase_for_emissions(game);
-        if phase > game.systems.environment.climate_phase {
-            apply_climate_phase(rules, game, phase);
-        }
-    }
     advance_weather(rules, game);
     match draw_world_event(game, sea_level) {
         Some(SelectedEvent::SeaLevel(phase)) => apply_climate_phase(rules, game, phase),

@@ -1158,7 +1158,7 @@ pub(crate) fn begin_scout_activation(
         });
     }
     for plot in camps {
-        if let Some(tribe) = tribes::camp_tribe_name(game, plot).filter(|_| true) {
+        if let Some(tribe) = tribes::camp_tribe_name(game, plot) {
             advance_stock_outpost(rules, game, owner, plot, tribe, &mut events);
             scout_reports::activate_upkeep(rules, game, plot);
             advance_stock_operation(rules, game, plot);

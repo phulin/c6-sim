@@ -1254,10 +1254,7 @@ pub(super) fn accept_offer(
             );
         }
     }
-    // Authored rules can lose border permissions with the domestic source.
-    {
-        settle_stock_deals(rules, game, None, &mut events);
-    }
+    settle_stock_deals(rules, game, None, &mut events);
     let ended_wars = super::finish_action(rules, game, &mut events);
     // Place both partners' units against the completed deal. A unit cannot
     // land inside a different border it must also leave under this offer.

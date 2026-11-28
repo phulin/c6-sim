@@ -49,7 +49,7 @@ fn fixture(rules: Ruleset, speed_percent: u32) -> (Simulator, PlayerId, CityId) 
 }
 
 #[test]
-fn game_speed_preserves_ordinary_cost_precision_and_floors_district_projects() {
+fn game_speed_rounds_formation_cost_before_multiplying_and_floors_projects() {
     let mut rules = Ruleset::stock();
     rules.units.get_mut("warrior").unwrap().cost = 3_001;
     rules.units.get_mut("scout").unwrap().cost = 1;
@@ -104,12 +104,12 @@ fn game_speed_preserves_ordinary_cost_precision_and_floors_district_projects() {
     assert_eq!(query::production_cost(&sim.rules, &project), Some(10_001));
     assert!(barrier_cost > 0);
     for (percent, warrior_cost, corps_cost) in [
-        (0, 3_001, 4_501),
-        (50, 1_500, 2_250),
-        (67, 2_010, 3_015),
-        (100, 3_001, 4_501),
-        (150, 4_501, 6_751),
-        (300, 9_003, 13_503),
+        (0, 3_001, 6_000),
+        (50, 1_500, 3_000),
+        (67, 2_010, 4_000),
+        (100, 3_001, 6_000),
+        (150, 4_501, 9_000),
+        (300, 9_003, 18_000),
     ] {
         sim.game.systems.environment.speed_percent = percent;
         assert_eq!(price(&sim, &warrior), Some(warrior_cost));

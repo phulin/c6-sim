@@ -80,7 +80,7 @@ impl Alliance {
             .all(|&id| game.players.get(id).is_some_and(|p| p.alive))
             && !is_at_war(game, self.a, self.b)
     }
-    /// Level at Standard speed, also used at all speeds by authored rules.
+    /// Level at Standard speed.
     pub fn level(&self) -> u8 {
         level_at_thresholds(self.experience, standard_thresholds())
     }

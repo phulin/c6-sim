@@ -454,7 +454,7 @@ pub(crate) fn prepare_transit(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(first)?;
-    let stock_group = group.filter(|_| true);
+    let stock_group = group;
     let mut budgets = TransitBudget {
         formation_has_moved: has_moved(rules, game, id),
         ..Default::default()

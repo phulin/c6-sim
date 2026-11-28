@@ -1541,8 +1541,8 @@ fn stock_nihang_strength_tracks_distinct_live_training_tiers_and_city_ownership(
 }
 
 #[test]
-fn authored_nihang_strength_uses_saved_milestones() {
-    let (mut rules, mut game, home) = fixture();
+fn nihang_strength_uses_current_trainable_buildings_after_restore() {
+    let (rules, mut game, home) = fixture();
     let owner = game.cities.get(home).unwrap().owner;
     let center = game.cities.get(home).unwrap().plot;
     let nihang = station_nihang(&mut game, owner, center);
@@ -1552,12 +1552,12 @@ fn authored_nihang_strength_uses_saved_milestones() {
             .unwrap()
             .melee
     };
-    assert_eq!(strength(&game), 25);
+    assert_eq!(strength(&game), 55);
 
     d::on_citystate_building_completed(&mut game, owner, "military_academy");
     let saved = serde_json::to_string(&game.systems.diplomacy).unwrap();
     game.systems.diplomacy = serde_json::from_str(&saved).unwrap();
-    assert_eq!(strength(&game), 40);
+    assert_eq!(strength(&game), 55);
 }
 
 #[test]

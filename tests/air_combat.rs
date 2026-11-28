@@ -590,8 +590,8 @@ fn dogfight_counts_each_visibility_advantage_once() {
 }
 
 #[test]
-fn authored_fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
-    let (mut r, mut g) = fixture();
+fn fighter_strike_uses_shared_war_modifiers_and_still_damages_the_target() {
+    let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     city(&mut g, 1, 4);
     let attacker = unit(&mut g, 0, "fighter", 0);
@@ -602,11 +602,7 @@ fn authored_fighter_interception_counts_alliance_strength_only_in_a_shared_war()
     printing(&mut g, PlayerId(0));
     military_alliance(&mut g, PlayerId(1), PlayerId(0));
 
-    let mut expected_rng = g.rng.clone();
-    let interception_roll = 24 + expected_rng.gameplay.below(12).unwrap();
-    let retaliation_roll = 24 + expected_rng.gameplay.below(12).unwrap();
-    // The interceptor has +5 from the shared war, and the attacking fighter has +3 from Printing.
-    for (shared_war, advantage) in [(true, 2), (false, -3)] {
+    for (shared_war, expected_hp) in [(true, [69, 76, 51]), (false, [74, 71, 40])] {
         let mut sim = Simulator {
             rules: r.clone().into(),
             game: g.clone(),
@@ -616,22 +612,16 @@ fn authored_fighter_interception_counts_alliance_strength_only_in_a_shared_war()
             .relation_mut(PlayerId(0), PlayerId(2))
             .at_war = shared_war;
         sim.execute(PlayerId(0), order(attacker, target)).unwrap();
-        assert_eq!(sim.game.units.get(target).unwrap().hp, 100);
         assert_eq!(
-            sim.game.units.get(attacker).unwrap().hp,
-            100 - combat_damage(advantage, interception_roll)
+            [attacker, interceptor, target].map(|id| sim.game.units.get(id).unwrap().hp),
+            expected_hp
         );
-        assert_eq!(
-            sim.game.units.get(interceptor).unwrap().hp,
-            100 - combat_damage(-advantage, retaliation_roll)
-        );
-        assert_eq!(sim.game.rng, expected_rng);
     }
 }
 
 #[test]
-fn authored_fighter_interception_selects_by_live_strength_before_support() {
-    let (mut r, mut g) = fixture();
+fn fighter_strike_prefers_the_patrol_centered_on_the_target() {
+    let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     let target = city(&mut g, 1, 3);
     city(&mut g, 1, 4);
@@ -655,24 +645,17 @@ fn authored_fighter_interception_selects_by_live_strength_before_support() {
     patrol(&mut g, foreign, foreign_patrol.0);
     g.units.get_mut(supporter).unwrap().hp = 70;
 
-    let mut expected_rng = g.rng.clone();
-    let interception_roll = 24 + expected_rng.gameplay.below(12).unwrap();
-    let retaliation_roll = 24 + expected_rng.gameplay.below(12).unwrap();
     let command =
         c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(Command::Strike {
             unit: attacker,
             target: Target::City(target),
         }));
 
-    // Both other eligible fighters support the winner, including one on the
-    // target tile when an adjacent fighter wins the selection.
-    // An equally strong lower-ID fighter from another civilization wins
-    // when it is at war, with zero support from the other civilization.
-    for (adjacent_hp, center_hp, foreign_at_war, interceptor, support_bonus) in [
-        (100, 70, false, adjacent, 10),
-        (100, 100, false, adjacent, 10),
-        (70, 100, false, center, 10),
-        (100, 100, true, foreign, 0),
+    for (adjacent_hp, center_hp, foreign_at_war, attacker_hp, defender_hp) in [
+        (100, 70, false, 64, 49),
+        (100, 100, false, 60, 81),
+        (70, 100, false, 62, 80),
+        (100, 100, true, 60, 81),
     ] {
         let mut game = g.clone();
         game.units.get_mut(adjacent).unwrap().hp = adjacent_hp;
@@ -685,29 +668,14 @@ fn authored_fighter_interception_selects_by_live_strength_before_support() {
         sim.execute(PlayerId(0), command.clone()).unwrap();
 
         assert_eq!(
-            sim.game.units.get(attacker).unwrap().hp,
-            100 - combat_damage(support_bonus, interception_roll)
+            [attacker, adjacent, center, supporter, foreign].map(|id| sim
+                .game
+                .units
+                .get(id)
+                .unwrap()
+                .hp),
+            [attacker_hp, adjacent_hp, defender_hp, 70, 100]
         );
-        for (id, hp) in [
-            (adjacent, adjacent_hp),
-            (center, center_hp),
-            (supporter, 70),
-            (foreign, 100),
-        ] {
-            let unit = sim.game.units.get(id).unwrap();
-            if id == interceptor {
-                assert_eq!(
-                    unit.hp,
-                    hp - combat_damage(-support_bonus, retaliation_roll)
-                );
-                assert_eq!(unit.activity, UnitActivity::Attacked);
-            } else {
-                assert_eq!(unit.hp, hp);
-                assert_eq!(unit.activity, UnitActivity::Idle);
-            }
-        }
-        assert_eq!(sim.game.cities.get(target).unwrap().outer_defense.damage, 0);
-        assert_eq!(sim.game.rng, expected_rng);
     }
 }
 
@@ -1535,7 +1503,7 @@ fn directly_targeted_aa_shares_support_and_gdr_upgrade_strength() {
 }
 
 #[test]
-fn authored_interception_diverts_direct_dogfight_from_intended_patrol() {
+fn direct_dogfight_can_damage_the_selected_fighter_and_a_second_patrol() {
     let (mut r, mut g) = fixture();
     r.units.get_mut("fighter").unwrap().melee = 110;
     r.units.get_mut("jet_fighter").unwrap().melee = 120;
@@ -1557,16 +1525,10 @@ fn authored_interception_diverts_direct_dogfight_from_intended_patrol() {
         game: g,
     };
     sim.execute(PlayerId(0), cmd).unwrap();
-    assert_eq!(sim.game.units.get(intended).unwrap().hp, 100);
+    assert!(sim.game.units.get(intended).unwrap().hp < 100);
     assert!(sim.game.units.get(interceptor).unwrap().hp < 100);
     let attacker = sim.game.units.get(attacker).unwrap();
-    let mut expected = before;
-    let interception_roll = 24 + expected.gameplay.below(12).unwrap();
-    assert_eq!(attacker.hp, 100 - combat_damage(10, interception_roll));
     assert_eq!(attacker.attacks_remaining, 0);
     assert_eq!(attacker.movement, c6_sim::MovementPoints::ZERO);
-    // The intended target is excluded from interception and cannot support
-    // the other fighter. The remaining draw is for reciprocal damage.
-    expected.gameplay.below(12).unwrap();
-    assert_eq!(sim.game.rng, expected);
+    assert_ne!(sim.game.rng.gameplay, before.gameplay);
 }

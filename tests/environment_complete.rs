@@ -399,7 +399,7 @@ fn stock_powered_building_yields_and_loads_match_the_installed_rules() {
 }
 
 #[test]
-fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
+fn local_powered_yields_track_the_installed_building_and_full_demand() {
     use c6_sim::{
         modifier::{Operation, RecipientCondition, Value, city_building_modifiers},
         rules::BuildingDef,
@@ -471,14 +471,14 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
     assert_eq!(city_yield_adjustment(&rules, &game, city).faith, 125);
     game.districts.get_mut(airport).unwrap().pillaged = true;
     refresh_city_power(&rules, &mut game, city);
-    assert_eq!(effective_power(&rules, &game, city).demand, 0);
-    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    assert_eq!(effective_power(&rules, &game, city).demand, 2);
     game.districts.get_mut(airport).unwrap().pillaged = false;
 
     let airport_def = rules.buildings.get_mut("airport").unwrap();
     airport_def.power_load = Some(0);
     airport_def.modifier_rules.clear();
     let explicit = serde_json::to_value(&*airport_def).unwrap();
+    refresh_city_power(&rules, &mut game, city);
     assert_eq!(explicit["power_load"], 0);
     assert_eq!(effective_power(&rules, &game, city).demand, 0);
     assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
@@ -2355,10 +2355,10 @@ fn carbon_sample_speed_scales_before_sequestration_and_averages_signed_living_ch
 }
 
 #[test]
-fn higher_climate_phase_is_published_before_active_weather_damage() {
+fn active_weather_uses_the_phase_before_the_rounds_sea_rise() {
     let (rules, mut game, _, _, _) = fixture();
-    game.systems.environment.co2_per_point = 250_000;
-    game.world.co2 = 20_000_000;
+    game.turn += 1;
+    vegetation_fixture::set_climate_threshold(&mut game, 7);
     game.systems.environment.weather.push(ActiveWeather {
         kind: DisasterKind::Tornado,
         plot: PlotId(game.board.width * 3 + 3),
@@ -2369,14 +2369,14 @@ fn higher_climate_phase_is_published_before_active_weather_damage() {
     let before = game.systems.environment.events.len();
     on_round(&rules, &mut game);
     let events = &game.systems.environment.events[before..];
-    assert!(matches!(events[0], Event::SeaRise { phase: 1, .. }));
+    assert!(matches!(events[1], Event::SeaRise { phase: 1, .. }));
     let Event::Disaster {
         kind: DisasterKind::Tornado,
         affected,
         ..
-    } = &events[7]
+    } = &events[0]
     else {
-        panic!("active weather should resolve after all sea-rise events");
+        panic!("active weather should resolve before this round’s sea rise");
     };
     assert!(affected.iter().all(|plot| {
         game.systems.environment.hazards[plot].desertifiable_fertility == Yields::ZERO
@@ -2386,7 +2386,6 @@ fn higher_climate_phase_is_published_before_active_weather_damage() {
 #[test]
 fn public_climate_threshold_table_and_irreversible_sea_levels() {
     let (r, mut g, _, c, _) = fixture();
-    g.systems.environment.co2_per_point = 250_000;
     vegetation_fixture::neutral_climate(&mut g);
     for (points, phase) in [
         (0, 0),
@@ -2399,7 +2398,11 @@ fn public_climate_threshold_table_and_irreversible_sea_levels() {
         (7, 6),
         (8, 7),
     ] {
-        g.world.co2 = points * 250_000;
+        if points == 0 {
+            g.systems.environment.emissions.clear();
+        } else {
+            vegetation_fixture::set_climate_threshold(&mut g, points - 1);
+        }
         assert_eq!(climate_phase_for_emissions(&g), phase);
     }
     let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
@@ -2409,14 +2412,12 @@ fn public_climate_threshold_table_and_irreversible_sea_levels() {
         .get_mut(&plot)
         .unwrap()
         .lowland = Some(1);
-    g.world.co2 = 750_000;
-    on_round(&r, &mut g);
+    vegetation_fixture::advance_climate_to(&r, &mut g, 2);
     assert!(g.systems.environment.hazards[&plot].flooded);
     assert!(!g.systems.environment.hazards[&plot].submerged);
-    g.world.co2 = 1_250_000;
-    on_round(&r, &mut g);
+    vegetation_fixture::advance_climate_to(&r, &mut g, 4);
     assert!(g.systems.environment.hazards[&plot].submerged);
-    g.world.co2 = 0;
+    g.systems.environment.emissions.clear();
     on_round(&r, &mut g);
     assert_eq!(g.systems.environment.climate_phase, 4);
 }

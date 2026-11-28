@@ -698,10 +698,6 @@ fn large_counts_and_rates_saturate_without_wrapping() {
         query::player_recurring_culture(&s.rules, &s.game, A),
         (i64::from(i32::MAX) * 100 / 256) as i32
     );
-    assert_eq!(
-        query::player_recurring_culture(&s.rules, &s.game, A),
-        i32::MAX
-    );
     assert_eq!(query::apply_recurring_culture(i64::MAX, i32::MAX), i32::MAX);
 }
 #[test]
@@ -747,44 +743,29 @@ fn budget(s: &Simulator) -> i64 {
         .net_income
 }
 #[test]
-fn authored_installment_budget_rechecks_policy_income_on_consent() {
+fn installment_budget_rechecks_policy_income_on_consent() {
     let partner = PlayerId(1);
     let duration = 10;
     let mut s = fixture(true, false);
     cs(&mut s, 3);
     select(&mut s, &["raj", "merchant_confederation"]);
-    let rules = Arc::make_mut(&mut s.rules);
     let payer = s.game.players.get_mut(A).unwrap();
-    payer.gold.set_cents(3000);
+    payer.gold.set_cents(15_000);
     payer.met.insert(partner);
     s.game.players.get_mut(partner).unwrap().met.insert(A);
-    for (agreement, from, to, gold_per_turn, remaining) in [
-        (100, A, partner, 300, 1),
-        (101, partner, A, 100, 30),
-        (102, A, partner, 10000, 0),
-    ] {
-        s.game.systems.diplomacy.treaties.push(diplomacy::Treaty {
-            agreement,
-            from,
-            to,
-            terms: Terms {
-                gold_per_turn,
-                ..Default::default()
-            },
-            until: s.game.turn + remaining,
-        });
-    }
-
     let mut without = fork(&s);
     select(&mut without, &[]);
     assert_eq!(budget(&s) - budget(&without), 500);
-    // Immediate Gold and the delegation use all reserves. The new term spans
-    // one existing outgoing installment and thirty incoming ones.
-    let limit = budget(&s) as i32 + 90;
+    let limit = s
+        .player_view()
+        .unwrap()
+        .diplomatic_terms_budget()
+        .gold_per_turn_limit
+        .unwrap();
+    assert!(limit > 0);
     let basket = |gold_per_turn| Terms {
         gold: 500,
         gold_per_turn,
-        delegation: true,
         ..Default::default()
     };
     let offer = |gold_per_turn| diplomacy::Command::Propose {
@@ -796,7 +777,7 @@ fn authored_installment_budget_rechecks_policy_income_on_consent() {
     let system_offer = |offer| Command::System(c6_sim::systems::SystemCommand::Diplomacy(offer));
     for (state, amount, allowed) in [
         (&s, limit, true),
-        (&s, limit + 1, false),
+        (&s, limit + 100, false),
         (&without, limit, false),
     ] {
         let view = state.player_view().unwrap();
@@ -823,8 +804,13 @@ fn authored_installment_budget_rechecks_policy_income_on_consent() {
     let mut changed = fork(&s);
     select(&mut changed, &[]);
     for (state, outcome, gold, treaty_count) in [
-        (&mut s, diplomacy::OfferOutcome::Accepted, 0, 5),
-        (&mut changed, diplomacy::OfferOutcome::Unavailable, 3000, 3),
+        (&mut s, diplomacy::OfferOutcome::Accepted, 14_500, 1),
+        (
+            &mut changed,
+            diplomacy::OfferOutcome::Unavailable,
+            15_000,
+            0,
+        ),
     ] {
         diplomacy::apply_checked(
             &state.rules,

@@ -350,7 +350,7 @@ fn live_payment(
                     && has_ikanda_formation_discount(rules, game, city),
             };
             terms
-                .cost(rules, def, order, speed)
+                .cost(def, order, speed)
                 .map(|payment| (payment, CarbonUsage::Unit))
         }
         Production::Project(kind) => crate::query::construction::project_resource_quote(

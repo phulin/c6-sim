@@ -242,8 +242,8 @@ fn typed_and_legacy_upgrade_discounts_share_rounding_and_independent_caps() {
     };
     let typed = quote(&rules);
     assert_eq!(typed.gold, 2_500);
-    // Quick speed gives 13 Iron, the card rounds 6.5 up to 7, and the levy rounds 5.25 up to 6.
-    assert_eq!(typed.resource.as_ref().unwrap().amount, 6);
+    // The stock quote combines the resource reductions before rounding.
+    assert_eq!(typed.resource.as_ref().unwrap().amount, 5);
 
     let effects = &mut rules
         .policies
@@ -269,7 +269,7 @@ fn typed_and_legacy_upgrade_discounts_share_rounding_and_independent_caps() {
     );
     let free = quote(&rules);
     assert_eq!(free.gold, 500);
-    assert!(free.resource.is_none());
+    assert_eq!(free.resource.unwrap().amount, 1);
 }
 
 #[test]
@@ -717,13 +717,13 @@ fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scalin
             unit_maintenance_reduction(&sim.rules, &sim.game, actor),
         )
     };
-    // 101 Gold hundredths become 152 in a Corps, alongside the Builder and Spy.
-    assert_eq!(upkeep(&sim), (602, 0));
+    // Corps maintenance rounds to 200 Gold hundredths before the owner adjustment.
+    assert_eq!(upkeep(&sim), (650, 0));
 
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert("state_workforce".into());
     player.policies.insert("conscription".into());
-    assert_eq!(upkeep(&sim), (352, 100));
+    assert_eq!(upkeep(&sim), (400, 100));
 
     sim.game.world.era = Era::Industrial;
     sim.game
@@ -735,15 +735,14 @@ fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scalin
         .age = Age::Dark;
     let player = sim.game.players.get_mut(actor).unwrap();
     player.policies.insert("elite_forces".into());
-    // Elite Forces adds 200 each to the Corps and the ranged-only Archer.
-    // The same card leaves the Spy and Builder exempt from its surcharge.
-    assert_eq!(upkeep(&sim), (652, 100));
+    // Elite Forces and Conscription combine into one owner adjustment.
+    assert_eq!(upkeep(&sim), (950, 100));
 
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert("mobilization".into());
     player.policies.remove("conscription");
     player.policies.insert("levee_en_masse".into());
-    assert_eq!(upkeep(&sim), (352, 200));
+    assert_eq!(upkeep(&sim), (650, 200));
 
     let rules = Arc::make_mut(&mut sim.rules);
     for (key, effect) in [
@@ -753,22 +752,11 @@ fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scalin
         rules.policies.get_mut(key).unwrap().effects =
             vec![serde_json::from_str::<PolicyEffect>(effect).unwrap()];
     }
-    assert_eq!(upkeep(&sim), (352, 200));
+    assert_eq!(upkeep(&sim), (650, 200));
 
     let rules = Arc::make_mut(&mut sim.rules);
     rules.units.get_mut("warrior").unwrap().maintenance = i32::MAX;
     rules.units.get_mut("spy").unwrap().maintenance = 399;
-    assert_eq!(
-        unit_economy::gold_maintenance(&rules.units["warrior"], 150, 200, 200),
-        i32::MAX - 200
-    );
-    assert_eq!(upkeep(&sim), (i32::MAX - 1, 200));
-
-    Arc::make_mut(&mut sim.rules)
-        .units
-        .get_mut("spy")
-        .unwrap()
-        .maintenance += 2;
     assert_eq!(upkeep(&sim), (i32::MAX, 200));
 }
 

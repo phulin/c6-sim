@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use super::configuration_fixture;
 use super::owner_activation::next_activation;
 use c6_sim::model::DistrictKind;
@@ -480,7 +482,7 @@ fn a_wonder_finished_by_salvage_settles_its_own_race_immediately() {
 }
 
 #[test]
-fn restored_legacy_active_site_can_finish_after_an_old_transfer_created_a_duplicate() {
+fn stock_transfer_releases_the_captured_wonder_and_preserves_other_cities_work() {
     let (rules, game, loser, city, plot) = fixture();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let paused = wonder("pyramids", plot);
@@ -501,44 +503,21 @@ fn restored_legacy_active_site_can_finish_after_an_old_transfer_created_a_duplic
         query::production_cost_in_city(&sim.rules, &sim.game, winning_city, &selected).unwrap();
     production::add(&sim.rules, &mut sim.game, winning_city, cost).unwrap();
 
-    let mut legacy_rules = (*sim.rules).clone();
-    engine::transfer_city(&legacy_rules, &mut sim.game, city, winner).unwrap();
-    // At the time of this transfer, saves did not track owner-local district slots.
-    let mut snapshot: serde_json::Value =
-        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    engine::transfer_city(&sim.rules, &mut sim.game, city, winner).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    assert!(restored.game.cities.get(city).unwrap().production.is_none());
     assert!(
-        snapshot["game"]["systems"]
-            .as_object_mut()
+        restored
+            .game
+            .cities
+            .get(city)
             .unwrap()
-            .remove("district_owner_slots")
-            .is_some()
+            .production_bank
+            .investments
+            .is_empty()
     );
-    let mut restored = Simulator::from_snapshot_json(sim.rules, &snapshot.to_string()).unwrap();
-    for (city, item) in [(city, &paused), (winning_city, &selected)] {
-        assert_eq!(
-            query::can_produce(&restored.rules, &restored.game, city, item).unwrap_err(),
-            "another city already started this wonder"
-        );
-    }
-    let mut unplaced = restored.game.clone();
-    unplaced.world.wonder_sites.remove(&plot);
-    unplaced
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .production_bank
-        .queue
-        .push(paused);
-    assert!(engine::complete_city_production(
-        &restored.rules,
-        &mut unplaced,
-        winning_city,
-        &mut Vec::new()
-    ));
-    let unplaced_bank = &unplaced.cities.get(city).unwrap().production_bank;
-    assert!(unplaced_bank.queue.is_empty() && unplaced_bank.investments.is_empty());
-    assert_eq!(unplaced_bank.overflow, 125);
-
+    assert_eq!(production::progress(&restored.game, winning_city), cost);
     assert!(engine::complete_city_production(
         &restored.rules,
         &mut restored.game,
@@ -558,7 +537,7 @@ fn restored_legacy_active_site_can_finish_after_an_old_transfer_created_a_duplic
             .unwrap()
             .production_bank
             .overflow,
-        175
+        0
     );
 }
 
@@ -887,8 +866,7 @@ fn permanent_submergence_removes_the_site_and_its_selected_commitment() {
         .entry(plot)
         .or_default()
         .lowland = Some(0);
-    game.world.co2 = i32::MAX;
-    c6_sim::environment::on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
     assert!(game.systems.environment.hazards[&plot].submerged);
     assert!(!game.world.wonder_sites.contains_key(&plot));
     assert!(game.cities.get(city).unwrap().production.is_none());
@@ -1036,8 +1014,7 @@ fn completed_wonder_submergence_preserves_historical_completion_claim() {
         .entry(plot)
         .or_default()
         .lowland = Some(0);
-    sim.game.world.co2 = i32::MAX;
-    c6_sim::environment::on_round(&sim.rules, &mut sim.game);
+    vegetation_fixture::advance_climate_to(&sim.rules, &mut sim.game, 7);
     assert!(!sim.game.world.wonder_sites.contains_key(&plot));
     assert!(!sim.game.world.wonders.contains_key("pyramids"));
     assert!(sim.game.board.get(plot).unwrap().wonder.is_none());

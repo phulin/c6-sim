@@ -928,7 +928,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let s = state.session.take().unwrap();
     let stock_session = state.stock_regular_session.take() == Some(s.opened);
     let opening_targets = state.regular_opening_targets.take().unwrap();
-    // Authored and older scored agendas use the saved Regular Session clock.
+    // Older scored agendas use the saved Regular Session clock.
     let scored_deadline = next_regular_session_turn(game)
         .map(|next| next.saturating_sub(1))
         .filter(|deadline| *deadline > game.turn);

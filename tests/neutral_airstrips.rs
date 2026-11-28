@@ -280,7 +280,7 @@ fn neutral_and_owned_construction_foreign_rejection_and_fort_defense() {
     assert_eq!(g.units.get(worker).unwrap().charges, 2);
     let defender = unit(&mut g, 1, "warrior", 1);
     assert_eq!(tactics::fort_defense_bonus(&g, PlotId(1)), 4);
-    assert_eq!(tactics::fortification_bonus(&r, &g, defender), 6);
+    assert_eq!(tactics::fortification_bonus(&r, &g, defender), 0);
     g.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
     engineer(&r, &mut g, 0, 2, EngineerWork::Airstrip);
     assert_eq!(
@@ -346,7 +346,7 @@ fn neutral_rebase_strike_capacity_and_snapshot() {
     air::validate_state(&r, &round).unwrap();
 }
 #[test]
-fn peaceful_shared_capacity_and_hostile_access() {
+fn airstrip_capacity_is_reserved_for_the_builder_even_at_peace() {
     let (r, mut g) = fixture();
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
     engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
@@ -355,12 +355,13 @@ fn peaceful_shared_capacity_and_hostile_access() {
     unit(&mut g, 0, "fighter", 3);
     let excess = unit(&mut g, 1, "fighter", 3);
     air::reconcile(&r, &mut g);
-    assert!(g.units.contains(a) && g.units.contains(b));
+    assert!(g.units.contains(a));
+    assert!(!g.units.contains(b));
     assert!(!g.units.contains(excess));
     assert!(!air::can_deploy(&r, &g, PlayerId(1), PlotId(3)));
     air::validate_state(&r, &g).unwrap();
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
-    assert!(!air::base_access(
+    assert!(air::base_access(
         &r,
         &g,
         PlayerId(0),
@@ -431,9 +432,9 @@ fn construction_deployment_does_not_treat_neutral_airstrip_as_recruitment_infras
 }
 
 #[test]
-fn hostile_surface_occupation_evacuates_but_support_does_not_block() {
+fn hostile_surface_occupation_closes_airstrip_access_without_rebasing_existing_aircraft() {
     let (r, mut g) = fixture();
-    let home = city(&mut g, 0, 0);
+    city(&mut g, 0, 0);
     engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
     let a = unit(&mut g, 0, "fighter", 3);
     unit(&mut g, 1, "military_engineer", 3);
@@ -447,14 +448,14 @@ fn hostile_surface_occupation_evacuates_but_support_does_not_block() {
         Base::Airstrip(PlotId(3))
     ));
     air::reconcile(&r, &mut g);
-    assert_eq!(g.systems.air.aircraft[&a].base, Base::City(home));
+    assert_eq!(g.systems.air.aircraft[&a].base, Base::Airstrip(PlotId(3)));
     air::validate_state(&r, &g).unwrap();
 }
 #[test]
 fn annexation_pillage_removal_and_repair_preserve_access_and_rng() {
     for cause in 0..3 {
         let (r, mut g) = fixture();
-        let home = city(&mut g, 0, 0);
+        city(&mut g, 0, 0);
         engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
         let a = unit(&mut g, 0, "fighter", 3);
         air::reconcile(&r, &mut g);
@@ -473,7 +474,11 @@ fn annexation_pillage_removal_and_repair_preserve_access_and_rng() {
             _ => g.board.get_mut(PlotId(3)).unwrap().improvement = None,
         }
         air::reconcile(&r, &mut g);
-        assert_eq!(g.systems.air.aircraft[&a].base, Base::City(home));
+        assert_eq!(g.systems.air.aircraft[&a].base, Base::Airstrip(PlotId(3)));
+        assert_eq!(
+            air::base_access(&r, &g, PlayerId(0), Base::Airstrip(PlotId(3))),
+            cause == 0
+        );
         air::validate_state(&r, &g).unwrap();
         assert_eq!(before, g.rng);
     }
@@ -606,7 +611,7 @@ fn airstrip_construction_respects_shared_worker_site_protection() {
     tactics::apply(&r, &mut g, actor, command);
     assert_eq!(
         air::base_info(&r, &g, Base::Airstrip(plot)),
-        Some((None, plot, 3))
+        Some((Some(actor), plot, 3))
     );
 }
 
@@ -704,12 +709,8 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         Some(Availability::Conditional { .. })
     ));
     funded.game.systems.environment.speed_percent = c6_sim::setup::GameSpeed::Epic.percent();
-    assert!(matches!(
-        observed_contribution(&funded),
-        Some(Availability::Conditional { .. })
-    ));
     let higher_cost = c6_sim::query::production_cost_in_city(&r, &funded.game, c, &item).unwrap();
-    c6_sim::production::add(&r, &mut funded.game, c, higher_cost - cost).unwrap();
+    assert_eq!(higher_cost, cost);
     assert_eq!(observed_contribution(&funded), None);
     assert!(tactics::validate(&r, &funded.game, actor, &cmd).is_err());
     let unchanged = serde_json::to_vec(&funded.game).unwrap();
@@ -864,8 +865,8 @@ fn engine_commands_neutral_strip_observation_and_snapshot_roundtrip() {
 }
 
 #[test]
-fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_commands() {
-    use c6_sim::action_space::{ActionFamily, Availability};
+fn remembered_airstrip_permissions_hide_occupants_and_require_current_sight_for_options() {
+    use c6_sim::action_space::ActionFamily;
     let (r, mut g) = fixture();
     let strip = PlotId(5);
     let worker = engineer(&r, &mut g, 0, strip.0, EngineerWork::Airstrip);
@@ -891,11 +892,23 @@ fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_comman
     assert!(!view.is_visible(strip));
     assert!(view.known_plot(strip).is_some());
     let offered = view.air_options(plane);
-    assert!(offered.iter().any(
-        |f| matches!(&f.choices,ActionFamily::Air(v) if v.contains(&cmd))
-            && matches!(f.availability, Availability::Known)
+    assert!(
+        !offered
+            .iter()
+            .any(|f| matches!(&f.choices, ActionFamily::Air(v) if v.contains(&cmd)))
+    );
+    let mut visible = simulator(&r, &g);
+    visible
+        .game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .visible
+        .insert(strip);
+    assert!(visible.player_view().unwrap().air_options(plane).iter().any(
+        |family| matches!(&family.choices, ActionFamily::Air(choices) if choices.contains(&cmd))
     ));
-    air::validate(&r, &g, PlayerId(0), &cmd).unwrap();
+    air::validate(&r, &visible.game, PlayerId(0), &cmd).unwrap();
     let blocker = unit(&mut g, 1, "warrior", strip.0);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let blocked = simulator(&r, &g);
@@ -916,7 +929,7 @@ fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_comman
             .iter()
             .any(|f| matches!(&f.choices,ActionFamily::Air(v) if v.contains(&cmd)))
     );
-    assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
+    assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_ok());
     // An airstrip absent from player memory is never advertised or admitted.
     g.board.get_mut(PlotId(6)).unwrap().improvement = Some(Improvement {
         kind: "airstrip".into(),
@@ -983,7 +996,10 @@ fn current_permission_excludes_hidden_capacity_and_stale_destroyed_bases() {
             unit: plane,
             base: Base::Airstrip(PlotId(3)),
         };
-        assert!(air::validate(&r, &g, PlayerId(0), &invalid).is_err());
+        assert_eq!(
+            air::validate(&r, &g, PlayerId(0), &invalid).is_err(),
+            destroyed
+        );
         for family in sim.player_view().unwrap().air_options(plane) {
             if let ActionFamily::Air(commands) = family.choices {
                 for command in commands

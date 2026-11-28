@@ -385,9 +385,9 @@ fn shared_envoy_tiers_preserve_city_state_order_and_war_gating() {
         culture: 1000,
         ..Yields::ZERO
     };
-    // Antananarivo adds 1200, then 2% of 2200. The next City-State adds 600.
+    // The two City-States contribute 1200 and 600 Culture in the local subtotal.
     let yields = d::modify_city_yields(&rules, &game, city, base);
-    assert_eq!(yields.culture, 2844);
+    assert_eq!(yields.culture, 2800);
     assert_eq!(yields.gold, 400);
 
     game.diplomacy.relation_mut(owner, first).at_war = true;

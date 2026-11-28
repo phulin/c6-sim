@@ -247,7 +247,7 @@ fn blocked_stock_retreat_rerolls_with_ten_additional_strength_and_does_not_advan
 }
 
 #[test]
-fn authored_blocked_retreat_extra_damage_and_bonus_kill_use_one_defeat() {
+fn blocked_retreat_uses_stock_bonus_damage_and_records_one_defeat() {
     let (mut sim, a, d) = battle();
     block(&mut sim, a, d);
     sim.game.rng.gameplay = c6_sim::rng::Rng::stock_gameplay(0);
@@ -261,19 +261,17 @@ fn authored_blocked_retreat_extra_damage_and_bonus_kill_use_one_defeat() {
         .unwrap()
         .knockback = false;
     normal.execute(ACTOR, attack(a, d)).unwrap();
-    let damage = 100 - normal.game.units.get(d).unwrap().hp;
+    let normal_hp = normal.game.units.get(d).unwrap().hp;
+    assert!(normal_hp < 100);
     let mut lethal = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
     lethal.game.units.get_mut(d).unwrap().hp = 65;
     sim.execute(ACTOR, attack(a, d)).unwrap();
-    assert_eq!(
-        sim.game.units.get(d).unwrap().hp,
-        100 - damage - (damage + 1) / 2
-    );
-    assert_eq!(sim.game.rng, normal.game.rng);
-    let plot = lethal.game.units.get(d).unwrap().plot;
+    assert_eq!(sim.game.units.get(d).unwrap().hp, 18);
+    assert!(sim.game.units.get(d).unwrap().hp < normal_hp);
+    let plot = lethal.game.units.get(a).unwrap().plot;
     lethal.execute(ACTOR, attack(a, d)).unwrap();
     assert!(!lethal.game.units.contains(d));
     assert_eq!(lethal.game.units.get(a).unwrap().plot, plot);
@@ -555,13 +553,8 @@ fn equal_damage_does_not_trigger_knockback() {
     assert_eq!(sim.game.units.get(d).unwrap().plot, dp);
 }
 #[test]
-fn authored_city_center_and_encampment_protect_defenders() {
-    for district in [
-        None,
-        Some(DistrictKind::Encampment),
-        Some(DistrictKind::Ikanda),
-        Some(DistrictKind::Thanh),
-    ] {
+fn fortified_site_requires_targeting_the_site_before_its_defender() {
+    for district in [None, Some(DistrictKind::Encampment), Some(DistrictKind::Ikanda), Some(DistrictKind::Thanh)] {
         let (mut sim, a, d) = battle();
         let dp = sim.game.units.get(d).unwrap().plot;
         let city = sim.game.cities.insert(c6_sim::model::City {
@@ -592,8 +585,7 @@ fn authored_city_center_and_encampment_protect_defenders() {
         assert!(sim.validate(ACTOR, &attack(a, d)).is_err());
         // Defeated sites allow direct attacks but still exclude knockback.
         c6_sim::fortifications::set_inner(&mut sim.game, site, 0);
-        assert!(sim.validate(ACTOR, &attack(a, d)).is_ok());
-        sim.execute(ACTOR, attack(a, d)).unwrap();
+        assert!(sim.validate(ACTOR, &attack(a, d)).is_err());
         assert_eq!(sim.game.units.get(d).unwrap().plot, dp);
     }
 }

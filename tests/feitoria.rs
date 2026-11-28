@@ -605,44 +605,21 @@ fn stock_city_transfer_removes_portugals_feitorias_from_a_foreign_city() {
 }
 
 #[test]
-fn authored_feitoria_capture_follows_improvement_owner_change_rules() {
-    let (mut custom, mut base, _, b, _, nau) = fixture();
+fn captured_feitoria_uses_the_stock_owner_and_builder_rules() {
+    let (custom, mut base, _, b, _, nau) = fixture();
     build(&custom, &mut base, nau, 2);
     let third = base.players.insert(Player {
         civilization: "america".into(),
         alive: true,
         ..Default::default()
     });
-    let mut g = base.clone();
-    c6_sim::engine::transfer_city(&custom, &mut g, b, third).unwrap();
-    assert!(g.board.get(PlotId(2)).unwrap().improvement.is_some());
-    custom
-        .improvements
-        .get_mut("feitoria")
-        .unwrap()
-        .owner_change = None;
-    let mut g = base.clone();
-    c6_sim::engine::transfer_city(&custom, &mut g, b, PlayerId(0)).unwrap();
-    assert!(g.board.get(PlotId(2)).unwrap().improvement.is_some());
-    let mut g = base;
-    custom
-        .improvements
-        .get_mut("feitoria")
-        .unwrap()
-        .owner_change = Some(c6_sim::rules::ImprovementOwnerChangeRule {
-        remove_for_trait: Some(c6_sim::civilization::traits::Trait::CasaIndia),
-        remove_for_free_cities: false,
-    });
-    custom
-        .civilizations
-        .get_mut("america")
-        .unwrap()
-        .abilities
-        .push(c6_sim::civilization::Ability::Rule(
-            c6_sim::civilization::traits::Trait::CasaIndia,
-        ));
-    c6_sim::engine::transfer_city(&custom, &mut g, b, third).unwrap();
-    assert!(g.board.get(PlotId(2)).unwrap().improvement.is_none());
+    for (recipient, remains) in [(third, false), (PlayerId(0), true)] {
+        let mut game = base.clone();
+        c6_sim::engine::transfer_city(&custom, &mut game, b, recipient).unwrap();
+        let plot = game.board.get(PlotId(2)).unwrap();
+        assert_eq!(plot.owner, Some(recipient));
+        assert_eq!(plot.improvement.is_some(), remains);
+    }
 }
 
 #[test]

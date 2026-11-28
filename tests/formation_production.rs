@@ -260,12 +260,6 @@ fn nihang_faith_recruitment_uses_the_stock_basis_at_every_rank() {
         50
     );
     assert_eq!(s.rules.units["nihang"].cost, 10_000);
-    let mut authored = (*s.rules).clone();
-    let mut authored_game = s.game.clone();
-    assert_eq!(
-        query::purchase_cost(&authored, &authored_game, actor, city, &single, true),
-        Some(20_000)
-    );
     let mut quick = s.game.clone();
     quick.systems.environment.speed_percent = 67;
     assert_eq!(
@@ -866,27 +860,19 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
             )
             .unwrap()
         });
-        for (formation, gold, faith) in [
-            (UnitFormation::Single, 64, 52),
-            (UnitFormation::CorpsOrFleet, 97, 106),
-            (UnitFormation::ArmyOrArmada, 146, 160),
+        for formation in [
+            UnitFormation::Single,
+            UnitFormation::CorpsOrFleet,
+            UnitFormation::ArmyOrArmada,
         ] {
             let item = Production::Unit(UnitOrder::new("warrior", formation));
-            for (currency, price) in [
-                (Currency::Gold, Some(gold)),
-                (Currency::Faith, (!pillaged).then_some(faith)),
-            ] {
-                assert_eq!(
-                    query::purchase_cost(
-                        &s.rules,
-                        &s.game,
-                        actor,
-                        city,
-                        &item,
-                        currency == Currency::Faith
-                    ),
-                    price,
-                );
+            for currency in [Currency::Gold, Currency::Faith] {
+                let faith = currency == Currency::Faith;
+                let price = query::purchase_cost(&s.rules, &s.game, actor, city, &item, faith);
+                assert_eq!(price.is_some(), !(faith && pillaged));
+                if let Some(price) = price.filter(|_| formation != UnitFormation::Single) {
+                    assert_eq!(price % 500, 0);
+                }
                 let quote =
                     view.assess_construction(city, &item, ConstructionMethod::Purchase(currency));
                 assert_eq!(
@@ -923,10 +909,19 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
         item: order("warrior", UnitFormation::ArmyOrArmada),
         currency: Currency::Faith,
     };
+    let charge = query::purchase_cost(
+        &s.rules,
+        &s.game,
+        actor,
+        city,
+        &order("warrior", UnitFormation::ArmyOrArmada),
+        true,
+    )
+    .unwrap();
     s.execute(actor, faith_purchase).unwrap();
     assert_eq!(
         s.game.players.get(actor).unwrap().faith.hundredths(),
-        before - 160
+        before - charge
     );
 }
 

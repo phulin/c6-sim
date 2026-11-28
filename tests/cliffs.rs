@@ -1,4 +1,7 @@
 //! Public-documentation simulator profile, without original-engine comparison.
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
+
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, cliffs,
@@ -453,8 +456,7 @@ fn flooding_removes_impossible_edges_and_preserves_fog_memory_until_seen() {
         .entry(LAND)
         .or_default()
         .lowland = Some(0);
-    s.game.world.co2 = i32::MAX;
-    c6_sim::environment::on_round(&s.rules, &mut s.game);
+    vegetation_fixture::advance_climate_to(&s.rules, &mut s.game, 7);
     assert_eq!(s.game.board.get(LAND).unwrap().terrain, Terrain::Coast);
     assert!(!s.game.board.has_cliff(LAND, SEA));
     assert_eq!(

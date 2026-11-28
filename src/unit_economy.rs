@@ -163,7 +163,7 @@ pub(crate) fn fundable_training_successors(
         current = definition;
         if state.can_train() && same_training_role(source, current) {
             let successor = UnitOrder::new(next, order.formation);
-            let payment = resource_terms.cost(rules, current, &successor, speed_percent);
+            let payment = resource_terms.cost(current, &successor, speed_percent);
             if can_pay_available(player, payment.as_ref()) {
                 candidates.push(successor);
             }
@@ -208,8 +208,7 @@ fn compiled_training_successors(
         }
         if state.can_train() && same_training_role(source.definition, next.definition) {
             let successor = UnitOrder::new(units.kind(id), order.formation);
-            let payment =
-                resource_terms.cost(content.rules, next.definition, &successor, speed_percent);
+            let payment = resource_terms.cost(next.definition, &successor, speed_percent);
             if can_pay_available(content.player, payment.as_ref()) {
                 candidates.push(successor);
             }
@@ -389,7 +388,7 @@ pub fn policy_upgrade_discount(rules: &Ruleset, policies: &BTreeSet<Key>) -> Upg
     result
 }
 
-/// Standalone upgrade quote using authored rules. Same-resource upgrades retain
+/// Standalone upgrade quote. Same-resource upgrades retain
 /// that resource and formation size increases both upgrade costs.
 pub fn upgrade_quote(
     old: &UnitDef,

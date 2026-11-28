@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use std::{process::Command, sync::Arc};
 
 use c6_sim::{
@@ -151,11 +153,10 @@ fn climate_progress_and_direct_resolution_use_their_own_inputs() {
     cold.turn += 1;
     cold.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
     let mut warm = cold.clone();
-    warm.world.co2 = 20_000_000;
     let mut hyperreal = warm.clone();
     hyperreal.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
-    environment::on_round(&rules, &mut warm);
-    environment::on_round(&rules, &mut hyperreal);
+    vegetation_fixture::advance_climate_to(&rules, &mut warm, 7);
+    vegetation_fixture::advance_climate_to(&rules, &mut hyperreal, 7);
     assert_eq!(warm.systems.environment.climate_phase, 7);
     assert_eq!(hyperreal.systems.environment.climate_phase, 7);
     let sea_rise = |game: &Game| {

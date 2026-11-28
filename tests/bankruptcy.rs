@@ -385,7 +385,7 @@ fn legacy_negative_treasury_is_included_in_the_next_stock_tax() {
 }
 
 #[test]
-fn authored_tax_normalizes_existing_debt_and_removes_distinct_units() {
+fn stock_tax_normalizes_existing_debt_and_disbands_one_unit() {
     let mut sim = fixture();
     let plot = center(&sim);
     let first = add(&mut sim, OWNER, "warrior", plot);
@@ -403,7 +403,7 @@ fn authored_tax_normalizes_existing_debt_and_removes_distinct_units() {
     end(&mut sim);
 
     assert!(!sim.game.units.contains(first));
-    assert!(!sim.game.units.contains(second));
+    assert!(sim.game.units.contains(second));
     assert_eq!(sim.game.systems.bankruptcy.last_shortfall[&OWNER], 2_000);
 }
 
@@ -1219,7 +1219,7 @@ fn stock_free_cities_collect_income_pay_upkeep_and_clear_bankruptcy() {
 }
 
 #[test]
-fn authored_free_cities_and_barbarians_keep_income_without_a_gold_budget() {
+fn free_cities_and_barbarians_do_not_settle_a_gold_budget() {
     use c6_sim::model::PlayerKind;
 
     for kind in [PlayerKind::FreeCities, PlayerKind::Barbarian] {
@@ -1243,10 +1243,7 @@ fn authored_free_cities_and_barbarians_keep_income_without_a_gold_budget() {
         let before = sim.game.players.get(owner).unwrap().gold.cents();
         sim.game.active_player = owner;
         next_activation(&mut sim, owner);
-        assert_eq!(
-            sim.game.players.get(owner).unwrap().gold.cents(),
-            before + income
-        );
+        assert_eq!(sim.game.players.get(owner).unwrap().gold.cents(), before);
         assert!(sim.game.units.contains(unit));
         assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, owner), 0);
         assert!(

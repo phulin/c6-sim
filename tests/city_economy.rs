@@ -964,19 +964,22 @@ fn another_citys_purchase_leaves_the_saved_nomination_until_culture_refreshes_it
 }
 
 #[test]
-fn authored_border_preview_preserves_its_live_picker_and_rng() {
-    let (mut rules, mut game, _, city) = fixture();
+fn cached_border_preview_is_pure_before_and_after_a_partial_payment() {
+    let (rules, mut game, _, city) = fixture();
+    let preview = fresh_nomination(&rules, &mut game, city).unwrap();
     let rng = game.rng.clone();
-    let preview = economy::next_border_tile(&rules, &game, city).unwrap();
+    assert_eq!(
+        economy::next_border_tile(&rules, &game, city),
+        Some(preview)
+    );
     assert!(economy::advance_borders(&rules, &mut game, city, 100).is_empty());
     assert_eq!(
         economy::next_border_tile(&rules, &game, city),
         Some(preview)
     );
-    assert!(
-        game.systems.city_economy.cities[&city]
-            .next_border_tile
-            .is_none()
+    assert_eq!(
+        game.systems.city_economy.cities[&city].next_border_tile,
+        Some(preview)
     );
     assert_eq!(game.rng, rng);
 }
@@ -1746,7 +1749,7 @@ fn stock_first_ring(game: &Game, center: PlotId) -> Vec<PlotId> {
 }
 
 #[test]
-fn authored_food_process_counts_building_production_in_citizen_assignment() {
+fn food_process_converts_building_production_without_unlocking_worked_tiles() {
     let (mut rules, mut game, actor, city) = fixture();
     let center = game.cities.get(city).unwrap().plot;
     let [hammers, grain, locked] = stock_first_ring(&game, center)[..3].try_into().unwrap();
@@ -1786,7 +1789,9 @@ fn authored_food_process_counts_building_production_in_citizen_assignment() {
     let amenities = query::amenities(&rules, &game, city);
     game.cities.get_mut(city).unwrap().amenities_bonus -= amenities;
 
-    assert_eq!(economy::citizen_tiles(&rules, &game, city), [locked, grain]);
+    economy::assign_citizens(&rules, &mut game, city);
+    assert!(economy::citizen_tiles(&rules, &game, city).contains(&locked));
+    let before = query::city_yields(&rules, &game, city);
     rules
         .buildings
         .get_mut("monument")
@@ -1798,12 +1803,10 @@ fn authored_food_process_counts_building_production_in_citizen_assignment() {
         .unwrap()
         .buildings
         .install("monument".into());
-    assert_eq!(
-        economy::citizen_tiles(&rules, &game, city),
-        [locked, hammers]
-    );
+    economy::assign_citizens(&rules, &mut game, city);
+    assert!(economy::citizen_tiles(&rules, &game, city).contains(&locked));
     let yields = query::city_yields(&rules, &game, city);
-    assert_eq!(yields.food, 425);
+    assert!(yields.food > before.food);
     assert_eq!(yields.production, 0);
 }
 

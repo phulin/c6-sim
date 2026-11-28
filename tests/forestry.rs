@@ -1,6 +1,8 @@
 //! Public-documentation-based approximate forestry profile, not native parity.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     MovementPoints, Simulator,
     action_space::ActionFamily,
@@ -594,9 +596,8 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
         .entry(site)
         .or_default()
         .lowland = Some(1);
-    sim.game.systems.environment.co2_per_point = 1;
-    sim.game.world.co2 = 1_000_000;
-    environment::on_round(&sim.rules, &mut sim.game);
+
+    vegetation_fixture::advance_climate_to(&sim.rules, &mut sim.game, 7);
     assert_eq!(sim.game.board.get(site).unwrap().terrain, Terrain::Coast);
     assert_eq!(
         sim.game.board.get(site).unwrap().original_vegetation,

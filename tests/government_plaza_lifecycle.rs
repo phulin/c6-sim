@@ -382,6 +382,7 @@ fn rebuilt_plaza_grants_the_current_governments_card_and_another_title() {
     assert!(cards(&s).is_empty());
     flush(&mut s, city);
     adopt(&mut s, "autocracy");
+    let titles = s.game.players.get(ACTOR).unwrap().governor_titles;
     plaza(&mut s, city, plot);
     complete(
         &mut s,
@@ -389,7 +390,10 @@ fn rebuilt_plaza_grants_the_current_governments_card_and_another_title() {
         Production::Building("audience_chamber".into()),
     );
     assert_eq!(cards(&s), ["gov_autocracy"]);
-    assert_eq!(s.game.players.get(ACTOR).unwrap().governor_titles, 2);
+    assert_eq!(
+        s.game.players.get(ACTOR).unwrap().governor_titles,
+        titles + 1
+    );
     assert_roundtrip(&s);
 }
 

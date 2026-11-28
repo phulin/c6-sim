@@ -175,15 +175,12 @@ fn formation_mobility_uses_the_providers_effective_movement_after_an_attack() {
 }
 
 #[test]
-fn authored_escort_mobility_keeps_the_existing_copied_allowance() {
+fn linked_civilian_keeps_its_own_movement_budget() {
     let mut s = fixture(false);
     let provider = add(&mut s, "keshig", Mp::from_whole(4));
     let civilian = add(&mut s, "builder", Mp::ZERO);
     linked(&mut s, provider, civilian);
-    assert_eq!(
-        s.game.units.get(civilian).unwrap().movement,
-        Mp::from_whole(4)
-    );
+    assert_eq!(s.game.units.get(civilian).unwrap().movement, Mp::ZERO);
     s.game.units.get_mut(provider).unwrap().standing_order = StandingOrder::Hold;
     let command = Command::System(SystemCommand::Tactics(Tactical::UnlinkEscort {
         unit: civilian,
@@ -195,10 +192,7 @@ fn authored_escort_mobility_keeps_the_existing_copied_allowance() {
         s.game.units.get(provider).unwrap().standing_order,
         StandingOrder::None
     );
-    assert_eq!(
-        s.game.units.get(civilian).unwrap().movement,
-        Mp::from_whole(2)
-    );
+    assert_eq!(s.game.units.get(civilian).unwrap().movement, Mp::ZERO);
 }
 
 #[test]

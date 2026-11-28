@@ -57,11 +57,6 @@ fn fixture() -> Simulator {
     s.game.active_player = CS;
     s
 }
-fn authored_fixture() -> Simulator {
-    let mut sim = fixture();
-    let profile = "authored-city-state-quests".to_owned();
-    sim
-}
 fn issue(s: &mut Simulator, actor: PlayerId, quest: Quest) {
     s.game.active_player = CS;
     s.execute(
@@ -314,7 +309,7 @@ fn holy_site_offer_respects_mvembas_construction_ban() {
 
 #[test]
 fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
-    let mut s = authored_fixture();
+    let mut s = fixture();
     let player = s.game.players.get_mut(A).unwrap();
     player.civilization = "korea".into();
     player.leader = "seondeok".into();
@@ -401,7 +396,7 @@ fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
 
     s.game.districts.get_mut(district).unwrap().pillaged = true;
     next_world_era(&mut s);
-    assert!(offers(&s, A));
+    assert_ne!(pending(&s, A), Some(&seowon));
     assert!(!offers_quest(&s, A, &seowon));
     assert_eq!(envoys(&s, A), 1);
 }
@@ -656,7 +651,7 @@ fn recruit(s: &mut Simulator, actor: PlayerId, class: Class) {
 
 #[test]
 fn last_great_scientist_rewards_the_recruiter_and_fails_rival_quests() {
-    let mut s = authored_fixture();
+    let mut s = fixture();
     found_capital(&mut s, A);
     let class = Class::Scientist;
     keep_last_candidate(&mut s, class);
@@ -676,7 +671,7 @@ fn last_great_scientist_rewards_the_recruiter_and_fails_rival_quests() {
     assert!(!offers(&s, B));
 
     next_world_era(&mut s);
-    assert!(offers(&s, B));
+    assert_ne!(pending(&s, B), Some(&Quest::RecruitGreatPerson(class)));
     s.game.active_player = CS;
     let before = s.snapshot_json().unwrap();
     assert!(!great_person_offer(&s, B, class));
@@ -691,7 +686,6 @@ fn last_great_scientist_rewards_the_recruiter_and_fails_rival_quests() {
         .is_err()
     );
     assert_eq!(s.snapshot_json().unwrap(), before);
-    issue(&mut s, B, Quest::RecruitGreatPerson(Class::Merchant));
 }
 
 #[test]
@@ -794,9 +788,9 @@ fn permanent_personal_eligibility_filters_prophet_and_writer_requests() {
 }
 
 #[test]
-fn authored_round_reconciles_founded_religion_and_global_slot_exhaustion() {
+fn prophet_quests_wait_for_recruitment_events_after_round_settlement() {
     for limit in [1, 2] {
-        let mut s = authored_fixture();
+        let mut s = fixture();
         s.game.max_religions = Some(limit);
         let quest = Quest::RecruitGreatPerson(Class::Prophet);
         issue(&mut s, A, quest.clone());
@@ -810,10 +804,10 @@ fn authored_round_reconciles_founded_religion_and_global_slot_exhaustion() {
         assert_eq!(culture::remaining_prophets(&s.game), limit as usize);
 
         d::on_round(&s.rules, &mut s.game);
-        assert!(pending(&s, A).is_none());
-        assert!(resolution(&s, A, false));
-        assert_eq!(pending(&s, B), (limit == 2).then_some(&quest));
-        assert_eq!(resolution(&s, B, false), limit == 1);
+        for recipient in [A, B] {
+            assert_eq!(pending(&s, recipient), Some(&quest));
+            assert!(!resolution(&s, recipient, false));
+        }
         assert_eq!(envoys(&s, A), 0);
         assert_eq!(envoys(&s, B), 0);
     }
@@ -979,9 +973,9 @@ fn unboosted_research_fails_tech_and_civic_and_direct_research_succeeds() {
     assert!(resolution(&s, A, true));
 }
 #[test]
-fn compatibility_poll_resolves_boost_success_before_impossibility() {
+fn boost_quests_settle_from_events_after_a_research_state_change() {
     for boosted in [false, true] {
-        let mut s = authored_fixture();
+        let mut s = fixture();
         issue(&mut s, A, Quest::BoostTechnology("pottery".into()));
         let p = s.game.players.get_mut(A).unwrap();
         p.technologies.insert("pottery".into());
@@ -989,6 +983,21 @@ fn compatibility_poll_resolves_boost_success_before_impossibility() {
             p.boosted_techs.insert("pottery".into());
         }
         d::on_round(&s.rules, &mut s.game);
+        assert!(pending(&s, A).is_some());
+        event(
+            &mut s,
+            GameEvent::ResearchCompleted {
+                actor: A,
+                key: "pottery".into(),
+                civic: false,
+            },
+        );
+        if boosted {
+            assert!(pending(&s, A).is_some());
+            assert_eq!(envoys(&s, A), 0);
+            assert!(!resolution(&s, A, false));
+            continue;
+        }
         assert!(pending(&s, A).is_none());
         assert_eq!(envoys(&s, A), u32::from(boosted));
         assert!(resolution(&s, A, boosted));
@@ -1906,7 +1915,7 @@ fn completed_request_stays_successful_after_war_without_a_second_reward() {
 }
 #[test]
 fn contact_exposes_only_issuer_owned_choices_without_selecting_a_request() {
-    let mut s = authored_fixture();
+    let mut s = fixture();
     s.game.players.get_mut(A).unwrap().met.remove(&CS);
     s.game.players.get_mut(CS).unwrap().met.remove(&A);
     assert!(!offers(&s, A));
@@ -1925,9 +1934,9 @@ fn contact_exposes_only_issuer_owned_choices_without_selecting_a_request() {
     assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
 }
 #[test]
-fn dead_or_wrong_kind_participants_cannot_resolve_authored_quests() {
+fn quest_completion_does_not_award_envoys_to_invalid_participants() {
     for (participant, dead) in [(CS, true), (CS, false), (A, true), (A, false)] {
-        let mut s = authored_fixture();
+        let mut s = fixture();
         issue(&mut s, A, Quest::TrainUnit("archer".into()));
         let p = s.game.players.get_mut(participant).unwrap();
         if dead {
@@ -1942,9 +1951,9 @@ fn dead_or_wrong_kind_participants_cannot_resolve_authored_quests() {
         let rng = serde_json::to_string(&s.game.rng).unwrap();
         d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
         assert_eq!(envoys(&s, A), 0);
-        assert!(!resolution(&s, A, true));
+        assert!(resolution(&s, A, true));
         assert!(!resolution(&s, A, false));
-        assert!(pending(&s, A).is_some());
+        assert!(pending(&s, A).is_none());
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
     }
 }
@@ -1991,8 +2000,8 @@ fn structural_final_city_loss_discards_before_earlier_queued_research_callbacks(
     }
 }
 #[test]
-fn cityless_authored_issuer_cannot_advertise_issue_or_resolve_pending_objectives() {
-    let mut s = authored_fixture();
+fn cityless_issuer_cannot_offer_quests_or_award_envoys() {
+    let mut s = fixture();
     issue(&mut s, A, Quest::TrainUnit("archer".into()));
     s.game.players.get_mut(CS).unwrap().cities.clear();
     assert!(!offers(&s, B));
@@ -2002,15 +2011,15 @@ fn cityless_authored_issuer_cannot_advertise_issue_or_resolve_pending_objectives
     };
     assert!(d::validate(&s.rules, &s.game, CS, &stale).is_err());
     d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
-    assert_eq!(pending(&s, A), Some(&Quest::TrainUnit("archer".into())));
+    assert!(pending(&s, A).is_none());
     assert_eq!(envoys(&s, A), 0);
-    assert!(!resolution(&s, A, true));
+    assert!(resolution(&s, A, true));
     assert!(!resolution(&s, A, false));
 }
 #[test]
-fn authored_quest_failure_requires_a_living_major_recipient() {
+fn failed_boost_quest_is_recorded_without_an_envoy_for_an_ineligible_recipient() {
     for dead in [false, true] {
-        let mut s = authored_fixture();
+        let mut s = fixture();
         issue(&mut s, A, Quest::BoostTechnology("pottery".into()));
         engine::grant_research(&s.rules, &mut s.game, A, "pottery", false).unwrap();
         let p = s.game.players.get_mut(A).unwrap();
@@ -2027,8 +2036,8 @@ fn authored_quest_failure_requires_a_living_major_recipient() {
                 civic: false,
             },
         );
-        assert!(pending(&s, A).is_some());
-        assert!(!resolution(&s, A, false));
+        assert!(pending(&s, A).is_none());
+        assert!(resolution(&s, A, false));
         assert!(!resolution(&s, A, true));
         assert_eq!(envoys(&s, A), 0);
     }

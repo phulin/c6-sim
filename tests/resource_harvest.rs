@@ -534,20 +534,6 @@ fn stock_harvest_uses_the_owning_city_before_nearest_city_and_uses_owner_order_f
     };
     test_destination(&mut sim, city, other);
 
-    // Authored rules still require the explicitly requested city's territory.
-    let mut authored = Simulator {
-        rules: sim.rules.clone(),
-        game: sim.game.clone(),
-    };
-    authored
-        .game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .territory
-        .remove(&plot);
-    assert_rejected(&mut authored, actor, command(builder, other));
-
     sim.game
         .cities
         .get_mut(city)
@@ -591,12 +577,6 @@ fn stock_harvest_automatically_resolves_omitted_city_and_reads_legacy_commands()
     let automatic: Command = serde_json::from_value(automatic_json.clone()).unwrap();
     assert_eq!(serde_json::to_value(&automatic).unwrap(), automatic_json);
     assert!(explicit.player_view().unwrap().allows(&automatic).unwrap());
-
-    let mut authored = Simulator {
-        rules: explicit.rules.clone(),
-        game: explicit.game.clone(),
-    };
-    assert_rejected(&mut authored, actor, automatic.clone());
 
     let snapshot = explicit.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(explicit.rules.clone(), &snapshot).unwrap();

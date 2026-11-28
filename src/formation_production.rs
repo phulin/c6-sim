@@ -178,28 +178,13 @@ pub fn resource_cost_at_speed(
     retained: i32,
     speed_percent: u32,
 ) -> Option<ResourcePayment> {
-    authored_resource_cost(d, order, retained, speed_percent, false)
-}
-
-fn authored_resource_cost(
-    d: &UnitDef,
-    order: &UnitOrder,
-    retained: i32,
-    speed_percent: u32,
-    has_academy: bool,
-) -> Option<ResourcePayment> {
-    let mut payment = crate::unit_economy::acquisition_cost_at_speed(d, retained, speed_percent)?;
-    // Stockpile acquisition follows unit count; recurring resource upkeep stays one unit.
-    payment.amount = payment
-        .amount
-        .saturating_mul(i32::from(order.formation.size()));
-    if has_academy && d.domain == Domain::Land && order.formation != UnitFormation::Single {
-        payment.amount = crate::unit_economy::retained_resource_amount(
-            payment.amount,
-            MILITARY_ACADEMY_RETAINED_PERCENT,
-        );
+    CityResourceTerms {
+        retained_percent: retained,
+        has_military_academy: false,
+        has_seaport: false,
+        has_ikanda: false,
     }
-    Some(payment)
+    .cost(d, order, speed_percent)
 }
 
 #[derive(Clone, Copy)]
@@ -213,7 +198,6 @@ pub(crate) struct CityResourceTerms {
 impl CityResourceTerms {
     pub(crate) fn cost(
         self,
-        _rules: &Ruleset,
         def: &UnitDef,
         order: &UnitOrder,
         speed_percent: u32,

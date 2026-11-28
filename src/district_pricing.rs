@@ -34,7 +34,7 @@ impl Discount {
 pub enum State {
     #[default]
     Uninitialized,
-    /// Authored pricing and the pre-cache stock snapshot representation.
+    /// The earlier saved owner-total format. Initialization rebuilds the type quotes.
     Ready { completed: BTreeMap<PlayerId, u32> },
     /// Current stock Production cost per owner and exact district type, in hundredths.
     Stock {
@@ -44,10 +44,6 @@ pub enum State {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Context {
     pub actor: PlayerId,
-    pub progress_percent: i32,
-    pub completed: u32,
-    pub unlocked: BTreeSet<String>,
-    pub copies: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stock_costs: Option<Arc<Costs>>,
 }
@@ -61,12 +57,9 @@ impl Context {
         if self.actor != actor {
             return false;
         }
-        {
-            return self
-                .stock_costs
-                .as_deref()
-                .is_some_and(|costs| valid_costs(rules, costs));
-        }
+        self.stock_costs
+            .as_deref()
+            .is_some_and(|costs| valid_costs(rules, costs))
     }
 }
 
@@ -178,69 +171,6 @@ impl StockCounts {
         (whole.clamp(1, i64::from(i32::MAX / 100)) * 100) as i32
     }
 }
-fn unlocked(rules: &Ruleset, player: &Player) -> Option<BTreeSet<String>> {
-    rules
-        .districts
-        .iter()
-        .filter(|(kind, d)| {
-            // Cheap research checks first; content access walks replacement ancestry.
-            d.discount_count
-                && d.requirements
-                    .technology
-                    .as_ref()
-                    .is_none_or(|k| player.technologies.contains(k))
-                && d.requirements
-                    .civic
-                    .as_ref()
-                    .is_none_or(|k| player.civics.contains(k))
-                && civilization::content_available(
-                    rules,
-                    player,
-                    ContentKind::District,
-                    kind.as_str(),
-                )
-        })
-        .map(|(kind, _)| family(rules, kind.as_str()).map(str::to_owned))
-        .collect()
-}
-fn counts(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    families: &BTreeSet<String>,
-    completed_only: bool,
-) -> Option<BTreeMap<String, u32>> {
-    let mut result = BTreeMap::new();
-    if let Some(player) = game.players.get(actor) {
-        for city in &player.cities {
-            let Some(city) = game.cities.get(*city).filter(|c| c.owner == actor) else {
-                continue;
-            };
-            for id in &city.districts {
-                let Some(d) = game.districts.get(*id) else {
-                    continue;
-                };
-                if completed_only
-                    && d.construction != crate::production::ConstructionStatus::Complete
-                {
-                    continue;
-                }
-                if !rules
-                    .districts
-                    .get(d.kind)
-                    .is_some_and(|def| def.discount_count)
-                {
-                    continue;
-                }
-                let kind = family(rules, d.kind.as_str())?;
-                if families.contains(kind) {
-                    *result.entry(kind.to_owned()).or_insert(0u32) += 1;
-                }
-            }
-        }
-    }
-    Some(result)
-}
 /// Initialize new games and upgrade the former stock owner-total format.
 pub fn initialize(rules: &Ruleset, game: &mut Game) {
     game.systems.district_pricing = match &game.systems.district_pricing {
@@ -260,39 +190,29 @@ pub fn initialize(rules: &Ruleset, game: &mut Game) {
     }
 }
 pub fn refresh(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if !matches!(game.systems.district_pricing, State::Stock { .. }) {
+        return;
+    }
     let Some(player) = game.players.get(actor) else {
         return;
     };
-    if matches!(game.systems.district_pricing, State::Stock { .. }) {
-        let replacements = civilization::ReplacementIndex::new(rules, player);
-        let access = civilization::ContentAccess::with_replacements(rules, player, &replacements);
-        let counts = StockCounts::new(&access, game, actor);
-        let speed = crate::environment::speed_percent(game);
-        let era = game.world.start_era;
-        let quotes = rules
-            .districts
-            .iter()
-            .map(|(kind, def)| {
-                (
-                    DistrictKind::from(kind),
-                    counts.price(def, kind, &access, speed, era),
-                )
-            })
-            .collect();
-        if let State::Stock { costs } = &mut game.systems.district_pricing {
-            costs.insert(actor, Arc::new(quotes));
-        }
-        return;
-    }
-    let Some(families) = unlocked(rules, player) else {
-        return;
-    };
-    let Some(counts) = counts(rules, game, actor, &families, true) else {
-        return;
-    };
-    let total = counts.values().copied().sum();
-    if let State::Ready { completed } = &mut game.systems.district_pricing {
-        completed.insert(actor, total);
+    let replacements = civilization::ReplacementIndex::new(rules, player);
+    let access = civilization::ContentAccess::with_replacements(rules, player, &replacements);
+    let counts = StockCounts::new(&access, game, actor);
+    let speed = crate::environment::speed_percent(game);
+    let era = game.world.start_era;
+    let quotes = rules
+        .districts
+        .iter()
+        .map(|(kind, def)| {
+            (
+                DistrictKind::from(kind),
+                counts.price(def, kind, &access, speed, era),
+            )
+        })
+        .collect();
+    if let State::Stock { costs } = &mut game.systems.district_pricing {
+        costs.insert(actor, Arc::new(quotes));
     }
 }
 pub(crate) fn refresh_type(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: &DistrictKind) {
@@ -349,31 +269,16 @@ pub(crate) fn validate_against(rules: &Ruleset, game: &Game) -> Result<(), Strin
     }
 }
 
-pub fn context(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Context> {
-    if let State::Stock { costs } = &game.systems.district_pricing {
-        return Some(Context {
-            actor,
-            progress_percent: 0,
-            completed: 0,
-            unlocked: BTreeSet::new(),
-            copies: BTreeMap::new(),
-            stock_costs: Some(Arc::clone(costs.get(&actor)?)),
-        });
-    }
-    let State::Ready { completed } = &game.systems.district_pricing else {
+pub fn context(_rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Context> {
+    let State::Stock { costs } = &game.systems.district_pricing else {
         return None;
     };
-    let player = game.players.get(actor)?;
-    let families = unlocked(rules, player)?;
     Some(Context {
         actor,
-        progress_percent: crate::city_economy::research_progress_percent(rules, player),
-        completed: *completed.get(&actor)?,
-        copies: counts(rules, game, actor, &families, false)?,
-        unlocked: families,
-        stock_costs: None,
+        stock_costs: Some(Arc::clone(costs.get(&actor)?)),
     })
 }
+
 /// One Production in the simulator's hundredths.
 pub(crate) const LATE_START_CONSTRUCTION_COST: i32 = 100;
 
@@ -392,10 +297,8 @@ pub fn quote(
     kind: DistrictKind,
     _purchase: bool,
 ) -> Option<i32> {
-    let _def = rules.districts.get(kind)?;
-    {
-        return context.stock_costs.as_ref()?.get(&kind).copied();
-    }
+    rules.districts.get(kind)?;
+    context.stock_costs.as_ref()?.get(&kind).copied()
 }
 pub fn cost(
     rules: &Ruleset,

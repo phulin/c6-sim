@@ -46,7 +46,7 @@ struct FuelConsumption {
 struct PlayerCarbon {
     fuel: BTreeMap<Fuel, FuelConsumption>,
     sequestered: i64,
-    /// The pre-ledger raw balance of a legacy or authored game.
+    /// Contribution imported from the earlier per-player emissions ledger.
     #[serde(default, skip_serializing_if = "is_zero")]
     legacy_raw: i32,
 }
@@ -107,21 +107,11 @@ pub fn cumulative_carbon_footprint(game: &Game, actor: PlayerId) -> i64 {
     let speed = speed_percent(game);
     state.carbon.players.get(&actor).map_or_else(
         || {
-            let authored = i64::from(state.emissions.get(&actor).copied().unwrap_or_default());
-            (authored / i64::from(speed) * 100) / 1000
+            let legacy = i64::from(state.emissions.get(&actor).copied().unwrap_or_default());
+            (legacy / i64::from(speed) * 100) / 1000
         },
         |carbon| carbon.footprint(speed),
     )
-}
-
-pub(super) fn authored_world_carbon(game: &Game) -> Option<i32> {
-    let state = &game.systems.environment;
-    // Older scripted fixtures can author a global amount without a player ledger.
-    (game.world.co2 != 0
-        && state.carbon.players.is_empty()
-        && state.emissions.is_empty()
-        && game.systems.air.detonations == 0)
-        .then_some(game.world.co2)
 }
 
 /// Signed world footprint in whole CO₂ after the saved deforestation modifier.
@@ -152,16 +142,8 @@ pub(super) fn has_consumed_carbon_fuel(game: &Game) -> bool {
 }
 
 pub(super) fn temperature_change(game: &Game) -> f32 {
-    if let Some(raw) = authored_world_carbon(game) {
-        return raw as f32 / (authored_carbon_units_per_point(game) as f32 * 2.0);
-    }
     let whole_co2_per_degree = game.map_size.co2_per_climate_point() / 500;
     world_carbon_footprint(game) as f32 / whole_co2_per_degree as f32
-}
-
-pub(super) fn authored_carbon_units_per_point(game: &Game) -> i32 {
-    let scale = game.systems.environment.co2_per_point;
-    if scale > 0 { scale } else { 1_000_000 }
 }
 
 /// The last published global round's carbon changes and living-major mean.

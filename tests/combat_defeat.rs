@@ -172,10 +172,9 @@ fn ordinary_melee_and_ranged_rewards_once_and_cleanup() {
     }
 }
 #[test]
-fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
+fn retaliation_and_double_lethal_combat_credit_the_surviving_killer() {
     for defender_hp in [1, 100] {
-        let (mut r, mut g) = fixture();
-        if defender_hp == 1 {}
+        let (r, mut g) = fixture();
         let to = g.board.neighbors(PlotId(0))[0];
         let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 1);
         let b = unit(&mut g, 1, "eagle_warrior", to, defender_hp);
@@ -189,18 +188,27 @@ fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
             let command = attack(&s, a, b);
             execute(&mut s, command);
         }
-        assert_clean(&s.game, a);
-        assert_eq!(kill_count(&s.game, 1, "eagle_warrior"), 1);
-        assert_eq!(gold(&s.game, 1), before[1] + 2800);
-        if defender_hp == 1 {
-            assert_clean(&s.game, b);
-            assert_eq!(kill_count(&s.game, 0, "eagle_warrior"), 1);
-            assert_eq!(gold(&s.game, 0), before[0] + 2800);
-            assert_eq!(s.game.systems.environment.next_moment_event, moment + 2);
-            assert_eq!(s.game.rng, expected); // Dead Eagle Warriors never roll to create builders.
+        let attacker_survived = s.game.units.contains(a);
+        if defender_hp == 100 {
+            assert!(!attacker_survived);
+        }
+        let (winner, loser, winner_actor, loser_actor) = if attacker_survived {
+            (a, b, 0, 1)
         } else {
-            assert!(s.game.units.get(b).unwrap().experience > 0);
-            assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+            (b, a, 1, 0)
+        };
+        assert_clean(&s.game, loser);
+        assert_eq!(kill_count(&s.game, winner_actor, "eagle_warrior"), 1);
+        assert_eq!(kill_count(&s.game, loser_actor, "eagle_warrior"), 0);
+        assert_eq!(
+            gold(&s.game, winner_actor),
+            before[winner_actor as usize] + 2800
+        );
+        assert_eq!(gold(&s.game, loser_actor), before[loser_actor as usize]);
+        assert!(s.game.units.get(winner).unwrap().experience > 0);
+        assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
+        if !attacker_survived {
+            assert_eq!(s.game.rng, expected);
         }
     }
 }
@@ -479,14 +487,13 @@ fn city_bombardment_death_and_survivor_xp() {
     }
 }
 #[test]
-fn unit_damage_distinguishes_effective_zero_strength_from_an_unarmed_defender() {
+fn ranged_target_selection_distinguishes_a_weakened_defender_from_an_unarmed_unit() {
     for (base_melee, feature, surviving_hp) in [
         (27, None, Some(69)),
         (2, Some(Feature::Marsh), None),
-        (0, None, Some(35)),
+        (0, None, Some(100)),
     ] {
         let (mut rules, mut game) = fixture();
-        if base_melee == 0 {}
         let to = game.board.neighbors(PlotId(0))[0];
         game.board.get_mut(to).unwrap().feature = feature;
         rules.units.get_mut("warrior").unwrap().melee = base_melee;
@@ -499,7 +506,11 @@ fn unit_damage_distinguishes_effective_zero_strength_from_an_unarmed_defender() 
         }
         let mut sim = sim(rules, game);
         let command = attack(&sim, a, b);
-        execute(&mut sim, command);
+        if base_melee == 0 {
+            assert!(sim.execute(PlayerId(0), command).is_err());
+        } else {
+            execute(&mut sim, command);
+        }
 
         assert_eq!(sim.game.units.get(b).map(|unit| unit.hp), surviving_hp);
         assert_eq!(sim.game.rng, expected_rng);
@@ -1521,7 +1532,7 @@ fn city_actor_loyalty_callback_has_no_live_attacker_dependency() {
     assert_eq!(s.game.cities.get(enemy_city).unwrap().loyalty, 80);
 }
 #[test]
-fn mutual_death_preserves_mandekalu_owner_rewards_without_resurrection() {
+fn double_lethal_cavalry_combat_pays_only_the_surviving_owner() {
     let (mut r, mut g) = fixture();
     for civ in r.civilizations.values_mut() {
         civ.abilities.push(Ability::Rule(
@@ -1538,14 +1549,18 @@ fn mutual_death_preserves_mandekalu_owner_rewards_without_resurrection() {
         let command = attack(&s, a, b);
         execute(&mut s, command);
     }
-    assert_clean(&s.game, a);
-    assert_clean(&s.game, b);
-    for actor in 0..2 {
-        assert_eq!(
-            gold(&s.game, actor),
-            before[actor as usize] + strength * 200
-        );
-    }
+    let (winner, loser, actor, opponent) = if s.game.units.contains(a) {
+        (a, b, 0, 1)
+    } else {
+        (b, a, 1, 0)
+    };
+    assert_eq!(s.game.units.get(winner).unwrap().hp, 1);
+    assert_clean(&s.game, loser);
+    assert_eq!(
+        gold(&s.game, actor),
+        before[actor as usize] + strength * 200
+    );
+    assert_eq!(gold(&s.game, opponent), before[opponent as usize]);
 }
 #[test]
 fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
@@ -1586,8 +1601,8 @@ fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
 }
 
 #[test]
-fn destroyed_raider_still_gets_boarding_gold_for_simultaneous_defeat() {
-    let (mut r, mut g) = fixture();
+fn double_lethal_naval_combat_pays_boarding_gold_only_if_the_raider_survives() {
+    let (r, mut g) = fixture();
     g.systems.environment.speed_percent = 150;
     let to = g.board.neighbors(PlotId(0))[0];
     for p in [PlotId(0), to] {
@@ -1606,10 +1621,17 @@ fn destroyed_raider_still_gets_boarding_gold_for_simultaneous_defeat() {
     let mut s = sim(r, g);
     let command = attack(&s, a, b);
     execute(&mut s, command);
-    assert_clean(&s.game, a);
-    assert_clean(&s.game, b);
-    assert_eq!(gold(&s.game, 0), before[0] + privateer_strength * 100);
-    assert_eq!(gold(&s.game, 1), before[1] + galley_strength * 250);
+    if let Some(survivor) = s.game.units.get(a) {
+        assert_eq!(survivor.hp, 1);
+        assert_clean(&s.game, b);
+        assert_eq!(gold(&s.game, 0), before[0] + privateer_strength * 100);
+        assert_eq!(gold(&s.game, 1), before[1]);
+    } else {
+        assert_eq!(s.game.units.get(b).unwrap().hp, 1);
+        assert_clean(&s.game, a);
+        assert_eq!(gold(&s.game, 0), before[0]);
+        assert_eq!(gold(&s.game, 1), before[1] + galley_strength * 250);
+    }
 }
 
 #[test]
@@ -1685,7 +1707,7 @@ fn anti_air_support_killer_gets_semantic_reward_without_promotion_xp() {
     assert_eq!(s.game.units.get(aa).unwrap().experience, 0);
 }
 #[test]
-fn authored_spec_ops_support_priority_uses_fixed_damage() {
+fn forcing_a_protected_support_target_is_rejected_without_spending_rng() {
     let (mut r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
     let a = unit(&mut g, 0, "spec_ops", PlotId(0), 100);
@@ -1696,9 +1718,9 @@ fn authored_spec_ops_support_priority_uses_fixed_damage() {
     let mut s = sim(r, g);
     {
         let command = attack(&s, a, b);
-        execute(&mut s, command);
+        assert!(s.execute(PlayerId(0), command).is_err());
     }
-    assert_eq!(s.game.units.get(b).unwrap().hp, 35);
+    assert_eq!(s.game.units.get(b).unwrap().hp, 100);
     assert_eq!(s.game.rng, rng);
 }
 

@@ -197,7 +197,6 @@ pub fn expedition_speed(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option
             && city
                 .power
                 .terrestrial_lasers_powered
-                .filter(|_| true)
                 .unwrap_or_else(|| power(id).is_powered())
         {
             speed = speed.saturating_add(stations);

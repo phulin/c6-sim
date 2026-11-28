@@ -16,7 +16,7 @@ pub use adoption::{FreeGovernmentDestinations, GovernmentHistory};
 pub enum GovernmentPhase {
     #[default]
     Stable,
-    /// Countdown used by authored rules and older snapshots.
+    /// Countdown found in older snapshots.
     Anarchy { remaining_owner_settlements: u32 },
     /// Stock Anarchy remains active until the owner reaches Culture settlement.
     StockAnarchy { end_turn: u32 },

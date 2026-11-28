@@ -161,9 +161,8 @@ fn natural_wonders_are_excluded_from_lowland_generation_and_lose_the_whole_featu
         wonder,
         first: true,
     });
-    game.systems.environment.co2_per_point = 1;
-    game.world.co2 = 10;
-    on_round(&rules, &mut game);
+
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
 
     assert_eq!(game.board.get(first).unwrap().terrain, Terrain::Coast);
     assert_eq!(game.board.get(second).unwrap().terrain, Terrain::Grassland);
@@ -235,9 +234,7 @@ fn submerged_natural_wonder_stays_in_fog_memory_until_observed() {
         remembered
     );
 
-    sim.game.systems.environment.co2_per_point = 1;
-    sim.game.world.co2 = 10;
-    on_round(&rules, &mut sim.game);
+    vegetation_fixture::advance_climate_to(&rules, &mut sim.game, 7);
     assert_eq!(natural_wonder_at(&sim.game, plot), None);
     assert_eq!(
         sim.player_view().unwrap().known_natural_wonder_at(plot),
@@ -1018,7 +1015,7 @@ fn world_era_countdown_keeps_the_deadline_in_a_legacy_ancient_snapshot() {
 fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     let (rules, mut g, owner, c) = fixture();
     // Pin Duel climate scaling and the neutral deforestation band.
-    g.systems.environment.co2_per_point = 250_000;
+
     vegetation_fixture::neutral_climate(&mut g);
     let center = g.cities.get(c).unwrap().plot;
     let plot = g.board.neighbors(center)[0];
@@ -1038,8 +1035,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         kind: "farm".into(),
         pillaged: false,
     });
-    g.world.co2 = 750_000;
-    on_round(&rules, &mut g);
+    vegetation_fixture::advance_climate_to(&rules, &mut g, 2);
     assert!(flood_at(&g, plot));
     let tile = g.board.get(plot).unwrap();
     assert!(tile.route_is_pillaged());
@@ -1050,8 +1046,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     );
 
     // Five climate points reach Phase IV: one-meter lowlands submerge.
-    g.world.co2 = 1_250_000;
-    on_round(&rules, &mut g);
+    vegetation_fixture::advance_climate_to(&rules, &mut g, 4);
     assert_eq!(g.systems.environment.climate_phase, 4);
     assert!(g.systems.environment.hazards[&plot].submerged);
     assert!(!g.systems.environment.hazards[&plot].flooded);
@@ -1073,8 +1068,7 @@ fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
         .buildings
         .install("flood_barrier".into());
     // Seven points reach Phase VI, when unprotected two-meter tiles submerge.
-    g.world.co2 = 1_750_000;
-    on_round(&rules, &mut g);
+    vegetation_fixture::advance_climate_to(&rules, &mut g, 6);
     assert_eq!(g.systems.environment.climate_phase, 6);
     assert!(!g.systems.environment.hazards[&center].flooded);
 }
@@ -1222,9 +1216,8 @@ fn stock_coastal_submergence_preserves_compatible_resources() {
             .or_default()
             .lowland = Some(1);
     }
-    game.systems.environment.co2_per_point = 1;
-    game.world.co2 = 10;
-    on_round(&rules, &mut game);
+
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
     for (&plot, resource) in plots.iter().zip([Some("amber"), Some("oil"), None, None]) {
         assert!(game.systems.environment.hazards[&plot].submerged);
         let tile = game.board.get(plot).unwrap();
@@ -1334,9 +1327,7 @@ fn stock_coastal_submergence_handles_occupants_before_terrain_changes() {
         },
     );
 
-    game.systems.environment.co2_per_point = 1;
-    game.world.co2 = 10;
-    on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
     let warrior = game.units.get(warrior).unwrap();
     assert_eq!(warrior.plot, route_plot);
     assert!(!warrior.embarked);
@@ -1377,9 +1368,8 @@ fn snapshot_preserves_a_land_unit_left_on_a_submerged_coast() {
         .or_default()
         .lowland = Some(1);
     let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
-    sim.game.systems.environment.co2_per_point = 1;
-    sim.game.world.co2 = 10;
-    on_round(&rules, &mut sim.game);
+
+    vegetation_fixture::advance_climate_to(&rules, &mut sim.game, 7);
     c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
 
     let saved = sim.snapshot_json().unwrap();
@@ -1429,9 +1419,8 @@ fn great_person_after_submergence(
         charge_grants: Default::default(),
     });
     let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
-    sim.game.systems.environment.co2_per_point = 1;
-    sim.game.world.co2 = 10;
-    on_round(&rules, &mut sim.game);
+
+    vegetation_fixture::advance_climate_to(&rules, &mut sim.game, 7);
     c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
     (sim, owner, plot)
 }
@@ -1709,9 +1698,7 @@ fn stock_coastal_submergence_uses_revealed_alternate_plots_in_hex_order() {
     player.units = vec![unit];
     player.discovered = [origin, west, southwest].into();
 
-    game.systems.environment.co2_per_point = 1;
-    game.world.co2 = 10;
-    on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
 
     let warrior = game.units.get(unit).unwrap();
     assert_eq!(warrior.plot, west);
@@ -1753,15 +1740,13 @@ fn stock_coastal_submergence_preserves_the_lost_wonders_great_work_identity() {
         .entry(plot)
         .or_default()
         .lowland = Some(1);
-    game.systems.environment.co2_per_point = 1;
-    game.world.co2 = 4;
-    on_round(&rules, &mut game);
+
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 3);
     assert!(flood_at(&game, plot));
     assert!(game.world.operational_wonder(wonder).is_some());
     assert!(game.systems.culture.destroyed_works.is_empty());
 
-    game.world.co2 = 10;
-    on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
     assert!(game.systems.environment.hazards[&plot].submerged);
     assert!(!game.world.wonders.contains_key(wonder));
     assert!(game.board.get(plot).unwrap().wonder.is_none());

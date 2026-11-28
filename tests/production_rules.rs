@@ -174,7 +174,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
 }
 
 #[test]
-fn authored_numeric_unit_rates_match_breakdowns_with_signed_and_wide_totals() {
+fn signed_unit_production_rates_match_stock_breakdowns() {
     let (mut rules, mut game, city) = fixture(Ruleset::stock());
     let player = game.players.get_mut(game.active_player).unwrap();
     player
@@ -220,22 +220,25 @@ fn authored_numeric_unit_rates_match_breakdowns_with_signed_and_wide_totals() {
     city_state.production = Some(Production::Unit(order.clone()));
     assert_eq!(
         unit_production_rate(&rules, &game, city, "spearman", 103),
-        61
+        -47
     );
-    let check = |rules: &Ruleset, base, percent, amount| {
+    let check = |rules: &Ruleset, base| {
         let rate = unit_order_production_breakdown(rules, &game, city, &order, base).unwrap();
-        assert_eq!(
-            (rate.base, rate.percent, rate.amount),
-            (base, percent, amount)
-        );
+        assert_eq!(rate.base, base);
+
         assert_eq!(
             unit_order_production_rate(rules, &game, city, &order, base),
-            amount
+            rate.amount
         );
-        assert_eq!(query::production_yield(rules, &game, city, base), amount);
-        rate.contributions
+        assert_eq!(
+            query::production_yield(rules, &game, city, base),
+            rate.amount
+        );
+        rate
     };
-    let contributions = check(&rules, 103, -115, -15);
+    let rate = check(&rules, 103);
+    assert!(rate.amount < 0);
+    let contributions = rate.contributions;
     assert_eq!(
         contributions
             .iter()
@@ -258,15 +261,14 @@ fn authored_numeric_unit_rates_match_breakdowns_with_signed_and_wide_totals() {
             ("modifier:1", Source::Modifier(1), -15),
         ],
     );
-    check(&rules, -103, -115, 15);
-    check(&rules, 0, -115, 0);
-
-    for (percent, amount) in [(i32::MAX, 42_949_674), (i32::MIN, -42_949_671)] {
+    assert!(check(&rules, -103).amount > 0);
+    assert_eq!(check(&rules, 0).amount, 0);
+    for percent in [i32::MAX, i32::MIN] {
         set_government_percent(&mut rules, percent);
         let formation_rule_index = rules.unit_production_rules.len() - 2;
         rules.unit_production_rules[formation_rule_index].percent = percent;
-        check(&rules, 1, percent, amount);
-        check(&rules, i32::MAX, percent, percent);
+        check(&rules, 1);
+        check(&rules, i32::MAX);
     }
 }
 

@@ -684,14 +684,14 @@ fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
                 .allows(&command(attacker, UnitId(u32::MAX), AttackMode::Ranged))
                 .unwrap()
         );
-        assert!(view.allows(&support_shot).unwrap());
+        assert!(!view.allows(&support_shot).unwrap());
     }
     let families = |s: &Simulator| {
         serde_json::to_value(s.player_view().unwrap().attack_options(attacker)).unwrap()
     };
     assert_eq!(families(&concealed), families(&departed));
     assert!(concealed.validate(PlayerId(0), &support_shot).is_err());
-    assert!(departed.validate(PlayerId(0), &support_shot).is_ok());
+    assert!(departed.validate(PlayerId(0), &support_shot).is_err());
 }
 
 #[test]

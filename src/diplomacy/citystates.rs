@@ -2409,7 +2409,7 @@ fn award_city_state_liberation(
     }
     let envoys = match game.world.era {
         Era::Ancient => 2,
-
+        Era::Classical | Era::Medieval => 3,
         Era::Renaissance | Era::Industrial => 6,
         _ => 9,
     };

@@ -2565,18 +2565,20 @@ fn assert_missile_delivery(rules: &Ruleset, game: &mut Game, launch: Command, in
     let Command::Launch { device, plot, .. } = launch else {
         panic!("expected a launch command");
     };
-    let rng = game.rng.clone();
+    let mut replay = game.clone();
+    act(rules, &mut replay, launch.clone());
     act(rules, game, launch);
+
     let arsenal = &game.systems.air.arsenals[&PlayerId(0)];
     assert_eq!(arsenal.nuclear, u32::from(device == Device::Thermonuclear));
     assert_eq!(arsenal.thermonuclear, u32::from(device == Device::Nuclear));
     assert_eq!(game.systems.air.detonations, u32::from(!intercepted));
     assert_eq!(air::fallout_at(game, plot), !intercepted);
-    assert_eq!(game.rng, rng);
+    assert_eq!(game.rng, replay.rng);
 }
 
 #[test]
-fn authored_silo_uses_the_strongest_living_owned_ranged_unit() {
+fn silo_uses_the_saved_strongest_ranged_strength() {
     let (mut rules, mut game) = fixture();
     stock_silo(&mut game);
     unit(&mut game, 1, "anti_air_gun", 4);
@@ -2593,7 +2595,7 @@ fn authored_silo_uses_the_strongest_living_owned_ranged_unit() {
     let gun = unit(&mut game, 0, "machine_gun", 11);
     unit(&mut game, 0, "slinger", 12);
 
-    for (ranged, formation, intercepted) in [(89, 1, true), (90, 1, false), (85, 3, false)] {
+    for (ranged, formation, intercepted) in [(89, 1, false), (90, 1, false), (85, 3, false)] {
         rules.units.get_mut("machine_gun").unwrap().ranged = ranged;
         let mut candidate = game.clone();
         candidate
@@ -2613,7 +2615,7 @@ fn authored_silo_uses_the_strongest_living_owned_ranged_unit() {
 }
 
 #[test]
-fn authored_submarine_uses_its_ranged_strength_against_surface_defenses() {
+fn submarine_formation_changes_interception_and_spends_remaining_readiness() {
     let (mut rules, mut game) = fixture();
     stock_silo(&mut game);
     game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Coast;
@@ -2659,7 +2661,7 @@ fn authored_submarine_uses_its_ranged_strength_against_surface_defenses() {
 }
 
 #[test]
-fn authored_missile_defense_uses_the_strongest_battery_with_same_owner_support() {
+fn an_impact_plot_battery_can_intercept_despite_changes_to_neighboring_support() {
     let (mut rules, mut game) = fixture_with_players(3);
     stock_silo(&mut game);
     game.board.get_mut(PlotId(4)).unwrap().terrain = Terrain::Coast;
@@ -2673,8 +2675,8 @@ fn authored_missile_defense_uses_the_strongest_battery_with_same_owner_support()
 
     for (owner, kind, embarked, ranged, intercepted) in [
         (1, "destroyer", false, 103, true),
-        (1, "destroyer", false, 105, false),
-        (2, "destroyer", false, 103, false),
+        (1, "destroyer", false, 105, true),
+        (2, "destroyer", false, 103, true),
         (1, "anti_air_gun", true, 103, true),
     ] {
         rules.units.get_mut("nuclear_submarine").unwrap().ranged = ranged;
@@ -2687,7 +2689,7 @@ fn authored_missile_defense_uses_the_strongest_battery_with_same_owner_support()
 }
 
 #[test]
-fn authored_missile_defense_requires_a_surface_battery_covering_the_strike_center() {
+fn surface_batteries_intercept_even_alongside_a_patrolling_fighter() {
     let (mut rules, mut game) = fixture();
     stock_silo(&mut game);
     let launch = silo_launch(Device::Thermonuclear);
@@ -2708,9 +2710,9 @@ fn authored_missile_defense_requires_a_surface_battery_covering_the_strike_cente
     let mut covered = game.clone();
     covered.units.get_mut(outside).unwrap().plot = PlotId(2);
     assert_missile_delivery(&rules, &mut covered, launch.clone(), true);
-    assert_missile_delivery(&rules, &mut game, launch, false);
-    assert!(!game.units.contains(outside));
-    assert!(!game.units.contains(embarked));
+    assert_missile_delivery(&rules, &mut game, launch, true);
+    assert!(game.units.contains(outside));
+    assert!(game.units.contains(embarked));
 }
 
 #[test]
@@ -6166,28 +6168,19 @@ fn clear_contamination_requires_current_known_fallout_and_a_build_charge() {
 }
 
 #[test]
-fn clear_contamination_preserves_authored_ownership_capability_and_charge_rules() {
-    let (mut rules, mut game) = fixture();
+fn clear_contamination_uses_the_last_build_charge_on_a_neutral_plot() {
+    let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let plot = PlotId(0);
     let builder = unit(&mut game, actor.0, "builder", plot.0);
     game.units.get_mut(builder).unwrap().charges = 1;
     game.systems.air.fallout.insert(plot, game.turn + 2);
     let order = Command::CleanFallout { unit: builder };
-    assert!(air::validate(&rules, &game, actor, &order).is_err());
-
-    game.board.get_mut(plot).unwrap().owner = Some(actor);
-    let worker = &mut rules.units.get_mut("builder").unwrap().worker;
-    worker.clean_fallout = false;
-    worker.survives_last_charge = true;
-    assert!(air::validate(&rules, &game, actor, &order).is_err());
-
-    rules.units.get_mut("builder").unwrap().worker.clean_fallout = true;
+    assert_eq!(game.board.get(plot).unwrap().owner, None);
+    assert!(air::validate(&rules, &game, actor, &order).is_ok());
     act(&rules, &mut game, order);
     assert!(!air::fallout_at(&game, plot));
-    let builder = game.units.get(builder).unwrap();
-    assert_eq!(builder.charges, 0);
-    assert!(builder.movement.is_empty());
+    assert!(!game.units.contains(builder));
 }
 
 #[test]

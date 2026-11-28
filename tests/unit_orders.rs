@@ -218,7 +218,7 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
 }
 
 #[test]
-fn authored_order_choices_track_budget_without_erasing_fortification() {
+fn stock_order_choices_track_budget_without_erasing_fortification() {
     let mut sim = fixture_with_rules(Ruleset::stock(), 2);
     let plot = center(&sim);
     let unit = add(&mut sim, OWNER, "warrior", plot);
@@ -254,7 +254,7 @@ fn authored_order_choices_track_budget_without_erasing_fortification() {
             );
         }
     };
-    check(&sim, &[&skip, &fortify, &sleep, &alert, &disband, &explore]);
+    check(&sim, &[&skip, &fortify, &alert, &disband, &explore]);
     sim.execute(OWNER, fortify.clone()).unwrap();
     check(&sim, &[&skip, &wake, &disband, &explore]);
 

@@ -216,7 +216,6 @@ fn eligible_rewards(
         }
         if visitor.is_some() {
             let population_city = visitor
-                .filter(|_| true)
                 .map(|unit| game.units.get(unit).expect("validated reward unit").plot)
                 .filter(|&unit_plot| unit_plot != plot)
                 .map_or(city, |unit_plot| city_order(game, actor, unit_plot)[0]);

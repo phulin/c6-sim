@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use std::sync::Arc;
 
 use c6_sim::{
@@ -256,9 +258,8 @@ fn fog_and_snapshot_preserve_live_sites_until_submergence() {
     let mut invalid = restored.game.clone();
     invalid.board.get_mut(SITE).unwrap().terrain = Terrain::Coast;
     assert!(environment::validate_state(&sim.rules, &invalid).is_err());
-    restored.game.world.co2 = 20_000_000;
     restored.game.rng.gameplay = Rng::new(0);
-    environment::on_round(&sim.rules, &mut restored.game);
+    vegetation_fixture::advance_climate_to(&sim.rules, &mut restored.game, 7);
     assert_eq!(
         restored.game.board.get(SITE).unwrap().terrain,
         Terrain::Coast

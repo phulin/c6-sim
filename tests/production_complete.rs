@@ -675,12 +675,13 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
 }
 
 #[test]
-fn authored_snapshot_preserves_investment_work_after_city_transfer() {
-    let mut rules = Ruleset::stock();
+fn city_transfer_clears_production_work_and_snapshot_preserves_the_reset() {
+    let rules = Ruleset::stock();
     let (rules, mut game, actor, city) = fixture_for(rules);
     let recipient = game.players.ids().find(|&id| id != actor).unwrap();
     production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
     production::add(&rules, &mut game, city, 321).unwrap();
+    assert_eq!(production::progress(&game, city), 321);
     c6_sim::engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
     assert!(game.cities.get(city).unwrap().production.is_none());
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -694,7 +695,7 @@ fn authored_snapshot_preserves_investment_work_after_city_transfer() {
             .unwrap()
             .production_bank
             .invested(&Production::Unit("scout".into())),
-        321
+        0
     );
 }
 
@@ -714,38 +715,33 @@ fn bank_allows_signed_unit_work_and_rejects_negative_buildings_and_duplicates() 
 }
 
 #[test]
-fn authored_blocked_deployment_preserves_ready_investment_until_a_slot_opens() {
-    let mut rules = Ruleset::stock();
+fn stock_recruitment_completes_once_even_with_occupied_center_and_neighbors() {
+    let rules = Ruleset::stock();
     let (rules, mut game, actor, city) = fixture_for(rules);
     let target = Production::Unit("scout".into());
     production::select(&rules, &mut game, city, target.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&rules, &game, city, &target).unwrap();
     production::add(&rules, &mut game, city, cost + 17).unwrap();
     let center = game.cities.get(city).unwrap().plot;
-    let blockers: Vec<_> = std::iter::once(center)
-        .chain(game.board.neighbors(center))
-        .map(|plot| {
-            game.units.insert(Unit {
-                owner: actor,
-                kind: "warrior".into(),
-                plot,
-                hp: 100,
-                ..Default::default()
-            })
-        })
-        .collect();
-    let mut trace = Vec::new();
-    let before = serde_json::to_string(&game).unwrap();
-    assert!(!c6_sim::engine::complete_city_production(
-        &rules, &mut game, city, &mut trace
-    ));
-    assert_eq!(serde_json::to_string(&game).unwrap(), before);
-    for id in blockers {
-        game.units.remove(id);
+    for plot in std::iter::once(center).chain(game.board.neighbors(center)) {
+        let id = game.units.insert(Unit {
+            owner: actor,
+            kind: "warrior".into(),
+            plot,
+            hp: 100,
+            ..Default::default()
+        });
+        game.players.get_mut(actor).unwrap().units.push(id);
     }
+    let mut trace = Vec::new();
+    let before = game.players.get(actor).unwrap().units.len();
     assert!(c6_sim::engine::complete_city_production(
         &rules, &mut game, city, &mut trace
     ));
+    let units = &game.players.get(actor).unwrap().units;
+    assert_eq!(units.len(), before + 1);
+    let new_unit = *units.last().unwrap();
+    assert_eq!(game.units.get(new_unit).unwrap().kind, "scout");
     assert!(!c6_sim::engine::complete_city_production(
         &rules, &mut game, city, &mut trace
     ));
@@ -807,15 +803,13 @@ fn sea_rise_releases_destroyed_site_and_matching_order() {
         .lowland = Some(1);
     // Use the same calibrated climate scale for both sea rise thresholds.
     let climate = &mut game.systems.environment;
-    climate.co2_per_point = 250_000;
+
     vegetation_fixture::neutral_climate(&mut game);
-    game.world.co2 = 750_000;
-    c6_sim::environment::on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 2);
     assert!(game.systems.environment.hazards[&plot].flooded);
     assert!(!game.districts.get(id).unwrap().pillaged);
     assert_eq!(production::progress(&game, city), 100);
-    game.world.co2 = 1_250_000;
-    c6_sim::environment::on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 4);
     assert!(game.systems.environment.hazards[&plot].submerged);
     assert!(!game.districts.contains(id));
     let c = game.cities.get(city).unwrap();

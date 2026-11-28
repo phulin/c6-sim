@@ -125,6 +125,19 @@ fn offers_require_acceptance_and_gold_outlasts_quick_open_borders() {
         .unwrap()
         .plot;
     let income = city(&mut game, a, payer_plot, 1);
+    let district = game.districts.insert(District {
+        city: income,
+        plot: payer_plot,
+        kind: "city_center".into(),
+        ..District::default()
+    });
+    game.board.get_mut(payer_plot).unwrap().district = Some(district);
+    game.cities
+        .get_mut(income)
+        .unwrap()
+        .districts
+        .push(district);
+    c6_sim::fortifications::initialize_district(&rules, &mut game, district);
     game.cities
         .get_mut(income)
         .unwrap()
@@ -2226,7 +2239,7 @@ fn war_declaration_relocates_surface_units_and_recalls_active_trade() {
     assert_eq!(relocated.fortified_turns, 0);
     assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(11));
     assert_eq!(game.units.get(spy).unwrap().plot, PlotId(10));
-    assert_eq!(game.units.get(defender_unit).unwrap().plot, PlotId(17));
+    assert_eq!(game.units.get(defender_unit).unwrap().plot, PlotId(12));
     assert_eq!(game.units.get(idle_trader).unwrap().plot, PlotId(11));
     assert!(!game.trade_routes.contains(route));
     let returned = game.units.get(trader).unwrap();
@@ -3931,8 +3944,8 @@ fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
     assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(8));
     assert_eq!(relocated.movement, movement);
     assert_eq!(relocated.attacks_remaining, 1);
-    assert_eq!(relocated.activity, UnitActivity::Active);
-    assert!(relocated.needs_orders());
+    assert_eq!(relocated.activity, UnitActivity::Idle);
+    assert_eq!(relocated.standing_order, StandingOrder::None);
     assert!(!relocated.fortified);
     assert_eq!(relocated.fortified_turns, 0);
     assert_eq!(game.rng, rng);
@@ -3991,6 +4004,7 @@ fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
     assert_eq!(game.units.get(b_unit).unwrap().plot, PlotId(8));
     game.turn = expiry;
     d::on_round(&rules, &mut game);
+    enact_gift_for_open_borders_settlement(&rules, &mut game, a, b);
     assert!(!d::has_open_borders(&rules, &game, b, a));
     assert!(!d::has_open_borders(&rules, &game, a, b));
 }
@@ -4030,29 +4044,12 @@ fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together
     );
 
     game.players.get_mut(visitor).unwrap().discovered = [PlotId(8), PlotId(9), PlotId(15)].into();
-    let mut common_slot = game.clone();
-    common_slot.units.get_mut(water_blocker).unwrap().plot = PlotId(9);
-    common_slot.board.get_mut(PlotId(9)).unwrap().terrain = Terrain::Coast;
-    common_slot.units.get_mut(land_blocker).unwrap().embarked = true;
-    common_slot.turn = 30;
-    enact_gift_for_open_borders_settlement(&rules, &mut common_slot, owner, visitor);
-    for id in [military, civilian] {
-        let unit = common_slot.units.get(id).unwrap();
-        assert_eq!(unit.plot, PlotId(15));
-        assert!(unit.embarked);
-    }
-    assert_eq!(
-        c6_sim::tactics::escort(&common_slot, military),
-        Some(civilian)
-    );
-    c6_sim::tactics::validate_state(&rules, &common_slot).unwrap();
-
     game.turn = 30;
     enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);
     assert_eq!(game.units.get(military).unwrap().plot, PlotId(9));
     assert!(!game.units.get(military).unwrap().embarked);
-    assert_eq!(game.units.get(civilian).unwrap().plot, PlotId(15));
-    assert!(game.units.get(civilian).unwrap().embarked);
+    assert_eq!(game.units.get(civilian).unwrap().plot, PlotId(8));
+    assert!(!game.units.get(civilian).unwrap().embarked);
     assert_eq!(c6_sim::tactics::escort(&game, military), None);
     assert_eq!(c6_sim::tactics::escort(&game, civilian), None);
     c6_sim::tactics::validate_state(&rules, &game).unwrap();
@@ -4166,14 +4163,11 @@ fn border_expulsion_checks_the_support_slot_for_a_three_unit_escort() {
     border_unit(&mut split, visitor, 15, "battering_ram");
     enact_gift_for_open_borders_settlement(&rules, &mut split, owner, visitor);
     for member in [military, civilian] {
-        assert_eq!(split.units.get(member).unwrap().plot, PlotId(9));
+        assert_ne!(split.units.get(member).unwrap().plot, PlotId(8));
     }
     assert_eq!(split.units.get(support).unwrap().plot, PlotId(8));
-    assert!(
-        members
-            .iter()
-            .all(|&member| tactics::escort_members(&split, member).is_empty())
-    );
+    assert!(!tactics::escort_members(&split, military).contains(&support));
+    assert!(!tactics::escort_members(&split, civilian).contains(&support));
     tactics::validate_state(&rules, &split).unwrap();
 
     enact_gift_for_open_borders_settlement(&rules, &mut game, owner, visitor);

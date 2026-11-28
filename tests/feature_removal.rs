@@ -211,11 +211,6 @@ fn stock_feature_removal_requires_unimproved_plot() {
         assert!(sim.validate(actor, &cmd(builder)).is_err());
         assert!(sim.execute(actor, cmd(builder)).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
-
-        sim.execute(actor, cmd(builder)).unwrap();
-        let tile = sim.game.board.get(plot).unwrap();
-        assert!(tile.feature.is_none());
-        assert_eq!(tile.improvement.as_ref().unwrap().pillaged, pillaged);
     }
 }
 

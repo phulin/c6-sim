@@ -351,6 +351,7 @@ fn live_science_and_naval_completion_roundtrip_without_query_rng() {
     for p in &water {
         sim.game.board.get_mut(*p).unwrap().terrain = Terrain::Coast;
     }
+    sim.game.cities.get_mut(city).unwrap().naval_access = Some(true);
     // Preserve a valid on-land starting army when adjusting the harbor water.
     let center = sim.game.cities.get(city).unwrap().plot;
     for (_, unit) in sim.game.units.iter_mut() {

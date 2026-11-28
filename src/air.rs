@@ -305,9 +305,7 @@ pub(crate) fn stock_airstrip_occupation_plot<'a>(
     (owner == Some(actor)).then_some(plot)
 }
 
-/// Neutral airstrips are shared infrastructure under authored rules.
-/// Capacity belongs to the base, not to each civilization. Territorial bases
-/// retain owner-only access and hostile surface units can close fixed airfields.
+/// Whether the owner can base aircraft at this city, airfield or carrier.
 pub fn base_access(rules: &Ruleset, game: &Game, actor: PlayerId, base: Base) -> bool {
     accessible_base_plot(rules, game, actor, base).is_some()
 }
@@ -1057,7 +1055,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
     };
     let dogfight = matches!(target, Target::Unit(id) if required_unit_definition(rules, &game.units.get(id).unwrap().kind).domain == Domain::Air);
 
-    if let Some(u) = game.units.get(unit).filter(|_| true) {
+    if let Some(u) = game.units.get(unit) {
         let killer = crate::engine::defeat::Killer::unit(game, unit);
         let attacker_owner = u.owner;
         // Read the defender's current owner after interception and its defeat callbacks.
@@ -1168,9 +1166,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 combat::with_injury(rules, game, unit, initial, reactions.damage())
             },
         );
-        let direct_aa = target_unit
-            .filter(|_| true)
-            .and_then(|id| combat::direct_aa_strength(rules, game, id));
+        let direct_aa = target_unit.and_then(|id| combat::direct_aa_strength(rules, game, id));
         let defense = match target {
             Target::Unit(id) => {
                 let defense_ctx = crate::tactics::CombatContext {

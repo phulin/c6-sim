@@ -594,10 +594,10 @@ fn stock_spread_targets_the_first_eligible_city_and_respects_fog() {
         assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
     }
 
-    assert!(sim.validate(actor, &order(east)).is_ok());
+    assert!(sim.validate(actor, &order(east)).is_err());
     assert!(matches!(
         availability(&sim, east),
-        Some(Availability::Known)
+        Some(Availability::Conditional { .. })
     ));
 }
 

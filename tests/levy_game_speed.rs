@@ -611,9 +611,8 @@ fn a_legacy_levy_returns_on_its_saved_round_and_can_be_levied_again() {
 }
 
 #[test]
-fn authored_levy_keeps_fractional_prices_and_round_expiry() {
+fn quick_levy_uses_whole_gold_and_expires_on_the_city_states_activation() {
     let (mut sim, [warrior, ..]) = fixture(GameSpeed::Quick);
-    let profile = "authored-levy-fixture";
     sim.game
         .players
         .get_mut(ACTOR)
@@ -624,22 +623,26 @@ fn authored_levy_keeps_fractional_prices_and_round_expiry() {
     unit.movement = c6_sim::MovementPoints::ONE;
     unit.attacks_remaining = 2;
 
-    assert_levy_offer(&sim, Some(7709));
+    assert_levy_offer(&sim, Some(7500));
     let round = sim.game.turn;
     sim.execute(ACTOR, levy_command()).unwrap();
     let levy = &sim.game.systems.diplomacy.levies[0];
     assert_eq!(
         (levy.paid, levy.expires, levy.stock_turns_remaining),
-        (7709, round + 20, None)
+        (7500, round + 19, Some(20))
     );
     let unit = sim.game.units.get(warrior).unwrap();
     assert_eq!(
         (unit.owner, unit.movement, unit.attacks_remaining),
-        (ACTOR, c6_sim::MovementPoints::ONE, 2)
+        (ACTOR, c6_sim::MovementPoints::ZERO, 1)
     );
-    sim.game.turn = round + 20;
+    sim.game.turn = round + 19;
+    assert!(diplomacy::advance_levies(&sim.rules, &mut sim.game).is_empty());
+    for _ in 0..19 {
+        assert!(diplomacy::on_player_turn(&sim.rules, &mut sim.game, CITY_STATE).is_empty());
+    }
     assert_eq!(
-        diplomacy::advance_levies(&sim.rules, &mut sim.game).len(),
+        diplomacy::on_player_turn(&sim.rules, &mut sim.game, CITY_STATE).len(),
         1
     );
     assert_eq!(sim.game.units.get(warrior).unwrap().owner, CITY_STATE);

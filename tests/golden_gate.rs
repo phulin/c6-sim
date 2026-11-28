@@ -2,6 +2,8 @@
 use c6_sim::model::DistrictKind;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     MovementPoints, Simulator, bridges,
     engine::{self, Command},
@@ -633,8 +635,7 @@ fn raze_and_submergence_remove_physical_span_and_keep_endpoint_roads() {
                 .entry(plot)
                 .or_default()
                 .lowland = Some(0);
-            game.world.co2 = i32::MAX;
-            c6_sim::environment::on_round(&rules, &mut game);
+            vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
         } else {
             let founder = PlayerId(1);
             // The developed site stands in for a captured secondary city.
@@ -1324,8 +1325,7 @@ fn bridge_people_callbacks_target_only_the_entering_surface_and_loss_embarks_dec
         .entry(plot)
         .or_default()
         .lowland = Some(0);
-    game.world.co2 = i32::MAX;
-    c6_sim::environment::on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
     assert!(!bridges::deck(&rules, &game, plot));
     assert!(game.systems.culture.people[owner_person as usize].embarked(&game));
     assert!(!game.systems.culture.people[admiral as usize].embarked(&game));

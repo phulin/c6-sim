@@ -60,3 +60,47 @@ pub fn neutral_climate(game: &mut Game) {
     }
     assert_eq!(assigned, loss);
 }
+
+/// Stage enough recorded emissions for a particular stock climate threshold.
+#[allow(dead_code)]
+pub fn set_climate_threshold(game: &mut Game, phase: u8) {
+    let actor = game
+        .players
+        .iter()
+        .find(|(_, p)| p.kind == c6_sim::model::PlayerKind::Major)
+        .unwrap()
+        .0;
+    let speed = match game.systems.environment.speed_percent {
+        0 => 100,
+        speed => i64::from(speed),
+    };
+    let factor = i64::from(c6_sim::environment::deforestation_percent(game));
+    let threshold =
+        (i64::from(game.map_size.co2_per_climate_point()) / 1000) * i64::from(phase + 1);
+    let units = (threshold * 100 + factor - 1) / factor;
+    let amount = ((units + 1) * 1000 * speed / 100) as i32;
+    game.systems.environment.emissions.insert(actor, amount);
+}
+
+/// Process the real sea-rise event separately at each round boundary.
+#[allow(dead_code)]
+pub fn advance_climate_to(rules: &c6_sim::rules::Ruleset, game: &mut Game, phase: u8) {
+    let actor = game
+        .players
+        .iter()
+        .find(|(_, p)| p.kind == c6_sim::model::PlayerKind::Major)
+        .unwrap()
+        .0;
+    let previous = game.systems.environment.emissions.get(&actor).copied();
+    for expected in game.systems.environment.climate_phase + 1..=phase {
+        set_climate_threshold(game, phase);
+        game.turn += 1;
+        c6_sim::environment::on_round(rules, game);
+        assert_eq!(game.systems.environment.climate_phase, expected);
+    }
+    if let Some(previous) = previous {
+        game.systems.environment.emissions.insert(actor, previous);
+    } else {
+        game.systems.environment.emissions.remove(&actor);
+    }
+}

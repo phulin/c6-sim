@@ -1,4 +1,7 @@
 //! Political configuration timing, pricing, and available commands.
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
+
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, Simulator,
@@ -960,6 +963,7 @@ fn complete_physical(s: &mut Simulator, city: CityId, item: Production) {
 #[test]
 fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
     let mut r = rules();
+    r.policies.insert("e3".into(), r.policies["e2"].clone());
     r.policies.insert(
         "gov_oligarchy".into(),
         Ruleset::stock().policies["gov_oligarchy"].clone(),
@@ -991,7 +995,7 @@ fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
     assert!(!s.game.players.get(A).unwrap().free_configuration);
     complete_physical(&mut s, city, Production::Building("ancestral_hall".into()));
     assert!(s.game.players.get(A).unwrap().free_configuration);
-    set(&mut s, &["m1", "m2", "e1", "gov_oligarchy"]);
+    set(&mut s, &["m1", "m2", "e1", "e3"]);
     finish_round(&mut s);
     let district = s.game.board.get(plots[0]).unwrap().district.unwrap();
     s.game
@@ -1274,8 +1278,7 @@ fn destroying_a_completed_wonder_detaches_its_policy_slot_grant() {
         .entry(plot)
         .or_default()
         .lowland = Some(0);
-    s.game.world.co2 = i32::MAX;
-    c6_sim::environment::on_round(&s.rules, &mut s.game);
+    vegetation_fixture::advance_climate_to(&s.rules, &mut s.game, 7);
 
     for sim in [&s, &direct] {
         assert!(!sim.game.world.wonders.contains_key("forbidden_city"));

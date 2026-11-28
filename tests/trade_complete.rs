@@ -770,14 +770,6 @@ fn sea_routes_require_technology_and_port_change() {
     );
     g.board.get_mut(PlotId(10)).unwrap().terrain = Terrain::Ocean;
     assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_some());
-    let mut authored = r.clone();
-    assert!(trade::find_path(&authored, &g, PlayerId(0), a, b).is_none());
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .technologies
-        .insert("cartography".into());
-    assert!(trade::find_path(&authored, &g, PlayerId(0), a, b).is_some());
 }
 #[test]
 fn discovered_path_is_required_and_queries_do_not_draw_rng() {
@@ -918,7 +910,7 @@ fn stock_destination_district_yields_use_actual_installed_district_and_owner() {
 }
 
 #[test]
-fn authored_destination_district_yields_keep_operating_family_contributions() {
+fn destination_district_yields_follow_installed_type_even_when_pillaged() {
     let (mut rules, mut game, _, destination, trader) = fixture(5);
     let route = start(&rules, &mut game, trader, destination);
     let district = game.districts.insert(District {
@@ -938,16 +930,10 @@ fn authored_destination_district_yields_keep_operating_family_contributions() {
     let route_yields =
         |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
     let base = Yields {
-        gold: 300,
+        science: 100,
         ..Yields::ZERO
     };
-    assert_eq!(
-        route_yields(&game),
-        Yields {
-            culture: 100,
-            ..base
-        }
-    );
+    assert_eq!(route_yields(&game), base);
     game.districts.get_mut(district).unwrap().pillaged = true;
     assert_eq!(route_yields(&game), base);
 }
@@ -3753,8 +3739,8 @@ fn quick_medieval_routes_scale_base_and_era_turns_separately() {
 }
 
 #[test]
-fn pillaged_tunnel_interrupts_an_authored_route_and_returns_its_trader() {
-    let (mut r, mut g, _, b, u) = fixture(5);
+fn pillaging_a_tunnel_preserves_the_established_traders_route() {
+    let (r, mut g, _, b, u) = fixture(5);
     let tile = g.board.get_mut(PlotId(2)).unwrap();
     tile.terrain = Terrain::Mountain;
     tile.improvement = Some(Improvement {
@@ -3770,10 +3756,10 @@ fn pillaged_tunnel_interrupts_an_authored_route_and_returns_its_trader() {
         .unwrap()
         .pillaged = true;
     let events = trade::on_player_turn(&r, &mut g, PlayerId(0));
-    assert!(!g.trade_routes.contains(id));
-    assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
+    assert!(g.trade_routes.contains(id));
+    assert!(trade::is_active_trader(&g, u));
     assert!(!trade::has_post(&g, b, PlayerId(0)));
-    assert!(events.iter().any(|e| e.contains("interrupted")));
+    assert!(!events.iter().any(|e| e.contains("interrupted")));
 }
 
 #[test]

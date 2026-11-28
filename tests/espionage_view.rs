@@ -708,10 +708,6 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
     };
     assert!(choices(&r, &g, actor).contains(&unrest));
     assert!(espionage::validate(&r, &g, actor, &unrest).is_ok());
-    let mut authored_rules = r.clone();
-    let mut authored_game = g.clone();
-    assert!(!choices(&authored_rules, &authored_game, actor).contains(&unrest));
-    assert!(espionage::validate(&authored_rules, &authored_game, actor, &unrest).is_err());
     let attempt = Command::Start {
         spy,
         mission: Mission::SiphonFunds,

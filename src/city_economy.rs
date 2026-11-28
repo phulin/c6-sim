@@ -1577,7 +1577,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
 
     for (id, c) in game.cities.iter() {
         let state = states.get(&id);
-        let workforce = c.workforce.as_ref().filter(|_| true);
+        let workforce = c.workforce.as_ref();
         if let Some(s) = state {
             if s.next_border_tile
                 .is_some_and(|plot| game.board.get(plot).is_none())

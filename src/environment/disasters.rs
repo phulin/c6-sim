@@ -717,43 +717,11 @@ pub fn submerge_phase(level: u8) -> u8 {
     }
 }
 pub fn deforestation_percent(game: &Game) -> i32 {
-    if carbon::authored_world_carbon(game).is_some() {
-        authored_deforestation_percent(game)
-    } else {
-        100 + deforestation::modifier(game)
-    }
+    100 + deforestation::modifier(game)
 }
 
-fn authored_deforestation_percent(game: &Game) -> i32 {
-    use crate::model::OriginalVegetation;
-    let (initial, removed) =
-        game.board
-            .plots
-            .iter()
-            .fold((0u32, 0u32), |(initial, removed), tile| {
-                match tile.original_vegetation {
-                    OriginalVegetation::Absent => (initial, removed),
-                    OriginalVegetation::Intact(_) => (initial + 1, removed),
-                    OriginalVegetation::Removed(_) => (initial + 1, removed + 1),
-                }
-            });
-    let cleared = removed.saturating_mul(100) / initial.max(1);
-    match cleared {
-        0..=9 => 80,
-        10..=24 => 100,
-        25..=39 => 110,
-        40..=49 => 130,
-        _ => 150,
-    }
-}
 pub fn climate_phase_for_emissions(game: &Game) -> u8 {
-    let points = if let Some(raw) = carbon::authored_world_carbon(game) {
-        i64::from(raw) * i64::from(deforestation_percent(game))
-            / 100
-            / i64::from(carbon::authored_carbon_units_per_point(game))
-    } else {
-        (2.0 * carbon::temperature_change(game)).floor() as i64
-    };
+    let points = (2.0 * carbon::temperature_change(game)).floor() as i64;
     points.saturating_sub(1).clamp(0, 7) as u8
 }
 

@@ -943,7 +943,7 @@ fn stock_recruitment_counts_matching_types_and_excludes_levied_units() {
 }
 
 #[test]
-fn authored_acquisition_uses_installed_unit_capability() {
+fn trade_capacity_admission_distinguishes_the_native_trader_from_custom_unit_data() {
     let (mut r, mut g, a, _, trader) = fixture(8);
     let mut custom = r.units["trader"].clone();
     custom.requirements = Default::default();
@@ -969,7 +969,11 @@ fn authored_acquisition_uses_installed_unit_capability() {
         .get_mut("custom_trader")
         .unwrap()
         .can_trade = true;
-    assert!(!sim.player_view().unwrap().allows(&select).unwrap());
+    assert_eq!(
+        query::owned_trader_count(&sim.rules, &sim.game, PlayerId(0)),
+        1
+    );
+    assert!(sim.player_view().unwrap().allows(&select).unwrap());
 }
 
 #[test]

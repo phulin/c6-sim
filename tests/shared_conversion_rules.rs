@@ -1390,7 +1390,7 @@ fn follower_ties_use_the_last_pressure_bucket_after_snapshot_and_depletion() {
 }
 
 #[test]
-fn authored_passive_city_pressure_preserves_fractional_carry() {
+fn stock_passive_city_pressure_survives_speed_scaling_and_restore() {
     let (rules, mut game, [source, target, second_source]) = scenario();
     let [low_id, high_id, _] = religions(&mut game);
     faith(&mut game, source, high_id, 6000);
@@ -1399,7 +1399,7 @@ fn authored_passive_city_pressure_preserves_fractional_carry() {
     for (speed, expected) in [
         (GameSpeed::Online, 6),
         (GameSpeed::Standard, 3),
-        (GameSpeed::Epic, 2),
+        (GameSpeed::Epic, 1),
         (GameSpeed::Marathon, 1),
     ] {
         let mut game = game.clone();

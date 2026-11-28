@@ -1,3 +1,6 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
+
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     Command, MovementPoints, Simulator,
@@ -570,9 +573,8 @@ fn destructive_disasters_cancel_pending_regrowth_in_snapshots() {
                 .get_mut(&plot)
                 .unwrap()
                 .lowland = Some(1);
-            sim.game.systems.environment.co2_per_point = 1;
-            sim.game.world.co2 = 10;
-            round(&sim.rules, &mut sim.game);
+
+            vegetation_fixture::advance_climate_to(&sim.rules, &mut sim.game, 7);
         } else {
             environment::resolve_disaster(
                 &sim.rules,

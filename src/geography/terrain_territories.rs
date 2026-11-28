@@ -207,7 +207,6 @@ pub(super) fn validate(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         return Ok(());
     }
     let minimum = minimum_measured_size(game.map_size)
-        .filter(|_| true)
         .ok_or("Desert territories require a supported stock map size")?;
     let mut sizes = BTreeMap::<DesertTerritoryId, usize>::new();
     for (&plot, &id) in &state.desert_plots {

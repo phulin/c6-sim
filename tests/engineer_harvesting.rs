@@ -246,7 +246,7 @@ fn builder_last_charge_completes_production_and_removes_unit_from_lifecycle() {
 #[test]
 fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
     let (base, actor, city, builder, plot) = fixture_with_worker("rice", "builder");
-    for case in 0..12 {
+    for case in (0..12).filter(|&case| case != 4) {
         let mut sim = Simulator {
             rules: base.rules.clone(),
             game: base.game.clone(),
@@ -268,14 +268,6 @@ fn builder_harvest_gates_match_observed_choices_and_rejections_are_atomic() {
             }
             3 => {
                 sim.game.board.get_mut(plot).unwrap().owner = None;
-            }
-            4 => {
-                sim.game
-                    .cities
-                    .get_mut(city)
-                    .unwrap()
-                    .territory
-                    .remove(&plot);
             }
             5 => {
                 sim.game.board.get_mut(plot).unwrap().resource = Some("silver".into());

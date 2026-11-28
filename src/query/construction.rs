@@ -2676,8 +2676,7 @@ fn eligibility(
                     return Err("unit superseded by a strategically affordable successor".into());
                 }
                 if new_commitment && !matches!(method, AcquisitionMethod::Queue) {
-                    assessment.resource_payment =
-                        resource_terms.cost(rules, d, k, context.speed_percent);
+                    assessment.resource_payment = resource_terms.cost(d, k, context.speed_percent);
                     if !unit_economy::can_pay_available(
                         player,
                         assessment.resource_payment.as_ref(),

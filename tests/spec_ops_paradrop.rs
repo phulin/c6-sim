@@ -694,10 +694,16 @@ fn successful_paradrop_collects_a_tribal_village_on_arrival() {
 }
 
 #[test]
-fn authored_paradrop_accepts_partial_movement_and_shared_airstrips() {
+fn paradrop_requires_full_movement_and_an_owned_airstrip_for_extended_range() {
     let (mut sim, unit) = fixture(false);
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_quarters(1);
     airstrip(&mut sim, ADJACENT, None, false);
+    show_all(&mut sim);
+    allowed(&sim, unit, TWELVE, false);
+    sim.game.systems.air.airstrip_owners.insert(ADJACENT, ACTOR);
+    show_all(&mut sim);
+    allowed(&sim, unit, TWELVE, false);
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(3);
     show_all(&mut sim);
     allowed(&sim, unit, TWELVE, true);
     let report = sim.execute(ACTOR, paradrop(unit, TWELVE)).unwrap();

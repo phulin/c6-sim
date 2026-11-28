@@ -1740,8 +1740,15 @@ mod tests {
             let mut resumed = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
             assert_eq!(resumed.game.systems.environment.ice_melt_phases, phases);
 
-            resumed.game.systems.environment.co2_per_point = 1000;
-            resumed.game.world.co2 = 2500;
+            let actor = resumed.game.active_player;
+            let threshold = resumed.game.map_size.co2_per_climate_point() * 2;
+            resumed
+                .game
+                .systems
+                .environment
+                .emissions
+                .insert(actor, threshold);
+            resumed.game.turn += 1;
             environment::on_round(&rules, &mut resumed.game);
 
             assert_eq!(resumed.game.systems.environment.climate_phase, 1);

@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use super::configuration_fixture;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
@@ -277,140 +279,114 @@ fn terracotta_army_fills_experience_to_the_next_promotion_once() {
 fn pyramids_credits_each_eligible_unit_once_across_completion_training_and_capture() {
     const WONDER: &str = "pyramids";
     const CUSTOM_BUILDER: &str = "custom_builder";
-    let (stock, template) = fixture();
-    for (stock_rules, legacy) in [
-        (true, None),
-        (false, None),
-        (false, Some(1)),
-        (false, Some(0)),
-    ] {
-        let amount = legacy.unwrap_or(1);
-        let mut rules = stock.clone();
-        let mut game = template.clone();
-        let builder = if stock_rules {
-            "builder"
-        } else {
-            CUSTOM_BUILDER
-        };
-        if let Some(legacy) = legacy {
-            let definition = rules.wonders.get_mut(WONDER).unwrap();
-            definition
-                .modifier_rules
-                .retain(|rule| rule.recipient != RecipientKind::Unit);
-            definition
-                .effects
-                .push(WonderEffect::BuilderCharges(legacy));
-        }
-        let builder_definition = rules.units["builder"].clone();
-        rules
-            .units
-            .insert(CUSTOM_BUILDER.into(), builder_definition);
-        let host = city(&mut game, OWNER, 4, 4);
-        let rival_home = city(&mut game, RIVAL, 15, 4);
-        let site = plot(&game, 5, 4);
-        claim(&mut game, host, site).terrain = Terrain::Desert;
-        game.players
-            .get_mut(OWNER)
-            .unwrap()
-            .technologies
-            .insert("masonry".into());
-        let mut add_unit = |owner, q, kind: &str| {
-            let id = game.units.insert(Unit {
-                owner,
-                plot: plot(&game, q, 5),
-                kind: kind.into(),
-                hp: 100,
-                charges: 1,
-                ..Unit::default()
-            });
-            game.players.get_mut(owner).unwrap().units.push(id);
-            id
-        };
-        let original = add_unit(OWNER, 7, builder);
-        let rival = add_unit(RIVAL, 14, builder);
-        let settler = add_unit(OWNER, 8, "settler");
-        let custom = stock_rules.then(|| add_unit(OWNER, 6, CUSTOM_BUILDER));
-        let charges = |game: &Game, id| game.units.get(id).unwrap().charges;
+    let (mut rules, mut game) = fixture();
+    let amount = 1;
+    let builder = "builder";
+    let builder_definition = rules.units["builder"].clone();
+    rules
+        .units
+        .insert(CUSTOM_BUILDER.into(), builder_definition);
+    let host = city(&mut game, OWNER, 4, 4);
+    let rival_home = city(&mut game, RIVAL, 15, 4);
+    let site = plot(&game, 5, 4);
+    claim(&mut game, host, site).terrain = Terrain::Desert;
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert("masonry".into());
+    let mut add_unit = |owner, q, kind: &str| {
+        let id = game.units.insert(Unit {
+            owner,
+            plot: plot(&game, q, 5),
+            kind: kind.into(),
+            hp: 100,
+            charges: 1,
+            ..Unit::default()
+        });
+        game.players.get_mut(owner).unwrap().units.push(id);
+        id
+    };
+    let original = add_unit(OWNER, 7, builder);
+    let rival = add_unit(RIVAL, 14, builder);
+    let settler = add_unit(OWNER, 8, "settler");
+    let custom = add_unit(OWNER, 6, CUSTOM_BUILDER);
+    let charges = |game: &Game, id| game.units.get(id).unwrap().charges;
 
-        select_wonder(&rules, &mut game, host, WONDER, site);
-        assert!(engine::complete_city_production(
-            &rules,
-            &mut game,
-            host,
-            &mut Vec::new(),
-        ));
-        if stock_rules {
-            assert_eq!(charges(&game, original), 1 + amount);
-        }
-        let completion = game.flow.pending_events.pop_back().unwrap();
-        for _ in 0..2 {
-            ordinary_content::on_event(&rules, &mut game, &completion);
-        }
-        assert_eq!(charges(&game, original), 1 + amount);
-        assert_eq!(charges(&game, rival), 1);
-        assert_eq!(charges(&game, settler), 1);
-        let free_builders: Vec<_> = game
-            .units
-            .iter()
-            .filter(|(id, unit)| *id != original && *id != rival && unit.kind == "builder")
-            .collect();
-        assert_eq!(free_builders.len(), 1);
-        let free = free_builders[0].0;
-        assert_eq!(charges(&game, free), 3 + amount);
-
-        let capture = |game: &mut Game, actor, previous_owner| {
-            engine::transfer_city(&rules, game, host, actor).unwrap();
-            ordinary_content::on_event(
-                &rules,
-                game,
-                &GameEvent::CityCaptured {
-                    actor,
-                    city: host,
-                    previous_owner,
-                },
-            );
-        };
-        capture(&mut game, RIVAL, OWNER);
-        assert_eq!(charges(&game, rival), 1 + amount);
-        production::select(
-            &rules,
-            &mut game,
-            rival_home,
-            Production::Unit(builder.into()),
-        )
-        .unwrap();
-        production::add(&rules, &mut game, rival_home, rules.units[builder].cost).unwrap();
-        assert!(engine::complete_city_production(
-            &rules,
-            &mut game,
-            rival_home,
-            &mut Vec::new(),
-        ));
-        let trained = game
-            .units
-            .iter()
-            .find(|(id, unit)| *id != rival && unit.owner == RIVAL && unit.kind == builder)
-            .unwrap()
-            .0;
-        assert_eq!(charges(&game, trained), 3 + amount);
-
-        capture(&mut game, OWNER, RIVAL);
-        assert_eq!(charges(&game, original), 1 + amount);
-        assert_eq!(charges(&game, free), 3 + amount);
-        capture(&mut game, RIVAL, OWNER);
-        assert_eq!(charges(&game, rival), 1 + amount);
-        assert_eq!(charges(&game, trained), 3 + amount);
-        let ledger = &game.systems.ordinary_content.builder_charged_units[WONDER];
-        assert_eq!(ledger.contains(&original), amount > 0);
-        assert_eq!(ledger.contains(&rival), amount > 0);
-        assert!(ledger.contains(&free));
-        assert!(ledger.contains(&trained));
-        assert!(!ledger.contains(&settler));
-        if let Some(custom) = custom {
-            assert_eq!(charges(&game, custom), 1);
-            assert!(!ledger.contains(&custom));
-        }
+    select_wonder(&rules, &mut game, host, WONDER, site);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new(),
+    ));
+    assert_eq!(charges(&game, original), 1 + amount);
+    let completion = game.flow.pending_events.pop_back().unwrap();
+    for _ in 0..2 {
+        ordinary_content::on_event(&rules, &mut game, &completion);
     }
+    assert_eq!(charges(&game, original), 1 + amount);
+    assert_eq!(charges(&game, rival), 1);
+    assert_eq!(charges(&game, settler), 1);
+    let free_builders: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(id, unit)| *id != original && *id != rival && unit.kind == "builder")
+        .collect();
+    assert_eq!(free_builders.len(), 1);
+    let free = free_builders[0].0;
+    assert_eq!(charges(&game, free), 3 + amount);
+
+    let capture = |game: &mut Game, actor, previous_owner| {
+        engine::transfer_city(&rules, game, host, actor).unwrap();
+        ordinary_content::on_event(
+            &rules,
+            game,
+            &GameEvent::CityCaptured {
+                actor,
+                city: host,
+                previous_owner,
+            },
+        );
+    };
+    capture(&mut game, RIVAL, OWNER);
+    assert_eq!(charges(&game, rival), 1 + amount);
+    production::select(
+        &rules,
+        &mut game,
+        rival_home,
+        Production::Unit(builder.into()),
+    )
+    .unwrap();
+    production::add(&rules, &mut game, rival_home, rules.units[builder].cost).unwrap();
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        rival_home,
+        &mut Vec::new(),
+    ));
+    let trained = game
+        .units
+        .iter()
+        .find(|(id, unit)| *id != rival && unit.owner == RIVAL && unit.kind == builder)
+        .unwrap()
+        .0;
+    assert_eq!(charges(&game, trained), 3 + amount);
+
+    capture(&mut game, OWNER, RIVAL);
+    assert_eq!(charges(&game, original), 1 + amount);
+    assert_eq!(charges(&game, free), 3 + amount);
+    capture(&mut game, RIVAL, OWNER);
+    assert_eq!(charges(&game, rival), 1 + amount);
+    assert_eq!(charges(&game, trained), 3 + amount);
+    let ledger = &game.systems.ordinary_content.builder_charged_units[WONDER];
+    assert_eq!(ledger.contains(&original), amount > 0);
+    assert_eq!(ledger.contains(&rival), amount > 0);
+    assert!(ledger.contains(&free));
+    assert!(ledger.contains(&trained));
+    assert!(!ledger.contains(&settler));
+    assert_eq!(charges(&game, custom), 1);
+    assert!(!ledger.contains(&custom));
 }
 
 #[test]
@@ -1246,8 +1222,7 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
         .entry(site)
         .or_default()
         .lowland = Some(0);
-    game.world.co2 = i32::MAX;
-    environment::on_round(&rules, &mut game);
+    vegetation_fixture::advance_climate_to(&rules, &mut game, 7);
     assert!(game.systems.environment.hazards[&site].submerged);
     assert_eq!(
         colosseum_outputs(&rules, &game, rival),

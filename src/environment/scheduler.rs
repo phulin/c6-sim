@@ -623,14 +623,15 @@ mod tests {
                 });
             }
             game.turn = 300;
-            game.systems.environment.co2_per_point = 1_000_000;
+            game.map_size = crate::model::MapSize::Standard;
+            let actor = game.active_player;
             for (co2, weights) in [
                 (0, [26, 20, 15, 19, 13, 13]),
                 (2_500_000, [32, 25, 18, 23, 16, 16]),
                 (-6_500_000, [10, 7, 6, 7, 5, 5]),
                 (-12_000_000, [-5, -4, -3, -3, -2, -2]),
             ] {
-                game.world.co2 = co2;
+                game.systems.environment.emissions.insert(actor, co2);
                 assert_eq!(
                     flood_tickets(&game)
                         .into_iter()
@@ -748,14 +749,15 @@ mod tests {
         let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         game.board = Board::new(84, 54, true, Plot::default());
-        game.systems.environment.co2_per_point = 1_000_000;
+        game.map_size = crate::model::MapSize::Standard;
+        let actor = game.active_player;
         for (co2, multiplier, strong_drought) in [
             (-6_000_000, -1, -25),
             (-2_000_000, 1, 25),
             (0, 2, 50),
             (2_000_000, 3, 75),
         ] {
-            game.world.co2 = co2;
+            game.systems.environment.emissions.insert(actor, co2);
             let temperature = temperature_change(&game);
             let drought_weights: Vec<_> = weather_definitions()
                 .filter(|event| event.kind == DisasterKind::Drought)

@@ -2257,7 +2257,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
             .collect::<Vec<_>>()
     };
     let before = major_rewards(&sim.game);
-    sim.game.systems.environment.co2_per_point = 250_000;
+
     vegetation_fixture::neutral_climate(&mut sim.game);
     for plot in [camp, village] {
         sim.game
@@ -2268,8 +2268,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
             .or_default()
             .lowland = Some(1);
     }
-    sim.game.world.co2 = 1_250_000;
-    c6_sim::environment::on_round(&sim.rules, &mut sim.game);
+    vegetation_fixture::advance_climate_to(&sim.rules, &mut sim.game, 4);
     for plot in [camp, village] {
         assert!(sim.game.systems.environment.hazards[&plot].submerged);
     }

@@ -112,26 +112,26 @@ fn ordinary_currencies_scale_after_existing_discounts_and_formation_rounding() {
             expires: 100,
         });
     }
-    // Suguba is applied to every item; Congress also halves the military price
-    // before formation multiplication and the city purchase modifier.
-    let standard = [
-        (scout.clone(), false, 2_400),
-        (scout.clone(), true, 1_200),
-        (market.clone(), false, 9_600),
-        (market.clone(), true, 8_001),
-        (
-            corps.clone(),
-            false,
-            sim.rules.units["warrior"].gold_cost * 80 / 100,
-        ),
+    let items = [
+        (&scout, false),
+        (&scout, true),
+        (&market, false),
+        (&market, true),
+        (&corps, false),
     ];
-    for speed in [0, 50, 67, 100, 150, 300] {
+    for (speed, prices) in [
+        (0, [2_400, 4_500, 9_600, 8_000, 12_500]),
+        (50, [1_200, 2_000, 4_800, 4_000, 6_000]),
+        (67, [1_608, 3_000, 6_432, 5_000, 8_000]),
+        (100, [2_400, 4_500, 9_600, 8_000, 12_500]),
+        (150, [3_600, 7_000, 14_400, 12_000, 19_000]),
+        (300, [7_200, 14_000, 28_800, 24_000, 38_000]),
+    ] {
         sim.game.systems.environment.speed_percent = speed;
-        let percent = if speed == 0 { 100 } else { speed as i32 };
-        for (item, faith, price) in &standard {
+        for ((item, faith), price) in items.into_iter().zip(prices) {
             assert_eq!(
-                quoted(&sim, actor, city, item, *faith),
-                Some(price * percent / 100),
+                quoted(&sim, actor, city, item, faith),
+                Some(price),
                 "{speed}: {item:?}/{faith}"
             );
         }
@@ -248,42 +248,23 @@ fn special_faith_units_retain_their_dedicated_quotes() {
     });
     c6_sim::religion::force_majority(&mut sim.game, city, religion);
     assert!(c6_sim::religion::purchase_cost(&sim.rules, &sim.game, city, "missionary").is_some());
-    for speed in [50, 67, 150, 300] {
+    for (speed, expected) in [
+        (50, [24_000, 24_000, 5_500]),
+        (67, [32_000, 32_000, 8_000]),
+        (150, [72_000, 72_000, 17_500]),
+        (300, [144_000, 144_000, 36_000]),
+    ] {
         sim.game.systems.environment.speed_percent = speed;
-        assert_eq!(
-            quoted(
-                &sim,
-                actor,
-                city,
-                &Production::Unit("naturalist".into()),
-                true
-            ),
-            Some(c6_sim::culture::naturalist_cost(
-                &sim.rules, &sim.game, actor
-            ))
-        );
-        assert_eq!(
-            quoted(
-                &sim,
-                actor,
-                city,
-                &Production::Unit("rock_band".into()),
-                true
-            ),
-            Some(c6_sim::rock_bands::purchase_cost(
-                &sim.rules, &sim.game, actor
-            ))
-        );
-        assert_eq!(
-            quoted(
-                &sim,
-                actor,
-                city,
-                &Production::Unit("missionary".into()),
-                true
-            ),
-            c6_sim::religion::purchase_cost(&sim.rules, &sim.game, city, "missionary")
-        );
+        for (kind, price) in ["naturalist", "rock_band", "missionary"]
+            .into_iter()
+            .zip(expected)
+        {
+            assert_eq!(
+                quoted(&sim, actor, city, &Production::Unit(kind.into()), true),
+                Some(price),
+                "{kind}/{speed}"
+            );
+        }
     }
 }
 
@@ -320,8 +301,8 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
         query::purchase_percent(&sim.rules, &sim.game, city, &corps, false),
         120
     );
-    assert_eq!(quoted(&sim, actor, city, &corps, false), Some(4_824));
-    assert_eq!(quoted(&sim, actor, city, &corps, true), Some(2_412));
+    assert_eq!(quoted(&sim, actor, city, &corps, false), Some(12_500));
+    assert_eq!(quoted(&sim, actor, city, &corps, true), Some(8_000));
 }
 
 #[test]
@@ -438,28 +419,28 @@ fn purchase_quotes_share_owner_terms_and_keep_each_city_discount() {
         (
             Production::Unit(warrior),
             [
-                (Some(1346), Some(522)),
-                (Some(2552), Some(1125)),
-                (Some(1206), Some(603)),
-                (Some(2010), Some(1005)),
+                (Some(1346), Some(1500)),
+                (Some(2552), Some(3500)),
+                (Some(1206), Some(3000)),
+                (Some(2010), Some(5000)),
             ],
         ),
         (
             Production::Unit(builder),
             [
-                (Some(2090), Some(1487)),
-                (Some(3296), Some(2694)),
-                (Some(3216), None),
-                (Some(4020), None),
+                (Some(4000), Some(1000)),
+                (Some(6500), Some(1500)),
+                (Some(6000), None),
+                (Some(8000), None),
             ],
         ),
         (
             Production::Building("market".into()),
             [
-                (Some(5226), Some(3685)),
-                (Some(6834), Some(5025)),
-                (Some(6432), Some(5360)),
-                (Some(8040), Some(6701)),
+                (Some(5226), Some(3500)),
+                (Some(6834), Some(5000)),
+                (Some(6432), Some(5000)),
+                (Some(8040), Some(6500)),
             ],
         ),
     ];

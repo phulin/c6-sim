@@ -21,11 +21,6 @@ fn fixture() -> (Simulator, CityId, UnitId, PlotId) {
     fixture_with_rules(Ruleset::stock())
 }
 
-fn authored_lease_fixture() -> (Simulator, CityId, UnitId, PlotId) {
-    let mut rules = Ruleset::stock();
-    fixture_with_rules(rules)
-}
-
 fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, UnitId, PlotId) {
     let rules = Arc::new(rules);
     let game = new_game(
@@ -355,9 +350,8 @@ fn overlapping_pending_offers_recheck_supply_on_acceptance_without_double_spendi
     );
 }
 #[test]
-fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_and_unrelated_deals()
-{
-    let (mut sim, _, builder, plot) = authored_lease_fixture();
+fn source_loss_preserves_accepted_deals_but_a_stale_offer_is_rejected() {
+    let (mut sim, _, builder, plot) = fixture();
     improve(&mut sim, builder);
     sim.game
         .players
@@ -368,10 +362,12 @@ fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_an
     let honey = propose(
         &mut sim,
         1,
-        lease("honey"),
+        Terms {
+            gold_per_turn: 100,
+            ..lease("honey")
+        },
         Terms {
             gold: 100,
-            gold_per_turn: 10,
             ..Default::default()
         },
     );
@@ -400,26 +396,18 @@ fn stale_acceptance_and_whole_agreement_cancellation_keep_completed_transfers_an
         .as_mut()
         .unwrap()
         .pillaged = true;
-    assert_eq!(copies(&sim, 1, "honey"), 0); // immutable reads immediately see interruption
+    assert_eq!(copies(&sim, 1, "honey"), 1);
     assert_eq!(copies(&sim, 1, "silk"), 1);
-    assert!(!d::reconcile_luxury_leases(&sim.rules, &mut sim.game).is_empty());
-    assert_eq!(sim.game.systems.diplomacy.treaties.len(), 2);
-    assert!(
-        sim.game
-            .systems
-            .diplomacy
-            .treaties
-            .iter()
-            .all(|t| t.agreement == silk)
-    );
+    assert!(d::reconcile_luxury_leases(&sim.rules, &mut sim.game).is_empty());
+    assert_eq!(sim.game.systems.diplomacy.treaties.len(), 4);
     assert_eq!(
         sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
         gold
     );
-    sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
-    sim.execute(PlayerId(0), EngineCommand::RepairTile { builder })
-        .unwrap();
-    assert_eq!((copies(&sim, 0, "honey"), copies(&sim, 1, "honey")), (1, 0));
+    assert!(sim.game.systems.diplomacy.gold_installments[&honey].registered);
+
+    let (mut sim, _, builder, plot) = fixture();
+    improve(&mut sim, builder);
     let stale = propose(
         &mut sim,
         2,
@@ -691,38 +679,32 @@ fn own_projection_never_discloses_foreign_inventory_or_changes_from_hidden_stock
 }
 
 #[test]
-fn engine_source_removal_cancels_bilateral_installments_before_next_decision() {
-    let (mut sim, _, builder, _) = authored_lease_fixture();
+fn removing_the_luxury_source_preserves_the_registered_deal_and_installment() {
+    let (mut sim, _, builder, _) = fixture();
     improve(&mut sim, builder);
     let agreement = propose(
         &mut sim,
         1,
-        lease("honey"),
         Terms {
-            gold_per_turn: 10,
-            ..Default::default()
+            gold_per_turn: 100,
+            ..lease("honey")
         },
+        Terms::default(),
     );
     accept(&mut sim, 1, agreement);
     sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
     sim.execute(PlayerId(0), EngineCommand::RemoveImprovement { builder })
         .unwrap();
     assert!(
-        !sim.game
+        sim.game
             .systems
             .diplomacy
             .treaties
             .iter()
             .any(|t| t.agreement == agreement)
     );
-    assert_eq!(copies(&sim, 1, "honey"), 0);
-    let gold = sim.game.players.get(PlayerId(0)).unwrap().gold.cents();
-    sim.game.turn += 1;
-    d::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(
-        sim.game.players.get(PlayerId(0)).unwrap().gold.cents(),
-        gold
-    );
+    assert_eq!(copies(&sim, 1, "honey"), 1);
+    assert!(sim.game.systems.diplomacy.gold_installments[&agreement].registered);
 }
 
 #[test]
@@ -768,8 +750,8 @@ fn aztec_combat_uses_domestic_physical_types_independently_of_exports_and_grants
 }
 
 #[test]
-fn interrupted_leases_keep_actual_acceptance_order_when_proposals_are_reversed() {
-    let (mut sim, city, builder, plot) = authored_lease_fixture();
+fn registered_leases_keep_acceptance_order_and_remain_active_after_source_loss() {
+    let (mut sim, city, builder, plot) = fixture();
     improve(&mut sim, builder);
     let center = sim.game.cities.get(city).unwrap().plot;
     let second = sim
@@ -814,22 +796,21 @@ fn interrupted_leases_keep_actual_acceptance_order_when_proposals_are_reversed()
         .as_mut()
         .unwrap()
         .pillaged = true;
-    assert_eq!((copies(&sim, 1, "honey"), copies(&sim, 2, "honey")), (0, 1));
-    d::reconcile_luxury_leases(&sim.rules, &mut sim.game);
-    assert_eq!(sim.game.systems.diplomacy.treaties.len(), 2);
+    assert_eq!((copies(&sim, 1, "honey"), copies(&sim, 2, "honey")), (1, 1));
+    assert!(d::reconcile_luxury_leases(&sim.rules, &mut sim.game).is_empty());
+    let treaties = &sim.game.systems.diplomacy.treaties;
+    assert_eq!(treaties.len(), 4);
+    assert_eq!(treaties[0].agreement, proposed_second);
     assert!(
-        sim.game
-            .systems
-            .diplomacy
-            .treaties
+        treaties
             .iter()
-            .all(|t| t.agreement == proposed_second)
+            .any(|treaty| treaty.agreement == proposed_first)
     );
 }
 
 #[test]
 fn reciprocal_luxury_leases_accept_mixed_catalogs_and_named_balances() {
-    let (mut sim, _, builder, plot) = authored_lease_fixture();
+    let (mut sim, _, builder, plot) = fixture();
     improve(&mut sim, builder);
     let (owner, partner) = (PlayerId(0), PlayerId(1));
     let custom = "authored_honey";

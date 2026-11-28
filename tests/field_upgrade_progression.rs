@@ -321,25 +321,6 @@ fn field_upgrade_applies_the_stock_baseline_experience_modifier_after_reload() {
         tactics::experience_gain(&stock.rules, &stock.game, old, encounter),
         4
     );
-    let mut authored = Simulator {
-        rules: stock.rules.clone(),
-        game: stock.game.clone(),
-    };
-    let replacement = upgrade_replacement::upgrade(&mut authored, actor, old);
-    assert_eq!(
-        authored
-            .game
-            .units
-            .get(replacement)
-            .unwrap()
-            .upgrade_experience_modifier_q8,
-        0
-    );
-    assert_eq!(
-        tactics::experience_gain(&authored.rules, &authored.game, replacement, encounter),
-        4
-    );
-
     let replacement = upgrade_replacement::upgrade(&mut stock, actor, old);
     let snapshot = stock.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(stock.rules.clone(), &snapshot).unwrap();

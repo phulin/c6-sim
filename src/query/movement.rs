@@ -1605,7 +1605,7 @@ fn settle_step_cost(
         }
     }
 
-    let stock_group = group.filter(|_| true);
+    let stock_group = group;
     let lead = game.units.get(id).unwrap();
     let delta = emergency_movement_delta(game, lead, to);
     let budget = stock_group.map_or_else(
@@ -2827,7 +2827,7 @@ impl<'a> StepQuery<'a, '_> {
     }
 
     fn stock_group(self) -> Option<tactics::EscortGroup<'a>> {
-        self.group.filter(|_| true)
+        self.group
     }
 
     fn assess(

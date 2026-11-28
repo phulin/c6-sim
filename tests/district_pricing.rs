@@ -650,20 +650,16 @@ fn deferred_zero_history_survives_snapshot_then_free_research_refreshes_it() {
     let json = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
     assert_eq!(
-        pricing::context(&restored.rules, &restored.game, actor)
-            .unwrap()
-            .completed,
-        0
+        quote(&restored.rules, &restored.game, cities[0], "theater_square"),
+        10_000
     );
     assert!(grant_research(&restored.rules, &mut restored.game, actor, "mining", false).unwrap());
     // The semantic completion is pending: even a save here retains the old history.
     let json = restored.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(restored.rules.clone(), &json).unwrap();
     assert_eq!(
-        pricing::context(&restored.rules, &restored.game, actor)
-            .unwrap()
-            .completed,
-        0
+        quote(&restored.rules, &restored.game, cities[0], "theater_square"),
+        10_000
     );
     restored
         .execute(
@@ -1105,16 +1101,7 @@ fn preserve_thanh_government_receipts_and_captured_unique_families_use_installed
             .insert(key.into(), stock.districts[key].clone());
     }
     // Actual stock receipt capabilities exercised through the same quote function.
-    let mut context = pricing::context(&rules, &game, actor).unwrap();
-    context.progress_percent = 0;
-    context.unlocked = [
-        DistrictKind::Preserve,
-        DistrictKind::GovernmentPlaza,
-        DistrictKind::DiplomaticQuarter,
-    ]
-    .map(|kind| kind.as_str().to_owned())
-    .into();
-    context.completed = 3;
+    let context = pricing::context(&rules, &game, actor).unwrap();
     assert_eq!(
         pricing::quote(
             &rules,
