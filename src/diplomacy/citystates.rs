@@ -686,10 +686,7 @@ fn settle_levies(
         let controller = levy.controller;
         let legacy = levy.stock_turns_remaining.is_none();
         let units: Vec<_> = if stock {
-            game.units
-                .ids_for_owner_in_slot_order(controller)
-                .filter(|id| levy.units.contains(id))
-                .collect()
+            stock_levy_members(game, levy).collect()
         } else {
             levy.units.clone()
         };
@@ -700,35 +697,60 @@ fn settle_levies(
             *remaining = 0;
         }
         for id in units {
-            if game
+            if stock {
+                if !stock_levy_unit_can_return(game, &game.systems.diplomacy.levies[i], id) {
+                    continue;
+                }
+                if legacy {
+                    game.units.restore_original_owner(id, cs);
+                }
+                if defeated {
+                    crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
+                } else if game.units.unplaced(id).is_some() {
+                    crate::lifecycle::recall_stock_unplaced_levy(rules, game, id, cs);
+                } else {
+                    // The matching mark may belong to an older retained levy.
+                    for other in &mut game.systems.diplomacy.levies {
+                        if !other.returned && other.controller == controller {
+                            other.units.retain(|&unit| unit != id);
+                        }
+                    }
+                    transfer_stock_levied_unit(rules, game, id, cs);
+                }
+            } else if game
                 .units
                 .get(id)
-                .is_some_and(|u| u.owner == controller && (!stock || u.hp > 0))
+                .is_some_and(|unit| unit.owner == controller)
             {
-                if stock {
-                    if legacy {
-                        game.units.restore_original_owner(id, cs);
-                    }
-                    if defeated {
-                        crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, id);
-                    } else {
-                        transfer_stock_levied_unit(rules, game, id, cs);
-                    }
-                } else {
-                    crate::lifecycle::transfer_unit(
-                        rules,
-                        game,
-                        id,
-                        cs,
-                        crate::lifecycle::UnitTransfer::Levy,
-                    )
-                    .expect("recorded levy players and units exist");
-                }
+                crate::lifecycle::transfer_unit(
+                    rules,
+                    game,
+                    id,
+                    cs,
+                    crate::lifecycle::UnitTransfer::Levy,
+                )
+                .expect("recorded levy players and units exist");
             }
         }
         events.push(format!("City-state {} levy returned", cs.0));
     }
     changed
+}
+
+fn stock_levy_members<'a>(game: &'a Game, levy: &'a ArmyLevy) -> impl Iterator<Item = UnitId> + 'a {
+    game.units
+        .ids_for_owner_in_slot_order(levy.controller)
+        .filter(move |&id| is_levied_unit(game, id) && stock_levy_unit_can_return(game, levy, id))
+}
+
+fn stock_levy_unit_can_return(game: &Game, levy: &ArmyLevy, id: UnitId) -> bool {
+    let original = game.units.original_owner(id);
+    game.units.registered_owner(id) == Some(levy.controller)
+        && game.units.get(id).is_none_or(|unit| unit.hp > 0)
+        && (original == Some(levy.city_state)
+            || levy.stock_turns_remaining.is_none()
+                && original == Some(levy.controller)
+                && levy.units.contains(&id))
 }
 
 pub(super) fn interrupted_envoy_levy(
@@ -746,11 +768,14 @@ pub(super) fn interrupted_envoy_levy(
                 levy.city_state == city_state
                     && levy.controller == former
                     && levy.has_return_schedule()
-                    && (stock || game.turn < levy.expires)
-                    && levy
-                        .units
-                        .iter()
-                        .any(|&id| game.units.get(id).is_some_and(|unit| unit.owner == former))
+                    && if stock {
+                        stock_levy_members(game, levy).next().is_some()
+                    } else {
+                        game.turn < levy.expires
+                            && levy.units.iter().any(|&id| {
+                                game.units.get(id).is_some_and(|unit| unit.owner == former)
+                            })
+                    }
             })
             .map(|index| (index, former))
     })
@@ -3147,12 +3172,7 @@ pub fn validate_citystate_state(rules: &Ruleset, game: &Game) -> Result<(), Stri
             if !units.insert(id) {
                 return Err("duplicate unit in levy".into());
             }
-            if !levy.returned
-                && game
-                    .units
-                    .get(id)
-                    .is_some_and(|u| u.owner == levy.controller)
-            {
+            if !levy.returned && game.units.registered_owner(id) == Some(levy.controller) {
                 if levy.stock_turns_remaining == Some(0)
                     && game.units.original_owner(id) != Some(levy.city_state)
                 {

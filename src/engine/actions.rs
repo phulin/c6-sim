@@ -2084,11 +2084,6 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         if rank > 1 {
             crate::tactics::set_formation(rules, game, id, rank);
         }
-        for (levy, position) in levy_positions {
-            game.systems.diplomacy.levies[levy]
-                .units
-                .insert(position, id);
-        }
         if let Some(state) = civilization {
             game.systems.civilization.units.insert(id, state);
         }
@@ -2098,6 +2093,10 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         if let Some(visits) = fjord_visits {
             game.systems.geography.fjord_visits.insert(id, visits);
         }
+    }
+    for (levy, position) in levy_positions {
+        let units = &mut game.systems.diplomacy.levies[levy].units;
+        units.insert(position.min(units.len()), id);
     }
     if let Some(aircraft) = aircraft
         && definition.domain == Domain::Air

@@ -118,6 +118,25 @@ pub(crate) fn destroy_unit_with_delayed_owner_slot(
     destroy_unit_core(rules, game, unit, held)
 }
 
+/// A stock levy return with no placement anchor still registers a recipient unit.
+pub(crate) fn recall_stock_unplaced_levy(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    city_state: PlayerId,
+) {
+    let kind = game.units.unplaced(id).unwrap().kind.clone();
+    destroy_unit_with_delayed_owner_slot(rules, game, id);
+    let successor = game.units.insert_unplaced(UnplacedUnit {
+        owner: city_state,
+        kind,
+        original_owner: Some(city_state),
+        ..Default::default()
+    });
+    // Failed placement retires the registration before combat progress and rank are copied.
+    remove_unit_with_delayed_owner_slot(rules, game, successor);
+}
+
 fn destroy_unit_core(
     rules: &Ruleset,
     game: &mut Game,
@@ -178,12 +197,11 @@ fn remove_unit_core(
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         let owner = game.units.remove_unplaced(unit, held.is_some())?.owner;
         game.systems.air.unpair_aircraft(unit);
+        unlink_unit_levies(game, unit);
         crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
         return Some(owner);
     };
-    for levy in &mut game.systems.diplomacy.levies {
-        levy.units.retain(|id| *id != unit);
-    }
+    unlink_unit_levies(game, unit);
     crate::trade::unit_removed(game, unit);
     crate::tactics::detach_unit(rules, game, unit);
     if let Some(facts) = held {
@@ -226,6 +244,12 @@ fn remove_unit_core(
     game.systems.air.unpair_aircraft(unit);
     crate::espionage::unit_removed(game, unit);
     Some(owner)
+}
+
+fn unlink_unit_levies(game: &mut Game, unit: UnitId) {
+    for levy in &mut game.systems.diplomacy.levies {
+        levy.units.retain(|id| *id != unit);
+    }
 }
 
 /// Apply one major's defeat during the stock end-of-match callback.
@@ -360,6 +384,7 @@ fn remove_unplaced_owner_units(game: &mut Game, owner: PlayerId, delayed: bool) 
     for id in ids {
         game.units.remove_unplaced(id, delayed);
         game.systems.air.unpair_aircraft(id);
+        unlink_unit_levies(game, id);
         game.systems.npc.free_city_defenders.remove(&id);
     }
 }

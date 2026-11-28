@@ -7,7 +7,7 @@ use c6_sim::{
     diplomacy::{self, Command as DiplomaticCommand},
     engine::Error,
     ids::{PlayerId, UnitId},
-    model::{Treasury, Unit},
+    model::{Terrain, Treasury, Unit},
     query,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
@@ -18,6 +18,10 @@ const RIVAL: PlayerId = PlayerId(1);
 const CITY_STATE: PlayerId = PlayerId(2);
 
 fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 3]) {
+    fixture_with_city_state(speed, true)
+}
+
+fn fixture_with_city_state(speed: GameSpeed, founded: bool) -> (Simulator, [UnitId; 3]) {
     let mut rules = stock_ruleset();
     rules.units.get_mut("warrior").unwrap().cost = 4001;
     rules.units.get_mut("slinger").unwrap().cost = 3504;
@@ -44,7 +48,9 @@ fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 3]) {
     actor.civilization = "rome".into();
     actor.leader = "trajan".into();
     let mut sim = Simulator::new(rules.into(), game).unwrap();
-    found_city_state_capital(&mut sim, CITY_STATE);
+    if founded {
+        found_city_state_capital(&mut sim, CITY_STATE);
+    }
     diplomacy::grant_envoys(&sim.rules, &mut sim.game, ACTOR, CITY_STATE, 3);
 
     let game = &mut sim.game;
@@ -341,6 +347,233 @@ fn a_field_upgraded_levy_can_return_and_be_levied_again() {
     sim.execute(ACTOR, levy_command()).unwrap();
     assert!(diplomacy::is_levied_unit(&sim.game, replacement));
     assert_eq!(sim.game.units.get(replacement).unwrap().owner, ACTOR);
+}
+
+fn apply_failed_levied_upgrade(sim: &mut Simulator, warrior: UnitId) -> UnitId {
+    let unit = sim.game.units.get_mut(warrior).unwrap();
+    let origin = unit.plot;
+    unit.movement = c6_sim::MovementPoints::ONE;
+    unit.hp = 63;
+    unit.experience = 12;
+    c6_sim::tactics::grant_formation(
+        &sim.rules,
+        &mut sim.game,
+        warrior,
+        c6_sim::tactics::Formation::CorpsOrFleet,
+    )
+    .unwrap();
+    // A Mountain under the source forces placement failure. Limit revealed plots
+    // so the test also works with the older upgrade placement search.
+    let tile = sim.game.board.get_mut(origin).unwrap();
+    tile.terrain = Terrain::Mountain;
+    tile.owner = Some(ACTOR);
+    let actor = sim.game.players.get_mut(ACTOR).unwrap();
+    actor.discovered = [origin].into_iter().collect();
+    actor.resources.insert("iron".into(), 50);
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, ACTOR, "iron_working", false)
+        .unwrap();
+
+    let before = sim.game.systems.diplomacy.levies[0].units.clone();
+    let report = sim
+        .execute(ACTOR, Command::UpgradeUnit { unit: warrior })
+        .unwrap();
+    let prefix = format!("Unit {} upgraded to unit ", warrior.0);
+    let replacement = UnitId(
+        report
+            .events
+            .iter()
+            .find_map(|event| event.strip_prefix(&prefix))
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    let after = &sim.game.systems.diplomacy.levies[0].units;
+    assert_eq!(after.len(), before.len());
+    for (&old, &new) in before.iter().zip(after) {
+        assert_eq!(new, if old == warrior { replacement } else { old });
+    }
+    assert!(!sim.game.units.contains(replacement));
+    assert!(diplomacy::is_levied_unit(&sim.game, replacement));
+    let snapshot = sim.snapshot_json().unwrap();
+    *sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(diplomacy::is_levied_unit(&sim.game, replacement));
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    replacement
+}
+
+fn owner_roster(sim: &Simulator, owner: PlayerId) -> serde_json::Value {
+    serde_json::to_value(&sim.game.units).unwrap()["owner_rosters"][owner.0.to_string()].take()
+}
+
+fn held_unplaced_slots(sim: &Simulator, owner: PlayerId) -> Vec<(usize, serde_json::Value)> {
+    owner_roster(sim, owner)["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.get("unplaced").is_some())
+        .map(|(index, slot)| (index, slot.clone()))
+        .collect()
+}
+
+#[test]
+fn unplaced_levied_upgrade_is_recalled_on_schedule_or_lost_suzerainty() {
+    for (interrupted, retained) in [(false, false), (true, false), (false, true)] {
+        let (mut sim, [warrior, ..]) = fixture(GameSpeed::Standard);
+        sim.game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .gold
+            .set_cents(100_000);
+        sim.execute(ACTOR, levy_command()).unwrap();
+        let upgrade = apply_failed_levied_upgrade(&mut sim, warrior);
+        let total = c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, ACTOR);
+        let mut unlinked = sim.game.clone();
+        unlinked.systems.diplomacy.levies[0]
+            .units
+            .retain(|&id| id != upgrade);
+        assert!(c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &unlinked, ACTOR) > total);
+
+        if retained {
+            // A revived City-State can have both a retained and a scheduled levy.
+            let levies = &mut sim.game.systems.diplomacy.levies;
+            let mut old = levies[0].clone();
+            old.stock_turns_remaining = Some(0);
+            old.units = levies[0].units.drain(..2).collect();
+            levies.push(old);
+            let snapshot = sim.snapshot_json().unwrap();
+            sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+        }
+        if interrupted {
+            diplomacy::grant_envoys(&sim.rules, &mut sim.game, RIVAL, CITY_STATE, 2);
+            sim.game.players.get_mut(RIVAL).unwrap().unassigned_envoys = 1;
+            diplomacy::apply_checked(
+                &sim.rules,
+                &mut sim.game,
+                RIVAL,
+                DiplomaticCommand::SendEnvoy {
+                    city_state: CITY_STATE,
+                },
+            )
+            .unwrap();
+            assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), None);
+        } else {
+            sim.game.systems.diplomacy.levies[0].stock_turns_remaining = Some(1);
+            assert_eq!(
+                diplomacy::on_player_turn(&sim.rules, &mut sim.game, CITY_STATE),
+                ["City-state 2 levy returned"]
+            );
+        }
+
+        assert!(sim.game.systems.diplomacy.levies[0].returned);
+        if retained {
+            let old = &sim.game.systems.diplomacy.levies[1];
+            assert!(!old.returned);
+            assert!(old.units.is_empty());
+        }
+        assert!(!diplomacy::is_levied_unit(&sim.game, upgrade));
+        let [(source_index, source)]: [(usize, serde_json::Value); 1] =
+            held_unplaced_slots(&sim, ACTOR).try_into().unwrap();
+        let [(destination_index, destination)]: [(usize, serde_json::Value); 1] =
+            held_unplaced_slots(&sim, CITY_STATE).try_into().unwrap();
+        assert_eq!(source["id"], upgrade.0);
+        assert_eq!(source["unplaced"]["upgrade"]["hp"], 63);
+        assert_eq!(source["unplaced"]["upgrade"]["experience"], 12);
+        assert_eq!(source["unplaced"]["formation"], "CorpsOrFleet");
+        assert_eq!(source["unplaced"]["original_owner"], CITY_STATE.0);
+        assert!(destination["id"].as_u64().unwrap() > u64::from(upgrade.0));
+        assert_eq!(destination["unplaced"]["kind"], "legion");
+        assert_eq!(destination["unplaced"]["owner"], CITY_STATE.0);
+        assert_eq!(destination["unplaced"]["original_owner"], CITY_STATE.0);
+        assert_eq!(destination["unplaced"]["formation"], "Single");
+        assert!(destination["unplaced"].get("upgrade").is_none());
+        assert!(destination["unplaced"].get("plot").is_none());
+
+        // The upgraded unit is last in the controller's roster, although its
+        // levy link still occupies the old Warrior's first position.
+        let ids = &owner_roster(&sim, CITY_STATE)["stock_ids"];
+        assert!(ids["counter"].is_number());
+        assert_eq!(ids["epochs"][destination_index], ids["counter"]);
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+        assert_eq!(held_unplaced_slots(&sim, ACTOR), [(source_index, source)]);
+        assert_eq!(
+            held_unplaced_slots(&sim, CITY_STATE),
+            [(destination_index, destination)]
+        );
+        owner_activation::next_activation(&mut sim, ACTOR);
+        assert!(held_unplaced_slots(&sim, ACTOR).is_empty());
+        assert!(held_unplaced_slots(&sim, CITY_STATE).is_empty());
+    }
+}
+
+#[test]
+fn defeating_the_city_state_retires_its_scheduled_unplaced_levy_without_a_recipient() {
+    let (mut sim, [warrior, ..]) = fixture_with_city_state(GameSpeed::Standard, false);
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
+    sim.execute(ACTOR, levy_command()).unwrap();
+    let upgrade = apply_failed_levied_upgrade(&mut sim, warrior);
+    let before = owner_roster(&sim, CITY_STATE);
+
+    let [settler] = sim.game.players.get(CITY_STATE).unwrap().units[..] else {
+        panic!("the unfounded City-State should only have its Settler after the levy");
+    };
+    sim.game.active_player = CITY_STATE;
+    sim.execute(CITY_STATE, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    assert!(!sim.game.players.get(CITY_STATE).unwrap().alive);
+    assert!(sim.game.systems.diplomacy.levies[0].returned);
+    assert!(!diplomacy::is_levied_unit(&sim.game, upgrade));
+    assert!(held_unplaced_slots(&sim, CITY_STATE).is_empty());
+    assert_eq!(
+        owner_roster(&sim, CITY_STATE)["stock_ids"]["counter"],
+        before["stock_ids"]["counter"]
+    );
+    let [(_, source)]: [(usize, serde_json::Value); 1] =
+        held_unplaced_slots(&sim, ACTOR).try_into().unwrap();
+    assert_eq!(source["id"], upgrade.0);
+}
+
+#[test]
+fn an_unscheduled_levy_keeps_its_unplaced_upgrade_after_city_state_defeat() {
+    let (mut sim, [warrior, ..]) = fixture_with_city_state(GameSpeed::Standard, false);
+    let settler = sim
+        .game
+        .players
+        .get(CITY_STATE)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|&id| sim.game.units.get(id).unwrap().kind == "settler")
+        .unwrap();
+    sim.game.active_player = CITY_STATE;
+    sim.execute(CITY_STATE, Command::DisbandUnit { unit: settler })
+        .unwrap();
+    sim.game.active_player = ACTOR;
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .gold
+        .set_cents(100_000);
+    sim.execute(ACTOR, levy_command()).unwrap();
+    assert!(!sim.game.players.get(CITY_STATE).unwrap().alive);
+    let upgrade = apply_failed_levied_upgrade(&mut sim, warrior);
+
+    sim.game.turn = sim.game.systems.diplomacy.levies[0].expires + 1;
+    assert!(diplomacy::advance_levies(&sim.rules, &mut sim.game).is_empty());
+    let levy = &sim.game.systems.diplomacy.levies[0];
+    assert_eq!(levy.stock_turns_remaining, Some(0));
+    assert!(!levy.returned);
+    assert!(diplomacy::is_levied_unit(&sim.game, upgrade));
+    assert!(held_unplaced_slots(&sim, ACTOR).is_empty());
 }
 
 #[test]
