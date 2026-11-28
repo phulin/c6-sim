@@ -104,7 +104,10 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     let owner = game.units.get(id).unwrap().owner;
     let mut observed = SightPlots::new(game.board.plots.len());
     observed.reveal_unit(
-        GroundSight::new(game).as_ref(),
+        SightTerrain {
+            ground: GroundSight::new(game).as_ref(),
+            short_footprints: None,
+        },
         rules,
         game,
         id,
@@ -483,6 +486,7 @@ pub(crate) fn refresh_visibility_for_owners(
 /// The caller starts from published discovery records and supplies every owner
 /// whose sight or home-continent source may have changed. Board geometry,
 /// continent assignments, and Natural Wonder placement must be unchanged.
+/// Any changes to sight obstructions must be included in the changed plots.
 pub(crate) fn refresh_visibility_for_changes(
     rules: &crate::rules::Ruleset,
     game: &mut Game,
@@ -644,7 +648,7 @@ fn collect_base_sight(
     };
     // Player IDs index stable store slots, including gaps left by removed players.
     let mut base_sight: Vec<_> = (0..=last_owner.index()).map(|_| None).collect();
-    let ground_sight = sites.ground_sight();
+    let terrain = sites.sight_terrain();
     for &owner in needed_bases {
         let mut visible = SightPlots::new(game.board.plots.len());
         let player = game.players.get(owner);
@@ -685,7 +689,7 @@ fn collect_base_sight(
                 })
                 .unwrap_or(2);
             visible.reveal_unit(
-                ground_sight,
+                terrain,
                 rules,
                 game,
                 unit_id,
@@ -698,7 +702,7 @@ fn collect_base_sight(
     for (owner, plot) in crate::culture::all_people_sight_sources(game) {
         if let Some(Some(visible)) = base_sight.get_mut(owner.index()) {
             reveal_exploration(
-                ground_sight,
+                terrain,
                 rules,
                 game,
                 SightSource {
@@ -714,7 +718,7 @@ fn collect_base_sight(
     for (_, city) in game.cities.iter() {
         if let Some(Some(visible)) = base_sight.get_mut(city.owner.index()) {
             reveal_exploration(
-                ground_sight,
+                terrain,
                 rules,
                 game,
                 SightSource {
@@ -746,6 +750,7 @@ fn refresh(
 ) {
     let mut encountered_major = false;
     let plot_count = game.board.plots.len();
+    sites.prepare_short_footprints(rules, game, changed_entities);
     let mut military_partners = BTreeMap::<_, Vec<_>>::new();
     for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
         military_partners.entry(a).or_default().push(b);
@@ -811,7 +816,7 @@ fn refresh(
         .keys()
         .any(|&unit| crate::npc::observes_unit_sight(game, unit));
     let sight_interests = (discoveries || scout_reports).then_some(&interests);
-    let ground_sight = sites.ground_sight();
+    let terrain = sites.sight_terrain();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     let mut base_sight: Vec<_> = collect_base_sight(
         rules,
@@ -843,7 +848,7 @@ fn refresh(
             for (index, &unit) in passage.participants.iter().enumerate() {
                 if let Some(sight) = passage.sight_at(rules, game, unit, index, waypoint) {
                     known.reveal_unit(
-                        ground_sight,
+                        terrain,
                         rules,
                         game,
                         unit,
@@ -885,7 +890,7 @@ fn refresh(
             rules,
             game,
             passage_units.chain(moved_units.iter().copied()),
-            ground_sight,
+            terrain,
             &carrier_ranges,
             interests,
         );
@@ -900,7 +905,7 @@ fn refresh(
             let mut shared = SightPlots::new(plot_count);
             for &center in centers {
                 reveal_exploration(
-                    ground_sight,
+                    terrain,
                     rules,
                     game,
                     SightSource {
@@ -1508,7 +1513,7 @@ impl SightPlots {
 
     fn reveal_unit(
         &mut self,
-        ground: Option<&GroundSight>,
+        terrain: SightTerrain<'_>,
         rules: &crate::rules::Ruleset,
         game: &Game,
         unit: UnitId,
@@ -1524,7 +1529,7 @@ impl SightPlots {
             && owner
                 .and_then(|owner| game.players.get(owner))
                 .is_some_and(|p| p.alive && p.kind == PlayerKind::Major);
-        reveal_exploration(ground, rules, game, source, range, self, scout || major);
+        reveal_exploration(terrain, rules, game, source, range, self, scout || major);
         if (scout || major)
             && let Some(owner) = owner
         {
@@ -1624,8 +1629,14 @@ fn visit_sight_rings(radius: u32, mut visit: impl FnMut(crate::hex::Hex, u32, us
     }
 }
 
+#[derive(Clone, Copy)]
+struct SightTerrain<'a> {
+    ground: Option<&'a GroundSight>,
+    short_footprints: Option<&'a stock_sight::ShortFootprints>,
+}
+
 fn reveal_exploration(
-    ground: Option<&GroundSight>,
+    terrain: SightTerrain<'_>,
     rules: &crate::rules::Ruleset,
     game: &Game,
     source: SightSource,
@@ -1638,18 +1649,27 @@ fn reveal_exploration(
         if !visible.new_stock_source(source.plot, range, ignore_woods) {
             return;
         }
-        stock_sight::reveal(
-            rules,
-            game,
-            source.plot,
-            range,
-            ground,
-            ignore_woods,
-            |plot| visible.record(plot),
-        );
+        if let Some((footprints, ground)) = terrain.short_footprints.zip(terrain.ground)
+            && let Some(plots) =
+                footprints.get(rules, game, ground, source.plot, range, ignore_woods)
+        {
+            for &plot in plots {
+                visible.record(plot);
+            }
+        } else {
+            stock_sight::reveal(
+                rules,
+                game,
+                source.plot,
+                range,
+                terrain.ground,
+                ignore_woods,
+                |plot| visible.record(plot),
+            );
+        }
     } else {
         reveal_radius(
-            ground,
+            terrain.ground,
             &game.board,
             source.plot,
             range,
@@ -2315,7 +2335,7 @@ mod tests {
                 tiles: BTreeSet::from([middle]),
             },
         );
-        let mut sites = intelligence::Sites::default();
+        let mut sites = intelligence::Sites::for_decision_session();
         refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
         let move_and_compare = |game: &mut Game, sites: &mut intelligence::Sites, from, to| {
             game.units.get_mut(unit).unwrap().plot = to;
@@ -2326,7 +2346,7 @@ mod tests {
                 game,
                 None,
                 &BTreeSet::from([actor]),
-                &BTreeSet::from([from, to]),
+                &BTreeSet::from([from, to, middle]),
                 &[unit],
                 sites,
                 None,
@@ -2347,7 +2367,13 @@ mod tests {
                 tiles: BTreeSet::from([middle]),
             },
         );
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
         refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
         move_and_compare(&mut game, &mut sites, destination, start);
         move_and_compare(&mut game, &mut sites, start, destination);
         assert!(game.players.get(actor).unwrap().visible.contains(&beyond));
@@ -2356,6 +2382,22 @@ mod tests {
         move_and_compare(&mut game, &mut sites, destination, start);
         move_and_compare(&mut game, &mut sites, start, destination);
         assert!(!game.players.get(actor).unwrap().visible.contains(&beyond));
+
+        // A defensible district changes the origin height without changing terrain.
+        let district = game.districts.insert(District {
+            kind: "encampment".into(),
+            plot: destination,
+            ..District::default()
+        });
+        game.board.get_mut(destination).unwrap().district = Some(district);
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
+        refresh_visibility_with_sites(&rules, &mut game, None, &[], &mut sites, None);
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        assert!(game.players.get(actor).unwrap().visible.contains(&beyond));
     }
 
     #[test]

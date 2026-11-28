@@ -361,6 +361,7 @@ pub(crate) struct Sites {
     cities: BTreeMap<PlotId, Vec<CityId>>,
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
     ground_sight: Option<crate::geography::GroundSight>,
+    short_footprints: Option<super::stock_sight::ShortFootprints>,
     published_cliffs: Option<PublishedCliffTopology>,
     pub(super) surveyed_continents: Option<Box<crate::geography::SurveyedContinentSight>>,
     pub(super) tracks_plot_changes: bool,
@@ -516,8 +517,31 @@ impl Sites {
             .any(|id| crate::systems::is_at_war(game, actor, self.unit_placements[id].owner))
     }
 
-    pub(super) fn ground_sight(&self) -> Option<&crate::geography::GroundSight> {
-        self.ground_sight.as_ref()
+    pub(super) fn prepare_short_footprints(
+        &mut self,
+        rules: &Ruleset,
+        game: &Game,
+        changed: Option<&BTreeSet<PlotId>>,
+    ) {
+        if self.tracks_plot_changes
+            && super::stock_sight::applies(game, 2)
+            && let Some(ground) = &self.ground_sight
+        {
+            super::stock_sight::ShortFootprints::reconcile(
+                &mut self.short_footprints,
+                rules,
+                game,
+                ground,
+                changed,
+            );
+        }
+    }
+
+    pub(super) fn sight_terrain(&self) -> super::SightTerrain<'_> {
+        super::SightTerrain {
+            ground: self.ground_sight.as_ref(),
+            short_footprints: self.short_footprints.as_ref(),
+        }
     }
 
     /// Prior sight establishes edge facts only for the same published topology.

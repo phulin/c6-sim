@@ -5,12 +5,16 @@ use super::{
 use crate::{
     content::STOCK_RULESET_ID,
     geography::{self, GroundSight},
-    hex::Hex,
-    ids::PlotId,
+    hex::{Hex, HexGeometry},
+    ids::{Id, PlotId},
     model::{Feature, Game, Plot, Terrain},
     rules::Ruleset,
 };
-use std::cmp::Ordering;
+use std::{
+    cmp::Ordering,
+    collections::BTreeSet,
+    sync::{Mutex, OnceLock},
+};
 
 // Inward candidates for each walk direction, in Hex::DIRECTIONS order.
 const INWARD: [[usize; 2]; 6] = [[2, 1], [2, 3], [3, 4], [4, 5], [0, 5], [0, 1]];
@@ -87,6 +91,157 @@ const SHORT_RING_PLOTS: [RingPlot; SHORT_SIGHT_PLOTS] = {
     plots
 };
 
+/// Session-local footprints in original sight ring order. The four slots per
+/// plot cover ranges two and three, with and without Sentry.
+pub(super) struct ShortFootprints {
+    geometry: HexGeometry,
+    obstructions: Mutex<FootprintObstructions>,
+    entries: Vec<[OnceLock<Box<[PlotId]>>; 4]>,
+}
+
+impl ShortFootprints {
+    pub(super) fn reconcile(
+        current: &mut Option<Self>,
+        rules: &Ruleset,
+        game: &Game,
+        ground: &GroundSight,
+        changed: Option<&BTreeSet<PlotId>>,
+    ) {
+        let geometry = ground.geometry;
+        let plot_count = game.board.plots.len();
+        if let Some(cache) = current
+            && cache.geometry == geometry
+            && cache.entries.len() == plot_count
+            && !cache
+                .obstructions
+                .get_mut()
+                .unwrap()
+                .changed(rules, game, ground, changed)
+        {
+            return;
+        }
+        *current = Some(Self {
+            geometry,
+            obstructions: Mutex::new(FootprintObstructions::new(plot_count)),
+            entries: (0..plot_count)
+                .map(|_| std::array::from_fn(|_| OnceLock::new()))
+                .collect(),
+        });
+    }
+
+    pub(super) fn get(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        ground: &GroundSight,
+        center: PlotId,
+        range: u32,
+        ignore_woods: bool,
+    ) -> Option<&[PlotId]> {
+        if !matches!(range, 2 | 3) {
+            return None;
+        }
+        let index = (range - 2) as usize + 2 * usize::from(ignore_woods);
+        let entry = self.entries.get(center.index())?.get(index)?;
+        Some(entry.get_or_init(|| {
+            let mut footprint = Vec::with_capacity(sight_radius_size(range as usize));
+            let mut obstructions = self.obstructions.lock().unwrap();
+            reveal_with_obstructions(
+                rules,
+                game,
+                center,
+                range,
+                Some(ground),
+                ignore_woods,
+                Some(&mut obstructions),
+                |plot| footprint.push(plot),
+            );
+            footprint.into_boxed_slice()
+        }))
+    }
+}
+
+/// Retain only the authoritative facts read while computing cached footprints.
+struct FootprintObstructions {
+    facts: Vec<u8>,
+    targets: Vec<PlotId>,
+    sources: Vec<PlotId>,
+}
+
+impl FootprintObstructions {
+    // Three bits each for target and source facts, plus a presence bit each.
+    const TARGET: u8 = 0b1000_0000;
+    const SOURCE: u8 = 0b0100_0000;
+    const FACT_MASK: u8 = 0b111;
+    const SOURCE_SHIFT: u32 = 3;
+
+    fn new(plot_count: usize) -> Self {
+        Self {
+            facts: vec![0; plot_count],
+            targets: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+
+    fn record_target(&mut self, plot: PlotId, height: u8, woods: bool) {
+        let fact = &mut self.facts[plot.index()];
+        if *fact & Self::TARGET == 0 {
+            self.targets.push(plot);
+            *fact |= Self::TARGET | pack_target(height, woods);
+        }
+    }
+
+    fn record_source(&mut self, plot: PlotId, height: u8) {
+        let fact = &mut self.facts[plot.index()];
+        if *fact & Self::SOURCE == 0 {
+            self.sources.push(plot);
+            *fact |= Self::SOURCE | (height << Self::SOURCE_SHIFT);
+        }
+    }
+
+    fn changed(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        ground: &GroundSight,
+        changed: Option<&BTreeSet<PlotId>>,
+    ) -> bool {
+        let target_changed = |plot: PlotId, fact| {
+            let tile = &game.board.plots[plot.index()];
+            let (height, woods) = target_obstruction(tile, ground.is_mountain_wonder(plot));
+            fact & Self::FACT_MASK != pack_target(height, woods)
+        };
+        let source_changed = |plot: PlotId, fact| {
+            let tile = &game.board.plots[plot.index()];
+            let height = source_height(rules, game, tile, || {
+                terrain_height(tile, ground.is_mountain_wonder(plot))
+            });
+            (fact >> Self::SOURCE_SHIFT) & Self::FACT_MASK != height
+        };
+        if let Some(changed) = changed {
+            return changed.iter().copied().any(|plot| {
+                self.facts.get(plot.index()).is_some_and(|&fact| {
+                    (fact & Self::TARGET != 0 && target_changed(plot, fact))
+                        || (fact & Self::SOURCE != 0 && source_changed(plot, fact))
+                })
+            });
+        }
+        self.targets
+            .iter()
+            .copied()
+            .any(|plot| target_changed(plot, self.facts[plot.index()]))
+            || self
+                .sources
+                .iter()
+                .copied()
+                .any(|plot| source_changed(plot, self.facts[plot.index()]))
+    }
+}
+
+fn pack_target(height: u8, woods: bool) -> u8 {
+    height | (u8::from(woods) << 2)
+}
+
 pub(super) fn applies(game: &Game, range: u32) -> bool {
     // On a narrow custom wrapping board a plot can occur in multiple images
     // within one footprint. Ordinary stock maps have one image in this range.
@@ -101,6 +256,29 @@ pub(super) fn reveal(
     range: u32,
     ground: Option<&GroundSight>,
     ignore_woods: bool,
+    visit: impl FnMut(PlotId),
+) {
+    reveal_with_obstructions(
+        rules,
+        game,
+        center,
+        range,
+        ground,
+        ignore_woods,
+        None,
+        visit,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reveal_with_obstructions(
+    rules: &Ruleset,
+    game: &Game,
+    center: PlotId,
+    range: u32,
+    ground: Option<&GroundSight>,
+    ignore_woods: bool,
+    mut obstructions: Option<&mut FootprintObstructions>,
     mut visit: impl FnMut(PlotId),
 ) {
     let board = &game.board;
@@ -114,17 +292,12 @@ pub(super) fn reveal(
             .is_some_and(|(_, wonder)| geography::definition(wonder).mountain),
     };
     let source_tile = board.get(center).unwrap();
-    let source_height = if crate::query::movement::defensible_district_on_tile(
-        rules,
-        game,
-        source_tile,
-    )
-    .is_some()
-    {
-        1
-    } else {
+    let source_height = source_height(rules, game, source_tile, || {
         terrain_height(source_tile, mountain(center))
-    };
+    });
+    if let Some(obstructions) = obstructions.as_mut() {
+        obstructions.record_source(center, source_height);
+    }
 
     let plot_at = |offset: Hex| {
         geometry.id_at(Hex {
@@ -132,12 +305,13 @@ pub(super) fn reveal(
             r: origin.r + offset.r,
         })
     };
-    let target_height = |plot| {
+    let mut target_height = |plot| {
         let tile = board.get(plot).unwrap();
-        terrain_height(tile, mountain(plot))
-            + u8::from(
-                !ignore_woods && matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
-            )
+        let (height, woods) = target_obstruction(tile, mountain(plot));
+        if let Some(obstructions) = obstructions.as_mut() {
+            obstructions.record_target(plot, height, woods);
+        }
+        height + u8::from(!ignore_woods && woods)
     };
     let source_obstruction = Obstruction {
         height: 0,
@@ -253,6 +427,21 @@ pub(super) fn reveal(
             obstructions[index(offset)] = Some(propagate((plot, height), inherited));
         }
     });
+}
+
+fn source_height(rules: &Ruleset, game: &Game, tile: &Plot, height: impl FnOnce() -> u8) -> u8 {
+    if crate::query::movement::defensible_district_on_tile(rules, game, tile).is_some() {
+        1
+    } else {
+        height()
+    }
+}
+
+fn target_obstruction(tile: &Plot, mountain_wonder: bool) -> (u8, bool) {
+    (
+        terrain_height(tile, mountain_wonder),
+        matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
+    )
 }
 
 fn terrain_height(tile: &Plot, mountain_wonder: bool) -> u8 {

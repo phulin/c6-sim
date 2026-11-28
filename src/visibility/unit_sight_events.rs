@@ -100,7 +100,7 @@ pub(super) fn collect_moved_unit_sight(
     rules: &crate::rules::Ruleset,
     game: &Game,
     moved_units: impl Iterator<Item = UnitId>,
-    ground_sight: Option<&GroundSight>,
+    terrain: SightTerrain<'_>,
     carrier_ranges: &BTreeMap<UnitId, u32>,
     interests: &SightInterests,
 ) -> BTreeMap<PlayerId, PublishedSight> {
@@ -132,14 +132,7 @@ pub(super) fn collect_moved_unit_sight(
         owners
             .entry(unit.owner)
             .or_insert_with(|| SightPlots::new(game.board.plots.len()))
-            .reveal_unit(
-                ground_sight,
-                rules,
-                game,
-                id,
-                (source, range),
-                Some(interests),
-            );
+            .reveal_unit(terrain, rules, game, id, (source, range), Some(interests));
     }
     owners
         .into_iter()
