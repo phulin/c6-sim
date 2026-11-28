@@ -531,7 +531,15 @@ pub fn plan_upgrade_at_speed<'r>(
         speed_percent,
         stock,
     );
-    if !can_afford_upgrade(player, &quote) {
+    // A stock governing city checks its resource pool even for a zero charge.
+    let unfunded_stock_resource = stock
+        && !facts.resource_exempt
+        && quote.resource.is_none()
+        && next
+            .resource_cost
+            .as_ref()
+            .is_some_and(|cost| player.available_resource(&cost.resource) < 0);
+    if unfunded_stock_resource || !can_afford_upgrade(player, &quote) {
         return Err("insufficient gold or strategic stock for upgrade".into());
     }
     Ok(UpgradePlan { target, quote })

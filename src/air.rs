@@ -49,6 +49,8 @@ pub enum Base {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Aircraft {
     pub base: Base,
+    /// The deployment coordinate, retained as an activity marker if stock
+    /// field upgrade placement fails and the successor remains off the map.
     pub patrol: Option<PlotId>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -314,6 +316,13 @@ pub(crate) fn deployed(game: &Game, id: UnitId) -> bool {
         .is_some_and(|aircraft| aircraft.patrol.is_some())
 }
 
+fn registered_aircraft_owner(game: &Game, id: UnitId) -> Option<PlayerId> {
+    game.units
+        .get(id)
+        .map(|unit| unit.owner)
+        .or_else(|| game.units.unplaced(id).map(|unit| unit.owner))
+}
+
 /// Stock Airstrip pairing uses the aircraft owner's installation at this plot.
 /// The aircraft's serialized owner and Base together retain that identity if the
 /// installation is replaced, including in saves written before this check.
@@ -325,10 +334,10 @@ fn matches_installed_base(game: &Game, id: UnitId, base: Base) -> bool {
             .board
             .get(plot)
             .filter(|tile| is_airstrip(tile))
-            .zip(game.units.get(id))
-            .is_some_and(|(tile, unit)| {
+            .zip(registered_aircraft_owner(game, id))
+            .is_some_and(|(tile, owner)| {
                 game.improvement_owner_at(plot, tile)
-                    .is_none_or(|owner| owner == unit.owner)
+                    .is_none_or(|installation_owner| installation_owner == owner)
             });
     }
     true
@@ -1470,12 +1479,11 @@ pub(crate) fn reconcile_with_changes(
     let mut occupied: BTreeMap<Base, usize> = BTreeMap::new();
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
-        let Some(u) = game.units.get(id) else {
+        let Some(owner) = registered_aircraft_owner(game, id) else {
             game.systems.air.unpair_aircraft(id);
             changed = true;
             continue;
         };
-        let owner = u.owner;
         if stock && !matches_installed_base(game, id, a.base) {
             // Removing or replacing an Airstrip leaves its aircraft paired to
             // the original owner and plot, outside the live installation sweep.
@@ -1495,6 +1503,11 @@ pub(crate) fn reconcile_with_changes(
             });
         match accessible_base {
             Some((_, p, capacity)) => {
+                let Some(u) = game.units.get(id) else {
+                    // The parent of a registered replacement still owns its
+                    // slot, but reconciliation cannot transport it on the map.
+                    continue;
+                };
                 if !stock {
                     let count = occupied.entry(a.base).or_default();
                     if *count >= capacity {
@@ -1725,35 +1738,45 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     for (&id, a) in &game.systems.air.aircraft {
-        let u = game
-            .units
-            .get(id)
-            .ok_or("aircraft state references missing unit")?;
+        let (unit_owner, kind, unit_plot) = if let Some(unit) = game.units.get(id) {
+            (unit.owner, &unit.kind, Some(unit.plot))
+        } else if stock
+            && let Some(unit) = game
+                .units
+                .unplaced(id)
+                .filter(|unit| unit.upgrade.is_some())
+        {
+            (unit.owner, &unit.kind, None)
+        } else {
+            return Err("aircraft state references missing unit".into());
+        };
         let (owner, p, n) = if stock && let Base::Airstrip(plot) = a.base {
             game.board
                 .get(plot)
                 .ok_or("aircraft references invalid base")?;
-            (Some(u.owner), plot, 3)
+            (Some(unit_owner), plot, 3)
         } else {
             base_details(rules, game, a.base, stock).ok_or("aircraft references invalid base")?
         };
-        let definition = required_unit_definition(rules, &u.kind);
+        let definition = rules.units.get_kind(kind).ok_or("invalid aircraft kind")?;
         if definition.domain != Domain::Air
-            || !owner_access(u.owner, owner)
+            || !owner_access(unit_owner, owner)
             || (!stock
-                && (!base_access(rules, game, u.owner, a.base) || occupancy(game, a.base) > n))
-            || a.patrol.unwrap_or(p) != u.plot
+                && (!base_access(rules, game, unit_owner, a.base) || occupancy(game, a.base) > n))
+            || unit_plot.is_some_and(|plot| a.patrol.unwrap_or(p) != plot)
         {
             return Err("invalid aircraft basing or capacity".into());
         }
-        // Validate the patrol's structure here. Reconciliation enforces current
-        // ownership and alliance access, which may change during settlement.
+        // A plotless replacement's deployment marker stays valid after its
+        // parent moves. Only aircraft on the map are subject to patrol range.
         if let Some(patrol) = a.patrol
             && (definition.class != UnitClass::AirFighter
-                || !game
-                    .board
-                    .distance(p, patrol)
-                    .is_some_and(|d| d <= definition.movement.max(0) as u32))
+                || game.board.get(patrol).is_none()
+                || unit_plot.is_some()
+                    && !game
+                        .board
+                        .distance(p, patrol)
+                        .is_some_and(|d| d <= definition.movement.max(0) as u32))
         {
             return Err("invalid fighter patrol".into());
         }

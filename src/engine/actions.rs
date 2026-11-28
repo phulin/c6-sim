@@ -2027,8 +2027,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
     // The stock loss callback can defeat the owner before the successor is registered.
     crate::lifecycle::destroy_unit_with_delayed_owner_slot(rules, game, old_id);
     let landing = if rules.id == STOCK_RULESET_ID
-        && matches!(definition.domain, Domain::Land | Domain::Sea)
-        && crate::tactics::military_kind(rules, target)
+        && (definition.domain == Domain::Air || crate::tactics::military_kind(rules, target))
     {
         let successor = Unit {
             owner: old.owner,
@@ -2090,11 +2089,6 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
                 .units
                 .insert(position, id);
         }
-        if let Some(aircraft) = aircraft
-            && definition.domain == Domain::Air
-        {
-            game.systems.air.pair_aircraft(rules, id, aircraft);
-        }
         if let Some(state) = civilization {
             game.systems.civilization.units.insert(id, state);
         }
@@ -2104,6 +2098,11 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         if let Some(visits) = fjord_visits {
             game.systems.geography.fjord_visits.insert(id, visits);
         }
+    }
+    if let Some(aircraft) = aircraft
+        && definition.domain == Domain::Air
+    {
+        game.systems.air.pair_aircraft(rules, id, aircraft);
     }
     crate::tactics::on_unit_created(rules, game, id);
     id

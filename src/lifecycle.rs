@@ -177,6 +177,7 @@ fn remove_unit_core(
     game.systems.npc.free_city_defenders.remove(&unit);
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
         let owner = game.units.remove_unplaced(unit, held.is_some())?.owner;
+        game.systems.air.unpair_aircraft(unit);
         crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
         return Some(owner);
     };
@@ -358,6 +359,7 @@ fn remove_unplaced_owner_units(game: &mut Game, owner: PlayerId, delayed: bool) 
         .collect();
     for id in ids {
         game.units.remove_unplaced(id, delayed);
+        game.systems.air.unpair_aircraft(id);
         game.systems.npc.free_city_defenders.remove(&id);
     }
 }

@@ -1235,7 +1235,11 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
     }
 
     fn owned_aircraft_at(&self, base: crate::air::Base) -> usize {
-        let aircraft = &self.view.quotes.game.systems.air.aircraft;
+        let game = self.view.quotes.game;
+        if self.view.quotes.rules.id == crate::content::STOCK_RULESET_ID {
+            return crate::air::occupancy(game, base);
+        }
+        let aircraft = &game.systems.air.aircraft;
         self.view
             .actor
             .units

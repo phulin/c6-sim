@@ -4,6 +4,8 @@ mod configuration_fixture;
 mod legacy_fortifications;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
     action_space::{ActionFamily, Availability},
     air::{self, Base, Command, Device, Launcher, Target},
@@ -2952,6 +2954,287 @@ fn recovery_fixture() -> (Simulator, CityId, CityId) {
         home,
         enemy,
     )
+}
+
+fn unlock_aircraft_upgrade(sim: &mut Simulator, actor: PlayerId, target: &str) {
+    let requirements = &sim.rules.units[target].requirements;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.extend(requirements.technology.clone());
+    player.civics.extend(requirements.civic.clone());
+    player.resources.remove("aluminum");
+    configuration_fixture::repair(sim, actor);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+}
+
+#[test]
+fn stock_based_aircraft_upgrade_stays_with_its_parent_without_aluminum() {
+    let actor = PlayerId(0);
+    for (kind, target, gold) in [
+        ("fighter", "jet_fighter", 27_000),
+        ("bomber", "jet_bomber", 29_000),
+    ] {
+        let (mut sim, home, _) = recovery_fixture();
+        let aerodrome_plot = PlotId(1);
+        let aerodrome = aerodrome(&mut sim.game, home, aerodrome_plot);
+        let coast = PlotId(2);
+        let tile = sim.game.board.get_mut(coast).unwrap();
+        tile.owner = Some(actor);
+        tile.terrain = Terrain::Coast;
+        sim.game
+            .cities
+            .get_mut(home)
+            .unwrap()
+            .territory
+            .insert(coast);
+        let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", coast.0);
+        let city_plot = sim.game.cities.get(home).unwrap().plot;
+        let bases = [
+            (Base::City(home), city_plot),
+            (Base::Aerodrome(aerodrome), aerodrome_plot),
+            (Base::Carrier(carrier), coast),
+        ];
+        let aircraft = bases.map(|(base, plot)| {
+            let old = unit(&mut sim.game, actor.0, kind, plot.0);
+            (base, plot, old)
+        });
+        let carrier_sibling = unit(&mut sim.game, actor.0, "fighter", coast.0);
+        air::reconcile(&sim.rules, &mut sim.game);
+        unlock_aircraft_upgrade(&mut sim, actor, target);
+
+        for (base, plot, old) in aircraft {
+            let basing = air::Aircraft { base, patrol: None };
+            assert_eq!(sim.game.systems.air.aircraft[&old], basing);
+            let order = Core::UpgradeUnit { unit: old };
+            let view = sim.player_view().unwrap();
+            assert!(view.allows(&order).unwrap());
+            sim.validate(actor, &order).unwrap();
+            let upgrade = view.upgrade_option(old).unwrap();
+            assert_eq!(upgrade.target, target);
+            assert_eq!(upgrade.quote.resource, None);
+            assert_eq!(upgrade.quote.gold, gold);
+            let before = sim.game.players.get(actor).unwrap().gold.cents();
+
+            let id = upgrade_replacement::upgrade(&mut sim, actor, old);
+            let successor = sim.game.units.get(id).unwrap();
+            assert_eq!(successor.kind, target);
+            assert_eq!(successor.plot, plot);
+            assert!(successor.movement.is_empty());
+            assert_eq!(sim.game.systems.air.aircraft.get(&id), Some(&basing));
+            assert!(!sim.game.systems.air.aircraft.contains_key(&old));
+            if base == Base::Carrier(carrier) {
+                assert!(sim.game.systems.air.attachment_order.ends_with(&[id]));
+                assert_eq!(sim.game.systems.air.aircraft[&carrier_sibling], basing);
+            }
+            let player = sim.game.players.get(actor).unwrap();
+            assert_eq!(player.gold.cents(), before - gold);
+            assert_eq!(player.available_resource("aluminum"), 0);
+        }
+
+        air::validate_state(&sim.rules, &sim.game).unwrap();
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(
+            restored.game.systems.air.aircraft,
+            sim.game.systems.air.aircraft
+        );
+        assert_eq!(
+            restored.game.systems.air.attachment_order,
+            sim.game.systems.air.attachment_order
+        );
+    }
+}
+
+#[test]
+fn stock_biplane_upgrade_pays_for_the_new_strategic_resource() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let old = unit(&mut sim.game, actor.0, "biplane", 0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "arabia".into();
+    player.leader = sim.rules.civilizations["arabia"]
+        .default_leader
+        .clone()
+        .into();
+    unlock_aircraft_upgrade(&mut sim, actor, "fighter");
+    let order = Core::UpgradeUnit { unit: old };
+    assert!(!sim.player_view().unwrap().allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_err());
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.resources.insert("aluminum".into(), 1);
+    let oil = player.available_resource("oil");
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&order).unwrap());
+    let upgrade = view.upgrade_option(old).unwrap();
+    assert_eq!(upgrade.target, "fighter");
+    let payment = upgrade.quote.resource.unwrap();
+    assert_eq!(payment.resource, "aluminum");
+    assert_eq!(payment.amount, 1);
+
+    let id = upgrade_replacement::upgrade(&mut sim, actor, old);
+    assert_eq!(sim.game.units.get(id).unwrap().kind, "fighter");
+    assert_eq!(sim.game.systems.air.aircraft[&id].base, Base::City(home));
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.available_resource("aluminum"), 0);
+    assert_eq!(player.available_resource("oil"), oil);
+}
+
+#[test]
+fn stock_fighter_upgrade_uses_territory_at_the_patrol_plot() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let old = unit(&mut sim.game, actor.0, "fighter", 0);
+    let patrol = PlotId(1);
+    air::reconcile(&sim.rules, &mut sim.game);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        Command::Patrol {
+            unit: old,
+            plot: patrol,
+        },
+    );
+    sim.game.units.get_mut(old).unwrap().movement = c6_sim::MovementPoints::ONE;
+    unlock_aircraft_upgrade(&mut sim, actor, "jet_fighter");
+    let order = Core::UpgradeUnit { unit: old };
+
+    for owner in [None, Some(PlayerId(1))] {
+        sim.game.board.get_mut(patrol).unwrap().owner = owner;
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let before = sim.snapshot_json().unwrap();
+        let view = sim.player_view().unwrap();
+        assert!(view.upgrade_option(old).is_none());
+        assert!(!view.allows(&order).unwrap());
+        assert!(sim.validate(actor, &order).is_err());
+        let error = sim.execute(actor, order.clone()).unwrap_err();
+        assert!(error.to_string().contains("friendly territory"), "{error}");
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    }
+
+    sim.game.board.get_mut(patrol).unwrap().owner = Some(actor);
+    sim.game
+        .cities
+        .get_mut(home)
+        .unwrap()
+        .territory
+        .insert(patrol);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.reserved_resources.insert("aluminum".into(), 1);
+    assert_eq!(player.available_resource("aluminum"), -1);
+    let before = sim.snapshot_json().unwrap();
+    let view = sim.player_view().unwrap();
+    assert!(view.upgrade_option(old).is_none());
+    assert!(!view.allows(&order).unwrap());
+    assert!(sim.validate(actor, &order).is_err());
+    let error = sim.execute(actor, order.clone()).unwrap_err();
+    assert!(error.to_string().contains("strategic stock"), "{error}");
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .reserved_resources
+        .remove("aluminum");
+
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.upgrade_option(old).unwrap().target, "jet_fighter");
+    assert!(view.allows(&order).unwrap());
+    sim.validate(actor, &order).unwrap();
+    let id = upgrade_replacement::upgrade(&mut sim, actor, old);
+    assert_eq!(sim.game.units.get(id).unwrap().plot, patrol);
+    assert_eq!(
+        sim.game.systems.air.aircraft[&id],
+        air::Aircraft {
+            base: Base::City(home),
+            patrol: Some(patrol),
+        }
+    );
+    assert!(sim.game.units.get(id).unwrap().movement.is_empty());
+    assert!(!sim.game.systems.air.aircraft.contains_key(&old));
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn stock_fighter_upgrade_retains_parent_when_the_patrol_plot_refuses_placement() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let coast = PlotId(2);
+    sim.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", coast.0);
+    let old = unit(&mut sim.game, actor.0, "fighter", coast.0);
+    let sibling = unit(&mut sim.game, actor.0, "fighter", coast.0);
+    let patrol = PlotId(1);
+    air::reconcile(&sim.rules, &mut sim.game);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        Command::Patrol {
+            unit: old,
+            plot: patrol,
+        },
+    );
+    let tile = sim.game.board.get_mut(patrol).unwrap();
+    tile.owner = Some(actor);
+    tile.terrain = Terrain::Mountain;
+    sim.game
+        .cities
+        .get_mut(home)
+        .unwrap()
+        .territory
+        .insert(patrol);
+    let old_state = sim.game.units.get_mut(old).unwrap();
+    old_state.movement = c6_sim::MovementPoints::ONE;
+    old_state.hp = 67;
+    unlock_aircraft_upgrade(&mut sim, actor, "jet_fighter");
+
+    let order = Core::UpgradeUnit { unit: old };
+    let view = sim.player_view().unwrap();
+    let quoted_gold = view.upgrade_option(old).unwrap().quote.gold;
+    assert!(view.allows(&order).unwrap());
+    sim.validate(actor, &order).unwrap();
+    let before = sim.game.players.get(actor).unwrap().gold.cents();
+    sim.execute(actor, order).unwrap();
+    assert!(!sim.game.units.contains(old));
+    assert!(!sim.game.systems.air.aircraft.contains_key(&old));
+
+    let id = *sim.game.systems.air.attachment_order.last().unwrap();
+    assert_eq!(
+        sim.game.systems.air.aircraft[&id],
+        air::Aircraft {
+            base: Base::Carrier(carrier),
+            patrol: Some(patrol),
+        }
+    );
+    assert!(!sim.game.units.contains(id));
+    assert!(sim.player_view().unwrap().owned_unit(id).is_none());
+    assert_eq!(sim.game.systems.air.attachment_order, [sibling, id]);
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.gold.cents(), before - quoted_gold);
+    assert_eq!(player.available_resource("aluminum"), 0);
+    assert!(!air::can_deploy(&sim.rules, &sim.game, actor, coast));
+
+    let farther_coast = PlotId(20);
+    let range = sim.rules.units["jet_fighter"].movement as u32;
+    assert!(sim.game.board.distance(farther_coast, patrol).unwrap() > range);
+    sim.game.board.get_mut(farther_coast).unwrap().terrain = Terrain::Coast;
+    sim.game.units.get_mut(carrier).unwrap().plot = farther_coast;
+    air::reconcile(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.units.get(sibling).unwrap().plot, farther_coast);
+    assert!(!sim.game.units.contains(id));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let registration = &saved["game"]["units"]["unplaced"][id.0.to_string()];
+    assert_eq!(registration["kind"], "jet_fighter");
+    assert_eq!(registration["upgrade"]["hp"], 67);
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(
+        restored.game.systems.air.aircraft,
+        sim.game.systems.air.aircraft
+    );
+    assert!(!restored.game.units.contains(id));
 }
 
 fn end_free_cities_turn(sim: &mut Simulator) -> c6_sim::engine::Report {

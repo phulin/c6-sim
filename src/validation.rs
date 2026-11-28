@@ -66,22 +66,35 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 )?,
                 OwnerRosterUnit::Unplaced(unit, _) => {
                     let kind = unit.kind.as_str();
+                    let air_upgrade = rules.id == crate::content::STOCK_RULESET_ID
+                        && unit.upgrade.is_some()
+                        && unit.formation == UnitFormation::Single
+                        && rules
+                            .units
+                            .get(kind)
+                            .is_some_and(|def| def.domain == Domain::Air);
                     let valid = if unit.religion.is_some() {
                         rules.id == crate::content::STOCK_RULESET_ID
                             && (crate::religion::religious_kind(kind) || kind == "warrior_monk")
                             && unit.formation == UnitFormation::Single
                             && rules.units.contains_key(kind)
                     } else {
-                        crate::query::construction::uses_stock_surface_recruitment(rules, kind)
-                            && (unit.formation == UnitFormation::Single
-                                || crate::formation_production::eligible(&rules.units[kind]))
+                        air_upgrade
+                            || (crate::query::construction::uses_stock_surface_recruitment(
+                                rules, kind,
+                            ) && (unit.formation == UnitFormation::Single
+                                || crate::formation_production::eligible(&rules.units[kind])))
                     };
                     require(valid, "invalid unplaced unit registration")?;
                     require(
                         unit.upgrade.as_ref().is_none_or(|progress| {
                             unit.religion.is_none()
-                                && crate::tactics::military_kind(rules, kind)
-                                && matches!(rules.units[kind].domain, Domain::Land | Domain::Sea)
+                                && (air_upgrade
+                                    || (crate::tactics::military_kind(rules, kind)
+                                        && matches!(
+                                            rules.units[kind].domain,
+                                            Domain::Land | Domain::Sea
+                                        )))
                                 && (1..=100).contains(&progress.hp)
                                 && crate::tactics::promotion_level_valid(
                                     rules,
