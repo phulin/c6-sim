@@ -29,6 +29,7 @@ pub(super) fn all_promotions(rules: &Ruleset, game: &Game, actor: PlayerId) -> b
 pub(super) fn promotion_choices<'a>(
     rules: &Ruleset,
     game: &Game,
+    id: UnitId,
     spy: &'a Spy,
 ) -> impl Iterator<Item = Promotion> + 'a {
     let stock = travel::stock(rules);
@@ -41,7 +42,20 @@ pub(super) fn promotion_choices<'a>(
         spy.promotion_offers.is_empty() || !stock && all_promotions(rules, game, spy.owner);
     let eligible = spy.promotion_pending
         && spy.promotions.len() < 3
-        && (stock || spy.promotions.len() < usize::from(spy.level));
+        && if stock {
+            game.units
+                .get(id)
+                .map(|unit| unit.movement)
+                .or_else(|| {
+                    game.units
+                        .unplaced(id)?
+                        .readiness
+                        .map(|readiness| readiness.movement)
+                })
+                .is_some_and(|movement| !movement.is_empty())
+        } else {
+            spy.promotions.len() < usize::from(spy.level)
+        };
     rows.iter().copied().filter(move |p| {
         eligible && !spy.promotions.contains(p) && (use_all || spy.promotion_offers.contains(p))
     })

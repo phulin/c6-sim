@@ -2675,6 +2675,8 @@ fn stock_spy_xp_locks_the_offer_and_selection_history_survives_return() {
             game = serde_json::from_str(&saved).unwrap();
             espionage::validate_state(&rules, &game).unwrap();
         }
+        // This fixture settles Spy operations directly, outside unit readiness refresh.
+        game.units.get_mut(spy).unwrap().movement = c6_sim::MovementPoints::ONE;
         act(
             &rules,
             &mut game,
@@ -2687,6 +2689,7 @@ fn stock_spy_xp_locks_the_offer_and_selection_history_survives_return() {
         assert_eq!(game.systems.espionage.spies[&spy].level, level + 1);
         assert!(!game.systems.espionage.spies[&spy].promotion_pending);
     }
+    game.units.get_mut(spy).unwrap().movement = c6_sim::MovementPoints::ONE;
     establish(&rules, &mut game, spy, home);
     let state = serde_json::to_value(&game.systems.espionage).unwrap();
     assert_eq!(state["stock_experience"][&spy_key], 90);

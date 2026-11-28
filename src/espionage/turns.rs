@@ -310,7 +310,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
     let ids: Vec<_> = game.systems.espionage.spies.keys().copied().collect();
     for id in ids {
         let s = &game.systems.espionage.spies[&id];
-        if !own_spy(game, s.owner, id) {
+        if !valid_spy_registration(game, s, id) {
             unit_removed(game, id);
             continue;
         }
@@ -868,7 +868,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("invalid off-map Spy roster".into());
         }
-        if !own_spy(game, s.owner, id)
+        if !valid_spy_registration(game, s, id)
             || s.level > 3
             || s.promotions.len() > usize::from(s.level)
             || s.promotion_offers.len()

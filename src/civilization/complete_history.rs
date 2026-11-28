@@ -897,6 +897,10 @@ pub fn grant_boost(r: &Ruleset, g: &mut Game, actor: PlayerId, key: &str, civic:
     );
 }
 
+pub(crate) fn unit_starts_with_promotion(kind: &str) -> bool {
+    matches!(kind, "okihtcitaw" | "hetairoi" | "janissary" | "nau")
+}
+
 pub fn unit_created(
     r: &Ruleset,
     g: &mut Game,
@@ -907,10 +911,7 @@ pub fn unit_created(
     let Some(u) = g.units.get(id).cloned() else {
         return;
     };
-    if matches!(
-        u.kind.as_str(),
-        "okihtcitaw" | "hetairoi" | "janissary" | "nau"
-    ) {
+    if r.id != crate::content::STOCK_RULESET_ID && unit_starts_with_promotion(&u.kind) {
         let _ = crate::tactics::grant_free_promotion(r, g, id, 1);
     }
     if source == crate::engine::ProductionSource::Production

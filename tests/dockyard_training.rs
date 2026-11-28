@@ -712,18 +712,12 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         movement(&sim, survivor)
     );
 }
-#[test]
-fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
-    let (mut sim, city, _) = fixture();
-    let history = sim.game.systems.tactics.strongest_melee.clone();
+fn grant_unit(sim: &mut Simulator, city: CityId, kind: &str) -> UnitId {
     let mut rules = (*sim.rules).clone();
     rules.wonders.insert(
-        "naval_grant".into(),
+        "unit_grant".into(),
         c6_sim::rules::WonderDef {
-            grants: vec![c6_sim::ordinary_content::WonderGrant::Unit(
-                "galley".into(),
-                1,
-            )],
+            grants: vec![c6_sim::ordinary_content::WonderGrant::Unit(kind.into(), 1)],
             ..Default::default()
         },
     );
@@ -735,18 +729,243 @@ fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
             actor: PlayerId(0),
             city,
             item: Production::Wonder {
-                kind: "naval_grant".into(),
-                plot, layout: Default::default() },
+                kind: "unit_grant".into(),
+                plot,
+                layout: Default::default(),
+            },
             source: engine::ProductionSource::Grant,
             plaza_legacy_resolved: false,
         },
     );
-    let (id, unit) = sim
-        .game
+    sim.game
         .units
         .iter()
-        .find(|(_, u)| u.kind == "galley")
+        .find(|(_, unit)| unit.kind == kind)
+        .unwrap()
+        .0
+}
+
+#[test]
+fn military_alliance_awards_experience_to_eligible_free_unit_grants() {
+    for (kind, expected) in [
+        ("galley", 15),
+        ("fighter", 15),
+        ("warrior_monk", 15),
+        ("builder", 0),
+        ("battering_ram", 0),
+        ("giant_death_robot", 0),
+    ] {
+        let (mut sim, city, _) = dockyard_with_promotion_sources();
+        let id = grant_unit(&mut sim, city, kind);
+        let unit = sim.game.units.get(id).unwrap();
+        assert_eq!(unit.experience, expected, "{kind}");
+        assert_eq!(unit.training_movement_bonus(), 0);
+        assert_eq!(tactics::free_promotion_count(&sim.game, id), 0);
+    }
+}
+
+#[test]
+fn starting_promotion_abilities_use_earned_experience_without_an_alliance() {
+    for kind in ["okihtcitaw", "hetairoi", "janissary", "nau"] {
+        let (mut sim, city, _) = fixture();
+        let id = grant_unit(&mut sim, city, kind);
+        assert_eq!(sim.game.units.get(id).unwrap().experience, 15, "{kind}");
+        assert_eq!(tactics::free_promotion_count(&sim.game, id), 0);
+    }
+}
+
+#[test]
+fn military_alliance_and_embrasure_offer_one_spy_promotion() {
+    use c6_sim::{action_space::ActionFamily, espionage};
+
+    let mut expected_rng = None;
+    for (blocked, catherine) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (mut sim, city, _) = dockyard_with_promotion_sources();
+        let actor = sim.game.active_player;
+        if catherine {
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.civilization = "france".into();
+            player.leader = "catherine_de_medici".into();
+            if blocked {
+                player.governors[0].promotions.clear();
+            }
+        }
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("diplomatic_service".into());
+        configuration_fixture::repair(&mut sim, actor);
+        let item = Production::Unit("spy".into());
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: item.clone(),
+            },
+        )
         .unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 1_000_000).unwrap();
+        let plot = sim.game.cities.get(city).unwrap().plot;
+        if blocked {
+            sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Ice);
+            // Exercise Embrasure and Flying Squadron independently on failed deployments.
+            sim.game.systems.diplomacy.alliances.clear();
+        }
+        assert!(engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            &mut vec![],
+        ));
+        sim.game.board.get_mut(plot).unwrap().feature = None;
+        if let Some(expected) = &expected_rng {
+            assert_eq!(&sim.game.rng.gameplay, expected);
+        } else {
+            expected_rng = Some(sim.game.rng.gameplay.clone());
+        }
+        let view = sim.player_view().unwrap();
+        let id = if blocked {
+            view.owned_unplaced_units()
+                .find(|(_, unit)| unit.kind == "spy")
+                .unwrap()
+                .0
+        } else {
+            sim.game
+                .units
+                .iter()
+                .find(|(_, unit)| unit.kind == "spy")
+                .unwrap()
+                .0
+        };
+        assert!(!espionage::can_produce_spy(&sim.game, actor));
+        let mut restored =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        let view = restored.player_view().unwrap();
+        if blocked {
+            let recall = Command::System(SystemCommand::Espionage(espionage::Command::Recall {
+                spy: id,
+            }));
+            assert!(!view.allows(&recall).unwrap());
+            assert!(restored.validate(actor, &recall).is_err());
+        }
+        let mut choices = view
+            .espionage_options(id)
+            .into_iter()
+            .flat_map(|family| match family.choices {
+                ActionFamily::Espionage(orders) => orders,
+                _ => unreachable!(),
+            })
+            .filter(|command| matches!(command, espionage::Command::Promote { .. }));
+        let promotion = choices.next().unwrap();
+        assert_eq!(choices.count(), 2);
+        let command = Command::System(SystemCommand::Espionage(promotion));
+        assert!(view.action_space().unwrap().contains(&command));
+        if catherine && !blocked {
+            restored.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::ZERO;
+            let view = restored.player_view().unwrap();
+            assert!(!view.allows(&command).unwrap());
+            assert!(!view.action_space().unwrap().contains(&command));
+            assert!(restored.validate(actor, &command).is_err());
+            next_activation(&mut restored, actor);
+        }
+        restored.execute(actor, command).unwrap();
+        let spy = &restored.game.systems.espionage.spies[&id];
+        assert_eq!(spy.level, 1);
+        assert!(!spy.promotion_pending);
+        assert_eq!(spy.promotions.len(), 1);
+        let movement = if blocked {
+            restored
+                .player_view()
+                .unwrap()
+                .owned_unplaced_unit(id)
+                .unwrap()
+                .movement
+                .unwrap()
+        } else {
+            restored.game.units.get(id).unwrap().movement
+        };
+        assert!(movement.is_empty());
+    }
+}
+
+#[test]
+fn military_alliance_registration_preserves_pending_upgrade_promotion() {
+    for blocked in [false, true] {
+        let (mut sim, city, _) = dockyard_with_promotion_sources();
+        let actor = sim.game.active_player;
+        let old = train(&mut sim, city, "galley", false);
+        sim.execute(
+            actor,
+            Command::System(SystemCommand::Tactics(tactics::Command::Promote {
+                unit: old,
+                promotion: "helmsman".into(),
+            })),
+        )
+        .unwrap();
+        let unit = sim.game.units.get_mut(old).unwrap();
+        unit.experience = 23;
+        unit.movement = c6_sim::MovementPoints::from_whole(4);
+        let plot = unit.plot;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("cartography".into());
+
+        let id = if blocked {
+            sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Ice);
+            sim.execute(actor, Command::UpgradeUnit { unit: old })
+                .unwrap();
+            sim.game.board.get_mut(plot).unwrap().feature = None;
+            let view = sim.player_view().unwrap();
+            let (id, unit) = view.owned_unplaced_units().next().unwrap();
+            assert_eq!(unit.kind, "caravel");
+            let state = serde_json::to_value(&sim.game).unwrap();
+            let progress = &state["units"]["unplaced"][id.0.to_string()]["upgrade"];
+            assert_eq!(progress["experience"], 15);
+            assert_eq!(progress["promotion_ready"], true);
+            assert_eq!(progress["promotion_level"], 1);
+            assert_eq!(progress["promotions"], serde_json::json!(["helmsman"]));
+            id
+        } else {
+            let id = upgrade_replacement::upgrade(&mut sim, actor, old);
+            let unit = sim.game.units.get(id).unwrap();
+            assert_eq!(unit.kind, "caravel");
+            assert_eq!(unit.experience, 15);
+            assert!(unit.promotion_ready);
+            assert_eq!(tactics::promotion_level(&sim.game, id), 1);
+            assert!(unit.promotions.contains("helmsman"));
+            id
+        };
+        assert!(!sim.game.units.contains(old));
+        assert_eq!(tactics::free_promotion_count(&sim.game, id), 0);
+
+        let mut restored =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        next_activation(&mut restored, actor);
+        assert!(
+            restored
+                .player_view()
+                .unwrap()
+                .promotion_options(id)
+                .count()
+                > 0
+        );
+    }
+}
+
+#[test]
+fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
+    let (mut sim, city, _) = fixture();
+    let history = sim.game.systems.tactics.strongest_melee.clone();
+    let id = grant_unit(&mut sim, city, "galley");
+    let unit = sim.game.units.get(id).unwrap();
+    assert_eq!(unit.experience, 0);
     assert_eq!(unit.training_movement_bonus(), 0);
     assert_eq!(sim.game.systems.tactics.strongest_melee, history);
     let before = sim.snapshot_json().unwrap();

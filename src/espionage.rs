@@ -403,9 +403,14 @@ pub fn capacity(game: &Game, actor: PlayerId) -> usize {
 }
 fn owned_spy_count(game: &Game, actor: PlayerId) -> usize {
     game.units
-        .iter()
-        .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+        .unplaced_units_in_slot_order(actor)
+        .filter(|(_, unit)| unit.kind == "spy")
         .count()
+        + game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == actor && u.kind == "spy")
+            .count()
         + game
             .systems
             .espionage
@@ -444,6 +449,17 @@ fn own_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {
         .get(id)
         .is_some_and(|u| u.kind == "spy" && u.owner == actor)
 }
+fn owned_unplaced_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {
+    game.units
+        .unplaced(id)
+        .is_some_and(|unit| unit.kind == "spy" && unit.owner == actor)
+}
+
+fn valid_spy_registration(game: &Game, spy: &Spy, id: UnitId) -> bool {
+    own_spy(game, spy.owner, id)
+        || (matches!(spy.status, MissionState::Home) && owned_unplaced_spy(game, spy.owner, id))
+}
+
 fn allowed_host(game: &Game, actor: PlayerId, host: PlayerId) -> bool {
     game.players.get(host).is_some_and(|p| {
         p.alive
@@ -548,7 +564,12 @@ pub(crate) fn prepare(
     }
     let id = cmd.spy();
     if !own_spy(game, actor, id) {
-        return Err("owned spy required".into());
+        if !owned_unplaced_spy(game, actor, id) {
+            return Err("owned spy required".into());
+        }
+        if !matches!(cmd, Command::Promote { .. }) {
+            return Err("Spy requires placement for this order".into());
+        }
     }
     let s = game.systems.espionage.spies.get(&id);
     match cmd {
@@ -590,7 +611,7 @@ pub(crate) fn prepare(
         Command::Promote { promotion, .. } => {
             if s.is_none_or(|s| {
                 !travel::idle(Some(s))
-                    || !promotion_choices(rules, game, s).any(|p| p == *promotion)
+                    || !promotion_choices(rules, game, id, s).any(|p| p == *promotion)
             }) {
                 return Err("promotion unavailable".into());
             }
@@ -897,7 +918,25 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
         // Release targets a foreign prisoner, rather than ordering an owned unit.
         Command::Release { spy } => release_prisoner(game, spy),
         Command::Promote { spy, promotion } => {
-            game.units.get_mut(spy).unwrap().resume_attention();
+            let finish_moves = travel::stock(rules)
+                && crate::civilization::complete::promotion_ends_movement(
+                    rules,
+                    game.players.get(actor).unwrap(),
+                );
+            if let Some(unit) = game.units.get_mut(spy) {
+                unit.resume_attention();
+                if finish_moves {
+                    unit.movement = crate::MovementPoints::ZERO;
+                }
+            } else if finish_moves {
+                game.units
+                    .unplaced_mut(spy)
+                    .unwrap()
+                    .readiness
+                    .as_mut()
+                    .unwrap()
+                    .movement = crate::MovementPoints::ZERO;
+            }
             select_promotion(rules, game, spy, promotion);
         }
         Command::Escape { spy, route } => {

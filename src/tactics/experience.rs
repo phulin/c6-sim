@@ -98,21 +98,59 @@ pub(crate) fn award_experience_to_next_promotion(rules: &Ruleset, game: &mut Gam
     }
 }
 
-/// Both sources fill the same promotion interval for a unit trained by a city.
+/// A unit's starting promotion ability and the Level 3 Military Alliance share this XP interval.
+pub(crate) fn award_stock_unit_creation_experience(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return;
+    }
+    let unit = game
+        .units
+        .get(id)
+        .map(|unit| (unit.owner, unit.kind.as_str()))
+        .or_else(|| {
+            game.units
+                .unplaced(id)
+                .map(|unit| (unit.owner, unit.kind.as_str()))
+        });
+    if unit.is_some_and(|(owner, kind)| {
+        crate::civilization::complete::unit_starts_with_promotion(kind)
+            || (kind == "spy" && crate::civilization::complete::spy_initial_level(game, owner) > 0)
+            || crate::diplomacy::alliance_free_promotion(game, owner)
+    }) {
+        award_registered_unit_experience(rules, game, id);
+    }
+}
+
+/// Embrasure fills the same interval after the city finishes training.
 pub(crate) fn award_stock_city_training_experience(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    owner: PlayerId,
     id: UnitId,
 ) {
-    if crate::diplomacy::trained_unit_experience(game, city) == 0
-        && !crate::diplomacy::alliance_free_promotion(game, owner)
-    {
-        return;
+    if crate::diplomacy::trained_unit_experience(game, city) > 0 {
+        award_registered_unit_experience(rules, game, id);
     }
-    if let Some(unit) = game.units.unplaced(id) {
-        if experience_unit_definition_for(rules, game, unit.owner, &unit.kind).is_some() {
+}
+
+fn award_registered_unit_experience(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    let unplaced = game.units.unplaced(id);
+    let spy_owner = game
+        .units
+        .get(id)
+        .filter(|unit| unit.kind == "spy" && unit.hp > 0)
+        .map(|unit| unit.owner)
+        .or_else(|| {
+            unplaced
+                .filter(|unit| unit.kind == "spy")
+                .map(|unit| unit.owner)
+        });
+    if let Some(owner) = spy_owner {
+        crate::espionage::award_promotion_experience(rules, game, owner, id);
+    } else if let Some(unit) = unplaced {
+        if experience_unit_definition_for(rules, game, unit.owner, &unit.kind).is_some()
+            && unit.training.promotion_progress.is_none()
+        {
             let experience = experience_threshold(game, 0);
             game.units
                 .unplaced_mut(id)

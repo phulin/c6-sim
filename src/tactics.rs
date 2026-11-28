@@ -1184,8 +1184,8 @@ pub use experience::{
 pub(crate) use experience::{
     ReconDiscovery, award_experience, award_experience_to_next_promotion,
     award_recon_discovery_experience, award_stock_city_training_experience,
-    completed_unit_training, record_training_experience, stock_upgrade_experience_modifier,
-    training_movement_instruction, unit_experience_strength,
+    award_stock_unit_creation_experience, completed_unit_training, record_training_experience,
+    stock_upgrade_experience_modifier, training_movement_instruction, unit_experience_strength,
 };
 pub(crate) mod pillage;
 pub(crate) use pillage::{Plan as InfrastructurePlan, prepare as prepare_infrastructure_action};

@@ -2039,12 +2039,28 @@ fn apply_field_upgrade(
             UnitAcquisitionSource::Grant,
         )
     } else {
-        let id = crate::lifecycle::insert_unplaced_unit(game, old.owner, &target.into());
+        let id = crate::lifecycle::create_unplaced_unit(rules, game, old.owner, &target.into());
         research_boosts::unit_registered(rules, game, old.owner, target);
         id
     };
-    // Gold settles after registration and before restoring rank, which can trigger a boost.
     if stock {
+        let registered_experience = if let Some(unit) = game.units.get(id) {
+            unit.experience
+        } else {
+            game.units
+                .unplaced_mut(id)
+                .unwrap()
+                .training
+                .promotion_progress
+                .take()
+                .map_or(0, |progress| progress.experience)
+        };
+        if registered_experience > 0 {
+            // XP earned during registration locks the successor against the later XP transfer.
+            progress.promotion_progress.experience = registered_experience;
+            progress.promotion_progress.promotion_ready = true;
+        }
+        // Gold settles after registration and before restoring rank, which can trigger a boost.
         game.players
             .get_mut(old.owner)
             .unwrap()
@@ -2059,7 +2075,6 @@ fn apply_field_upgrade(
             crate::tactics::set_formation(rules, game, id, rank);
         }
         game.systems.tactics.promotion_levels.insert(id, level);
-        // Creation without a training city can grant credits, but has no selected promotions.
         progress.apply_after_damage(game.units.get_mut(id).unwrap());
         if let Some(state) = civilization {
             game.systems.civilization.units.insert(id, state);
@@ -2161,7 +2176,7 @@ pub(crate) fn replace_captured_civilian(
             || !crate::tactics::stock_replacement_slot_open(rules, game, &previous, recipient))
     {
         let order = previous.kind.as_str().into();
-        let id = crate::lifecycle::insert_unplaced_unit(game, recipient, &order);
+        let id = crate::lifecycle::create_unplaced_unit(rules, game, recipient, &order);
         crate::lifecycle::remove_unit_with_delayed_owner_slot(rules, game, id);
         return (None, defeated);
     }
@@ -2342,8 +2357,8 @@ fn spawn_unit_with_order(
         && source.is_trained()
     {
         crate::tactics::record_training_experience(rules, game, city, id);
-        if rules.id == STOCK_RULESET_ID && crate::formation_production::eligible(d) {
-            crate::tactics::award_stock_city_training_experience(rules, game, city, actor, id);
+        if rules.id == STOCK_RULESET_ID {
+            crate::tactics::award_stock_city_training_experience(rules, game, city, id);
         } else {
             let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
                 + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
@@ -3285,12 +3300,13 @@ pub(super) fn complete_production(
                 unreachable!("unit completion requires a prepared deployment");
             };
             let definition = &rules.units[k.as_str()];
-            let stock_trained_military = rules.id == STOCK_RULESET_ID
+            let stock_training = rules.id == STOCK_RULESET_ID
                 && matches!(
                     source,
                     ProductionSource::Production | ProductionSource::Purchase
-                )
-                && crate::formation_production::eligible(definition);
+                );
+            let stock_trained_military =
+                stock_training && crate::formation_production::eligible(definition);
             crate::formation_production::pricing::record_city_unit(rules, game, actor, k.as_str());
             if definition.can_found && crate::diplomacy::settler_consumes_population(game, city) {
                 let c = game.cities.get_mut(city).unwrap();
@@ -3348,17 +3364,15 @@ pub(super) fn complete_production(
                     "City {} completed {k} without a legal deployment slot",
                     city.0
                 ));
-                if stock_trained_military {
-                    let id = crate::lifecycle::create_trained_unplaced_unit(
-                        rules, game, actor, &k, city,
-                    );
-                    crate::tactics::award_stock_city_training_experience(
-                        rules, game, city, actor, id,
-                    );
-                    id
+                let id = if stock_trained_military {
+                    crate::lifecycle::create_trained_unplaced_unit(rules, game, actor, &k, city)
                 } else {
-                    crate::lifecycle::insert_unplaced_unit(game, actor, &k)
+                    crate::lifecycle::create_unplaced_unit(rules, game, actor, &k)
+                };
+                if stock_training {
+                    crate::tactics::award_stock_city_training_experience(rules, game, city, id);
                 }
+                id
             };
             if matches!(
                 source,

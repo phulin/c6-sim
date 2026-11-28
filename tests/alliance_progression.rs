@@ -234,15 +234,43 @@ fn shared_point_thresholds_drive_visibility_history_and_participant_progress() {
                     .contains_key(&Historical::AllianceLevelTwo))
         );
 
+        let warrior = sim
+            .game
+            .units
+            .iter()
+            .find(|(_, unit)| unit.owner == A && unit.kind == "warrior")
+            .unwrap()
+            .0;
+        sim.game.units.get_mut(warrior).unwrap().experience = 7;
         record_mut(&mut sim.game).experience = level_three - 1;
         assert!(!d::alliance_free_promotion(&sim.game, A));
         advance(&mut sim);
         assert!(d::alliance_free_promotion(&sim.game, A));
+        assert_eq!(sim.game.units.get(warrior).unwrap().experience, 7);
         sim.game.active_player = A;
         let progress = sim.player_view().unwrap().alliance_progress(B).unwrap();
         assert_eq!(progress.level, 3);
         assert_eq!(progress.next_level_threshold, None);
     }
+}
+
+#[test]
+fn successful_ownership_change_preserves_the_predecessors_experience() {
+    let mut sim = fixture(GameSpeed::Standard);
+    seed_alliance(&mut sim.game, AllianceKind::Military, 24000);
+    let warrior = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == C && unit.kind == "warrior")
+        .unwrap()
+        .0;
+    sim.game.units.get_mut(warrior).unwrap().experience = 7;
+    c6_sim::engine::transfer_unit(&sim.rules, &mut sim.game, warrior, A).unwrap();
+    let received = sim.game.units.get(warrior).unwrap();
+    assert_eq!(received.owner, A);
+    assert_eq!(received.experience, 7);
+    assert!(!received.promotion_ready);
 }
 
 #[test]

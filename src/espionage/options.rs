@@ -41,9 +41,9 @@ fn escape_pending(spy: &Spy) -> bool {
 }
 
 fn spy_options<'a>(
-    actor: PlayerId,
     id: UnitId,
     spy: Option<&Spy>,
+    placed: bool,
     assessment: assessment::Assessment<'a>,
     promotions: impl FnOnce(&Spy) -> Vec<Command>,
     destinations: impl FnOnce() -> Vec<CityId>,
@@ -67,7 +67,9 @@ fn spy_options<'a>(
         if !can_recall(spy) {
             return out;
         }
-        add(vec![Command::Recall { spy: id }], false, vec![]);
+        if placed {
+            add(vec![Command::Recall { spy: id }], false, vec![]);
+        }
     }
     if travel::idle(spy) {
         if let Some(spy) = spy.filter(|s| s.promotion_pending) {
@@ -85,7 +87,7 @@ fn spy_options<'a>(
     if let Some(spy) = spy
         && let MissionState::Ready { city, owner } = spy.status
     {
-        let districts = if owner == actor {
+        let districts = if owner == spy.owner {
             own_districts(city)
         } else {
             Vec::new()
@@ -118,7 +120,7 @@ fn spy_options<'a>(
                 }
             }
         }
-        add(starts, owner != actor, vec![]);
+        add(starts, owner != spy.owner, vec![]);
     }
     out
 }
@@ -210,14 +212,15 @@ impl<'a> Borrowed<'a> {
             return Vec::new();
         }
         let spy = self.own_agent(id);
-        let mut out = if spy.is_some() || self.unit(id).is_some() {
+        let placed = self.unit(id).is_some();
+        let mut out = if spy.is_some() || placed {
             spy_options(
-                self.actor,
                 id,
                 spy,
+                placed,
                 self.assessment(id, spy),
                 |spy| {
-                    promotion_choices(self.rules, self.game, spy)
+                    promotion_choices(self.rules, self.game, id, spy)
                         .map(|promotion| Command::Promote { spy: id, promotion })
                         .collect()
                 },
@@ -270,11 +273,11 @@ impl<'a> Borrowed<'a> {
             Command::Start {
                 mission, district, ..
             } => self.assessment(id, spy).start(mission, district).is_ok(),
-            Command::Recall { .. } => spy.is_some_and(can_recall),
+            Command::Recall { .. } => self.unit(id).is_some() && spy.is_some_and(can_recall),
             Command::Escape { route, .. } => self.assessment(id, spy).escape(route).is_ok(),
             Command::Promote { promotion, .. } => spy.is_some_and(|spy| {
                 travel::idle(Some(spy))
-                    && promotion_choices(self.rules, self.game, spy)
+                    && promotion_choices(self.rules, self.game, id, spy)
                         .any(|choice| choice == promotion)
             }),
             Command::Release { .. } => self.holds(id),

@@ -375,9 +375,12 @@ pub(crate) fn apply_purchase(
         id
     } else {
         crate::formation_production::pricing::record_city_unit(rules, game, actor, kind);
-        crate::lifecycle::insert_unplaced_religious_unit(game, actor, kind, religion)
+        crate::lifecycle::create_unplaced_religious_unit(rules, game, actor, kind, religion)
     };
     if stock {
+        if plan.kind == PurchaseKind::WarriorMonk {
+            crate::tactics::award_stock_city_training_experience(rules, game, plan.city, id);
+        }
         crate::tactics::on_unit_created(rules, game, id);
     } else {
         game.players.get_mut(actor).unwrap().faith.spend(plan.cost);
@@ -395,6 +398,13 @@ pub(crate) fn apply_purchase(
         if let Some(unit) = game.units.get_mut(id) {
             unit.movement = crate::MovementPoints::ZERO;
             unit.resume_attention();
+        } else if plan.kind == PurchaseKind::WarriorMonk {
+            game.units.unplaced_mut(id).unwrap().reset_readiness(
+                crate::model::UnplacedUnitReadiness {
+                    movement: crate::MovementPoints::ZERO,
+                    attacks_remaining: 1,
+                },
+            );
         }
     } else if let Some(stats) = crate::query::unit_stats(rules, game, id) {
         game.units

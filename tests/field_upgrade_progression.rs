@@ -1619,7 +1619,9 @@ fn naval_upgrade_transfers_named_experience_and_leaves_hannos_movement_attachmen
     assert_eq!(replacement.kind, "nau");
     assert_eq!(replacement.charges, 2);
     assert_eq!(replacement.upgrade_experience_modifier_q8, 2);
-    assert_eq!(tactics::free_promotion_count(&sim.game, nau), 1);
+    assert_eq!(replacement.experience, 15);
+    assert!(replacement.promotion_ready);
+    assert_eq!(tactics::free_promotion_count(&sim.game, nau), 0);
     assert_eq!(
         c6_sim::culture::unit_retirement_bonuses(&sim.rules, &sim.game, nau),
         (0, 0, 25)

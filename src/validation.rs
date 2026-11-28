@@ -89,8 +89,12 @@ pub fn validate_game(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     require(
                         unit.training.is_empty()
                             || (unit.upgrade.is_none()
-                                && unit.religion.is_none()
-                                && crate::formation_production::eligible(&rules.units[kind])),
+                                && crate::formation_production::eligible(&rules.units[kind])
+                                && (unit.religion.is_none()
+                                    || (kind == "warrior_monk"
+                                        && unit.training.experience_percent == 0
+                                        && unit.training.movement_bonus == 0
+                                        && unit.training.permanent_abilities.is_empty()))),
                         "invalid unplaced unit training",
                     )?;
                     require(

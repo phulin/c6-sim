@@ -7,6 +7,7 @@ pub(crate) fn create_unit(rules: &Ruleset, game: &mut Game, unit: Unit) -> UnitI
     let owner = unit.owner;
     let kind = unit.kind.clone();
     let id = insert_unit(game, unit);
+    crate::tactics::award_stock_unit_creation_experience(rules, game, id);
     crate::research_boosts::unit_registered(rules, game, owner, &kind);
     id
 }
@@ -23,6 +24,32 @@ pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
 }
 
 /// Preserve the owner-local allocation when a newly recruited unit has no valid plot.
+pub(crate) fn create_unplaced_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    order: &UnitOrder,
+) -> UnitId {
+    let id = insert_unplaced_unit(game, owner, order);
+    crate::tactics::award_stock_unit_creation_experience(rules, game, id);
+    if rules.id == crate::content::STOCK_RULESET_ID && order.as_str() == "spy" {
+        let movement = crate::query::unplaced_movement_allowance(
+            rules,
+            game,
+            id,
+            game.units.unplaced(id).unwrap(),
+        );
+        game.units
+            .unplaced_mut(id)
+            .unwrap()
+            .reset_readiness(UnplacedUnitReadiness {
+                movement,
+                attacks_remaining: 1,
+            });
+    }
+    id
+}
+
 pub(crate) fn insert_unplaced_unit(game: &mut Game, owner: PlayerId, order: &UnitOrder) -> UnitId {
     insert_unplaced(game, owner, order, None)
 }
@@ -34,7 +61,7 @@ pub(crate) fn create_trained_unplaced_unit(
     order: &UnitOrder,
     city: CityId,
 ) -> UnitId {
-    let id = insert_unplaced_unit(game, owner, &order.as_str().into());
+    let id = create_unplaced_unit(rules, game, owner, &order.as_str().into());
     crate::research_boosts::unit_registered(rules, game, owner, order.as_str());
     // The factory initializes movement before the city's training bonuses apply.
     let readiness = UnplacedUnitReadiness {
@@ -51,18 +78,23 @@ pub(crate) fn create_trained_unplaced_unit(
         .unwrap()
         .reset_readiness(readiness);
     crate::formation_production::restore_trained_rank(rules, game, id, order.formation);
-    let training = crate::tactics::completed_unit_training(rules, game, city, order.as_str());
-    game.units.unplaced_mut(id).unwrap().training = training;
+    let mut training = crate::tactics::completed_unit_training(rules, game, city, order.as_str());
+    let unit = game.units.unplaced_mut(id).unwrap();
+    training.promotion_progress = unit.training.promotion_progress.take();
+    unit.training = training;
     id
 }
 
-pub(crate) fn insert_unplaced_religious_unit(
+pub(crate) fn create_unplaced_religious_unit(
+    rules: &Ruleset,
     game: &mut Game,
     owner: PlayerId,
     key: &str,
     religion: ReligionId,
 ) -> UnitId {
-    insert_unplaced(game, owner, &key.into(), Some(religion))
+    let id = insert_unplaced(game, owner, &key.into(), Some(religion));
+    crate::tactics::award_stock_unit_creation_experience(rules, game, id);
+    id
 }
 
 fn insert_unplaced(
@@ -206,7 +238,11 @@ fn remove_unit_core(
         }
     }
     let Some(owner) = game.units.get(unit).map(|u| u.owner) else {
-        let owner = game.units.remove_unplaced(unit, held.is_some())?.owner;
+        let removed = game.units.remove_unplaced(unit, held.is_some())?;
+        let owner = removed.owner;
+        if removed.kind == "spy" {
+            crate::espionage::unit_removed(game, unit);
+        }
         game.systems.air.unpair_aircraft(unit);
         unlink_unit_levies(game, unit);
         crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
@@ -393,7 +429,13 @@ fn remove_unplaced_owner_units(game: &mut Game, owner: PlayerId, delayed: bool) 
         .filter(|&id| game.units.unplaced(id).is_some())
         .collect();
     for id in ids {
-        game.units.remove_unplaced(id, delayed);
+        if game
+            .units
+            .remove_unplaced(id, delayed)
+            .is_some_and(|unit| unit.kind == "spy")
+        {
+            crate::espionage::unit_removed(game, id);
+        }
         game.systems.air.unpair_aircraft(id);
         unlink_unit_levies(game, id);
         game.systems.npc.free_city_defenders.remove(&id);
