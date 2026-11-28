@@ -136,9 +136,16 @@ fn every_stock_replacement_inherits_its_envoy_building_tier_in_city_economy() {
         (Category::Trade, "stock_exchange", 600),
         (Category::Trade, "seaport", 600),
     ];
+    let (rules, origin, city, cs) = fixture(Category::Scientific);
     let mut replacements = Vec::new();
     for (category, base, expected) in cases {
-        let (rules, mut game, city, cs) = fixture(category);
+        let mut game = origin.clone();
+        game.systems
+            .diplomacy
+            .city_states
+            .get_mut(&cs)
+            .unwrap()
+            .category = category;
         let keys: Vec<_> = std::iter::once(base.to_string())
             .chain(
                 rules
