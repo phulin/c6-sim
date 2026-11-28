@@ -1,7 +1,7 @@
 //! Construction predicates shared by execution and player choices.
 use super::*;
 use crate::action_space::Availability;
-use crate::civilization::ContentAccess;
+use crate::civilization::{ContentAccess, infrastructure::DistrictAvailability};
 use crate::engine::Currency;
 use crate::environment::{
     RiverEdge, RiverNetwork, edges_sharing_river_vertex, flood_at, floodplain,
@@ -1651,14 +1651,22 @@ fn district_unlock(
     content: &ContentAccess<'_>,
     kind: &str,
     requirements: &AcquisitionPrerequisites<'_, '_>,
+    availability: Option<DistrictAvailability>,
 ) -> Result<(), &'static str> {
-    if !content.available(ContentKind::District, kind) {
+    if !availability.map_or_else(
+        || content.available(ContentKind::District, kind),
+        |facts| facts.available,
+    ) {
         return Err("district unavailable to this civilization");
     }
     let (rules, player) = (content.rules, content.player);
     requirements
         .district_met(player, || {
-            civilization::is_kind(rules, ContentKind::District, kind, "canal")
+            let canal_family = availability.map_or_else(
+                || civilization::is_kind(rules, ContentKind::District, kind, "canal"),
+                |facts| facts.canal_family,
+            );
+            canal_family
                 && civilization::traits::has(
                     rules,
                     player,
@@ -1789,7 +1797,9 @@ fn district_placement<'a>(
             .map(|def| (def, AcquisitionPrerequisites::Named(&def.requirements))),
     }
     .ok_or("unknown district")?;
-    district_unlock(content, kind, &requirements)?;
+    let availability =
+        catalog.and_then(|catalog| catalog.infrastructure().district_availability(player, kind));
+    district_unlock(content, kind, &requirements, availability)?;
     let distance = map.geometry.distance(c.plot, plot);
     if kind == "city_center" || !c.territory.contains(&plot) || distance.is_none_or(|d| d > 3) {
         return Err("invalid district plot".into());
@@ -2053,12 +2063,25 @@ fn canal_plans(
     let Some(h) = map.geometry.hex(plot) else {
         return (vec![], false);
     };
-    let Some(kind) = context.content.rules.districts.iter().find_map(|(k, d)| {
-        (d.naval_passage && context.content.available(ContentKind::District, k)).then_some(k)
-    }) else {
+    let content = context.content;
+    let district_kind = match context.catalog {
+        Some(catalog) => catalog.districts().find_map(|(kind, def, _)| {
+            (def.naval_passage
+                && catalog
+                    .infrastructure()
+                    .district_availability(content.player, &kind)
+                    .is_some_and(|facts| facts.available))
+            .then_some(kind)
+        }),
+        None => content.rules.districts.iter().find_map(|(key, def)| {
+            (def.naval_passage && content.available(ContentKind::District, key))
+                .then(|| DistrictKind::from(key))
+        }),
+    };
+    let Some(district_kind) = district_kind else {
         return (vec![], false);
     };
-    let district_kind = DistrictKind::from(kind);
+    let district_name = district_kind.as_str();
     let mut plans = Vec::new();
     let mut unknown = false;
     for axis in 0..3 {
@@ -2127,7 +2150,7 @@ fn canal_plans(
                             let mut next = combination.clone();
                             next.push(CanalDistrictPlan {
                                 plot: side,
-                                kind: kind.clone(),
+                                kind: district_name.to_owned(),
                                 ports: *ports,
                             });
                             next
@@ -2742,7 +2765,10 @@ fn eligibility(
             .ok_or("unknown building")?;
             let status = |buildings: &BuildingInventory| buildings.status_kind(k);
             gate(cf.building_restrictions.get(k), unknown)?;
-            if !content.available(ContentKind::Building, k) {
+            if !context.catalog.map_or_else(
+                || content.available(ContentKind::Building, k),
+                |catalog| catalog.infrastructure().building_available(player, k),
+            ) {
                 return Err("building unavailable to this civilization".into());
             }
             if k.as_str() == "hydroelectric_dam"

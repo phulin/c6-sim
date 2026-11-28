@@ -1473,13 +1473,18 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             }
             ConstructionCategory::Districts => {
-                let eligible = |kind: &str, requirements: &AcquisitionPrerequisites<'_, '_>| {
-                    kind != "city_center" && district_unlock(content, kind, requirements).is_ok()
-                };
                 let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
                     catalog
                         .districts()
-                        .filter(|(kind, _, requirements)| eligible(kind, requirements))
+                        .filter(|(kind, _, requirements)| {
+                            if kind == "city_center" {
+                                return false;
+                            }
+                            let availability = catalog
+                                .infrastructure()
+                                .district_availability(content.player, kind);
+                            district_unlock(content, kind, requirements, availability).is_ok()
+                        })
                         .map(|(kind, def, _)| (kind, def))
                         .collect()
                 } else {
@@ -1487,7 +1492,14 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         .districts
                         .iter()
                         .filter(|(kind, def)| {
-                            eligible(kind, &AcquisitionPrerequisites::Named(&def.requirements))
+                            kind.as_str() != "city_center"
+                                && district_unlock(
+                                    content,
+                                    kind,
+                                    &AcquisitionPrerequisites::Named(&def.requirements),
+                                    None,
+                                )
+                                .is_ok()
                         })
                         .map(|(kind, def)| (DistrictKind::from(kind), def))
                         .collect()
@@ -1700,6 +1712,57 @@ mod tests {
             Production::Wonder { .. } => ConstructionCategory::Wonders,
             Production::Repair(_) => ConstructionCategory::Repairs,
         }
+    }
+
+    #[test]
+    fn building_replacement_admission_preserves_named_rejection_order() {
+        use crate::civilization::UniqueContent;
+
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get(actor).unwrap();
+        let civilization = player.civilization.to_string();
+        let leader = player.leader.to_string();
+        let rules = Arc::make_mut(&mut sim.rules);
+        let key = "authored_monument";
+        rules
+            .buildings
+            .insert(key.into(), rules.buildings["monument"].clone());
+        rules
+            .buildings
+            .get_mut("monument")
+            .unwrap()
+            .requirements
+            .technology = Some("authored_unlock".into());
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                kind: ContentKind::Building,
+                civilization: Some(civilization),
+                leader: Some(leader),
+                replaces: Some("monument".into()),
+                constructible: true,
+            },
+        );
+
+        let assess = |view: ConstructionView<'_, '_>| {
+            let check = |key: &str| {
+                view.assess(
+                    city,
+                    &Production::Building(key.into()),
+                    ConstructionMethod::Select,
+                )
+                .map(|_| ())
+            };
+            assert_eq!(check("unknown_building"), Err("unknown building".into()));
+            assert_eq!(
+                check("monument"),
+                Err("building unavailable to this civilization".into())
+            );
+            assert_eq!(check(key), Ok(()));
+        };
+        assess(ConstructionView::new(&sim.rules, &sim.game, actor, None).unwrap());
+        assess(sim.decision_session().player_view().unwrap().construction());
     }
 
     #[test]
