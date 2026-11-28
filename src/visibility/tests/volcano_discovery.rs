@@ -81,8 +81,8 @@ fn volcano_and_river_names_interleave_in_unit_sight_order() {
         assert_eq!(site.active_since, None);
         let name = expected.below(river_names.len() as u32).unwrap() as usize;
         assert_eq!(
-            game.systems.geography.river_names[&river].name_key,
-            river_names.remove(name)
+            game.systems.geography.river_names[&river].name_key(),
+            Some(river_names.remove(name))
         );
     }
     assert_eq!(game.rng.gameplay, expected);

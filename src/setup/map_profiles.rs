@@ -1134,7 +1134,7 @@ mod stock_resources_tests {
                 .map(|(id, name)| (
                     id.0,
                     name.discoverer,
-                    name.stock_name_ordinal.unwrap().ordinal()
+                    name.stock_name_ordinal().unwrap().ordinal()
                 ))
                 .collect::<Vec<_>>(),
             [(1, america, 118), (2, america, 43), (5, america, 35)]

@@ -5,7 +5,7 @@ use crate::{
     model::{CivilizationKind, Game, Key, PlayerKind, Terrain},
     rules::Ruleset,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error, ser::SerializeMap};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,24 +18,65 @@ pub struct RiverNameDefinition {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamedRiver {
-    /// The authored or historical name key.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub name_key: Key,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stock_name_ordinal: Option<StockRiverNameOrdinal>,
+    #[serde(flatten)]
+    name: RiverNameIdentity,
     pub discoverer: PlayerId,
     /// Land banks associated with this River when it was named.
     pub banks: BTreeSet<PlotId>,
 }
 
+impl NamedRiver {
+    pub(crate) fn with_name_key(
+        name_key: Key,
+        discoverer: PlayerId,
+        banks: BTreeSet<PlotId>,
+    ) -> Self {
+        Self {
+            name: RiverNameIdentity::from_key(name_key),
+            discoverer,
+            banks,
+        }
+    }
+
+    /// The key used by an authored catalog or a historical save.
+    pub fn name_key(&self) -> Option<&str> {
+        self.name.key()
+    }
+
+    pub fn stock_name_ordinal(&self) -> Option<StockRiverNameOrdinal> {
+        match self.name {
+            RiverNameIdentity::Stock(ordinal) => Some(ordinal),
+            _ => None,
+        }
+    }
+}
+
 /// A River's index in the stock Gathering Storm name table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "u16", into = "u16")]
 pub struct StockRiverNameOrdinal(u16);
 
 impl StockRiverNameOrdinal {
     pub fn ordinal(self) -> u16 {
         self.0
+    }
+}
+
+impl TryFrom<u16> for StockRiverNameOrdinal {
+    type Error = &'static str;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if value < STOCK_NAME_COUNT {
+            Ok(Self(value))
+        } else {
+            Err("unknown stock River name ordinal")
+        }
+    }
+}
+
+impl From<StockRiverNameOrdinal> for u16 {
+    fn from(value: StockRiverNameOrdinal) -> Self {
+        value.ordinal()
     }
 }
 
@@ -144,10 +185,81 @@ const LEGACY_NAMES: &[(&str, &str)] = &[
     ("zambezi", "Zambezi River"),
 ];
 
-fn legacy_name(key: &str) -> Option<&'static str> {
-    LEGACY_NAMES
-        .iter()
-        .find_map(|&(legacy, label)| (key == legacy).then_some(label))
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LegacyRiverName(usize);
+
+impl LegacyRiverName {
+    fn from_key(key: &str) -> Option<Self> {
+        LEGACY_NAMES
+            .iter()
+            .position(|&(entry, _)| entry == key)
+            .map(Self)
+    }
+
+    fn key(self) -> &'static str {
+        LEGACY_NAMES[self.0].0
+    }
+
+    fn label(self) -> &'static str {
+        LEGACY_NAMES[self.0].1
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RiverNameIdentity {
+    Stock(StockRiverNameOrdinal),
+    Legacy(LegacyRiverName),
+    Authored(Key),
+}
+
+impl RiverNameIdentity {
+    fn from_key(key: Key) -> Self {
+        // A catalog may reuse a historical key. The selected rules resolve its label.
+        match LegacyRiverName::from_key(&key) {
+            Some(legacy) => Self::Legacy(legacy),
+            None => Self::Authored(key),
+        }
+    }
+
+    fn key(&self) -> Option<&str> {
+        match self {
+            Self::Stock(_) => None,
+            Self::Legacy(legacy) => Some(legacy.key()),
+            Self::Authored(key) => Some(key),
+        }
+    }
+}
+
+impl Serialize for RiverNameIdentity {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Keep the existing fields at the NamedRiver record level.
+        let mut map = serializer.serialize_map(Some(1))?;
+        match self {
+            Self::Stock(ordinal) => map.serialize_entry("stock_name_ordinal", ordinal)?,
+            Self::Legacy(legacy) => map.serialize_entry("name_key", legacy.key())?,
+            Self::Authored(key) => map.serialize_entry("name_key", key)?,
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for RiverNameIdentity {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(default)]
+            name_key: Key,
+            #[serde(default)]
+            stock_name_ordinal: Option<StockRiverNameOrdinal>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        match (wire.stock_name_ordinal, wire.name_key.is_empty()) {
+            (Some(ordinal), true) => Ok(Self::Stock(ordinal)),
+            (None, false) => Ok(Self::from_key(wire.name_key)),
+            _ => Err(D::Error::custom("invalid River name identity")),
+        }
+    }
 }
 
 fn land(board: &Board, plot: PlotId) -> bool {
@@ -172,7 +284,7 @@ pub(crate) fn has_pending_plots(rules: &Ruleset, game: &Game) -> bool {
             names.len() >= usize::from(STOCK_NAME_COUNT)
                 && names
                     .values()
-                    .filter(|name| name.stock_name_ordinal.is_some())
+                    .filter(|name| name.stock_name_ordinal().is_some())
                     .count()
                     == usize::from(STOCK_NAME_COUNT)
         } else {
@@ -221,11 +333,15 @@ pub(crate) fn named_at<'a>(
 ) -> impl Iterator<Item = (RiverId, &'a str)> {
     records_at(game, plot).filter_map(move |(river, named)| {
         let label = if uses_stock_names(rules) {
-            legacy_name(&named.name_key)
+            match named.name {
+                RiverNameIdentity::Legacy(legacy) => Some(legacy.label()),
+                _ => None,
+            }
         } else {
+            let key = named.name_key()?;
             catalog(rules)
                 .iter()
-                .find(|definition| definition.key == named.name_key)
+                .find(|definition| definition.key == key)
                 .map(|definition| definition.name.as_str())
         }?;
         Some((river, label))
@@ -252,7 +368,7 @@ impl<'a> NamePools<'a> {
     ) -> Self {
         let used: BTreeSet<_> = names
             .values()
-            .filter_map(|name| name.stock_name_ordinal)
+            .filter_map(NamedRiver::stock_name_ordinal)
             .collect();
         let mut reserved = BTreeSet::new();
         let mut preferred = &[][..];
@@ -260,16 +376,19 @@ impl<'a> NamePools<'a> {
             if Some(civ) == civilization {
                 preferred = ordinals;
             } else if other_civilizations.contains(&civ) {
-                reserved.extend(ordinals.iter().copied());
+                reserved.extend(ordinals.iter().copied().map(StockRiverNameOrdinal));
             }
         }
-        let available = |ordinal| {
-            let name = StockRiverNameOrdinal(ordinal);
-            (!used.contains(&name)).then_some(Name::Stock(name))
-        };
+        let available = |name| (!used.contains(&name)).then_some(Name::Stock(name));
         Self {
-            preferred: preferred.iter().copied().filter_map(available).collect(),
+            preferred: preferred
+                .iter()
+                .copied()
+                .map(StockRiverNameOrdinal)
+                .filter_map(available)
+                .collect(),
             fallback: (0..STOCK_NAME_COUNT)
+                .map(StockRiverNameOrdinal)
                 .filter(|ordinal| !reserved.contains(ordinal))
                 .filter_map(available)
                 .collect(),
@@ -282,7 +401,7 @@ impl<'a> NamePools<'a> {
         civilization: Option<CivilizationKind>,
         other_civilizations: &BTreeSet<CivilizationKind>,
     ) -> Self {
-        let used: BTreeSet<_> = names.values().map(|name| name.name_key.as_str()).collect();
+        let used: BTreeSet<_> = names.values().filter_map(NamedRiver::name_key).collect();
         let mut pools = Self::default();
         for definition in catalog(rules) {
             if used.contains(definition.key.as_str()) {
@@ -372,19 +491,15 @@ pub(crate) fn discover(rules: &Ruleset, game: &mut Game, actor: PlayerId, ids: V
             // Further unnamed Rivers reached by this civilization use the same pool.
             break;
         };
-        let (name_key, stock_name_ordinal) = match name {
-            Name::Authored(key) => (key.to_owned(), None),
-            Name::Stock(ordinal) => (String::new(), Some(ordinal)),
-        };
-        names.insert(
-            id,
-            NamedRiver {
-                name_key,
-                stock_name_ordinal,
+        let record = match name {
+            Name::Authored(key) => NamedRiver::with_name_key(key.to_owned(), actor, banks),
+            Name::Stock(ordinal) => NamedRiver {
+                name: RiverNameIdentity::Stock(ordinal),
                 discoverer: actor,
                 banks,
             },
-        );
+        };
+        names.insert(id, record);
     }
 }
 
@@ -393,7 +508,7 @@ pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for definition in catalog(rules) {
         if definition.key.is_empty()
             || definition.name.trim().is_empty()
-            || !definitions.insert(&definition.key)
+            || !definitions.insert(definition.key.as_str())
             || definition
                 .civilizations
                 .iter()
@@ -403,23 +518,18 @@ pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     let mut used = BTreeSet::new();
-    let mut used_stock = BTreeSet::new();
     for (&river, name) in &game.systems.geography.river_names {
-        let valid_name = match name.stock_name_ordinal {
-            Some(ordinal) => {
-                uses_stock_names(rules)
-                    && ordinal.0 < STOCK_NAME_COUNT
-                    && name.name_key.is_empty()
-                    && used_stock.insert(ordinal)
-            }
-            None => {
-                (definitions.contains(&name.name_key)
-                    || uses_stock_names(rules) && legacy_name(&name.name_key).is_some())
-                    && used.insert(&name.name_key)
-            }
+        let valid_name = if uses_stock_names(rules) {
+            matches!(
+                name.name,
+                RiverNameIdentity::Stock(_) | RiverNameIdentity::Legacy(_)
+            )
+        } else {
+            name.name_key().is_some_and(|key| definitions.contains(key))
         };
         if game.board.river_floodplains(river).is_none()
             || !valid_name
+            || !used.insert(&name.name)
             || name.banks.is_empty()
             || name
                 .banks
@@ -440,6 +550,39 @@ pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::rng::Rng;
+
+    #[test]
+    fn river_name_records_preserve_stock_historical_and_authored_wire() {
+        let stock = r#"{"stock_name_ordinal":258,"discoverer":0,"banks":[1,2]}"#;
+        let legacy = r#"{"name_key":"nile","discoverer":0,"banks":[1,2]}"#;
+        let authored = r#"{"name_key":"Nile","discoverer":0,"banks":[1,2]}"#;
+        for (json, key, ordinal) in [
+            (stock, None, Some(258)),
+            (legacy, Some("nile"), None),
+            (authored, Some("Nile"), None),
+        ] {
+            let record: NamedRiver = serde_json::from_str(json).unwrap();
+            assert_eq!(record.name_key(), key);
+            assert_eq!(record.stock_name_ordinal().map(u16::from), ordinal);
+            assert_eq!(serde_json::to_string(&record).unwrap(), json);
+        }
+
+        let stock_with_empty_key =
+            r#"{"name_key":"","stock_name_ordinal":258,"discoverer":0,"banks":[1,2]}"#;
+        let record: NamedRiver = serde_json::from_str(stock_with_empty_key).unwrap();
+        assert_eq!(serde_json::to_string(&record).unwrap(), stock);
+    }
+
+    #[test]
+    fn river_name_records_reject_missing_conflicting_and_out_of_range_identities() {
+        for json in [
+            r#"{"discoverer":0,"banks":[1,2]}"#,
+            r#"{"name_key":"nile","stock_name_ordinal":0,"discoverer":0,"banks":[1,2]}"#,
+            r#"{"stock_name_ordinal":259,"discoverer":0,"banks":[1,2]}"#,
+        ] {
+            assert!(serde_json::from_str::<NamedRiver>(json).is_err(), "{json}");
+        }
+    }
 
     #[test]
     fn stock_names_draw_the_exact_american_and_japanese_pools_in_order() {

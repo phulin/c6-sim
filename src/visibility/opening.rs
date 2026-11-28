@@ -164,7 +164,7 @@ mod tests {
             let named = &game.systems.geography.river_names[&RiverId(river)];
             assert_eq!(named.discoverer, owner);
             assert_eq!(
-                named.stock_name_ordinal.unwrap().ordinal(),
+                named.stock_name_ordinal().unwrap().ordinal(),
                 river_names.remove(index)
             );
         }

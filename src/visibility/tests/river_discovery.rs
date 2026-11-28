@@ -63,7 +63,10 @@ fn river_names_follow_seats_unit_placement_and_sight_rings() {
     let names = &game.systems.geography.river_names;
     for river in [72, 4, 25, 55, 1] {
         let expected = expected_rng.below(pool.len() as u32).unwrap() as usize;
-        assert_eq!(names[&RiverId(river)].name_key, pool.remove(expected));
+        assert_eq!(
+            names[&RiverId(river)].name_key(),
+            Some(pool.remove(expected))
+        );
         assert_eq!(names[&RiverId(river)].discoverer, actor);
     }
     assert!(!names.contains_key(&RiverId(19)));
@@ -114,7 +117,10 @@ fn river_names_follow_ordered_passage_and_a_return_from_fog() {
     let names = &game.systems.geography.river_names;
     for river in [2, 3, 1] {
         let expected = expected_rng.below(pool.len() as u32).unwrap() as usize;
-        assert_eq!(names[&RiverId(river)].name_key, pool.remove(expected));
+        assert_eq!(
+            names[&RiverId(river)].name_key(),
+            Some(pool.remove(expected))
+        );
     }
     assert_eq!(game.rng.gameplay, expected_rng);
     assert!(
@@ -134,7 +140,11 @@ fn river_names_prefer_discoverers_and_reserve_other_major_names() {
         river_name("Po", Some(CivilizationKind::Rome)),
         river_name("Danube", None),
         river_name("Yangtze", Some(CivilizationKind::China)),
-        river_name("Nile", Some(CivilizationKind::Egypt)),
+        river_names::RiverNameDefinition {
+            key: "nile".into(),
+            name: "Nile".into(),
+            civilizations: vec![CivilizationKind::Egypt],
+        },
     ]);
     let mut game = sight_scenario(&rules, 1);
     let (observer, explorer, defeated, city_state) =
@@ -174,13 +184,13 @@ fn river_names_prefer_discoverers_and_reserve_other_major_names() {
     game.units.get_mut(explorer_unit).unwrap().plot = PlotId(2);
     refresh_visibility(&rules, &mut game);
     let names = &game.systems.geography.river_names;
-    assert_eq!(names[&RiverId(1)].name_key, "Nile");
+    assert_eq!(names[&RiverId(1)].name_key(), Some("nile"));
     assert_eq!(names[&RiverId(1)].discoverer, explorer);
     expected_rng.below(1).unwrap();
     let mut fallback = vec!["Danube", "Yangtze"];
     for id in [RiverId(2), RiverId(3)] {
         let index = expected_rng.below(fallback.len() as u32).unwrap() as usize;
-        assert_eq!(names[&id].name_key, fallback.remove(index));
+        assert_eq!(names[&id].name_key(), Some(fallback.remove(index)));
     }
     assert!(!names.contains_key(&RiverId(4)));
     assert_eq!(game.rng.gameplay, expected_rng);
@@ -202,8 +212,8 @@ fn river_names_prefer_discoverers_and_reserve_other_major_names() {
     refresh_visibility(&rules, &mut game);
     let named = &game.systems.geography.river_names[&RiverId(4)];
     assert_eq!(
-        (named.discoverer, named.name_key.as_str()),
-        (observer, "Thames")
+        (named.discoverer, named.name_key()),
+        (observer, Some("Thames"))
     );
     expected_rng.below(1).unwrap();
     assert_eq!(game.rng.gameplay, expected_rng);
@@ -448,8 +458,8 @@ fn river_names_accept_legacy_saves_without_replaying_already_visible_plots() {
     let historical =
         crate::engine::Simulator::from_snapshot_json(rules.clone(), &saved.to_string()).unwrap();
     let name = &historical.game.systems.geography.river_names[&river];
-    assert_eq!(name.name_key, "nile");
-    assert_eq!(name.stock_name_ordinal, None);
+    assert_eq!(name.name_key(), Some("nile"));
+    assert_eq!(name.stock_name_ordinal(), None);
     assert_eq!(
         historical
             .player_view()

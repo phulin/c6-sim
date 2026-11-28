@@ -1315,7 +1315,7 @@ impl<'a> PlacementMap<'a> {
             .geography
             .river_names
             .get(&river)
-            .is_some_and(|name| name.stock_name_ordinal.is_some())
+            .is_some_and(|name| name.stock_name_ordinal().is_some())
         {
             return Err(DAM_WITHOUT_RIVER_NAME);
         }
@@ -4483,12 +4483,11 @@ mod tests {
             if authored {
                 sim.game.systems.geography.river_names.insert(
                     first,
-                    NamedRiver {
-                        name_key: "nile".into(),
-                        stock_name_ordinal: None,
-                        discoverer: rival,
-                        banks: [hidden_edge.owner, hidden_bank].into(),
-                    },
+                    NamedRiver::with_name_key(
+                        "nile".into(),
+                        rival,
+                        [hidden_edge.owner, hidden_bank].into(),
+                    ),
                 );
             }
             assert_admission(&sim, Some(DAM_WITHOUT_RIVER_NAME));

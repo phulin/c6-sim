@@ -26,7 +26,7 @@ impl PlayerView<'_> {
             .then(|| geography::river_names::records_at(self.game, plot))
             .into_iter()
             .flatten()
-            .filter_map(|(river, record)| Some((river, record.stock_name_ordinal?)))
+            .filter_map(|(river, record)| Some((river, record.stock_name_ordinal()?)))
     }
 
     /// Continent at a plot the actor has discovered.
