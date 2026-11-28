@@ -570,9 +570,9 @@ fn defensive_builds_gate_builder_training(
     plot: PlotId,
 ) {
     for (kind, count, inner_damage, outer_damage, blocked) in [
-        ("spearman", 1, 0, 0, false),
-        ("spearman", 1, 50, 0, true),
-        ("spearman", 1, 0, 40, false),
+        ("swordsman", 1, 0, 0, false),
+        ("swordsman", 1, 50, 0, true),
+        ("swordsman", 1, 0, 40, false),
         ("scout", 3, 0, 0, true),
     ] {
         let mut game = game.clone();
