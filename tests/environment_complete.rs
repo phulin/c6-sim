@@ -142,9 +142,9 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
     game.districts.get_mut(industry).unwrap().kind = "hansa".into();
     assert_eq!(
         district_adjacency(&rules, &game, plot, "hansa").production,
-        500
+        400
     );
-    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 500);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 400);
 
     game.districts
         .get_mut(industry)

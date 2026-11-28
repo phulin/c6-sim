@@ -2890,6 +2890,7 @@ fn district_adjacency_with_modifiers(
         rules,
         game,
         plot,
+        kind,
         def,
         district.filter(|district| district.kind == kind),
         pantheon_modifiers,

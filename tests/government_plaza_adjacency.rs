@@ -227,6 +227,64 @@ fn stock_industrial_zone_counts_typed_infrastructure_across_borders() {
 }
 
 #[test]
+fn stock_hansa_counts_exact_infrastructure_and_revealed_resources_across_borders() {
+    let (rules, mut game, city, neighbor_city, industry, neighbor) =
+        fixture_with_campus_center(Hex { q: 2, r: 5 });
+    let player = game.players.get_mut(CAMPUS_OWNER).unwrap();
+    player.civilization = "germany".into();
+    player.leader = "frederick_barbarossa".into();
+    add_district(&mut game, city, industry, "hansa");
+    let production =
+        |game: &Game| query::district_adjacency(&rules, game, industry, "hansa").production;
+
+    let source = add_district(&mut game, neighbor_city, neighbor, "commercial_hub");
+    for (kind, expected) in [
+        ("aqueduct", 200),
+        ("bath", 0),
+        ("dam", 200),
+        ("canal", 200),
+        ("suguba", 0),
+        ("government_plaza", 100),
+        ("commercial_hub", 200),
+    ] {
+        game.districts.get_mut(source).unwrap().kind = kind.into();
+        assert_eq!(production(&game), expected, "{kind}");
+    }
+    game.districts.get_mut(source).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!(production(&game), 0);
+    game.districts.get_mut(source).unwrap().construction = ConstructionStatus::Complete;
+    game.districts.get_mut(source).unwrap().pillaged = true;
+    assert_eq!(production(&game), 0);
+
+    let encampment = claim(&mut game, city, Hex { q: 4, r: 4 });
+    add_district(&mut game, city, encampment, "encampment");
+    assert_eq!(production(&game), 100);
+    let resource = game.board.id_at(Hex { q: 3, r: 4 }).unwrap();
+    let tile = game.board.get_mut(resource).unwrap();
+    tile.resource = Some("stone".into());
+    assert_eq!(production(&game), 200);
+    let tile = game.board.get_mut(resource).unwrap();
+    tile.improvement = Some(Improvement {
+        kind: "quarry".into(),
+        pillaged: false,
+    });
+    assert_eq!(production(&game), 200);
+    let tile = game.board.get_mut(resource).unwrap();
+    tile.resource = Some("iron".into());
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: true,
+    });
+    assert_eq!(production(&game), 100);
+    game.players
+        .get_mut(CAMPUS_OWNER)
+        .unwrap()
+        .technologies
+        .insert("bronze_working".into());
+    assert_eq!(production(&game), 200);
+}
+
+#[test]
 fn stock_major_district_adjacency_counts_owned_completed_districts_even_if_pillaged() {
     let (rules, mut game, city, neighbor_city, receiver, neighbor) =
         fixture_with_campus_center(Hex { q: 2, r: 5 });
@@ -322,7 +380,7 @@ fn hansa_and_oppidum_keep_their_own_adjacency_formulas() {
         pillaged: false,
     });
     for (civilization, leader, kind, without_bonus) in [
-        ("germany", "frederick_barbarossa", "hansa", 150),
+        ("germany", "frederick_barbarossa", "hansa", 100),
         ("gaul", "ambiorix", "oppidum", 200),
     ] {
         let player = game.players.get_mut(CAMPUS_OWNER).unwrap();

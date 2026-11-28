@@ -490,7 +490,7 @@ pub(crate) fn district_adjacency_with_sources(
                 .sum::<i32>(),
         );
     }
-    if has(Trait::Hansa) && kind == "hansa" {
+    if r.id != crate::content::STOCK_RULESET_ID && has(Trait::Hansa) && kind == "hansa" {
         let mut amount = districts * 50;
         for n in &neighbors {
             if n.resource.is_some() {

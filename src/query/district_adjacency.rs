@@ -1,11 +1,14 @@
 use crate::{
     civilization::{self, ContentKind},
     geography::{self, NaturalWonder},
-    ids::PlotId,
+    ids::{PlayerId, PlotId},
     model::{District, Feature, Game, Plot, Terrain},
     modifier::DistrictAdjacencyYieldModifier,
     production::{district_completed, district_operational},
-    rules::{DistrictAdjacencySource, DistrictDef, ResourceAcquisition, ResourceClass, Ruleset},
+    rules::{
+        DistrictAdjacencySource, DistrictDef, ResourceAcquisition, ResourceClass, ResourceDef,
+        Ruleset,
+    },
     yields::Yields,
 };
 
@@ -36,12 +39,28 @@ impl Neighbor<'_> {
         self.district
             .filter(|district| district_operational(district))
     }
+
+    fn revealed_map_resource<'a>(
+        &self,
+        rules: &'a Ruleset,
+        game: &Game,
+        owner: Option<PlayerId>,
+    ) -> Option<&'a ResourceDef> {
+        let key = self.plot.resource.as_deref()?;
+        rules.resources.get(key).filter(|resource| {
+            resource.acquisition == ResourceAcquisition::Map
+                && owner.map_or(resource.reveal_technology.is_none(), |actor| {
+                    crate::resources::resource_revealed(rules, game, actor, key)
+                })
+        })
+    }
 }
 
 pub(super) fn ordinary_adjacency<'a>(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
+    kind: &str,
     definition: &DistrictDef,
     district: Option<&District>,
     pantheon_modifiers: impl Iterator<Item = &'a DistrictAdjacencyYieldModifier>,
@@ -62,30 +81,30 @@ pub(super) fn ordinary_adjacency<'a>(
     }
     let neighbors = || resolved[..adjacent.len()].iter().flatten();
     let owner = game.board.get(plot).and_then(|tile| tile.owner);
-    let (ordinary_districts, districts_for_major_bonus) =
-        if rules.id == crate::content::STOCK_RULESET_ID {
-            let owner = district
-                .and_then(|district| game.cities.get(district.city))
-                .map(|city| city.owner)
-                .or(owner);
-            neighbors()
-                .filter_map(|neighbor| neighbor.district)
-                .filter(|neighbor| {
-                    district_completed(neighbor)
-                        && game
-                            .cities
-                            .get(neighbor.city)
-                            .is_some_and(|city| Some(city.owner) == owner)
-                })
-                .fold((0, 0), |(operating, complete), district| {
-                    (operating + i32::from(!district.pillaged), complete + 1)
-                })
-        } else {
-            let districts = neighbors()
-                .filter(|n| n.operating_district().is_some())
-                .count() as i32;
-            (districts, districts)
-        };
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
+    let receiving_owner = district
+        .and_then(|district| game.cities.get(district.city))
+        .map(|city| city.owner)
+        .or(owner);
+    let (ordinary_districts, districts_for_major_bonus) = if stock {
+        neighbors()
+            .filter_map(|neighbor| neighbor.district)
+            .filter(|neighbor| {
+                district_completed(neighbor)
+                    && game
+                        .cities
+                        .get(neighbor.city)
+                        .is_some_and(|city| Some(city.owner) == receiving_owner)
+            })
+            .fold((0, 0), |(operating, complete), district| {
+                (operating + i32::from(!district.pillaged), complete + 1)
+            })
+    } else {
+        let districts = neighbors()
+            .filter(|n| n.operating_district().is_some())
+            .count() as i32;
+        (districts, districts)
+    };
     let mut out = OrdinaryAdjacency {
         districts_for_major_bonus,
         rainforests: neighbors()
@@ -93,7 +112,13 @@ pub(super) fn ordinary_adjacency<'a>(
             .count() as i32,
         ..OrdinaryAdjacency::default()
     };
-    for rule in &definition.adjacency_rules {
+    // The Hansa inherits the ordinary pair but uses its own infrastructure and resource rows.
+    let stock_hansa = stock && kind == "hansa";
+    for rule in definition
+        .adjacency_rules
+        .iter()
+        .filter(|rule| !stock_hansa || rule.source == District)
+    {
         let matches = match &rule.source {
             River => i32::from(game.board.has_river(plot)),
             District => ordinary_districts,
@@ -117,25 +142,16 @@ pub(super) fn ordinary_adjacency<'a>(
                         .improvement
                         .as_ref()
                         .is_some_and(|i| !i.pillaged && &i.kind == kind),
-                    StrategicResource | CoastalResource => {
-                        n.plot.resource.as_deref().is_some_and(|key| {
-                            rules.resources.get(key).is_some_and(|resource| {
-                                resource.acquisition == ResourceAcquisition::Map
-                                    && match source {
-                                        StrategicResource => {
-                                            resource.class == ResourceClass::Strategic
-                                        }
-                                        _ => {
-                                            n.plot.terrain == Terrain::Coast
-                                                && resource.valid_terrains.contains(&Terrain::Coast)
-                                        }
-                                    }
-                                    && owner.map_or(resource.reveal_technology.is_none(), |actor| {
-                                        crate::resources::resource_revealed(rules, game, actor, key)
-                                    })
-                            })
-                        })
-                    }
+                    StrategicResource | CoastalResource => n
+                        .revealed_map_resource(rules, game, owner)
+                        .is_some_and(|resource| {
+                            if matches!(source, StrategicResource) {
+                                resource.class == ResourceClass::Strategic
+                            } else {
+                                n.plot.terrain == Terrain::Coast
+                                    && resource.valid_terrains.contains(&Terrain::Coast)
+                            }
+                        }),
                     River | District => unreachable!(),
                 })
                 .count() as i32,
@@ -148,6 +164,24 @@ pub(super) fn ordinary_adjacency<'a>(
                 out.rainforest_amount = out.rainforest_amount.saturating_add(amount);
             }
             _ => {}
+        }
+    }
+    if stock_hansa {
+        for neighbor in neighbors() {
+            if neighbor.operating_district().is_some_and(|district| {
+                matches!(
+                    district.kind.as_str(),
+                    "commercial_hub" | "aqueduct" | "dam" | "canal"
+                )
+            }) {
+                out.amount = out.amount.saturating_add(200);
+            }
+            if neighbor
+                .revealed_map_resource(rules, game, receiving_owner)
+                .is_some()
+            {
+                out.amount = out.amount.saturating_add(100);
+            }
         }
     }
     // A source such as the Government Plaza contributes in addition to its usual district count.
