@@ -337,6 +337,7 @@ mod tests {
             ..District::default()
         });
         f.game.board.get_mut(plot).unwrap().district = Some(harbor);
+        f.game.board.get_mut(PlotId(0)).unwrap().hills = true;
         assert!(f.game.board.set_cliff(PlotId(0), PlotId(1), true));
         f.game
             .players
