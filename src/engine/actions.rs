@@ -1491,23 +1491,29 @@ pub(super) fn apply(
             resource_payment,
             placement,
         } => {
-            let p = game.players.get_mut(actor).unwrap();
-            crate::unit_economy::pay_resource(p, resource_payment.as_ref())
-                .expect("purchase quote is still funded");
-            match currency {
-                Currency::Gold => p.gold.spend_cents(currency_cost),
-                Currency::Faith => p.faith.spend(currency_cost),
-            }
+            crate::unit_economy::pay_resource(
+                game.players.get_mut(actor).unwrap(),
+                resource_payment.as_ref(),
+            )
+            .expect("purchase quote is still funded");
             if resource_payment.is_some() {
                 crate::resources::note_resource_owner_change(game, actor);
             }
-            if matches!(item, Production::Unit(_)) {
+            if let Production::Unit(order) = &item {
                 crate::environment::record_carbon_payment(
                     game,
                     actor,
                     resource_payment.as_ref(),
                     crate::environment::CarbonUsage::Unit,
                 );
+                if crate::production::is_stock_janissary(rules, order.as_str()) {
+                    crate::production::charge_janissary_population(rules, game, city);
+                }
+            }
+            let p = game.players.get_mut(actor).unwrap();
+            match currency {
+                Currency::Gold => p.gold.spend_cents(currency_cost),
+                Currency::Faith => p.faith.spend(currency_cost),
             }
             complete_production(
                 rules,

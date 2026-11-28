@@ -1013,6 +1013,10 @@ fn resolve_city_production(
         crate::production::bank_overflow(game, city, overflow);
     }
     if let Some(placement) = placement {
+        let janissary = matches!(
+            &item,
+            Production::Unit(order) if crate::production::is_stock_janissary(rules, order.as_str())
+        );
         actions::complete_production(
             rules,
             game,
@@ -1022,6 +1026,9 @@ fn resolve_city_production(
             placement,
             trace,
         );
+        if janissary {
+            crate::production::charge_janissary_population(rules, game, city);
+        }
     } else {
         trace.push(format!(
             "City {} completed aircraft production without a legal deployment slot",

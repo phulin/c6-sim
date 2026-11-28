@@ -6,10 +6,11 @@ use c6_sim::city_economy::FoodBank;
 use c6_sim::{
     civilization::{Ability, CivilizationSelection, complete, traits::Trait},
     diplomacy::{self, Terms},
-    engine::{AttackMode, AttackTarget, Command, Simulator},
+    engine::{self, AttackMode, AttackTarget, Command, Currency, Simulator},
     ids::*,
-    model::{City, OriginalVegetation, Terrain, Unit},
-    query,
+    model::{City, District, OriginalVegetation, Production, Terrain, Unit},
+    player_view::ConstructionMethod,
+    production, query,
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
     systems::{CaptureDisposition, SystemCommand},
@@ -156,6 +157,117 @@ fn remove_trait(r: &mut Ruleset) {
         .abilities
         .retain(|a| !matches!(a, Ability::Rule(Trait::GreatTurkishBombard)));
 }
+
+#[test]
+fn janissary_training_and_purchases_apply_the_founding_city_population_rule() {
+    let (mut s, captured) = fixture();
+    let founded = s.game.players.get(O).unwrap().capital.unwrap();
+    engine::transfer_city(&s.rules, &mut s.game, captured, O).unwrap();
+    let center = s.game.cities.get(founded).unwrap().plot;
+    let plot = s.game.board.neighbors(center)[0];
+    let plaza = s.game.districts.insert(District {
+        city: founded,
+        kind: "government_plaza".into(),
+        plot,
+        buildings: ["grand_masters_chapel".into()].into(),
+        ..Default::default()
+    });
+    s.game.board.get_mut(plot).unwrap().district = Some(plaza);
+    s.game
+        .cities
+        .get_mut(founded)
+        .unwrap()
+        .districts
+        .push(plaza);
+    let player = s.game.players.get_mut(O).unwrap();
+    player.technologies.insert("gunpowder".into());
+    player.resources.insert("niter".into(), 100);
+    player.gold.set_cents(100_000);
+    player.faith = 100_000.into();
+    let item = Production::Unit("janissary".into());
+
+    for method in [
+        ConstructionMethod::Select,
+        ConstructionMethod::Purchase(Currency::Gold),
+        ConstructionMethod::Purchase(Currency::Faith),
+    ] {
+        for (city, population, after) in [
+            (founded, 1, None),
+            (founded, 2, Some(2)),
+            (founded, 3, Some(2)),
+            (captured, 1, None),
+            (captured, 2, Some(2)),
+            (captured, 3, Some(3)),
+        ] {
+            let mut sim = Simulator {
+                rules: s.rules.clone(),
+                game: s.game.clone(),
+            };
+            sim.game.cities.get_mut(city).unwrap().population = population;
+            sim.game
+                .systems
+                .religion
+                .population
+                .insert(city, population);
+            c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, city);
+            let command = match method {
+                ConstructionMethod::Select => Command::SetProduction {
+                    city,
+                    production: item.clone(),
+                },
+                ConstructionMethod::Purchase(currency) => Command::Purchase {
+                    city,
+                    item: item.clone(),
+                    currency,
+                },
+                _ => unreachable!(),
+            };
+            let assessment = sim
+                .player_view()
+                .unwrap()
+                .assess_construction(city, &item, method);
+            let Some(after) = after else {
+                assert_eq!(assessment.unwrap_err(), "Janissary requires population two");
+                let snapshot = serde_json::to_value(&sim.game).unwrap();
+                assert!(sim.execute(O, command).is_err());
+                assert_eq!(serde_json::to_value(&sim.game).unwrap(), snapshot);
+                continue;
+            };
+            let quote = assessment.unwrap().purchase_cost;
+            sim.execute(O, command).unwrap();
+            if method == ConstructionMethod::Select {
+                assert_eq!(sim.game.cities.get(city).unwrap().population, population);
+                let cost =
+                    query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+                production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+                assert!(engine::complete_city_production(
+                    &sim.rules,
+                    &mut sim.game,
+                    city,
+                    &mut Vec::new()
+                ));
+            }
+            assert_eq!(sim.game.cities.get(city).unwrap().population, after);
+            assert_eq!(sim.game.systems.religion.population[&city], after);
+            let unit = sim
+                .game
+                .units
+                .iter()
+                .find_map(|(_, unit)| (unit.owner == O && unit.kind == "janissary").then_some(unit))
+                .unwrap();
+            if let ConstructionMethod::Purchase(currency) = method {
+                let player = sim.game.players.get(O).unwrap();
+                let balance = match currency {
+                    Currency::Gold => player.gold.cents(),
+                    Currency::Faith => player.faith.hundredths(),
+                };
+                assert_eq!(balance, 100_000 - quote.unwrap());
+                assert_eq!(unit.movement, c6_sim::MovementPoints::ZERO);
+            }
+        }
+    }
+}
+
 #[test]
 fn military_capture_preserves_population_normalization_occupation_and_snapshot_rng() {
     let (mut s, city) = fixture();

@@ -17,6 +17,27 @@ pub fn district_operational(district: &District) -> bool {
     district_completed(district) && !district.pillaged
 }
 
+pub(crate) fn is_stock_janissary(rules: &Ruleset, kind: &str) -> bool {
+    rules.id == crate::content::STOCK_RULESET_ID && kind == "janissary"
+}
+
+pub(crate) fn charge_janissary_population(rules: &Ruleset, game: &mut Game, city: CityId) {
+    let c = game.cities.get(city).unwrap();
+    if c.population <= 2
+        || c.owner != c.founder
+        || !crate::civilization::traits::has(
+            rules,
+            game.players.get(c.owner).unwrap(),
+            crate::civilization::traits::Trait::GrandVizier,
+        )
+    {
+        return;
+    }
+    let previous = c.population;
+    game.cities.get_mut(city).unwrap().population -= 1;
+    crate::city_economy::population_changed(rules, game, city, previous);
+}
+
 pub fn continuous(rules: &Ruleset, item: &Production) -> bool {
     matches!(item, Production::Project(key) if rules.projects.get(key.as_str()).is_some_and(|d| d.process.is_some()))
 }

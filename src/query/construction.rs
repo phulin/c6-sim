@@ -2459,6 +2459,7 @@ fn can_recruit_successor(
         order.as_str(),
         "great_prophet" | "naturalist" | "warrior_monk"
     ) || def.can_found && (player.kind != PlayerKind::Major || city.population < 2)
+        || city.population < 2 && crate::production::is_stock_janissary(rules, order.as_str())
         || !super::requirements_met(player, &def.requirements)
     {
         return false;
@@ -2607,6 +2608,9 @@ fn eligibility(
             }
             if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
                 return Err("settler requires major civilization and population two".into());
+            }
+            if c.population < 2 && crate::production::is_stock_janissary(rules, k.as_str()) {
+                return Err("Janissary requires population two".into());
             }
             let stock = uses_stock_surface_recruitment(rules, k.as_str());
             let center_access = if d.domain != Domain::Sea {
