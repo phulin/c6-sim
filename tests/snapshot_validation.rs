@@ -177,43 +177,59 @@ fn snapshot_preserves_explicit_river_order_and_rebuilds_the_selected_rivers_hist
     assert_eq!(rebuilt.snapshot_json().unwrap(), saved);
 }
 
-#[track_caller]
-fn reject(change: impl FnOnce(&mut Value)) -> Error {
-    let sim = simulator_with_city_state_capital();
-    let mut value: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    change(&mut value);
-    let json = value.to_string();
-    let result = std::panic::catch_unwind(|| Simulator::from_snapshot_json(sim.rules, &json));
-    match result.expect("malformed import panicked") {
-        Err(error) => error,
-        Ok(_) => panic!("malformed snapshot was accepted"),
+struct SnapshotFixture {
+    rules: Arc<c6_sim::rules::Ruleset>,
+    valid: Value,
+}
+
+impl SnapshotFixture {
+    fn new() -> Self {
+        let sim = simulator_with_city_state_capital();
+        Self {
+            valid: serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap(),
+            rules: sim.rules,
+        }
+    }
+
+    #[track_caller]
+    fn reject(&self, change: impl FnOnce(&mut Value)) -> Error {
+        let mut value = self.valid.clone();
+        change(&mut value);
+        let json = value.to_string();
+        let result =
+            std::panic::catch_unwind(|| Simulator::from_snapshot_json(self.rules.clone(), &json));
+        match result.expect("malformed import panicked") {
+            Err(error) => error,
+            Ok(_) => panic!("malformed snapshot was accepted"),
+        }
     }
 }
 
 #[test]
 fn malformed_board_and_schema_rejected_without_panicking() {
-    reject(|v| v["game"]["board"]["width"] = 0.into());
-    reject(|v| v["game"]["board"]["height"] = 0.into());
-    reject(|v| v["game"]["board"]["width"] = u32::MAX.into());
-    reject(|v| {
+    let fixture = SnapshotFixture::new();
+    fixture.reject(|v| v["game"]["board"]["width"] = 0.into());
+    fixture.reject(|v| v["game"]["board"]["height"] = 0.into());
+    fixture.reject(|v| v["game"]["board"]["width"] = u32::MAX.into());
+    fixture.reject(|v| {
         v["game"]["board"]["plots"].as_array_mut().unwrap().pop();
     });
-    reject(|v| v["game"]["schema_version"] = 0.into());
-    reject(|v| v["game"]["schema_version"] = 1.into());
-    reject(|v| v["version"] = 60.into());
+    fixture.reject(|v| v["game"]["schema_version"] = 0.into());
+    fixture.reject(|v| v["game"]["schema_version"] = 1.into());
+    fixture.reject(|v| v["version"] = 60.into());
     let previous_schema = c6_sim::engine::SNAPSHOT_VERSION - 1;
     assert!(matches!(
-        reject(|v| v["version"] = previous_schema.into()),
+        fixture.reject(|v| v["version"] = previous_schema.into()),
         Error::Snapshot(_)
     ));
     assert!(matches!(
-        reject(|v| v["game"]["schema_version"] = previous_schema.into()),
+        fixture.reject(|v| v["game"]["schema_version"] = previous_schema.into()),
         Error::Snapshot(_)
     ));
-    reject(|v| v["rules_digest"] = "invalid".into());
-    reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[1, 0]]));
-    reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[0, 300]]));
-    reject(|v| {
+    fixture.reject(|v| v["rules_digest"] = "invalid".into());
+    fixture.reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[1, 0]]));
+    fixture.reject(|v| v["game"]["board"]["river_edges"] = serde_json::json!([[0, 300]]));
+    fixture.reject(|v| {
         let p = &mut v["game"]["board"]["plots"][0]["river"];
         *p = (!p.as_bool().unwrap()).into();
     });
@@ -221,29 +237,30 @@ fn malformed_board_and_schema_rejected_without_panicking() {
 
 #[test]
 fn malformed_explicit_river_registrations_are_rejected() {
-    reject(|v| {
+    let fixture = SnapshotFixture::new();
+    fixture.reject(|v| {
         v["game"]["board"]["rivers"][0][1] = serde_json::json!([0, 0]);
     });
-    reject(|v| {
+    fixture.reject(|v| {
         let board = &mut v["game"]["board"];
         board["rivers"] = serde_json::json!([[3, []], [3, []]]);
     });
-    reject(|v| {
+    fixture.reject(|v| {
         let board = &mut v["game"]["board"];
         board["rivers"] = serde_json::json!([[3, [999999]]]);
     });
-    reject(|v| {
+    fixture.reject(|v| {
         let board = &mut v["game"]["board"];
         let edge = board["river_edges"][0].clone();
         board["rivers"] = serde_json::json!([[3, []]]);
         board["river_registrations"] = serde_json::json!([[edge, 3], [edge, 3]]);
     });
-    reject(|v| {
+    fixture.reject(|v| {
         let board = &mut v["game"]["board"];
         let edge = board["river_edges"][0].clone();
         board["river_registrations"] = serde_json::json!([[edge, 3]]);
     });
-    reject(|v| {
+    fixture.reject(|v| {
         let board = &mut v["game"]["board"];
         board["rivers"] = serde_json::json!([[3, []]]);
         board["river_registrations"] = serde_json::json!([[[0, 999999], 3]]);
@@ -252,55 +269,61 @@ fn malformed_explicit_river_registrations_are_rejected() {
 
 #[test]
 fn malformed_membership_and_dangling_references_rejected() {
-    reject(|v| v["game"]["active_player"] = 999.into());
-    reject(|v| v["game"]["players"]["slots"][0]["alive"] = false.into());
-    reject(|v| v["game"]["players"]["slots"][0]["units"] = serde_json::json!([0, 0, 1]));
-    reject(|v| v["game"]["players"]["slots"][0]["units"] = serde_json::json!([0]));
-    reject(|v| v["game"]["units"]["slots"][0]["plot"] = 999999.into());
-    reject(|v| v["game"]["units"]["slots"][0]["owner"] = 999.into());
-    reject(|v| {
+    let fixture = SnapshotFixture::new();
+    fixture.reject(|v| v["game"]["active_player"] = 999.into());
+    fixture.reject(|v| v["game"]["players"]["slots"][0]["alive"] = false.into());
+    fixture.reject(|v| v["game"]["players"]["slots"][0]["units"] = serde_json::json!([0, 0, 1]));
+    fixture.reject(|v| v["game"]["players"]["slots"][0]["units"] = serde_json::json!([0]));
+    fixture.reject(|v| v["game"]["units"]["slots"][0]["plot"] = 999999.into());
+    fixture.reject(|v| v["game"]["units"]["slots"][0]["owner"] = 999.into());
+    fixture.reject(|v| {
         v["game"]["systems"]["ordinary_content"]["builder_charged_units"] =
             serde_json::json!({"pyramids": [999999]});
     });
-    reject(|v| {
+    fixture.reject(|v| {
         v["game"]["systems"]["ordinary_content"]["builder_charged_units"] =
             serde_json::json!({"stonehenge": [0]});
     });
-    reject(|v| v["game"]["units"]["slots"][0]["kind"] = "unknown".into());
-    reject(|v| v["game"]["units"]["slots"][0]["hp"] = (-1).into());
-    reject(|v| v["game"]["cities"]["slots"][0]["districts"] = serde_json::json!([]));
-    reject(|v| v["game"]["cities"]["slots"][0]["territory"] = serde_json::json!([]));
-    reject(|v| v["game"]["cities"]["slots"][0]["worked_plots"] = serde_json::json!([999999]));
-    reject(|v| {
+    fixture.reject(|v| v["game"]["units"]["slots"][0]["kind"] = "unknown".into());
+    fixture.reject(|v| v["game"]["units"]["slots"][0]["hp"] = (-1).into());
+    fixture.reject(|v| v["game"]["cities"]["slots"][0]["districts"] = serde_json::json!([]));
+    fixture.reject(|v| v["game"]["cities"]["slots"][0]["territory"] = serde_json::json!([]));
+    fixture
+        .reject(|v| v["game"]["cities"]["slots"][0]["worked_plots"] = serde_json::json!([999999]));
+    fixture.reject(|v| {
         v["game"]["cities"]["slots"][0]["production"] = serde_json::json!({"Building":"unknown"})
     });
-    reject(|v| v["game"]["districts"]["slots"][0]["city"] = 999.into());
-    reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "unknown".into());
-    reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "writing".into());
-    reject(|v| {
+    fixture.reject(|v| v["game"]["districts"]["slots"][0]["city"] = 999.into());
+    fixture.reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "unknown".into());
+    fixture.reject(|v| v["game"]["players"]["slots"][0]["research"]["selected"] = "writing".into());
+    fixture.reject(|v| {
         v["game"]["players"]["slots"][0]["research"]["overflow"] =
             serde_json::json!({"units": i64::MAX});
     });
-    reject(|v| v["game"]["players"]["slots"][0]["research"]["additional_completions"] = 1.into());
-    reject(|v| {
+    fixture.reject(|v| {
+        v["game"]["players"]["slots"][0]["research"]["additional_completions"] = 1.into()
+    });
+    fixture.reject(|v| {
         v["game"]["players"]["slots"][0]["boosted_civics"] = serde_json::json!(["unknown_civic"])
     });
-    reject(|v| {
+    fixture.reject(|v| {
         v["game"]["players"]["slots"][0]["research"]["investments"] =
             serde_json::json!({"pottery": 0})
     });
-    reject(|v| {
+    fixture.reject(|v| {
         let player = &mut v["game"]["players"]["slots"][0];
         player["technologies"] = serde_json::json!(["pottery"]);
         player["research"]["investments"] = serde_json::json!({"pottery": 1});
     });
-    reject(|v| v["version"] = 8.into());
-    reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["unknown"] = "Pillaged".into());
-    reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["library"] = "Pillaged".into());
-    reject(|v| v["game"]["players"]["slots"][0]["religion"] = 999.into());
-    reject(|v| v["game"]["players"]["slots"][0]["visible"] = serde_json::json!([999999]));
-    reject(|v| v["game"]["phase"] = "Finished".into());
-    reject(|v| {
+    fixture.reject(|v| v["version"] = 8.into());
+    fixture
+        .reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["unknown"] = "Pillaged".into());
+    fixture
+        .reject(|v| v["game"]["districts"]["slots"][0]["buildings"]["library"] = "Pillaged".into());
+    fixture.reject(|v| v["game"]["players"]["slots"][0]["religion"] = 999.into());
+    fixture.reject(|v| v["game"]["players"]["slots"][0]["visible"] = serde_json::json!([999999]));
+    fixture.reject(|v| v["game"]["phase"] = "Finished".into());
+    fixture.reject(|v| {
         v["game"]["systems"]["pending_captures"] =
             serde_json::json!({"999":{"captor":0,"previous_owner":1}})
     });

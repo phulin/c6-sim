@@ -120,9 +120,15 @@ fn cross(sim: &mut Simulator, id: UnitId, destination: PlotId, price: Mp, remain
 
 #[test]
 fn religious_shores_are_free_in_both_directions_and_partial_budgets_survive() {
+    let mut origin = fixture();
+    origin.game.board.get_mut(FROM).unwrap().terrain = Terrain::Coast;
     for kind in ["missionary", "apostle", "inquisitor", "guru"] {
         for budget in [Mp::ONE, Mp::from_quarters(1)] {
-            let (mut sim, id) = landing(kind, budget);
+            let mut sim = Simulator {
+                rules: origin.rules.clone(),
+                game: origin.game.clone(),
+            };
+            let id = unit(&mut sim, kind, FROM, ACTOR, budget);
             let tile = sim.game.board.get_mut(TO).unwrap();
             tile.hills = true;
             tile.feature = Some(c6_sim::model::Feature::Woods);
