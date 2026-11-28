@@ -96,12 +96,9 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
         plot: neighbors[0],
         ..Default::default()
     });
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .districts
-        .push(district);
+    let city_state = sim.game.cities.get_mut(city).unwrap();
+    city_state.districts.push(district);
+    city_state.naval_access = Some(true);
     sim.game.board.get_mut(neighbors[0]).unwrap().district = Some(district);
     (sim, city, district, neighbors[1])
 }

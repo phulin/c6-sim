@@ -184,6 +184,8 @@ fn landing_preserves_one_point_for_an_actual_spread_and_replays() {
         .districts
         .push(center);
     sim.game.board.get_mut(city_plot).unwrap().district = Some(center);
+    let naval_access = c6_sim::canals::naval_access(&sim.rules, &sim.game, city_plot);
+    sim.game.cities.get_mut(city).unwrap().naval_access = Some(naval_access);
     let faith = sim.game.world.religions.insert(Religion {
         founder: ACTOR,
         name: "Shore faith".into(),
