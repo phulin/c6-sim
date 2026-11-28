@@ -1,7 +1,6 @@
 use c6_sim::model::{PolicyKind, ProjectKind, ResourceKind};
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::LeaderKind;
-use c6_sim::model::{ProjectKind, ResourceKind};
 use std::sync::Arc;
 
 use c6_sim::{
