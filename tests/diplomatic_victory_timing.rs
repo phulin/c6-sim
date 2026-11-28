@@ -196,17 +196,7 @@ fn a_point_loss_later_in_the_same_congress_session_prevents_victory() {
 fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
     let mut sim = fixture(true);
     set_points(&mut sim, A, 19);
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(A, found).unwrap();
+    crate::founding::found_first_city(&mut sim, A);
     let player = sim.game.players.get_mut(A).unwrap();
     player.technologies.insert("astronomy".into());
     let city = player.cities[0];
@@ -394,17 +384,7 @@ fn rankings_display_the_highest_disclosed_living_teammate_balance() {
 #[test]
 fn winning_diplomacy_keeps_the_result_after_later_science_arrival_and_upkeep() {
     let mut sim = fixture_with_conditions(1, [VictoryKind::Diplomacy, VictoryKind::Science]);
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(A, found).unwrap();
+    crate::founding::found_first_city(&mut sim, A);
     let city = sim.game.players.get(A).unwrap().cities[0];
     sim.execute(
         A,

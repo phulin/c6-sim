@@ -9,10 +9,16 @@ mod activity_recovery;
 mod canals;
 #[path = "../cliffs.rs"]
 mod cliffs;
+#[path = "../support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "../cothon_healing.rs"]
 mod cothon_healing;
 #[path = "../escort_unique_units.rs"]
 mod escort_unique_units;
+#[path = "../support/flat_owned_city.rs"]
+mod flat_owned_city;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../friendly_territory.rs"]
 mod friendly_territory;
 #[path = "../gitarja_shore.rs"]

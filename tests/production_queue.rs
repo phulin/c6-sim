@@ -30,17 +30,7 @@ fn fixture(rules: Ruleset) -> (Simulator, PlayerId, CityId) {
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let actor = sim.game.active_player;
-    let founding = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, founding).unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());

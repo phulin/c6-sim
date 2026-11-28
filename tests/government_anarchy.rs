@@ -44,17 +44,7 @@ fn fixture_with_rules(mut r: Ruleset) -> (Simulator, CityId) {
     .unwrap();
     let mut s = Simulator::new(Arc::new(r), g).unwrap();
     let actor = s.game.active_player;
-    let cmd = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(actor, cmd).unwrap();
+    crate::founding::found_first_city(&mut s, actor);
     let city = s.game.players.get(actor).unwrap().cities[0];
     for (_, p) in s.game.players.iter_mut() {
         p.research.selected = Some("pottery".into());

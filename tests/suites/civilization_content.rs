@@ -15,6 +15,8 @@ mod civilization_traits;
 mod civilizations_complete;
 #[path = "../dutch_rivers.rs"]
 mod dutch_rivers;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../grand_bazaar.rs"]
 mod grand_bazaar;
 #[path = "../navigation_school.rs"]

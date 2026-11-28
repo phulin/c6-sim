@@ -33,17 +33,7 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let actor = sim.game.active_player;
-    let founding = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, founding).unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     for (_, player) in sim
         .game
         .players

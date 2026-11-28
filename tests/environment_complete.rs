@@ -1,3 +1,5 @@
+#[path = "support/founding.rs"]
+mod founding;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/owner_activation.rs"]
@@ -94,17 +96,7 @@ fn stored_power_survives_snapshot_with_sparse_district_ids() {
     )
     .unwrap();
     let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, found).unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     let city = sim.game.players.get(actor).unwrap().cities[0];
     let state = sim.game.cities.get(city).unwrap();
     let center = state.districts[0];
@@ -168,17 +160,7 @@ fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) 
     .unwrap();
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, found).unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.gold.set_cents(10_000);
     let capital = player.cities[0];
@@ -691,20 +673,7 @@ fn automaton_reward_remains_pending_until_an_external_legal_placement() {
     let game = new_game(&rules, GameConfig::default()).unwrap();
     let mut sim = Simulator::new(rules, game).unwrap();
     let p = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .unwrap();
-    sim.execute(
-        p,
-        EngineCommand::FoundCity {
-            settler: found.settler,
-            name: found.suggested_name,
-        },
-    )
-    .unwrap();
+    crate::founding::found_first_city(&mut sim, p);
     sim.game.world.era = Era::Information;
     let e = sim.game.systems.environment.eras.get_mut(&p).unwrap();
     e.age = Age::Golden;

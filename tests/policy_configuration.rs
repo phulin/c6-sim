@@ -683,17 +683,7 @@ fn found_city(s: &mut Simulator) -> (CityId, Vec<PlotId>) {
 }
 
 fn found_city_as(s: &mut Simulator, actor: PlayerId) -> (CityId, Vec<PlotId>) {
-    let command = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(actor, command).unwrap();
+    crate::founding::found_first_city(s, actor);
     let city = s.game.players.get(actor).unwrap().cities[0];
     let center = s.game.cities.get(city).unwrap().plot;
     let plots = s.game.board.neighbors(center);

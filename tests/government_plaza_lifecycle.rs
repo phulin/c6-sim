@@ -37,17 +37,7 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
     )
     .unwrap();
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
-    let found = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(ACTOR, found).unwrap();
+    crate::founding::found_first_city(&mut s, ACTOR);
     let city = s.game.players.get(ACTOR).unwrap().cities[0];
     let center = s.game.cities.get(city).unwrap().plot;
     let neighbors = s.game.board.neighbors(center);

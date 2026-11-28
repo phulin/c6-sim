@@ -466,20 +466,7 @@ fn era_transitions_require_external_dedication_and_awards_once() {
     let game = new_game(&rules, GameConfig::default()).unwrap();
     let mut sim = Simulator::new(rules, game).unwrap();
     let p = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .unwrap();
-    sim.execute(
-        p,
-        EngineCommand::FoundCity {
-            settler: found.settler,
-            name: found.suggested_name,
-        },
-    )
-    .unwrap();
+    crate::founding::found_first_city(&mut sim, p);
     let c = sim.game.players.get(p).unwrap().cities[0];
     award_era_score(&mut sim.game, p, 30, "test achievement");
     sim.game.turn = 61;
@@ -1363,17 +1350,7 @@ fn seeded_maps_offer_a_checked_dam_site_in_the_starting_city() {
             )
             .unwrap();
             let actor = sim.game.active_player;
-            let found = sim
-                .player_view()
-                .unwrap()
-                .founding_options()
-                .next()
-                .map(|option| Command::FoundCity {
-                    settler: option.settler,
-                    name: option.suggested_name,
-                })
-                .unwrap();
-            sim.execute(actor, found).unwrap();
+            crate::founding::found_first_city(&mut sim, actor);
             let player = sim.game.players.get_mut(actor).unwrap();
             player.technologies.insert("buttress".into());
             let city = player.cities[0];
@@ -1421,17 +1398,7 @@ fn great_bath_rebuilds_missing_river_history_and_replays_future_floods() {
     .unwrap();
     let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
     let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, found).unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("pottery".into());
     let city = player.cities[0];

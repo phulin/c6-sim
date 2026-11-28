@@ -11,6 +11,8 @@ mod dockyard_training;
 mod domrey;
 #[path = "../formation_production.rs"]
 mod formation_production;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../ordu_training.rs"]
 mod ordu_training;
 #[path = "../support/owner_activation.rs"]

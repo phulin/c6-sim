@@ -12,6 +12,8 @@ mod cyrus_war_penalties;
 mod diplomacy_complete;
 #[path = "../diplomatic_favor_sources.rs"]
 mod diplomatic_favor_sources;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../grievance_favor_penalty.rs"]
 mod grievance_favor_penalty;
 #[path = "../joint_war_action_contract.rs"]

@@ -3,6 +3,8 @@
     reason = "Case modules load fixtures through their existing paths"
 )]
 
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../ordinary_boost_consumers.rs"]
 mod ordinary_boost_consumers;
 #[path = "../research_boosts.rs"]

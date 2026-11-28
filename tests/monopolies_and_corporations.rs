@@ -89,17 +89,7 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     let game = new_game_with_roster(&rules, config(enabled), &roster).unwrap();
     assert_eq!(game.systems.culture.corporations.enabled, enabled);
     let mut sim = Simulator::new(rules, game).unwrap();
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(ACTOR, found).unwrap();
+    crate::founding::found_first_city(&mut sim, ACTOR);
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player
         .technologies

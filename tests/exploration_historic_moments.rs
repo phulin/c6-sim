@@ -152,17 +152,7 @@ fn satellite_charting_does_not_award_circumnavigation_or_contact() {
     let (rules, game) = new_match(2, 0);
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, found).unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("rocketry".into());
     let city = player.cities[0];

@@ -1,4 +1,5 @@
 //! Feature clearing and charged worker operations.
+use crate::adjacent_worker::adjacent_worker;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::{DistrictKind, WonderKind};
 #[path = "support/policy_configuration.rs"]
@@ -9,87 +10,28 @@ use c6_sim::{
     MovementPoints, Simulator,
     engine::Command,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Feature, Improvement, Terrain, Unit},
+    model::{Feature, Improvement, OriginalVegetation, Plot, Terrain, Unit, VegetationKind},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     visibility,
 };
 use std::sync::Arc;
 fn fixture(feature: Feature) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
-    let rules = Arc::new(Ruleset::stock());
-    let game = new_game(
-        &rules,
-        GameConfig {
-            width: 20,
-            height: 14,
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
+    let (mut sim, actor, city, builder, plot) = adjacent_worker(
+        "builder",
+        3,
+        Plot {
+            terrain: Terrain::Grassland,
+            feature: Some(feature),
+            original_vegetation: OriginalVegetation::Intact(match feature {
+                Feature::Woods => VegetationKind::Woods,
+                Feature::Rainforest => VegetationKind::Rainforest,
+                Feature::Marsh => VegetationKind::Marsh,
+                _ => unreachable!(),
+            }),
             ..Default::default()
         },
-    )
-    .unwrap();
-    let mut sim = Simulator::new(rules, game).unwrap();
-    let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, found).unwrap();
-    let city = sim.game.players.get(actor).unwrap().cities[0];
-    let center = sim.game.cities.get(city).unwrap().plot;
-    let plot = sim
-        .game
-        .board
-        .neighbors(center)
-        .into_iter()
-        .find(|p| {
-            sim.game
-                .board
-                .get(*p)
-                .is_some_and(|t| t.city.is_none() && t.district.is_none())
-        })
-        .unwrap();
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .territory
-        .insert(plot);
-    let river = sim.game.board.get(plot).unwrap().river;
-    *sim.game.board.get_mut(plot).unwrap() = c6_sim::model::Plot {
-        owner: Some(actor),
-        terrain: Terrain::Grassland,
-        river,
-        resource: None,
-        ..Default::default()
-    };
-    let builder = sim.game.units.insert(Unit {
-        owner: actor,
-        kind: "builder".into(),
-        plot,
-        hp: 100,
-        movement: MovementPoints::from_whole(2),
-        charges: 3,
-        ..Default::default()
-    });
-    let p = sim.game.players.get_mut(actor).unwrap();
-    p.units.push(builder);
-    sim.game.board.get_mut(plot).unwrap().feature = Some(feature);
-    sim.game.board.get_mut(plot).unwrap().original_vegetation =
-        c6_sim::model::OriginalVegetation::Intact(match feature {
-            Feature::Woods => c6_sim::model::VegetationKind::Woods,
-            Feature::Rainforest => c6_sim::model::VegetationKind::Rainforest,
-            Feature::Marsh => c6_sim::model::VegetationKind::Marsh,
-            _ => unreachable!(),
-        });
+    );
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, actor, city, builder, plot)
 }
@@ -267,8 +209,7 @@ fn stock_deforestation_treaty_pays_without_a_recipient_city() {
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.owner = Some(actor);
     tile.feature = Some(Feature::Woods);
-    tile.original_vegetation =
-        c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);
+    tile.original_vegetation = c6_sim::model::OriginalVegetation::Intact(VegetationKind::Woods);
     research(&mut sim, actor, Feature::Woods);
     sim.game.systems.congress.active.push(Enactment {
         resolution: Resolution::DeforestationTreaty,
@@ -499,7 +440,7 @@ fn completing_pyramids_with_a_chop_adds_a_builder_charge_before_spending_one() {
                     .is_some_and(|t| t.city.is_none() && t.district.is_none())
         })
         .unwrap();
-    *sim.game.board.get_mut(target).unwrap() = c6_sim::model::Plot {
+    *sim.game.board.get_mut(target).unwrap() = Plot {
         owner: Some(actor),
         terrain: Terrain::Desert,
         ..Default::default()

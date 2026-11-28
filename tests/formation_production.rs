@@ -37,17 +37,7 @@ fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
     .unwrap();
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     let a = s.game.active_player;
-    let found = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(a, found).unwrap();
+    crate::founding::found_first_city(&mut s, a);
     let city = s.game.players.get(a).unwrap().cities[0];
     let center = s.game.cities.get(city).unwrap().plot;
     for plot in std::iter::once(center).chain(s.game.board.neighbors(center)) {

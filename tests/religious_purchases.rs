@@ -37,17 +37,7 @@ fn fixture() -> Fixture {
     p.civilization = "rome".into();
     p.leader = "trajan".into();
     let mut sim = Simulator::new(rules, game).unwrap();
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, found).unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     let city = sim.game.players.get(actor).unwrap().cities[0];
     let c = sim.game.cities.get(city).unwrap();
     let center = c.plot;

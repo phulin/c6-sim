@@ -1,3 +1,5 @@
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../support/owner_activation.rs"]
 mod owner_activation;
 

@@ -1,12 +1,10 @@
+use crate::trade_fixture::{insert_city, two_city_trade};
 use c6_sim::model::{DistrictKind, WonderKind};
-#[path = "support/policy_configuration.rs"]
-mod configuration_fixture;
 use c6_sim::{
     Command as EngineCommand, Simulator,
     content::stock_ruleset,
     engine::{self, Currency},
     environment::{Age, Dedication},
-    hex::Board,
     ids::*,
     model::*,
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
@@ -18,93 +16,10 @@ use c6_sim::{
     trade::{self, Command},
 };
 fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
-    let mut rules = stock_ruleset();
-    let mut g = new_game(
-        &rules,
-        GameConfig {
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    for (_, player) in g.players.iter_mut() {
-        player.known_cliff_edges.clear();
-    }
-    g.board = Board::new(width, 1, false, Plot::default());
-    g.units = Default::default();
-    g.cities = Default::default();
-    g.districts = Default::default();
-    g.trade_routes = Default::default();
-    g.systems.trade = Default::default();
-    g.systems.geography = Default::default();
-    g.systems.environment = Default::default();
-    g.systems.civilization = Default::default();
-    for (id, p) in g.players.iter_mut() {
-        p.units.clear();
-        p.known_plots.clear();
-        p.cities.clear();
-        p.capital = None;
-        p.visible = g.board.ids().collect();
-        p.discovered = (*p.visible).clone();
-        if p.kind == PlayerKind::Major {
-            p.civilization = "america".into();
-            p.leader = "teddy_roosevelt".into();
-            p.civics.insert("foreign_trade".into());
-            p.met.insert(PlayerId(1 - id.0));
-        }
-    }
-    let a = city(&mut g, PlayerId(0), PlotId(0));
-    let b = city(&mut g, PlayerId(0), PlotId(width - 1));
-    let u = g.units.insert(Unit {
-        owner: PlayerId(0),
-        kind: "trader".into(),
-        plot: PlotId(0),
-        hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(2),
-        ..Default::default()
-    });
-    g.players.get_mut(PlayerId(0)).unwrap().units.push(u);
-    configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(0));
-    configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(1));
-    for (_, p) in g.players.iter_mut() {
-        p.visible = g.board.ids().collect();
-        p.discovered = (*p.visible).clone();
-    }
-    (rules, g, a, b, u)
+    two_city_trade(width, 1, 0, Some(false))
 }
 fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
-    let id = g.cities.insert(City {
-        owner,
-        founder: owner,
-        plot,
-        population: 1,
-        hp: 200,
-        loyalty: 100,
-        naval_access: Some(false),
-        territory: [plot].into(),
-        ..Default::default()
-    });
-    let capital = g.players.get(owner).unwrap().capital.is_none();
-    let center = g.districts.insert(District {
-        city: id,
-        kind: DistrictKind::CityCenter,
-        plot,
-        ..Default::default()
-    });
-    let c = g.cities.get_mut(id).unwrap();
-    c.districts.push(center);
-    g.board.get_mut(plot).unwrap().city = Some(id);
-    g.board.get_mut(plot).unwrap().district = Some(center);
-    g.board.get_mut(plot).unwrap().owner = Some(owner);
-    let p = g.players.get_mut(owner).unwrap();
-    p.cities.push(id);
-    if capital {
-        p.capital = Some(id);
-    }
-    id
+    insert_city(g, owner, plot, Some(false))
 }
 
 fn capacity(r: &Ruleset, g: &Game) -> usize {

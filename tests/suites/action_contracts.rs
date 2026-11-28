@@ -7,6 +7,8 @@
 mod action_spaces;
 #[path = "../completion_integration.rs"]
 mod completion_integration;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../founding_action_contract.rs"]
 mod founding_action_contract;
 #[path = "../movement_action_contract.rs"]

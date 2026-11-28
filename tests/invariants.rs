@@ -1,4 +1,6 @@
 //! Cross-module invariants over real command execution, rather than formula copies.
+#[path = "support/founding.rs"]
+mod founding;
 use c6_sim::action_space::resolves;
 use c6_sim::{
     engine::{Command, Error, Simulator},
@@ -114,20 +116,7 @@ fn check(game: &Game) {
 fn rejected_commands_leave_all_state_and_rng_unchanged() {
     let mut sim = simulator(1);
     let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .unwrap();
-    sim.execute(
-        actor,
-        Command::FoundCity {
-            settler: found.settler,
-            name: found.suggested_name,
-        },
-    )
-    .unwrap();
+    crate::founding::found_first_city(&mut sim, actor);
     let before = sim.snapshot_json().unwrap();
     assert!(matches!(
         sim.execute(actor, Command::EndTurn),

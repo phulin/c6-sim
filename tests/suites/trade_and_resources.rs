@@ -10,14 +10,20 @@ use c6_sim::{
     model::{Game, PlayerKind},
 };
 
+#[path = "../support/adjacent_worker.rs"]
+mod adjacent_worker;
 #[path = "../bankruptcy.rs"]
 mod bankruptcy;
 #[path = "../bilateral_trade.rs"]
 mod bilateral_trade;
+#[path = "../support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "../dido_capacity.rs"]
 mod dido_capacity;
 #[path = "../feitoria.rs"]
 mod feitoria;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../luxury_availability.rs"]
 mod luxury_availability;
 #[path = "../monopolies_and_corporations.rs"]
@@ -34,6 +40,8 @@ mod strategic_resource_game_speed;
 mod sukiennice;
 #[path = "../trade_complete.rs"]
 mod trade_complete;
+#[path = "../support/trade_fixture.rs"]
+mod trade_fixture;
 
 fn free_cities(game: &Game) -> PlayerId {
     game.players

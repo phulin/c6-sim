@@ -1,6 +1,5 @@
+use crate::air_fixture::{city_with_walls as city, empty_board, unit_with_charges as unit};
 use c6_sim::model::{DistrictKind, WonderKind};
-#[path = "support/legacy_fortifications.rs"]
-mod legacy_fortifications;
 use c6_sim::{
     Simulator,
     air::{self, Base, Command, Target},
@@ -16,33 +15,10 @@ use c6_sim::{
 fn fixture() -> (Ruleset, Game) {
     let mut r = stock_ruleset();
     air::install_rules(&mut r);
-    let mut g = new_game(
-        &r,
-        GameConfig {
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    g.units = Default::default();
-    g.cities = Default::default();
-    g.districts = Default::default();
-    g.systems.air = Default::default();
+    let mut g = empty_board(&r, 2);
     for (_, p) in g.players.iter_mut() {
-        p.units.clear();
+        p.visible.extend(g.board.ids());
         p.resources.insert("uranium".into(), 100);
-        p.cities.clear();
-        p.visible
-            .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
-    }
-    g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() {
-        player.known_cliff_edges.clear();
-    }
-    for p in &mut g.board.plots {
-        *p = Plot::default();
     }
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     (r, g)
@@ -52,35 +28,6 @@ fn simulator(rules: &Ruleset, game: &Game) -> Simulator {
         rules: rules.clone().into(),
         game: game.clone(),
     }
-}
-fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
-    let id = g.units.insert(Unit {
-        owner: PlayerId(owner),
-        kind: kind.into(),
-        plot: PlotId(plot),
-        hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(10),
-        attacks_remaining: 1,
-        charges: 3,
-        ..Default::default()
-    });
-    g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
-    id
-}
-fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
-    let id = g.cities.insert(City {
-        owner: PlayerId(owner),
-        founder: PlayerId(owner),
-        plot: PlotId(plot),
-        population: 8,
-        hp: 200,
-        ..Default::default()
-    });
-    legacy_fortifications::perimeter(g, id);
-    g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
-    g.board.get_mut(PlotId(plot)).unwrap().city = Some(id);
-    g.board.get_mut(PlotId(plot)).unwrap().owner = Some(PlayerId(owner));
-    id
 }
 fn act(r: &Ruleset, g: &mut Game, c: Command) {
     air::validate(r, g, PlayerId(0), &c).unwrap();

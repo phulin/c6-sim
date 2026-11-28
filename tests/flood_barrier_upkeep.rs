@@ -41,17 +41,7 @@ fn fixture(owner: PlayerId) -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
         prepare_turn(&mut sim, OWNER, None);
         sim.execute(OWNER, Command::EndTurn).unwrap();
     }
-    let found_city = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(owner, found_city).unwrap();
+    crate::founding::found_first_city(&mut sim, owner);
     let city = sim.game.players.get(owner).unwrap().cities[0];
     let state = sim.game.cities.get(city).unwrap();
     let center = state.districts[0];

@@ -1,3 +1,4 @@
+use crate::air_fixture::{empty_board, insert_city, insert_unit};
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints,
@@ -8,38 +9,14 @@ use c6_sim::{
     ids::*,
     model::*,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
 };
 
 fn fixture() -> (Ruleset, Game, UnitId) {
     let r = stock_ruleset();
-    let mut g = new_game(
-        &r,
-        GameConfig {
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    g.units = Default::default();
-    g.cities = Default::default();
-    g.districts = Default::default();
-    g.systems.air = Default::default();
+    let mut g = empty_board(&r, 2);
     for (_, p) in g.players.iter_mut() {
-        p.units.clear();
-        p.cities.clear();
-        p.visible
-            .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
+        p.visible.extend(g.board.ids());
         p.met.extend([PlayerId(0), PlayerId(1)]);
-    }
-    g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() {
-        player.known_cliff_edges.clear();
-    }
-    for plot in &mut g.board.plots {
-        *plot = Plot::default();
     }
     g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
     city(&mut g, 0, 0);
@@ -61,32 +38,10 @@ fn sync(g: &mut Game) {
     }
 }
 fn city(g: &mut Game, owner: u32, plot: u32) -> CityId {
-    let id = g.cities.insert(City {
-        owner: PlayerId(owner),
-        founder: PlayerId(owner),
-        plot: PlotId(plot),
-        hp: 200,
-        population: 4,
-        ..Default::default()
-    });
-    g.players.get_mut(PlayerId(owner)).unwrap().cities.push(id);
-    let tile = g.board.get_mut(PlotId(plot)).unwrap();
-    tile.city = Some(id);
-    tile.owner = Some(PlayerId(owner));
-    id
+    insert_city(g, owner, plot, 4)
 }
 fn unit(g: &mut Game, owner: u32, kind: &str, plot: u32) -> UnitId {
-    let id = g.units.insert(Unit {
-        owner: PlayerId(owner),
-        kind: kind.into(),
-        plot: PlotId(plot),
-        hp: 100,
-        movement: MovementPoints::from_whole(10),
-        attacks_remaining: 1,
-        ..Default::default()
-    });
-    g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
-    id
+    insert_unit(g, owner, kind, plot, 0)
 }
 fn improvement(g: &mut Game, plot: u32, kind: &str) {
     let tile = g.board.get_mut(PlotId(plot)).unwrap();

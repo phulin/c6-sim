@@ -15,6 +15,8 @@ mod engine;
 mod engine_expansion;
 #[path = "../expansion_invariants.rs"]
 mod expansion_invariants;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../npc.rs"]
 mod npc;
 #[path = "../outpost_quests.rs"]

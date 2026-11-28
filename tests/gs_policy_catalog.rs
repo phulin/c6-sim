@@ -49,17 +49,7 @@ fn command(economic: &str) -> Command {
 }
 
 fn found_city(s: &mut Simulator) -> c6_sim::ids::CityId {
-    let found = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(A, found).unwrap();
+    crate::founding::found_first_city(s, A);
     s.game.players.get(A).unwrap().cities[0]
 }
 

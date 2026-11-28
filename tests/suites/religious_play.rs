@@ -5,6 +5,8 @@
 
 #[path = "../dharma.rs"]
 mod dharma;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../lavra_borders.rs"]
 mod lavra_borders;
 #[path = "../mvemba_apostles.rs"]

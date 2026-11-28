@@ -1,7 +1,6 @@
 //! Golden Gate Bridge traversal and lifecycle regressions.
+use crate::{configuration_fixture, flat_owned_city::flat_owned_city};
 use c6_sim::model::{DistrictKind, WonderKind};
-#[path = "support/policy_configuration.rs"]
-mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -13,89 +12,13 @@ use c6_sim::{
     player_view::{ConstructionCategory, ConstructionMethod},
     production, query,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
     visibility,
 };
 use std::sync::Arc;
 
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
-    let rules = Ruleset::stock();
-    let mut sim = Simulator::new(
-        Arc::new(rules.clone()),
-        new_game(
-            &rules,
-            GameConfig {
-                width: 20,
-                height: 14,
-                major_players: 2,
-                city_states: 0,
-                barbarians: false,
-                tribal_villages: false,
-                ..Default::default()
-            },
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .unwrap();
-    let found = Command::FoundCity {
-        settler: found.settler,
-        name: found.suggested_name,
-    };
-    sim.execute(actor, found).unwrap();
-    let city = sim.game.players.get(actor).unwrap().cities[0];
-    // A controlled owned arena preserves entity identities but replaces geography.
-    let center = PlotId(6 * 20 + 8);
-    let old = sim.game.cities.get(city).unwrap().plot;
-    sim.game.board.get_mut(old).unwrap().city = None;
-    sim.game.cities.get_mut(city).unwrap().plot = center;
-    sim.game.board.clear_rivers();
-    sim.game.systems.geography.river_names.clear();
-    sim.game.board.cliff_edges.clear();
-    for (_, player) in sim.game.players.iter_mut() {
-        player.known_cliff_edges.clear();
-    }
-    for p in &mut sim.game.board.plots {
-        *p = Plot {
-            terrain: Terrain::Grassland,
-            ..Default::default()
-        };
-    }
-    sim.game.board.get_mut(center).unwrap().city = Some(city);
-    let center_district = sim
-        .game
-        .cities
-        .get(city)
-        .unwrap()
-        .districts
-        .iter()
-        .copied()
-        .find(|id| sim.game.districts.get(*id).unwrap().kind == DistrictKind::CityCenter)
-        .unwrap();
-    sim.game.districts.get_mut(center_district).unwrap().plot = center;
-    sim.game.board.get_mut(center).unwrap().district = Some(center_district);
-    sim.game.cities.get_mut(city).unwrap().territory.clear();
-    for i in 0..sim.game.board.plots.len() {
-        let p = PlotId(i as u32);
-        if sim.game.board.distance(center, p).is_some_and(|d| d <= 3) {
-            sim.game.cities.get_mut(city).unwrap().territory.insert(p);
-            sim.game.board.get_mut(p).unwrap().owner = Some(actor);
-        }
-    }
-    let player = sim.game.players.get_mut(actor).unwrap();
-    player
-        .technologies
-        .extend(rules.technologies.keys().cloned());
-    player.civics.extend(rules.civics.keys().cloned());
-    player.research = Default::default();
-    player.civic_research = Default::default();
-    c6_sim::city_economy::assign_citizens(&rules, &mut sim.game, city);
+    let (mut sim, actor, city) = flat_owned_city();
+    c6_sim::city_economy::assign_citizens(&sim.rules, &mut sim.game, city);
     configuration_fixture::repair(&mut sim, actor);
     let rules = (*sim.rules).clone();
     visibility::refresh_visibility(&rules, &mut sim.game);

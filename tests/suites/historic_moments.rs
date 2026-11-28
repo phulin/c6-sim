@@ -15,3 +15,5 @@ mod era_score_thresholds;
 mod exploration_historic_moments;
 #[path = "../formation_historic_moments.rs"]
 mod formation_historic_moments;
+#[path = "../support/founding.rs"]
+mod founding;

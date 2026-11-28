@@ -7,6 +7,8 @@
 mod city_policy_modifiers;
 #[path = "../colonial_policies.rs"]
 mod colonial_policies;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../government_anarchy.rs"]
 mod government_anarchy;
 #[path = "../government_plaza_adjacency.rs"]

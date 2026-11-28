@@ -8,6 +8,8 @@ mod fallout_damage;
 mod flood_barrier_upkeep;
 #[path = "../forest_fires.rs"]
 mod forest_fires;
+#[path = "../support/founding.rs"]
+mod founding;
 #[path = "../meteor_showers.rs"]
 mod meteor_showers;
 #[path = "../moving_storms.rs"]

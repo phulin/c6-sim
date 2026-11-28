@@ -1,15 +1,15 @@
 //! Military Engineer work and recruitment through the external-policy contract.
+use crate::adjacent_worker::adjacent_worker;
 use c6_sim::model::DistrictKind;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     civilization::{ContentKind, UniqueContent},
     engine::{Command, Currency, complete_city_production, grant_building},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
-    model::{District, Feature, Improvement, Production, Terrain, Unit},
+    model::{District, Feature, Improvement, Plot, Production, Terrain},
     production::{self, QueueEdit},
     query,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
     tactics::RepairTarget,
     visibility,
 };
@@ -26,74 +26,22 @@ fn fixture_with_worker(
     resource: &str,
     kind: &str,
 ) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
-    let rules = Arc::new(Ruleset::stock());
-    let game = new_game(
-        &rules,
-        GameConfig {
-            width: 20,
-            height: 14,
-            major_players: 2,
-            city_states: 0,
-            barbarians: false,
-            tribal_villages: false,
+    let (mut sim, actor, city, builder, plot) = adjacent_worker(
+        kind,
+        2,
+        Plot {
+            terrain: Terrain::Grassland,
+            resource: Some(resource.into()),
             ..Default::default()
         },
-    )
-    .unwrap();
-    let mut sim = Simulator::new(rules, game).unwrap();
-    let actor = sim.game.active_player;
-    let found = sim
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    sim.execute(actor, found).unwrap();
-    let city = sim.game.players.get(actor).unwrap().cities[0];
-    let center = sim.game.cities.get(city).unwrap().plot;
-    let plot = sim
-        .game
-        .board
-        .neighbors(center)
-        .into_iter()
-        .find(|p| {
-            sim.game
-                .board
-                .get(*p)
-                .is_some_and(|t| t.city.is_none() && t.district.is_none())
-        })
-        .unwrap();
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .territory
-        .insert(plot);
-    let river = sim.game.board.get(plot).unwrap().river;
-    *sim.game.board.get_mut(plot).unwrap() = c6_sim::model::Plot {
-        owner: Some(actor),
-        terrain: Terrain::Grassland,
-        river,
-        resource: Some(resource.into()),
-        ..Default::default()
-    };
-    let builder = sim.game.units.insert(Unit {
-        owner: actor,
-        kind: kind.into(),
-        plot,
-        hp: 100,
-        movement: MovementPoints::from_whole(2),
-        charges: 2,
-        ..Default::default()
-    });
-    let p = sim.game.players.get_mut(actor).unwrap();
-    p.units.push(builder);
+    );
     if let Some(harvest) = sim.rules.resources[resource].harvest.as_ref() {
-        p.technologies.insert(harvest.technology.clone());
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert(harvest.technology.clone());
     }
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     (sim, actor, city, builder, plot)

@@ -123,17 +123,7 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
 fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
     let mut s = sim();
     let actor = s.game.active_player;
-    let found = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(actor, found).unwrap();
+    crate::founding::found_first_city(&mut s, actor);
     let city = s.game.players.get(actor).unwrap().cities[0];
     let plot = *s
         .game
@@ -210,17 +200,7 @@ fn spy_escape_is_a_mandatory_external_decision() {
     let mut s = sim();
     for actor in [PlayerId(0), PlayerId(1)] {
         s.game.active_player = actor;
-        let command = s
-            .player_view()
-            .unwrap()
-            .founding_options()
-            .next()
-            .map(|option| Command::FoundCity {
-                settler: option.settler,
-                name: option.suggested_name,
-            })
-            .unwrap();
-        s.execute(actor, command).unwrap();
+        crate::founding::found_first_city(&mut s, actor);
     }
     let actor = PlayerId(0);
     s.game.active_player = actor;
@@ -406,17 +386,7 @@ fn npcs_cannot_found_colonies_or_obtain_settlers_from_city_production() {
     }
     let mut s = sim();
     let actor = s.game.active_player;
-    let found = s
-        .player_view()
-        .unwrap()
-        .founding_options()
-        .next()
-        .map(|option| Command::FoundCity {
-            settler: option.settler,
-            name: option.suggested_name,
-        })
-        .unwrap();
-    s.execute(actor, found).unwrap();
+    crate::founding::found_first_city(&mut s, actor);
     let city = s.game.players.get(actor).unwrap().cities[0];
     s.game.cities.get_mut(city).unwrap().population = 2;
     s.game
@@ -463,17 +433,7 @@ fn legacy_spy_choices_and_sources_load_without_rng() {
     let mut s = sim();
     for actor in [PlayerId(0), PlayerId(1)] {
         s.game.active_player = actor;
-        let found = s
-            .player_view()
-            .unwrap()
-            .founding_options()
-            .next()
-            .map(|option| Command::FoundCity {
-                settler: option.settler,
-                name: option.suggested_name,
-            })
-            .unwrap();
-        s.execute(actor, found).unwrap();
+        crate::founding::found_first_city(&mut s, actor);
     }
     let actor = PlayerId(0);
     let host = PlayerId(1);
