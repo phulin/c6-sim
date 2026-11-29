@@ -21,6 +21,15 @@ pub(super) fn landmass_sizes(board: &Board) -> Vec<usize> {
     sizes
 }
 
+pub(super) fn saltwater_plots(board: &Board, landmass: &[usize]) -> Vec<bool> {
+    board
+        .plots
+        .iter()
+        .zip(landmass)
+        .map(|(tile, &size)| is_water(tile) && size >= MIN_SALTWATER_PLOTS)
+        .collect()
+}
+
 pub(super) fn cache_area_eligibility(board: &Board, previous_landmass: &[usize]) -> Vec<bool> {
     let kinds: Vec<_> = board
         .plots
@@ -87,17 +96,21 @@ fn for_each_component<K: PartialEq>(board: &Board, kinds: &[K], mut visit: impl 
     }
 }
 
-pub(super) fn generate(board: &mut Board, base_hills: &[bool], eligible_areas: &[bool]) {
+pub(super) fn generate(
+    board: &mut Board,
+    base_hills: &[bool],
+    eligible_areas: &[bool],
+    rivers: &[bool],
+    saltwater: &[bool],
+) {
     // The native river helper checks the fixed Plot 0 first for every candidate.
-    if board.has_river(PlotId(0)) {
+    if rivers.first() == Some(&true) {
         return;
     }
 
-    let water: Vec<_> = board.plots.iter().map(is_water).collect();
-    let landmass = landmass_sizes(board);
     let geometry = board.geometry();
     for (_, _, index) in super::columns(board.width as usize, board.height as usize) {
-        if !base_hills[index] || water[index] || !eligible_areas[index] {
+        if !base_hills[index] || !eligible_areas[index] || is_water(&board.plots[index]) {
             continue;
         }
         let plot = PlotId(index as u32);
@@ -106,14 +119,17 @@ pub(super) fn generate(board: &mut Board, base_hills: &[bool], eligible_areas: &
             .into_iter()
             .filter_map(|direction| geometry.id_at(hex.neighbor(direction)));
         if neighbors.clone().any(|neighbor| {
-            board.plots[neighbor.index()].feature == Some(Feature::Ice) || board.has_river(neighbor)
-        }) || !neighbors.clone().any(|neighbor| {
-            water[neighbor.index()] && landmass[neighbor.index()] >= MIN_SALTWATER_PLOTS
-        }) {
+            board.plots[neighbor.index()].feature == Some(Feature::Ice) || rivers[neighbor.index()]
+        }) || !neighbors
+            .clone()
+            .any(|neighbor| saltwater[neighbor.index()])
+        {
             continue;
         }
-        for neighbor in neighbors.filter(|neighbor| water[neighbor.index()]) {
-            board.cliff_edges.insert(edge(plot, neighbor));
+        for neighbor in neighbors {
+            if is_water(&board.plots[neighbor.index()]) {
+                board.cliff_edges.insert(edge(plot, neighbor));
+            }
         }
     }
 }
@@ -126,6 +142,32 @@ mod tests {
         rng::Rng,
         setup::{GameConfig, MapProfile, Rainfall},
     };
+
+    #[test]
+    fn shoreline_saltwater_matches_lake_query_at_size_boundary() {
+        use crate::geography::lake_from_water_knowledge;
+
+        let mut board = Board::new(16, 8, true, Plot::default());
+        let lake = (12..16).chain(0..5).map(|column| PlotId(16 + column));
+        let sea = (0..10).map(|column| PlotId(5 * 16 + column));
+        for plot in lake.chain(sea) {
+            board.plots[plot.index()].terrain = Terrain::Coast;
+        }
+        let sizes = landmass_sizes(&board);
+        let saltwater = saltwater_plots(&board, &sizes);
+        assert_eq!(sizes[16], 9);
+        assert_eq!(sizes[5 * 16], 10);
+        for plot in board.ids() {
+            assert_eq!(
+                saltwater[plot.index()],
+                is_water(&board.plots[plot.index()])
+                    && lake_from_water_knowledge(board.geometry(), plot, |id| {
+                        board.get(id).map(is_water)
+                    }) == Some(false),
+                "{plot:?}"
+            );
+        }
+    }
 
     #[test]
     fn wet_duel_cliff_edges_and_map_rand_match_stock() {
@@ -154,10 +196,24 @@ mod tests {
         let previous_landmass = landmass_sizes(&board);
         super::super::lakes::place_duel_lakes(&mut board, &volcanoes, &mut rng);
         let eligible_areas = cache_area_eligibility(&board, &previous_landmass);
-        super::super::features::generate(&mut board, config.rainfall, &mut rng);
+        let rivers = super::super::river_plots(&board);
+        let saltwater = saltwater_plots(&board, &landmass_sizes(&board));
+        super::super::features::generate(
+            &mut board,
+            config.rainfall,
+            &rivers,
+            &saltwater,
+            &mut rng,
+        );
 
         assert_eq!(rng.state, 0xeee1640c);
-        generate(&mut board, &base_hills, &eligible_areas);
+        generate(
+            &mut board,
+            &base_hills,
+            &eligible_areas,
+            &rivers,
+            &saltwater,
+        );
         assert_eq!(rng.state, 0xeee1640c);
         let bytes = board
             .cliff_edges

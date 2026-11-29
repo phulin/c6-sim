@@ -22,8 +22,9 @@ use crate::{
         wonder_allows_generated_resource,
     },
     hex::{Board, Hex},
-    ids::PlotId,
+    ids::{Id, PlotId},
     model::{MapSize, ResourceKind, Terrain},
+    query::is_water,
     rng::Rng,
     setup::{
         GameConfig, Rainfall, Temperature, WorldAge,
@@ -256,20 +257,43 @@ pub(super) fn generate_shoreline(
     mut region_analysis: Option<RegionAnalysis>,
     rng: &mut Rng,
 ) -> Shoreline {
+    // Lakes cannot carve river plots, and feature placement preserves the
+    // water/land distinction, so these river flags cover all shoreline passes.
+    let rivers = river_plots(board);
     let previous_landmass = cliffs::landmass_sizes(board);
-    if lakes::place(board, volcanoes, large_lake_limit, rng)
-        && let Some(analysis) = &mut region_analysis
-    {
+    let carved_lakes = lakes::place(board, volcanoes, &rivers, large_lake_limit, rng);
+    if carved_lakes && let Some(analysis) = &mut region_analysis {
         analysis.refresh_areas(board);
     }
     let eligible_areas = cliffs::cache_area_eligibility(board, &previous_landmass);
-    let features = features::generate(board, rainfall, rng);
+    let landmass = if carved_lakes {
+        cliffs::landmass_sizes(board)
+    } else {
+        previous_landmass
+    };
+    let saltwater = cliffs::saltwater_plots(board, &landmass);
+    let features = features::generate(board, rainfall, &rivers, &saltwater, rng);
     let map_regions = region_analysis.map(|analysis| analysis.finish(board));
-    cliffs::generate(board, base_hills, &eligible_areas);
+    cliffs::generate(board, base_hills, &eligible_areas, &rivers, &saltwater);
     Shoreline {
         features,
         map_regions,
     }
+}
+
+fn river_plots(board: &Board) -> Vec<bool> {
+    let mut rivers = vec![false; board.plots.len()];
+    for &(a, b) in board.river_edges.iter() {
+        rivers[a.index()] = true;
+        rivers[b.index()] = true;
+    }
+    let geometry = board.geometry();
+    for &edge in board.native_river_flags() {
+        if edge.opposite_in(geometry).is_none() && !is_water(&board.plots[edge.owner.index()]) {
+            rivers[edge.owner.index()] = true;
+        }
+    }
+    rivers
 }
 
 pub(super) fn finish_geography(

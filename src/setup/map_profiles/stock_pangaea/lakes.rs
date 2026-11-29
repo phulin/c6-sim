@@ -1,6 +1,6 @@
 use crate::{
     hex::Board,
-    ids::PlotId,
+    ids::{Id, PlotId},
     model::Terrain,
     query::{is_navigable_water, is_water},
     rng::Rng,
@@ -12,13 +12,15 @@ const LAKE_DIRECTIONS: [usize; 6] = [5, 0, 1, 2, 3, 4];
 #[cfg(test)]
 pub(super) fn place_duel_lakes(board: &mut Board, volcanoes: &[PlotId], rng: &mut Rng) {
     // Pangaea rounds 1.5 times the map size's continent count up. Duel has one continent.
-    place(board, volcanoes, 2, rng);
+    let rivers = super::river_plots(board);
+    place(board, volcanoes, &rivers, 2, rng);
 }
 
 /// Carve inland lakes after rivers and before features and natural wonders.
-pub(in crate::setup::map_profiles) fn place(
+pub(super) fn place(
     board: &mut Board,
     volcanoes: &[PlotId],
+    rivers: &[bool],
     large_lake_limit: usize,
     rng: &mut Rng,
 ) -> bool {
@@ -26,31 +28,37 @@ pub(in crate::setup::map_profiles) fn place(
     let mut placed = false;
     for index in 0..board.plots.len() {
         let origin = PlotId(index as u32);
-        if !eligible(board, volcanoes, origin) || rng.native_below(40) != 0 {
+        if !eligible(board, volcanoes, rivers, origin) || rng.native_below(40) != 0 {
             continue;
         }
         placed = true;
 
-        let mut expansion = Vec::new();
+        let mut expansion = [origin; LAKE_DIRECTIONS.len()];
+        let mut expanded = 0;
         if large_lakes < large_lake_limit {
             let hex = board.hex(origin).unwrap();
             for direction in LAKE_DIRECTIONS {
                 let Some(neighbor) = board.id_at(hex.neighbor(direction)) else {
                     continue;
                 };
-                if eligible(board, volcanoes, neighbor)
-                    && rng.native_below(4 + expansion.len() as u16) < 3
+                if eligible(board, volcanoes, rivers, neighbor)
+                    && rng.native_below(4 + expanded as u16) < 3
                 {
-                    expansion.push(neighbor);
+                    expansion[expanded] = neighbor;
+                    expanded += 1;
                 }
             }
-            if expansion.len() >= 3 {
+            if expanded >= 3 {
                 large_lakes += 1;
             }
         }
 
         // All expansion candidates use the terrain from before this lake.
-        for plot in expansion.into_iter().chain(std::iter::once(origin)) {
+        for plot in expansion
+            .into_iter()
+            .take(expanded)
+            .chain(std::iter::once(origin))
+        {
             let tile = board.get_mut(plot).unwrap();
             tile.terrain = Terrain::Coast;
             tile.hills = false;
@@ -59,14 +67,14 @@ pub(in crate::setup::map_profiles) fn place(
     placed
 }
 
-fn eligible(board: &Board, volcanoes: &[PlotId], plot: PlotId) -> bool {
-    !is_water(board.get(plot).unwrap()) && !volcanoes.contains(&plot) && !board.has_river(plot) && {
+fn eligible(board: &Board, volcanoes: &[PlotId], rivers: &[bool], plot: PlotId) -> bool {
+    !is_water(board.get(plot).unwrap()) && !volcanoes.contains(&plot) && !rivers[plot.index()] && {
         let mut neighbors = [PlotId(0); 6];
         board
             .neighbors_into(plot, &mut neighbors)
             .iter()
             .all(|&neighbor| {
-                !is_navigable_water(board.get(neighbor).unwrap()) && !board.has_river(neighbor)
+                !is_navigable_water(board.get(neighbor).unwrap()) && !rivers[neighbor.index()]
             })
     }
 }
@@ -77,8 +85,43 @@ mod tests {
         MapOptions, generate_base_terrain, place_duel_volcanoes, rivers, stamp_duel_continent,
     };
     use super::*;
-    use crate::{geography::lake_from_water_knowledge, ids::Id, model::Plot, setup::GameConfig};
+    use crate::{geography::lake_from_water_knowledge, model::Plot, setup::GameConfig};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn shoreline_river_flags_match_shared_and_native_edges() {
+        use crate::{
+            hex::{OwnedRiverEdge, RiverFlow, RiverSide},
+            ids::RiverId,
+        };
+
+        let mut board = Board::new(8, 6, true, Plot::default());
+        let land_border = PlotId(40);
+        let water_border = PlotId(41);
+        let water_outlet = PlotId(12);
+        board.plots[water_border.index()].terrain = Terrain::Coast;
+        board.plots[water_outlet.index()].terrain = Terrain::Coast;
+        assert!(board.set_river(PlotId(7), PlotId(0), true));
+        for (owner, side) in [
+            (land_border, RiverSide::Southeast),
+            (water_border, RiverSide::Southwest),
+            (PlotId(11), RiverSide::East),
+        ] {
+            board.register_native_river_edge(
+                OwnedRiverEdge { owner, side },
+                RiverFlow::South,
+                RiverId(0),
+            );
+        }
+
+        let rivers = super::super::river_plots(&board);
+        assert!(rivers[land_border.index()]);
+        assert!(!rivers[water_border.index()]);
+        assert!(!rivers[water_outlet.index()]);
+        for plot in board.ids() {
+            assert_eq!(rivers[plot.index()], board.has_river(plot), "{plot:?}");
+        }
+    }
 
     #[test]
     fn duel_lake_draw_checkpoint_matches_stock() {

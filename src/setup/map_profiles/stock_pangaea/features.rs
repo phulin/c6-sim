@@ -2,9 +2,8 @@ use super::GeneratedFeatures;
 use std::collections::BTreeMap;
 
 use crate::{
-    geography::lake_from_water_knowledge,
     hex::Board,
-    ids::PlotId,
+    ids::{Id, PlotId},
     model::{Feature, Terrain},
     query::{is_navigable_water, is_passable_land, is_water},
     rng::Rng,
@@ -17,7 +16,13 @@ const ICE_PERCENT: u32 = 15;
 const PERMANENT_ICE_PERCENT: u32 = 15;
 const TEMPORARY_ICE_PERCENT_BY_PHASE: [u32; 7] = [10, 10, 10, 10, 15, 15, 15];
 
-pub(super) fn generate(board: &mut Board, rainfall: Rainfall, rng: &mut Rng) -> GeneratedFeatures {
+pub(super) fn generate(
+    board: &mut Board,
+    rainfall: Rainfall,
+    rivers: &[bool],
+    saltwater: &[bool],
+    rng: &mut Rng,
+) -> GeneratedFeatures {
     let rainfall = match rainfall {
         Rainfall::Random => {
             [Rainfall::Arid, Rainfall::Standard, Rainfall::Wet][rng.native_below(3) as usize]
@@ -25,8 +30,8 @@ pub(super) fn generate(board: &mut Board, rainfall: Rainfall, rng: &mut Rng) -> 
         rainfall => rainfall,
     };
     super::floodplains::generate(board);
-    let ice_melt_phases = place_ice(board, || rng.native_below(100));
-    let eligible_land = place_reef_and_vegetation(board, rainfall, rng);
+    let ice_melt_phases = place_ice(board, saltwater, || rng.native_below(100));
+    let eligible_land = place_reef_and_vegetation(board, rainfall, rivers, saltwater, rng);
     GeneratedFeatures {
         ice_melt_phases,
         rainfall,
@@ -34,15 +39,8 @@ pub(super) fn generate(board: &mut Board, rainfall: Rainfall, rng: &mut Rng) -> 
     }
 }
 
-fn is_lake(board: &Board, plot: PlotId) -> bool {
-    lake_from_water_knowledge(board.geometry(), plot, |id| {
-        Some(is_water(board.get(id).unwrap()))
-    }) == Some(true)
-}
-
-fn ice_eligible(board: &Board, plot: PlotId) -> bool {
-    let tile = board.get(plot).unwrap();
-    tile.feature.is_none() && is_water(tile) && !is_lake(board, plot)
+fn ice_eligible(board: &Board, saltwater: &[bool], plot: PlotId) -> bool {
+    saltwater[plot.index()] && board.plots[plot.index()].feature.is_none()
 }
 
 fn adjacent_land(board: &Board, plot: PlotId) -> bool {
@@ -53,12 +51,16 @@ fn adjacent_land(board: &Board, plot: PlotId) -> bool {
         .any(|&neighbor| !is_water(board.get(neighbor).unwrap()))
 }
 
-fn place_ice(board: &mut Board, mut roll: impl FnMut() -> u32) -> BTreeMap<PlotId, u8> {
+fn place_ice(
+    board: &mut Board,
+    saltwater: &[bool],
+    mut roll: impl FnMut() -> u32,
+) -> BTreeMap<PlotId, u8> {
     let grid_size = board.plots.len() as u32;
     let polar_candidates: Vec<_> = (0..board.width)
         .chain((grid_size - board.width)..grid_size)
         .map(PlotId)
-        .filter(|&plot| ice_eligible(board, plot) && !adjacent_land(board, plot))
+        .filter(|&plot| ice_eligible(board, saltwater, plot) && !adjacent_land(board, plot))
         .collect();
     let permanent_chance = ice_chance(grid_size, PERMANENT_ICE_PERCENT, polar_candidates.len());
     for plot in polar_candidates {
@@ -68,18 +70,20 @@ fn place_ice(board: &mut Board, mut roll: impl FnMut() -> u32) -> BTreeMap<PlotI
     }
 
     let mut melt_phases = BTreeMap::new();
+    let mut candidates = Vec::new();
     for (index, percent) in TEMPORARY_ICE_PERCENT_BY_PHASE.into_iter().enumerate().rev() {
         let phase = index as u8 + 1;
-        let candidates: Vec<_> = board
-            .ids()
-            .filter(|&plot| ice_eligible(board, plot))
-            .filter_map(|plot| {
-                let adjacent_ice = adjacent_feature_count(board, plot, Feature::Ice);
-                (adjacent_ice > 0).then(|| (plot, adjacent_ice, adjacent_land(board, plot)))
-            })
-            .collect();
+        candidates.extend(
+            board
+                .ids()
+                .filter(|&plot| ice_eligible(board, saltwater, plot))
+                .filter_map(|plot| {
+                    let adjacent_ice = adjacent_feature_count(board, plot, Feature::Ice);
+                    (adjacent_ice > 0).then(|| (plot, adjacent_ice, adjacent_land(board, plot)))
+                }),
+        );
         let base_chance = ice_chance(grid_size, percent, candidates.len());
-        for (plot, adjacent_ice, adjacent_to_land) in candidates {
+        for (plot, adjacent_ice, adjacent_to_land) in candidates.drain(..) {
             let mut chance = base_chance + 10.0 * adjacent_ice as f64;
             if adjacent_to_land {
                 chance /= 5.0;
@@ -130,7 +134,13 @@ struct FeatureCounts {
     reef_placed: usize,
 }
 
-fn place_reef_and_vegetation(board: &mut Board, rainfall: Rainfall, rng: &mut Rng) -> usize {
+fn place_reef_and_vegetation(
+    board: &mut Board,
+    rainfall: Rainfall,
+    rivers: &[bool],
+    saltwater: &[bool],
+    rng: &mut Rng,
+) -> usize {
     let mut counts = FeatureCounts::default();
     let limits = FeatureLimits::from_rainfall(rainfall);
     for index in 0..board.plots.len() {
@@ -139,8 +149,8 @@ fn place_reef_and_vegetation(board: &mut Board, rainfall: Rainfall, rng: &mut Rn
             continue;
         }
         let plot = PlotId(index as u32);
-        if is_navigable_water(tile) {
-            place_reef(board, plot, &mut counts, rng);
+        if saltwater[index] && is_navigable_water(tile) {
+            place_reef(board, plot, rivers, &mut counts, rng);
         } else if is_passable_land(tile) {
             place_vegetation(board, plot, &limits, &mut counts, rng);
         }
@@ -214,13 +224,19 @@ fn place_vegetation(
     }
 }
 
-fn place_reef(board: &mut Board, plot: PlotId, counts: &mut FeatureCounts, rng: &mut Rng) {
+fn place_reef(
+    board: &mut Board,
+    plot: PlotId,
+    rivers: &[bool],
+    counts: &mut FeatureCounts,
+    rng: &mut Rng,
+) {
     let row = plot.0 / board.width;
     let equator = f64::from(board.height) / 2.0;
     let distance = (equator - f64::from(row)).abs();
     if board.get(plot).unwrap().terrain != Terrain::Coast
         || distance / equator >= 0.78 * 0.9
-        || board.has_river(plot)
+        || rivers[plot.index()]
     {
         return;
     }
@@ -228,8 +244,7 @@ fn place_reef(board: &mut Board, plot: PlotId, counts: &mut FeatureCounts, rng: 
     if board
         .neighbors_into(plot, &mut neighbors)
         .iter()
-        .any(|&neighbor| board.has_river(neighbor))
-        || is_lake(board, plot)
+        .any(|&neighbor| rivers[neighbor.index()])
     {
         return;
     }
@@ -292,8 +307,13 @@ mod tests {
         floodplains::generate(&mut board);
         assert_eq!(rng.state, 0xab7b6aff, "after Floodplains");
 
+        let rivers = super::super::river_plots(&board);
+        let saltwater = super::super::cliffs::saltwater_plots(
+            &board,
+            &super::super::cliffs::landmass_sizes(&board),
+        );
         let mut ice_draws = 0;
-        let melt_phases = place_ice(&mut board, || {
+        let melt_phases = place_ice(&mut board, &saltwater, || {
             ice_draws += 1;
             rng.native_below(100)
         });
@@ -322,7 +342,7 @@ mod tests {
         );
         assert_eq!(count(&board, Feature::Ice) - melt_phases.len(), 25);
 
-        place_reef_and_vegetation(&mut board, config.rainfall, &mut rng);
+        place_reef_and_vegetation(&mut board, config.rainfall, &rivers, &saltwater, &mut rng);
         let counts = [
             Feature::Reef,
             Feature::Marsh,

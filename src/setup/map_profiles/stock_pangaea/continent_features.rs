@@ -143,8 +143,8 @@ fn place_fissures(
 #[cfg(test)]
 mod tests {
     use super::super::{
-        MapOptions, features, floodplains, generate, generate_base_terrain_with_biomes, lakes,
-        natural_wonders, place_duel_volcanoes, rivers, stamp_duel_continent,
+        MapOptions, floodplains, generate, generate_base_terrain_with_biomes, generate_shoreline,
+        lakes, natural_wonders, place_duel_volcanoes, rivers, stamp_duel_continent,
     };
     use super::*;
     use crate::{
@@ -172,10 +172,8 @@ mod tests {
         let continent = stamp_duel_continent(&board, &mut rng);
         let volcanoes = place_duel_volcanoes(&board, &land, options.world_age, &mut rng);
         rivers::generate(&mut board, &mut rng);
-        let previous_landmass = cliffs::landmass_sizes(&board);
-        lakes::place_duel_lakes(&mut board, &volcanoes, &mut rng);
-        let eligible_areas = cliffs::cache_area_eligibility(&board, &previous_landmass);
         let mut before_vegetation = board.clone();
+        lakes::place_duel_lakes(&mut before_vegetation, &volcanoes, &mut rng.clone());
         floodplains::generate(&mut before_vegetation);
         let eligible_land = before_vegetation
             .plots
@@ -183,10 +181,18 @@ mod tests {
             .filter(|tile| is_passable_land(tile) && tile.feature.is_none())
             .count();
 
-        let features = features::generate(&mut board, config.rainfall, &mut rng);
+        let features = generate_shoreline(
+            &mut board,
+            &base_hills,
+            &volcanoes,
+            2,
+            config.rainfall,
+            None,
+            &mut rng,
+        )
+        .features;
         assert_eq!(features.eligible_land, eligible_land);
         assert_eq!(features.rainfall, Rainfall::Wet);
-        cliffs::generate(&mut board, &base_hills, &eligible_areas);
         let wonders = natural_wonders::place(&mut board, &biomes, &volcanoes, None, 2, &mut rng);
         assert_eq!(continent.id, ContinentId(27));
         assert_eq!(rng.state, 0x1edd7f83);

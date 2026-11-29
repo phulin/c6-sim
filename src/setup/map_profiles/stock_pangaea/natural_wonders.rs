@@ -667,8 +667,8 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::super::{
-        MapOptions, cliffs, features, generate_base_terrain_with_biomes, lakes,
-        place_duel_volcanoes, rivers, stamp_duel_continent,
+        MapOptions, generate_base_terrain_with_biomes, generate_shoreline, place_duel_volcanoes,
+        rivers, stamp_duel_continent,
     };
     use super::*;
     use crate::{
@@ -887,11 +887,15 @@ mod tests {
         stamp_duel_continent(&board, &mut rng);
         let volcanoes = place_duel_volcanoes(&board, &land, options.world_age, &mut rng);
         rivers::generate(&mut board, &mut rng);
-        let previous_landmass = cliffs::landmass_sizes(&board);
-        lakes::place_duel_lakes(&mut board, &volcanoes, &mut rng);
-        let eligible_areas = cliffs::cache_area_eligibility(&board, &previous_landmass);
-        features::generate(&mut board, config.rainfall, &mut rng);
-        cliffs::generate(&mut board, &base_hills, &eligible_areas);
+        generate_shoreline(
+            &mut board,
+            &base_hills,
+            &volcanoes,
+            2,
+            config.rainfall,
+            None,
+            &mut rng,
+        );
         assert_eq!(rng.state, 0xeee1640c);
 
         let map = eligibility(&board, &biomes, &volcanoes, &[]);
