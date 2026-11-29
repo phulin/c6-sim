@@ -277,8 +277,14 @@ pub(crate) fn record_captive(_rules: &Ruleset, game: &mut Game, captor: UnitId, 
 
 pub(crate) enum CampMissionValidation {
     Full,
-    /// A settled managed publication. The lifecycle hooks maintain mission homes and owners.
+    /// An exclusive session after its first full publication.
     Scoped,
+}
+
+pub(crate) fn unlink_camp_unit(game: &mut Game, unit: UnitId) {
+    if let Some(mission) = game.systems.npc.units.remove(&unit) {
+        game.bookkeeping.dirty_outposts.insert(mission.home);
+    }
 }
 
 pub(crate) fn reconcile(game: &mut Game) {
@@ -289,6 +295,7 @@ pub(crate) fn reconcile_with_mission_validation(
     game: &mut Game,
     validation: CampMissionValidation,
 ) {
+    let dirty = std::mem::take(&mut game.bookkeeping.dirty_outposts);
     if matches!(validation, CampMissionValidation::Full) {
         game.systems.npc.units.retain(|id, mission| {
             game.world.camps.contains_key(&mission.home)
@@ -302,39 +309,62 @@ pub(crate) fn reconcile_with_mission_validation(
         for id in invalid {
             game.systems.npc.free_city_defenders.remove(&id);
         }
-    }
-    let missions = &game.systems.npc.units;
-    let mut camps = std::mem::take(&mut game.world.camps);
-    let mut invalid = Vec::new();
-    for (&home, camp) in &mut camps {
-        if game.board.get(home).is_none_or(|tile| {
-            !crate::query::is_passable_land(tile) || tile.owner.is_some() || tile.city.is_some()
-        }) || crate::geography::natural_wonder_at(game, home).is_some()
-        {
-            invalid.push(home);
-            continue;
+        let missions = &game.systems.npc.units;
+        let mut camps = std::mem::take(&mut game.world.camps);
+        let mut invalid = Vec::new();
+        for (&home, camp) in &mut camps {
+            if valid_camp_site(game, home) {
+                reconcile_camp(camp, home, missions);
+            } else {
+                invalid.push(home);
+            }
         }
-        if let Some(state) = &mut camp.stock_reinforcements {
-            state.recruited_scouts.retain(|unit| {
-                missions
-                    .get(unit)
-                    .is_some_and(|mission| mission.home == home)
-            });
+        game.world.camps = camps;
+        for home in invalid {
+            remove_camp(game, home);
         }
-        camp.stock_operations.reconcile(home, missions);
-        camp.scouting.reconcile(home, missions);
-    }
-    game.world.camps = camps;
-    // Removing a camp only releases its own missions. Valid camps' references
-    // were checked against assignments matching their respective homes.
-    for home in invalid {
-        remove_camp(game, home);
+    } else {
+        // Camp placement checks the site. Founding, border growth and terrain
+        // loss remove affected camps at the source. Ownership changes that
+        // defer removal and changes to assigned units mark the affected camp.
+        for home in dirty {
+            if !game.world.camps.contains_key(&home) {
+                continue;
+            }
+            if valid_camp_site(game, home) {
+                reconcile_camp(
+                    game.world.camps.get_mut(&home).unwrap(),
+                    home,
+                    &game.systems.npc.units,
+                );
+            } else {
+                remove_camp(game, home);
+            }
+        }
     }
     let npc = &mut game.systems.npc;
     npc.scout_birth_sight
         .retain(|unit, _| npc.units.contains_key(unit));
     city_state_defense::reconcile(game);
     city_state_assault::reconcile(game);
+}
+
+fn valid_camp_site(game: &Game, home: PlotId) -> bool {
+    game.board.get(home).is_some_and(|tile| {
+        crate::query::is_passable_land(tile) && tile.owner.is_none() && tile.city.is_none()
+    }) && crate::geography::natural_wonder_at(game, home).is_none()
+}
+
+fn reconcile_camp(camp: &mut Camp, home: PlotId, missions: &BTreeMap<UnitId, CampUnit>) {
+    if let Some(state) = &mut camp.stock_reinforcements {
+        state.recruited_scouts.retain(|unit| {
+            missions
+                .get(unit)
+                .is_some_and(|mission| mission.home == home)
+        });
+    }
+    camp.stock_operations.reconcile(home, missions);
+    camp.scouting.reconcile(home, missions);
 }
 
 pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
@@ -494,12 +524,37 @@ mod tests {
                 role: Role::Guardian,
             },
         );
+        game.systems.npc.free_city_defenders.insert(dead, CityId(0));
         let mut simulation = Simulator { rules, game };
         let mut session = simulation.decision_session();
 
         session.execute(actor, Command::SkipUnit { unit }).unwrap();
 
         assert!(!session.game().systems.npc.units.contains_key(&dead));
+        assert!(session.game().systems.npc.free_city_defenders.is_empty());
+    }
+
+    #[test]
+    fn direct_plot_claim_removes_the_outpost_at_reconciliation() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let home = PlotId(0);
+        *game.board.get_mut(home).unwrap() = Plot::default();
+        game.systems.geography.wonders.clear();
+        game.world.camps.clear();
+        game.systems.npc = State::default();
+        game.world.camps.insert(home, Camp::default());
+        let owner = game.active_player;
+
+        crate::lifecycle::set_plot_owner(&mut game, home, Some(owner));
+        assert!(game.world.camps.contains_key(&home));
+        let mut full = game.clone();
+        reconcile(&mut full);
+        reconcile_with_mission_validation(&mut game, CampMissionValidation::Scoped);
+
+        assert!(game.world.camps.is_empty());
+        assert_eq!(game.world.camps, full.world.camps);
+        assert_eq!(game.systems.npc.camp_history, full.systems.npc.camp_history);
     }
 
     #[test]

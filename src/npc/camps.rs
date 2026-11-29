@@ -1112,6 +1112,10 @@ fn advance_stock_recruitment(rules: &Ruleset, game: &mut Game, home: PlotId) {
     for (id, _) in selected.into_iter().flatten() {
         let mission = game.systems.npc.units.get_mut(&id).unwrap();
         let original = if matches!(mission.role, Role::Scout { .. }) {
+            if matches!(mission.role, Role::Scout { report: Some(_) }) {
+                // A Scout can be recruited before its return mission is selected.
+                game.bookkeeping.dirty_outposts.insert(home);
+            }
             state.recruited_scouts.insert(id);
             Role::Scout { report: None }
         } else {

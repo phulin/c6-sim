@@ -272,7 +272,7 @@ fn remove_unit_core(
     game.systems.civilization.units.remove(&unit);
     game.systems.geography.unit_gifts.remove(&unit);
     game.systems.geography.fjord_visits.remove(&unit);
-    game.systems.npc.units.remove(&unit);
+    crate::npc::unlink_camp_unit(game, unit);
     game.systems.npc.captives.remove(&unit);
     game.systems
         .ordinary_content
@@ -488,7 +488,7 @@ pub(crate) fn transfer_unit(
         player.units.sort();
     }
     if player.kind != PlayerKind::Barbarian {
-        game.systems.npc.units.remove(&unit);
+        crate::npc::unlink_camp_unit(game, unit);
         game.systems.npc.captives.remove(&unit);
     }
     game.systems.npc.free_city_defenders.remove(&unit);
@@ -1305,6 +1305,10 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
         && game.cities.get(city).is_some_and(|city| city.plot == plot)
     {
         crate::canals::rebuild_city_access(game, city);
+    }
+    if owner.is_some() && game.world.camps.contains_key(&plot) {
+        // Direct annexation can leave the outpost until entity reconciliation.
+        game.bookkeeping.dirty_outposts.insert(plot);
     }
     crate::resources::note_luxury_plot_change(game, plot);
     crate::research_boosts::plot_changed(game, plot);

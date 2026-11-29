@@ -305,13 +305,13 @@ fn reconcile_entities(
         game.world.camps.len(),
     );
     crate::espionage::reconcile(rules, game);
-    if !changes.trusted_tactics {
+    if !changes.trusted_lifecycle {
         crate::tactics::cleanup(game);
     }
-    let mission_validation = if changes.full {
-        crate::npc::CampMissionValidation::Full
-    } else {
+    let mission_validation = if changes.trusted_lifecycle {
         crate::npc::CampMissionValidation::Scoped
+    } else {
+        crate::npc::CampMissionValidation::Full
     };
     crate::npc::reconcile_with_mission_validation(game, mission_validation);
     let follower_counts_change = if changes.managed_religion {
@@ -375,7 +375,7 @@ pub(super) struct PublicationChanges {
     followup_full: bool,
     managed_religion: bool,
     managed_exploration: bool,
-    trusted_tactics: bool,
+    trusted_lifecycle: bool,
     moved_units: Vec<UnitId>,
     ordinary_move: Option<UnitId>,
     changed_plot: Option<PlotId>,
@@ -616,8 +616,8 @@ impl PublicationState {
         changes.managed_religion = self.managed;
         changes.managed_exploration = self.managed;
         // After the first publication, the exclusive session's unit and city
-        // lifecycles keep tactical records and escort membership current.
-        changes.trusted_tactics = self.managed && self.full_count != 0;
+        // lifecycles keep tactical records and outpost references current.
+        changes.trusted_lifecycle = self.managed && self.full_count != 0;
         if self.managed && self.full_count == 0 {
             // A Game cloned out of another session may carry its derived cursor.
             game.cities.stop_secondary_changes();

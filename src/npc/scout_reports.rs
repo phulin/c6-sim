@@ -758,25 +758,19 @@ mod tests {
         });
         game.systems.npc.scout_birth_sight = [(displaced, CampKind::Land)].into();
 
-        for validation in [
-            super::super::CampMissionValidation::Scoped,
-            super::super::CampMissionValidation::Full,
-        ] {
-            let mut game = game.clone();
-            super::super::reconcile_with_mission_validation(&mut game, validation);
+        super::super::reconcile(&mut game);
 
-            assert!(!game.world.camps.contains_key(&claimed_home));
-            assert!(!game.systems.npc.units.contains_key(&displaced));
-            assert!(game.systems.npc.scout_birth_sight.is_empty());
-            assert_eq!(game.systems.npc.camp_history, [CAMP, claimed_home]);
-            let camp = &game.world.camps[&CAMP];
-            assert!(camp.scouting.returning.is_none());
-            assert!(camp.scouting.return_tree_ended);
-            let operation = camp.stock_operations.active.as_ref().unwrap();
-            assert_eq!(operation.members, [(live, raid_role)].into());
-            assert_eq!(operation.new_members, [live]);
-            assert_eq!(operation.return_pending, [live]);
-        }
+        assert!(!game.world.camps.contains_key(&claimed_home));
+        assert!(!game.systems.npc.units.contains_key(&displaced));
+        assert!(game.systems.npc.scout_birth_sight.is_empty());
+        assert_eq!(game.systems.npc.camp_history, [CAMP, claimed_home]);
+        let camp = &game.world.camps[&CAMP];
+        assert!(camp.scouting.returning.is_none());
+        assert!(camp.scouting.return_tree_ended);
+        let operation = camp.stock_operations.active.as_ref().unwrap();
+        assert_eq!(operation.members, [(live, raid_role)].into());
+        assert_eq!(operation.new_members, [live]);
+        assert_eq!(operation.return_pending, [live]);
     }
 
     #[test]
@@ -1568,6 +1562,8 @@ mod tests {
         game.board.get_mut(berth).unwrap().terrain = Terrain::Coast;
         let scout = scout(&mut game, owner, UnitKind::Galley, berth);
         let report = CityComponent::for_target(&game, target).unwrap();
+        on_unit_sight(&mut game, scout, owner, PlotId(91));
+        assert_eq!(report_for(&game, CAMP, scout), Some(target));
         camps::start_reported_raid(&rules, &mut game, CAMP, target, report);
         camps::advance_stock_operation(&rules, &mut game, CAMP);
         assert_eq!(
@@ -1576,6 +1572,13 @@ mod tests {
                 target: Some(target)
             }
         );
+        assert!(game.world.camps[&CAMP].scouting.returning.is_some());
+        super::super::reconcile_with_mission_validation(
+            &mut game,
+            super::super::CampMissionValidation::Scoped,
+        );
+        assert!(game.world.camps[&CAMP].scouting.returning.is_none());
+        assert!(game.world.camps[&CAMP].scouting.return_tree_ended);
 
         let attacker = add_unit(&mut game, enemy, UnitKind::Archer, PlotId(72));
         game.units.get_mut(scout).unwrap().hp = 0;
@@ -1587,8 +1590,14 @@ mod tests {
             0
         );
 
-        game.units.remove(scout).unwrap();
-        super::super::reconcile(&mut game);
+        crate::lifecycle::remove_unit(&rules, &mut game, scout);
+        assert!(operation(&game).members.contains_key(&scout));
+        super::super::reconcile_with_mission_validation(
+            &mut game,
+            super::super::CampMissionValidation::Scoped,
+        );
+        assert!(operation(&game).members.is_empty());
+        assert!(operation(&game).new_members.is_empty());
         assert!(
             game.world.camps[&CAMP]
                 .stock_reinforcements
