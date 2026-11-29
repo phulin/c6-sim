@@ -591,8 +591,11 @@ impl Sites {
         rules: &Ruleset,
         game: &Game,
         changes: &mut super::WorldChanges,
-    ) -> BTreeSet<PlotId> {
-        let mut dirty = changes.plots.clone();
+    ) {
+        // The mutation log can contain several writes to the same entity.
+        changes.units.sort_unstable();
+        changes.units.dedup();
+        let dirty = &mut changes.plots;
         for &id in &changes.units {
             let next = game.units.get(id);
             let sample = next.filter(|unit| unit.kind != UnitKind::Spy).map(|unit| {
@@ -686,10 +689,12 @@ impl Sites {
                     .into_iter()
                     .flat_map(|city| &city.districts)
                 {
-                    changes.districts.insert(district);
+                    changes.districts.push(district);
                 }
             }
         }
+        changes.districts.sort_unstable();
+        changes.districts.dedup();
         for &id in &changes.districts {
             let next = game.districts.get(id);
             let previous = self.district_sites.get(&id).copied();
@@ -720,7 +725,6 @@ impl Sites {
                 }
             }
         }
-        dirty
     }
 
     pub(super) fn reconcile_for_publication(&mut self, game: &Game) {

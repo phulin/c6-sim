@@ -545,9 +545,9 @@ pub(crate) fn refresh_visibility_for_changes(
 
 #[derive(Default)]
 struct WorldChanges {
-    units: BTreeSet<UnitId>,
+    units: Vec<UnitId>,
     cities: BTreeSet<CityId>,
-    districts: BTreeSet<DistrictId>,
+    districts: Vec<DistrictId>,
     plots: BTreeSet<PlotId>,
     wonder_plots: BTreeSet<PlotId>,
     cliff_edges: BTreeSet<(PlotId, PlotId)>,
@@ -568,10 +568,17 @@ fn merge_ownership(
     from: BTreeMap<PlayerId, OwnershipChanges>,
 ) {
     for (owner, mut changes) in from {
-        let roster = into.entry(owner).or_default();
-        roster.units.append(&mut changes.units);
-        roster.cities.append(&mut changes.cities);
-        roster.districts.append(&mut changes.districts);
+        match into.entry(owner) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(changes);
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let roster = entry.get_mut();
+                roster.units.append(&mut changes.units);
+                roster.cities.append(&mut changes.cities);
+                roster.districts.append(&mut changes.districts);
+            }
+        }
     }
 }
 
@@ -594,9 +601,9 @@ impl WorldChanges {
         let districts = game.districts.take_changes();
         let plots = game.board.take_plot_changes();
         Some(Self {
-            units: units?.into_iter().collect(),
+            units: units?,
             cities: cities?.into_iter().collect(),
-            districts: districts?.into_iter().collect(),
+            districts: districts?,
             plots: plots?.into_iter().collect(),
             ..Self::default()
         })
@@ -624,7 +631,8 @@ pub(crate) fn publish_incremental(
     }) {
         changes.merge(std::mem::take(&mut sites.pending));
         sites.record_support_changes(rules, game, &mut changes);
-        let dirty = sites.apply_changes(rules, game, &mut changes);
+        sites.apply_changes(rules, game, &mut changes);
+        let dirty = std::mem::take(&mut changes.plots);
         let refresh_all_cliffs = sites.scoped_cliff_changes(&game.board, &mut changes.cliff_edges);
         refresh(
             rules,
@@ -636,7 +644,7 @@ pub(crate) fn publish_incremental(
             &mut sites,
             refresh_all_cliffs,
             resource_reveals,
-            Some(&changes),
+            Some(&mut changes),
         );
     } else {
         sites.reconcile_for_publication(game);
@@ -661,7 +669,7 @@ pub(crate) fn publish_incremental(
             &mut sites,
             refresh_all_cliffs,
             resource_reveals,
-            Some(&changes),
+            Some(&mut changes),
         );
     }
     game.bookkeeping.sight_sites = Some(sites);
@@ -872,7 +880,7 @@ fn refresh(
     sites: &mut intelligence::Sites,
     refresh_all_cliffs: bool,
     resource_reveals: Option<&ResourceRevealRequirements>,
-    world_changes: Option<&WorldChanges>,
+    mut world_changes: Option<&mut WorldChanges>,
 ) {
     let plot_count = game.board.plots.len();
     let mut short_sight = game.bookkeeping.short_sight.take();
@@ -892,23 +900,33 @@ fn refresh(
     };
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     if world_changes.is_some() || sites.tracks_plot_changes && changed_entities.is_some() {
-        let changes = if cached_bases.is_none() {
+        let (all_units, all_cities);
+        let mut moved_sources;
+        let no_cities = BTreeSet::new();
+        let no_plots = BTreeSet::new();
+        let plots = changed_entities.unwrap_or(&no_plots);
+        let changes = if let Some(changes) = world_changes.as_deref() {
             base_sight::Changes {
-                units: game.units.ids().collect(),
-                cities: game.cities.ids().collect(),
-                ..Default::default()
+                units: &changes.units,
+                cities: &changes.cities,
+                plots,
             }
-        } else if let Some(changes) = world_changes {
+        } else if cached_bases.is_none() {
+            all_units = game.units.ids().collect::<Vec<_>>();
+            all_cities = game.cities.ids().collect();
             base_sight::Changes {
-                units: changes.units.clone(),
-                cities: changes.cities.clone(),
-                obstructions: changed_entities.cloned().unwrap_or_default(),
+                units: &all_units,
+                cities: &all_cities,
+                plots: &no_plots,
             }
         } else {
+            moved_sources = moved_units.to_vec();
+            moved_sources.sort_unstable();
+            moved_sources.dedup();
             base_sight::Changes {
-                units: moved_units.iter().copied().collect(),
-                obstructions: changed_entities.cloned().unwrap_or_default(),
-                ..Default::default()
+                units: &moved_sources,
+                cities: &no_cities,
+                plots,
             }
         };
         cached_bases.get_or_insert_with(Default::default).update(
@@ -922,7 +940,7 @@ fn refresh(
     let mut coverage = std::mem::take(&mut game.bookkeeping.sight_coverage);
     // Freeze sharing alongside the base footprints. Reconcile effects caused by
     // first contacts in the next publication, after the current observers finish.
-    let sharing_changes = sharing.reconcile(game, world_changes);
+    let sharing_changes = sharing.reconcile(game, world_changes.as_deref());
     if sharing_changes.roster {
         coverage.retain(|actor| game.players.contains(actor));
     }
@@ -956,7 +974,7 @@ fn refresh(
             targeted,
             changed_owners,
             changed_entities,
-            world_changes,
+            world_changes: world_changes.as_deref(),
             moved_owners: &moved_owners,
             passage,
         },
@@ -1179,6 +1197,12 @@ fn refresh(
     let mut observed_marks = intelligence::ObservedPlotMarks::take(game, plot_count);
     let mut geography_observers = Vec::with_capacity(work.len());
     let mut geography_plots = BTreeMap::<_, BTreeSet<PlotId>>::new();
+    let mut roster_changes = world_changes
+        .as_deref_mut()
+        .map_or_else(BTreeMap::new, |changes| {
+            std::mem::take(&mut changes.new_owners)
+        });
+    let world_changes = world_changes.as_deref();
     let geography_delta = world_changes.filter(|_| changed_entities.is_some());
     let home_sources: BTreeSet<_> = geography_delta
         .into_iter()
@@ -1198,8 +1222,6 @@ fn refresh(
     let mut scoped_plot_knowledge =
         changed_entities.is_some() && !refresh_all_cliffs && sites.tracks_plot_changes;
     let mut contact_plots = BTreeSet::new();
-    let mut roster_changes =
-        world_changes.map_or_else(BTreeMap::new, |changes| changes.new_owners.clone());
     for &actor in &home_sources {
         if game
             .systems
@@ -1602,12 +1624,12 @@ fn refresh(
         if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
             if world_changes.is_some() {
                 if let Some(mut changes) = WorldChanges::take(game) {
-                    let dirty = sites.apply_changes(rules, game, &mut changes);
+                    sites.apply_changes(rules, game, &mut changes);
                     if targeted {
                         route_plots(
                             &mut work,
                             visible_observers.as_ref().unwrap(),
-                            dirty.iter().copied(),
+                            changes.plots.iter().copied(),
                             Some(id),
                         );
                         for (&actor, _) in changes
@@ -1617,10 +1639,9 @@ fn refresh(
                             work.entry(actor).or_default();
                         }
                     } else {
-                        contact_plots.extend(&dirty);
+                        contact_plots.extend(&changes.plots);
                     }
                     merge_ownership(&mut roster_changes, changes.new_owners.clone());
-                    changes.plots.extend(dirty);
                     sites.pending.merge(changes);
                 }
             } else {
@@ -2773,6 +2794,7 @@ mod tests {
             );
         };
         check(&mut game);
+        game.units.relocate(unit, PlotId(30)).unwrap();
         game.units.relocate(unit, PlotId(31)).unwrap();
         game.board.get_mut(PlotId(32)).unwrap().feature = Some(Feature::Woods);
         game.cities

@@ -1,5 +1,6 @@
 //! Independent sight contributions and their overlapping coverage.
 use super::*;
+use std::borrow::Cow;
 
 type Plots = Shared<BTreeSet<PlotId>>;
 
@@ -73,7 +74,7 @@ impl Footprint {
         sight.plots.into_boxed_slice()
     }
 
-    fn affected(self, game: &Game, obstructions: &BTreeSet<PlotId>) -> bool {
+    fn affected(self, game: &Game, obstructions: &[PlotId]) -> bool {
         !matches!(self.source.line, SightLine::Flying)
             && obstructions.iter().any(|&plot| {
                 game.board
@@ -96,11 +97,10 @@ struct CitySource {
     territory: BTreeSet<PlotId>,
 }
 
-#[derive(Default)]
-pub(super) struct Changes {
-    pub(super) units: BTreeSet<UnitId>,
-    pub(super) cities: BTreeSet<CityId>,
-    pub(super) obstructions: BTreeSet<PlotId>,
+pub(super) struct Changes<'a> {
+    pub(super) units: &'a [UnitId],
+    pub(super) cities: &'a BTreeSet<CityId>,
+    pub(super) plots: &'a BTreeSet<PlotId>,
 }
 
 #[derive(Default)]
@@ -110,6 +110,7 @@ pub(super) struct Bases {
     people: BTreeMap<(PlayerId, PlotId), Box<[PlotId]>>,
     owners: OwnerBases,
     obstructions: Vec<u8>,
+    changed_obstructions: Vec<PlotId>,
     detector_changes: BTreeMap<PlayerId, BTreeSet<PlotId>>,
     changed_city_centers: BTreeSet<CityId>,
     changed_unit_footprints: Vec<(PlayerId, UnitId)>,
@@ -397,57 +398,59 @@ impl Bases {
         game: &Game,
         terrain: SightTerrain<'_>,
         carrier_ranges: &BTreeMap<UnitId, u32>,
-        mut changes: Changes,
+        changes: Changes<'_>,
     ) {
         self.detector_changes.clear();
         self.changed_city_centers.clear();
         self.changed_unit_footprints.clear();
         let plot_count = game.board.plots.len();
         self.owners.clear_changes();
+        let obstructions = &mut self.changed_obstructions;
+        obstructions.clear();
         if self.obstructions.is_empty() {
             self.obstructions = game
                 .board
                 .ids()
                 .map(|plot| stock_sight::obstruction_facts(rules, game, terrain.ground, plot))
                 .collect();
-            changes.obstructions.clear();
         } else {
-            changes.obstructions.retain(|&plot| {
+            for &plot in changes.plots {
                 let Some(prior) = self.obstructions.get_mut(plot.index()) else {
-                    return false;
+                    continue;
                 };
                 let next = stock_sight::obstruction_facts(rules, game, terrain.ground, plot);
-                let changed = next != *prior;
-                *prior = next;
-                changed
-            });
+                if next != *prior {
+                    *prior = next;
+                    obstructions.push(plot);
+                }
+            }
         }
-        if !changes.obstructions.is_empty() {
-            changes
-                .units
-                .extend(self.units.iter().filter_map(|(&id, source)| {
-                    source
-                        .footprint
-                        .affected(game, &changes.obstructions)
-                        .then_some(id)
-                }));
-            changes
-                .cities
+        let mut units = Cow::Borrowed(changes.units);
+        let mut cities = Cow::Borrowed(changes.cities);
+        if !obstructions.is_empty() {
+            let units = units.to_mut();
+            units.extend(self.units.iter().filter_map(|(&id, source)| {
+                source.footprint.affected(game, obstructions).then_some(id)
+            }));
+            units.sort_unstable();
+            units.dedup();
+            cities
+                .to_mut()
                 .extend(self.cities.iter().filter_map(|(&id, source)| {
                     source
                         .center
                         .footprint
-                        .affected(game, &changes.obstructions)
+                        .affected(game, obstructions)
                         .then_some(id)
                 }));
         }
-        for id in changes.units {
+        for &id in units.iter() {
             let next = Footprint::unit(rules, game, id, carrier_ranges);
             let reveals_concealed = crate::tactics::reveals_concealed(rules, game, id);
             if self.units.get(&id).is_some_and(|prior| {
                 next == Some((prior.owner, prior.footprint))
                     && reveals_concealed == prior.reveals_concealed
-                    && !prior.footprint.affected(game, &changes.obstructions)
+                    && !prior.footprint.affected(game, obstructions)
             }) {
                 continue;
             }
@@ -477,13 +480,13 @@ impl Bases {
                 self.units.insert(id, source);
             }
         }
-        for id in changes.cities {
+        for &id in cities.iter() {
             let next = game.cities.get(id);
             if let Some(prior) = self.cities.get_mut(&id)
                 && let Some(city) = next
                 && city.owner == prior.center.owner
                 && city.plot == prior.center.footprint.source.plot
-                && !prior.center.footprint.affected(game, &changes.obstructions)
+                && !prior.center.footprint.affected(game, obstructions)
             {
                 if city.territory != prior.territory {
                     self.owners.update(
@@ -541,7 +544,7 @@ impl Bases {
         let people: BTreeSet<_> = crate::culture::all_people_sight_sources(game).collect();
         self.people.retain(|&(owner, plot), plots| {
             let footprint = Footprint::ground(plot, 2);
-            if people.contains(&(owner, plot)) && !footprint.affected(game, &changes.obstructions) {
+            if people.contains(&(owner, plot)) && !footprint.affected(game, obstructions) {
                 return true;
             }
             self.owners
