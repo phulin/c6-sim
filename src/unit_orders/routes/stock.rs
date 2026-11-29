@@ -1,10 +1,11 @@
 //! Stock Move To keeps projected movement and path priority separate.
 use super::{
-    MAX_EXPANDED_STATES, PlannedRoute, PlotCache, Position, RouteSearch, Transit, route_edges,
+    Candidate, MAX_EXPANDED_STATES, Passage, PassageRequest, PlannedRoute, PlotCache, Position,
+    RouteSearch, Transit, route_edges,
 };
 use crate::{
     MovementPoints,
-    hex::HexGeometry,
+    hex::{HexGeometry, MovementNeighbor},
     ids::{PlotId, UnitId},
     model::PlayerKind,
     query::{self, Landing, movement},
@@ -136,25 +137,6 @@ impl<N: Copy + PartialEq> StockOpen<N> {
     }
 }
 
-fn stock_adjacent<'a>(
-    geometry: HexGeometry,
-    plot: PlotId,
-    out: &'a mut [PlotId; 6],
-) -> &'a [PlotId] {
-    let hex = geometry.hex(plot).expect("route plot is on the board");
-    let mut len = 0;
-    for direction in [5, 0, 1, 2, 3, 4] {
-        if let Some(next) = geometry.id_at(hex.neighbor(direction))
-            && next != plot
-            && !out[..len].contains(&next)
-        {
-            out[len] = next;
-            len += 1;
-        }
-    }
-    &out[..len]
-}
-
 const SCORE_SCALE: u64 = 256;
 const MOVEMENT_WEIGHT: u64 = 1_000;
 const OCCUPIED_STOP_PENALTY: u64 = 1_000_000;
@@ -184,6 +166,15 @@ enum Layer {
 struct Key {
     plot: PlotId,
     layer: Layer,
+}
+
+impl Key {
+    fn transit(self) -> Option<Transit> {
+        match self.layer {
+            Layer::Transit(transit) => Some(transit),
+            Layer::Normal | Layer::Partial => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -401,18 +392,29 @@ impl Search<'_, '_> {
 
     fn quote(
         &mut self,
-        layer: Layer,
+        parent: Key,
         departure: Position,
         movement: movement::RouteEdge,
-    ) -> Option<Edge> {
+    ) -> Option<(Edge, Option<Passage>)> {
         self.search.set_position(departure);
-        let (position, landing, cost) = self
-            .search
-            .quote(movement, !matches!(layer, Layer::Transit(_)))?;
+        let transit = parent.transit();
+        let Candidate {
+            position,
+            landing,
+            cost,
+            passage,
+        } = self.search.quote(
+            movement,
+            transit.is_none(),
+            Some(PassageRequest {
+                transit,
+                at_origin: parent == self.origin,
+            }),
+        )?;
         let facts = self.search.facts;
         let rules = self.search.rules;
         let members = &self.search.members;
-        let plot = facts.tile(position.plot)?;
+        let destination = self.search.known_tile(position.plot)?;
         let price = movement::route_price(rules, facts, members, cost)?;
         // The formation, sightings, and endpoint exception are fixed for this search.
         // Its departure embarkation determines which domain Zone of Control uses.
@@ -420,67 +422,72 @@ impl Search<'_, '_> {
             .controlled_plots
             .get_or_insert_with(position.plot, || [None; 8])[departure.embarked as usize]
             .get_or_insert_with(|| {
-                movement::stock_route_controlled(
-                    rules,
-                    facts,
-                    self.search.published,
-                    members,
-                    (position.plot, Some(self.destination)),
-                    None,
-                )
+                self.search
+                    .controlled((position.plot, Some(self.destination)), departure.embarked)
             });
         let occupied = crate::unit_orders::hold_placement::route_plot_full(
             rules,
             facts,
             members,
             position.plot,
-            &self.search.occupants[position.plot],
+            self.search.occupants(position.plot),
         );
-        Some(Edge {
-            movement,
-            position,
-            passing: landing == Landing::PassThrough,
-            occupied,
-            price,
-            shore_transition: cost.route_shore_transition(),
-            slowed,
-            exhausted_cost: if plot.owner == Some(facts.actor()) {
-                6
-            } else {
-                9
+        Some((
+            Edge {
+                movement,
+                position,
+                passing: landing == Landing::PassThrough,
+                occupied,
+                price,
+                shore_transition: cost.route_shore_transition(),
+                slowed,
+                exhausted_cost: if destination.tile.owner == Some(facts.actor()) {
+                    6
+                } else {
+                    9
+                },
+                water_cost: if facts.player_kind() != PlayerKind::Major
+                    && self.search.can_use_tunnels
+                    && destination.movement.water()
+                {
+                    1_000
+                } else {
+                    0
+                },
             },
-            water_cost: if facts.player_kind() != PlayerKind::Major
-                && self.search.can_use_tunnels
-                && crate::query::is_water(plot)
-            {
-                1_000
-            } else {
-                0
-            },
-        })
+            passage,
+        ))
     }
 
-    fn project(&mut self, parent: Key, edge: Edge) -> Option<(Key, Label)> {
+    fn project(
+        &mut self,
+        parent: Key,
+        edge: Edge,
+        passage: Option<Passage>,
+    ) -> Option<(Key, Label)> {
         let label = self.records[parent].label;
-        let parent_passage = match parent.layer {
-            Layer::Transit(budget) => Some(budget),
-            Layer::Normal | Layer::Partial => None,
-        };
-        let (transit, price, ready_from_origin) = if edge.passing || parent_passage.is_some() {
+        let parent_passage = parent.transit();
+        let passage = if passage.is_none() && (edge.passing || parent_passage.is_some()) {
             self.search.set_position(label.position);
-            let passage = self.search.quote_passage(
-                (parent_passage, parent == self.origin),
+            Some(self.search.quote_saved_passage(
+                PassageRequest {
+                    transit: parent_passage,
+                    at_origin: parent == self.origin,
+                },
                 edge.movement,
                 edge.position.embarked,
                 edge.passing,
-            )?;
-            (passage.transit, passage.price, passage.ready)
+            )?)
         } else {
-            (None, edge.price, true)
+            passage
         };
+        let (transit, price, ready_from_origin) = passage
+            .map_or((None, edge.price, true), |passage| {
+                (passage.transit, passage.price, passage.ready)
+            });
         let base_at = |position: Position| {
-            let plot = self.search.facts.tile(position.plot)?;
-            Some(self.base_movement[usize::from(query::is_water(plot))])
+            let tile = self.search.known_tile(position.plot)?;
+            Some(self.base_movement[usize::from(tile.movement.water())])
         };
         let shore_arrival_base = if edge.shore_transition {
             Some(base_at(edge.position)?)
@@ -539,15 +546,17 @@ impl Search<'_, '_> {
     }
 
     fn expand(&mut self, parent: Key) {
-        let mut surrounding = [PlotId(0); 6];
-        let adjacent = stock_adjacent(self.geometry, parent.plot, &mut surrounding);
+        let mut surrounding = [MovementNeighbor::EMPTY; 6];
+        let adjacent = self
+            .geometry
+            .movement_neighbors_into::<true>(parent.plot, &mut surrounding);
         let tunnels = self.search.tunnel_exits(parent.plot);
         for movement in route_edges(adjacent, &tunnels) {
             let departure = self.records[parent].label.position;
-            let Some(edge) = self.quote(parent.layer, departure, movement) else {
+            let Some((edge, passage)) = self.quote(parent, departure, movement) else {
                 continue;
             };
-            let Some((key, label)) = self.project(parent, edge) else {
+            let Some((key, label)) = self.project(parent, edge, passage) else {
                 continue;
             };
             if key.layer == Layer::Normal {
@@ -609,7 +618,7 @@ impl Search<'_, '_> {
                 if previous == Some(edge.position.plot) {
                     continue;
                 }
-                if let Some((key, label)) = self.project(parent, edge)
+                if let Some((key, label)) = self.project(parent, edge, None)
                     && self.relax(key, label, false)
                     && !pending.contains(&key)
                 {

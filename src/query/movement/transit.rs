@@ -1,11 +1,11 @@
 //! Prepare movement through occupied tiles.
 use super::super::attack_ended_movement;
 use super::{
-    Entry, Facts, Landing, MemberStep, RouteEdge, StepCost, StepPlan, control_member, cost_profile,
-    fact_step_cost, fact_transition_cap, formation_affordability,
-    formation_ignores_zone_of_control, member_affordability, member_can_attack, member_cost_for,
-    movement_start, stock_control_domain, stock_route_controlled, stock_truth_zone_of_control,
-    truth_transition_cap,
+    Entry, Facts, Landing, LiveCrossing, MemberStep, RouteEdge, RouteEdgeFacts, RouteMemberFacts,
+    RouteTileFacts, StepCost, StepCostProfile, StepPlan, control_member, formation_affordability,
+    formation_ignores_zone_of_control, member_affordability, member_can_attack,
+    member_cost_with_profile, movement_start, stock_control_domain, stock_truth_zone_of_control,
+    transition_cap, truth_transition_cap,
 };
 use crate::{
     MovementPoints, geography,
@@ -86,44 +86,67 @@ fn has_moved(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     )
 }
 
-impl TransitBudget {
-    fn can_continue(
-        self,
+#[derive(Clone, Copy)]
+struct FormationBudget {
+    members: usize,
+    formed: bool,
+    lenders: u8,
+}
+
+impl FormationBudget {
+    fn new<'a>(
         rules: &Ruleset,
         game: &Game,
         group: Option<tactics::EscortGroup<'_>>,
-        index: impl Fn(UnitId) -> usize,
-        len: usize,
-    ) -> bool {
-        if let Some(group) = group {
-            !group
-                .movement_allowance(rules, game, |id| self.members[index(id)].effective())
+        members: impl Iterator<Item = &'a UnitId>,
+    ) -> Self {
+        let mut result = Self {
+            members: 0,
+            formed: group.is_some(),
+            lenders: 0,
+        };
+        for (index, &id) in members.enumerate() {
+            result.members += 1;
+            if result.formed && tactics::grants_escort_movement(rules, game, id) {
+                result.lenders |= 1 << index;
+            }
+        }
+        result
+    }
+
+    fn allowance(self, movement: impl Fn(usize) -> MovementPoints) -> MovementPoints {
+        tactics::movement_allowance_for_members(
+            (0..self.members).map(|index| (movement(index), self.lenders & (1 << index) != 0)),
+        )
+    }
+}
+
+impl TransitBudget {
+    fn can_continue(self, formation: FormationBudget) -> bool {
+        if formation.formed {
+            !formation
+                .allowance(|index| self.members[index].effective())
                 .is_empty()
         } else {
-            self.members[..len]
+            self.members[..formation.members]
                 .iter()
-                .all(|budget| !budget.remaining.is_empty() && (!budget.attack_ended_movement))
+                .all(|budget| !budget.effective().is_empty())
         }
     }
 
     fn charge(
         &mut self,
-        rules: &Ruleset,
-        game: &Game,
-        group: Option<tactics::EscortGroup<'_>>,
-        index: impl Fn(UnitId) -> usize,
-        len: usize,
+        formation: FormationBudget,
         (cost, can_attack): (StepCost, bool),
         delta: i32,
         cap: impl Fn(usize) -> Option<MovementPoints>,
     ) -> Option<()> {
-        let budgets = &mut self.members[..len];
+        let budgets = &mut self.members[..formation.members];
 
-        if let Some(group) = group {
-            let remaining =
-                group.movement_allowance(rules, game, |id| budgets[index(id)].effective());
-            let adjusted = group.movement_allowance(rules, game, |id| {
-                let budget = budgets[index(id)];
+        if formation.formed {
+            let remaining = formation.allowance(|index| budgets[index].effective());
+            let adjusted = formation.allowance(|index| {
+                let budget = budgets[index];
                 if budget.attack_ended_movement {
                     MovementPoints::ZERO
                 } else {
@@ -159,152 +182,192 @@ impl TransitBudget {
     }
 }
 
-pub(crate) fn route_transit_budget(
-    rules: &Ruleset,
-    facts: Facts<'_>,
-    members: &[(UnitId, Unit)],
-    origin: PlotId,
-    refreshed: bool,
-) -> Option<TransitBudget> {
-    let mut budget = TransitBudget {
-        formation_has_moved: !refreshed && has_moved(rules, facts.game, members.first()?.0),
-        ..Default::default()
-    };
-    for (slot, (id, unit)) in budget.members.iter_mut().zip(members) {
-        let stats = if members.len() > 1 {
-            Some(crate::readiness::stored_allowance(rules, facts.game, *id))
-        } else {
-            facts.full_movement(rules, *id)
-        };
-        let current_full = unit.movement_start.or(stats);
-        let profile = facts.profile(rules, *id)?;
-        let mut allowance = current_full;
-        if refreshed {
-            let delta =
-                facts.movement_delta(unit.owner, facts.tile(origin)?, facts.tile(unit.plot)?)?;
-            allowance = current_full
-                .max(stats)
-                .map(|full| full.with_whole_bonus(delta));
-        }
-        *slot = MemberBudget {
-            remaining: if refreshed { allowance? } else { unit.movement },
-            allowance,
-            ignores_hills: profile.ignores_hills,
-            attack_ended_movement: !refreshed
-                && attack_ended_movement(rules, facts.game, *id, unit),
-        };
-    }
-    Some(budget)
+/// The original turn budgets and movement lenders stay fixed throughout one route search.
+pub(crate) struct RouteTransitRoster {
+    formation: FormationBudget,
+    current: TransitBudget,
+    refreshed: TransitBudget,
+    base_hills: u8,
 }
 
-pub(crate) fn route_transit_edge(
-    rules: &Ruleset,
-    facts: Facts<'_>,
-    published: bool,
-    members: &[(UnitId, Unit)],
-    RouteEdge {
-        to,
-        adjacent,
-        tunnel,
-    }: RouteEdge,
-    (embarked, passing_through, destination_plot): (u8, bool, Option<PlotId>),
-    mut budgets: TransitBudget,
-) -> Option<(TransitBudget, MovementPoints)> {
-    let geometry = facts.geometry()?;
-    let destination = facts.tile(to)?;
-    let (_, lead) = members.first()?;
-    let from = facts.tile(lead.plot)?;
-    let delta = facts.movement_delta(lead.owner, from, destination)?;
-    let mut adjacent_tiles = [PlotId(0); 6];
-    let adjacent_tiles = geometry.neighbors_into(to, &mut adjacent_tiles);
-    let wonders = || adjacent_tiles.iter().filter_map(|&tile| facts.wonder(tile));
-
-    let mut costs = members.iter().enumerate().map(|(index, (id, unit))| {
-        let mut profile = facts.profile(rules, *id)?;
-        profile.ignores_hills = budgets.members[index].ignores_hills;
-        let cost = fact_step_cost(rules, facts, (*id, unit, profile), to, adjacent, || tunnel)?;
-        Some(cost)
-    });
-    let mut cost = costs.next()??;
-    for peer in costs {
-        cost = cost.combine(peer?);
-    }
-    let mut cost = cost.with_tunnel()?;
-    {
-        if passing_through
-            && stock_route_controlled(rules, facts, published, members, (to, None), Some(embarked))
-        {
-            return None;
+impl RouteTransitRoster {
+    pub(crate) fn new(
+        rules: &Ruleset,
+        facts: Facts<'_>,
+        members: &[(UnitId, Unit)],
+        member_facts: &[RouteMemberFacts<'_>],
+    ) -> Option<Self> {
+        let game = facts.game;
+        let lead = members.first()?.0;
+        let group = stock_group(rules, game, lead);
+        let formation = FormationBudget::new(rules, game, group, members.iter().map(|(id, _)| id));
+        let mut current = TransitBudget {
+            formation_has_moved: group.map_or_else(
+                || tactics::escort_movement_marked(game, lead),
+                |group| group.has_moved(rules, game),
+            ),
+            ..TransitBudget::default()
+        };
+        let mut refreshed = TransitBudget::default();
+        let mut base_hills = 0;
+        for (index, ((id, unit), member)) in members.iter().zip(member_facts).enumerate() {
+            let stats = if members.len() > 1 {
+                Some(crate::readiness::stored_allowance(rules, game, *id))
+            } else {
+                facts.full_movement(rules, *id)
+            };
+            let current_full = unit.movement_start.or(stats);
+            let ignores_hills = member.profile(rules, facts)?.base.ignores_hills;
+            base_hills |= u8::from(ignores_hills) << index;
+            current.members[index] = MemberBudget {
+                remaining: unit.movement,
+                allowance: current_full,
+                ignores_hills,
+                attack_ended_movement: attack_ended_movement(rules, game, *id, unit),
+            };
+            refreshed.members[index] = MemberBudget {
+                allowance: current_full.max(stats),
+                ignores_hills,
+                ..MemberBudget::default()
+            };
         }
-        cost.stop = stock_route_controlled(
-            rules,
-            facts,
-            published,
-            members,
-            (to, destination_plot),
-            None,
-        );
+        Some(Self {
+            formation,
+            current,
+            refreshed,
+            base_hills,
+        })
     }
-    let can_attack = members
-        .iter()
-        .any(|(_, unit)| member_can_attack(rules, unit));
-    let group = stock_group(rules, facts.game, members[0].0);
-    budgets.charge(
-        rules,
-        facts.game,
-        group,
-        |id| members.iter().position(|(peer, _)| *peer == id).unwrap(),
-        members.len(),
-        (cost, can_attack),
-        delta,
-        |index| {
-            // Keep the existing formation projection. Independent Move To previews
-            // project the edge price without settling the destination cap here.
-            group?;
-            let (id, unit) = &members[index];
-            fact_transition_cap(rules, facts, *id, unit, to, embarked & (1 << index) != 0)
-        },
-    )?;
-    if passing_through {
-        for (index, ((_, unit), budget)) in members.iter().zip(&mut budgets.members).enumerate() {
-            if route_forced_stop(rules, facts, unit, to, embarked & (1 << index) != 0) {
+
+    pub(crate) fn current(&self) -> TransitBudget {
+        self.current
+    }
+
+    pub(crate) fn refreshed(&self, delta: i32) -> Option<TransitBudget> {
+        let mut budget = self.refreshed;
+        for member in &mut budget.members[..self.formation.members] {
+            let full = member.allowance?.with_whole_bonus(delta);
+            member.remaining = full;
+            member.allowance = Some(full);
+        }
+        Some(budget)
+    }
+}
+
+pub(crate) struct RoutePassage<'q, 'a, 'r> {
+    pub(crate) roster: &'q RouteTransitRoster,
+    pub(crate) members: &'q [(UnitId, Unit)],
+    pub(crate) member_facts: &'q [RouteMemberFacts<'r>],
+    pub(crate) edge: &'q RouteEdgeFacts<'a, 'r>,
+    pub(crate) route: RouteEdge,
+    pub(crate) destination: RouteTileFacts<'a>,
+    pub(crate) delta: i32,
+    pub(crate) prices: [Option<StepCost>; 3],
+    pub(crate) embarked: u8,
+    pub(crate) passing_through: bool,
+    pub(crate) can_attack: bool,
+}
+
+impl RoutePassage<'_, '_, '_> {
+    pub(crate) fn quote(
+        self,
+        (current, refreshed): (Option<TransitBudget>, TransitBudget),
+        controls: impl FnOnce() -> Option<bool>,
+    ) -> Option<(TransitBudget, Option<TransitBudget>, MovementPoints)> {
+        let formation = self.roster.formation;
+        let to = self.route.to;
+        let rules = self.edge.rules;
+        let facts = self.edge.facts;
+        let stopped = controls()?;
+        let mut caps = [None; 3];
+        if formation.formed {
+            for (index, (id, unit)) in self.members.iter().enumerate() {
+                caps[index] = transition_cap(
+                    rules,
+                    facts.game,
+                    *id,
+                    unit,
+                    (to, self.destination.tile, self.destination.movement_bonus),
+                    self.embarked & (1 << index) != 0,
+                );
+            }
+        }
+        let mut entry_hill_discounts = 0;
+        if self.passing_through {
+            if self.edge.wonder().is_some_and(geography::entry_displaces)
+                || self.member_facts.iter().enumerate().any(|(index, member)| {
+                    self.embarked & (1 << index) == 0 && member.domain() == Domain::Land
+                }) && (facts.player_kind() == PlayerKind::Major && facts.visible_village(to)
+                    || facts.player_kind() != PlayerKind::Barbarian && facts.visible_outpost(to))
+            {
                 return None;
             }
-            budget.ignores_hills |= geography::entry_hill_discount(
-                rules.units.get(unit.kind).expect("transit unit definition"),
-                wonders(),
-            );
+            let mut adjacent = [PlotId(0); 6];
+            let geometry = facts.geometry()?;
+            let neighbors = geometry.neighbors_into(to, &mut adjacent);
+            let mut wonders = [None; 6];
+            for (&plot, wonder) in neighbors.iter().zip(&mut wonders) {
+                *wonder = facts.wonder(plot);
+            }
+            for (index, member) in self.member_facts.iter().enumerate() {
+                if self.roster.base_hills & (1 << index) == 0
+                    && geography::entry_hill_discount(
+                        member.definition?,
+                        wonders.into_iter().flatten(),
+                    )
+                {
+                    entry_hill_discounts |= 1 << index;
+                }
+            }
         }
-        if !budgets.can_continue(
-            rules,
-            facts.game,
-            group,
-            |id| members.iter().position(|(peer, _)| *peer == id).unwrap(),
-            members.len(),
-        ) {
-            return None;
+        let mut discounted = [None; 3];
+        for (index, budget) in refreshed.members.iter().enumerate().take(formation.members) {
+            if self.roster.base_hills & (1 << index) == 0
+                && (budget.ignores_hills
+                    || current.is_some_and(|budget| budget.members[index].ignores_hills))
+            {
+                discounted[index] = Some(self.member_facts[index].price_with_hills(
+                    self.edge,
+                    &self.members[index].1,
+                    self.route,
+                    true,
+                )?);
+            }
         }
+        let quote = |mut budget: TransitBudget| {
+            let prices = |index: usize| {
+                if budget.members[index].ignores_hills {
+                    discounted[index].or(self.prices[index])
+                } else {
+                    self.prices[index]
+                }
+            };
+            let mut cost = (1..formation.members)
+                .try_fold(prices(0)?, |cost, index| Some(cost.combine(prices(index)?)))?
+                .with_tunnel()?;
+            cost.stop = stopped;
+            budget.charge(formation, (cost, self.can_attack), self.delta, |index| {
+                caps[index]
+            })?;
+            if self.passing_through {
+                for (index, member) in budget
+                    .members
+                    .iter_mut()
+                    .enumerate()
+                    .take(formation.members)
+                {
+                    member.ignores_hills |= entry_hill_discounts & (1 << index) != 0;
+                }
+                if !budget.can_continue(formation) {
+                    return None;
+                }
+            }
+            Some((budget, cost.price))
+        };
+        let (refreshed, price) = quote(refreshed)?;
+        let current = current.and_then(quote).map(|(budget, _)| budget);
+        Some((refreshed, current, price))
     }
-    Some((budgets, cost.price))
-}
-
-fn route_forced_stop(
-    rules: &Ruleset,
-    facts: Facts<'_>,
-    unit: &Unit,
-    to: PlotId,
-    embarked: bool,
-) -> bool {
-    facts.wonder(to).is_some_and(geography::entry_displaces)
-        || !embarked
-            && rules
-                .units
-                .get(unit.kind)
-                .expect("transit unit definition")
-                .domain
-                == Domain::Land
-            && (facts.player_kind() == PlayerKind::Major && facts.visible_village(to)
-                || facts.player_kind() != PlayerKind::Barbarian && facts.visible_outpost(to))
 }
 
 pub(crate) enum StockRouteStep {
@@ -342,20 +405,19 @@ pub(crate) fn prepare_stock_route_step(
                 .get(member)
                 .is_some_and(|unit| member_can_attack(rules, unit))
         });
+    let crossing = LiveCrossing::new(rules, game, lead.plot, to);
     let mut landing = Landing::Open;
     let mut cost = None::<StepCost>;
     for &id in &members {
         let Some(unit) = game.units.get(id) else {
             return visible_obstruction;
         };
-        let Some(profile) = cost_profile(rules, game, id) else {
+        let Some(profile) = StepCostProfile::read(rules, game, id) else {
             return visible_obstruction;
         };
-        let Ok((price, entry)) = member_cost_for(
-            rules,
-            game,
-            (id, unit, profile),
-            to,
+        let Ok((price, entry)) = member_cost_with_profile(
+            &crossing,
+            (id, unit, &profile),
             super::EntryOptions {
                 knowledge: super::EntryKnowledge::ClassifyHidden,
                 formation_capture: true,
@@ -379,7 +441,7 @@ pub(crate) fn prepare_stock_route_step(
     let Some(cost) = cost else {
         return visible_obstruction;
     };
-    match super::settle_step_cost(rules, game, id, (to, destination), cost, group) {
+    match super::settle_step_cost(id, (&crossing, destination), cost, group) {
         Ok(plan) => StockRouteStep::Enter(plan),
         Err(super::StepSettlementError::Unaffordable(_)) => StockRouteStep::Pause,
         Err(super::StepSettlementError::Obstructed(_)) => StockRouteStep::Obstructed {
@@ -447,11 +509,11 @@ pub(crate) fn prepare_transit(
         .map(|&id| {
             let mut unit = game.units.get(id)?.clone();
             unit.movement_start = movement_start(rules, game, id, &unit);
-            Some((id, unit, cost_profile(rules, game, id)?))
+            Some((id, unit, StepCostProfile::read(rules, game, id)?))
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(first)?;
-    let stock_group = group;
+    let formation = FormationBudget::new(rules, game, group, participants.iter());
     let mut budgets = TransitBudget {
         formation_has_moved: has_moved(rules, game, id),
         ..Default::default()
@@ -460,7 +522,7 @@ pub(crate) fn prepare_transit(
         *budget = MemberBudget {
             remaining: unit.movement,
             allowance: unit.movement_start,
-            ignores_hills: profile.ignores_hills,
+            ignores_hills: profile.base.ignores_hills,
             attack_ended_movement: attack_ended_movement(rules, game, *id, unit),
         };
     }
@@ -472,14 +534,13 @@ pub(crate) fn prepare_transit(
     let mut through = Vec::with_capacity(path.len() - 1);
     for (index, &to) in path.iter().enumerate() {
         let passing_through = index + 1 < path.len();
+        let crossing = LiveCrossing::new(rules, game, members[0].1.plot, to);
         let mut landing = Landing::Open;
         let mut cost: Option<StepCost> = None;
         for (id, unit, profile) in &members {
-            let (next_cost, entry) = member_cost_for(
-                rules,
-                game,
-                (*id, unit, *profile),
-                to,
+            let (next_cost, entry) = member_cost_with_profile(
+                &crossing,
+                (*id, unit, profile),
                 super::EntryOptions {
                     knowledge: super::EntryKnowledge::ClassifyHidden,
                     formation_capture: true,
@@ -502,7 +563,11 @@ pub(crate) fn prepare_transit(
         let lead = &members[0].1;
         let delta = crate::congress::emergency_movement_bonus(game, lead.owner, to)
             - crate::congress::emergency_movement_bonus(game, lead.owner, lead.plot);
-        let index_of = |id| participants.iter().position(|&peer| peer == id).unwrap();
+        let arrivals: [bool; 3] = std::array::from_fn(|index| {
+            members
+                .get(index)
+                .is_some_and(|(_, unit, _)| crossing.arrives_embarked(unit))
+        });
         let mut cost = cost.and_then(StepCost::with_tunnel).ok_or(to)?;
         if check_control {
             let mover = &members[control_index].1;
@@ -522,13 +587,9 @@ pub(crate) fn prepare_transit(
                 owner_sees,
             );
             if passing_through {
-                let embarked = members
-                    .iter()
-                    .enumerate()
-                    .fold(0, |bits, (index, (_, unit, _))| {
-                        bits | (u8::from(crate::bridges::embarked_after(rules, game, unit, to))
-                            << index)
-                    });
+                let embarked = members.iter().enumerate().fold(0, |bits, (index, _)| {
+                    bits | (u8::from(arrivals[index]) << index)
+                });
                 let after = stock_control_domain(
                     rules,
                     members
@@ -565,37 +626,27 @@ pub(crate) fn prepare_transit(
             .iter()
             .any(|(_, unit, _)| member_can_attack(rules, unit));
         budgets
-            .charge(
-                rules,
-                game,
-                stock_group,
-                index_of,
-                members.len(),
-                (cost, can_attack),
-                delta,
-                |index| {
-                    let (id, unit, _) = &members[index];
-                    let embarked = crate::bridges::embarked_after(rules, game, unit, to);
-                    truth_transition_cap(rules, game, *id, unit, to, embarked)
-                },
-            )
+            .charge(formation, (cost, can_attack), delta, |index| {
+                let (id, unit, _) = &members[index];
+                truth_transition_cap(rules, game, *id, unit, to, arrivals[index])
+            })
             .ok_or(to)?;
-        if passing_through
-            && !budgets.can_continue(rules, game, stock_group, index_of, members.len())
-        {
+        if passing_through && !budgets.can_continue(formation) {
             return Err(to);
         }
-        for ((id, unit, profile), adjusted) in members.iter_mut().zip(budgets.members) {
+        for (index, ((id, unit, profile), adjusted)) in
+            members.iter_mut().zip(budgets.members).enumerate()
+        {
             unit.movement = adjusted.remaining;
             unit.movement_start = adjusted.allowance;
-            unit.embarked = crate::bridges::embarked_after(rules, game, unit, to);
+            unit.embarked = arrivals[index];
             unit.plot = to;
             if passing_through {
                 if forced_stop(rules, game, *id, unit, to) {
                     return Err(to);
                 }
-                if !profile.ignores_hills {
-                    profile.ignores_hills = geography::truth_entry_hill_discount(
+                if !profile.base.ignores_hills {
+                    profile.base.ignores_hills = geography::truth_entry_hill_discount(
                         game,
                         rules.units.get(unit.kind).expect("transit unit definition"),
                         to,

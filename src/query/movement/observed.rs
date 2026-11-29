@@ -271,10 +271,6 @@ impl<'a> Facts<'a> {
         query::movement_capabilities(rules, self.game, id)
     }
 
-    pub fn profile(self, rules: &Ruleset, id: UnitId) -> Option<MovementCostProfile> {
-        cost_profile(rules, self.game, id)
-    }
-
     pub fn full_movement(self, rules: &Ruleset, id: UnitId) -> Option<MovementPoints> {
         let Self { game, .. } = self;
 
@@ -500,15 +496,11 @@ impl<'a> Facts<'a> {
         })
     }
 
-    pub(super) fn published_units(self, published: bool) -> Option<&'a PlayerEntityKnowledge> {
+    pub(crate) fn published_units(self, published: bool) -> Option<&'a PlayerEntityKnowledge> {
         if !published {
             return None;
         }
         self.game.systems.entity_knowledge.for_player(self.actor)
-    }
-
-    pub fn movement_delta(self, owner: PlayerId, from: &Plot, to: &Plot) -> Option<i32> {
-        Some(self.movement_bonus(owner, to) - self.movement_bonus(owner, from))
     }
 
     pub(super) fn movement_bonus(self, owner: PlayerId, plot: &Plot) -> i32 {
@@ -631,18 +623,19 @@ impl<'a> Navigation<'a> {
             return;
         }
         let query = &self.query;
-        let mut neighbors = [PlotId(0); 6];
+        let mut neighbors = [crate::hex::MovementNeighbor::EMPTY; 6];
         let adjacent = query
             .geometry
-            .neighbors_into(query.unit.plot, &mut neighbors);
+            .movement_neighbors_into::<false>(query.unit.plot, &mut neighbors);
         let tunnels = self.tunnels();
-        for &to in adjacent {
+        for &neighbor in adjacent {
+            let to = neighbor.plot;
             if !include(to) {
                 continue;
             }
             let edge = RouteEdge {
                 to,
-                adjacent: true,
+                slot: Some(neighbor.slot),
                 tunnel: tunnels.contains(&to),
             };
             if self.assess_edge(edge, false) != StepAssessment::Blocked {
@@ -650,7 +643,7 @@ impl<'a> Navigation<'a> {
             }
         }
         for &to in tunnels {
-            if adjacent.contains(&to)
+            if adjacent.iter().any(|neighbor| neighbor.plot == to)
                 || !include(to)
                 || to == query.unit.plot
                 || query.geometry.hex(to).is_none()
@@ -659,7 +652,7 @@ impl<'a> Navigation<'a> {
             }
             let edge = RouteEdge {
                 to,
-                adjacent: false,
+                slot: None,
                 tunnel: true,
             };
             if self.assess_edge(edge, false) != StepAssessment::Blocked {
@@ -681,13 +674,13 @@ impl<'a> Navigation<'a> {
         if !query.can_step() || query.unit.plot == to {
             return StepAssessment::Blocked;
         }
-        let Some(distance) = query.geometry.distance(query.unit.plot, to) else {
+        if query.geometry.hex(to).is_none() {
             return StepAssessment::Blocked;
-        };
+        }
         self.assess_edge(
             RouteEdge {
                 to,
-                adjacent: distance == 1,
+                slot: query.geometry.movement_edge_slot(query.unit.plot, to),
                 tunnel: self.tunnels().contains(&to),
             },
             quote_remaining,

@@ -734,7 +734,9 @@ impl<'g> PlayerView<'g> {
     pub fn move_unit_remaining(&self, unit: UnitId, to: PlotId) -> Option<MovementPoints> {
         match self.navigation(unit)?.step(to) {
             StepAssessment::Known { remaining } => Some(remaining),
-            StepAssessment::Blocked | StepAssessment::Conditional => None,
+            StepAssessment::Blocked | StepAssessment::Conditional | StepAssessment::Affordable => {
+                None
+            }
         }
     }
 
