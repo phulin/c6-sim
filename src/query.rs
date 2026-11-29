@@ -5842,49 +5842,69 @@ mod tests {
     }
 
     #[test]
-    fn food_only_district_adjacency_keeps_declared_food_channels() {
-        use crate::modifier::{
-            AdjacentPlotCondition, DistrictAdjacencyRecipient, DistrictAdjacencyYieldModifier,
-            Operation, Value,
-        };
-        use crate::religion::BeliefId;
+    fn food_only_query_keeps_production_adjacency_for_lijia_food() {
+        use crate::production::ConstructionStatus;
 
-        let mut rules = Ruleset::stock();
+        let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         game.board = Board::new(4, 3, false, Plot::default());
         let owner = game.active_player;
+        let center = PlotId(4);
         let plot = PlotId(5);
-        game.board.get_mut(plot).unwrap().owner = Some(owner);
-        game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Mountain;
-        let kind = DistrictKind::Campus;
-        let evaluate = |rules: &Ruleset, game: &Game| {
-            let food = district_adjacency_with_modifiers(
-                rules,
-                game,
-                plot,
-                kind,
-                DistrictAdjacencyMode::CurrentFood,
+        let kind = DistrictKind::IndustrialZone;
+        let city = game.cities.insert(City {
+            owner,
+            plot: center,
+            population: 3,
+            loyalty: 100,
+            ..City::default()
+        });
+        let district = game.districts.insert(District {
+            city,
+            plot,
+            kind,
+            construction: ConstructionStatus::Complete,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.district = Some(district);
+        game.board.get_mut(PlotId(6)).unwrap().improvement = Some(Improvement {
+            kind: ImprovementKind::Quarry,
+            pillaged: false,
+        });
+
+        let tile = game.board.get_mut(center).unwrap();
+        tile.owner = Some(owner);
+        tile.city = Some(city);
+        let player = game.players.get_mut(owner).unwrap();
+        player.cities.push(city);
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::China));
+        player.leader = Some(LeaderKind::Yongle);
+        let food = |game: &Game| {
+            let c = game.cities.get(city).unwrap();
+            let plot_yields = worked_plot_yields_for_city(&rules, game, city, c, None);
+            let inputs = CityYieldInputs::for_food(&rules, game, city, c, &plot_yields);
+            inputs.food_projection(&rules, game, city)(
+                inputs.initial.food,
+                inputs.initial.production,
             )
-            .food;
-            assert_eq!(food, district_adjacency(rules, game, plot, kind).food);
-            food
         };
-        assert!(district_adjacency(&rules, &game, plot, kind).science > 0);
-        assert_eq!(evaluate(&rules, &game), 0);
-
-        rules.districts.get_mut(kind).unwrap().adjacency.food = 200;
-        assert!(evaluate(&rules, &game) > 0);
-
-        rules.districts.get_mut(kind).unwrap().adjacency.food = 0;
-        let pantheon = BeliefId::DesertFolklore;
-        game.players.get_mut(owner).unwrap().pantheon = Some(pantheon);
-        rules.beliefs.get_mut(pantheon).unwrap().adjacency_modifiers =
-            vec![DistrictAdjacencyYieldModifier {
-                recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(kind),
-                adjacent: AdjacentPlotCondition::Terrain(Terrain::Mountain),
-                operation: Operation::Add(Value::Food(300)),
-            }];
-        assert!(evaluate(&rules, &game) > 0);
+        let ordinary_food = food(&game);
+        game.cities.get_mut(city).unwrap().production =
+            Some(Production::Project(ProjectKind::LijiaFood));
+        let with_adjacency = food(&game);
+        game.board
+            .get_mut(PlotId(6))
+            .unwrap()
+            .improvement
+            .as_mut()
+            .unwrap()
+            .pillaged = true;
+        assert!(with_adjacency > food(&game));
+        game.cities.get_mut(city).unwrap().production = None;
+        assert_eq!(ordinary_food, food(&game));
     }
 
     #[test]
