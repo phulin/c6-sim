@@ -1204,6 +1204,8 @@ pub struct UnitStore {
     person_plot_entries: Shared<BTreeMap<u32, PlotEntry>>,
     unplaced: Shared<BTreeMap<UnitId, UnplacedUnit>>,
     owner_rosters: Shared<BTreeMap<PlayerId, Shared<OwnerUnitRoster>>>,
+    /// Derived from the rosters, including held and unplaced registrations.
+    registered_kinds: UnitKindPresence,
     /// Saves without this marker have unknown stock allocator histories.
     stock_owner_unit_ids: bool,
     detached_owner_units: Option<Shared<BTreeSet<UnitId>>>,
@@ -1374,36 +1376,48 @@ struct OwnerUnitRoster {
 }
 
 const UNIT_KINDS_PER_WORD: usize = u64::BITS as usize;
-type UnitKindPresence = [u64; UnitKind::ALL.len().div_ceil(UNIT_KINDS_PER_WORD)];
+
+#[derive(Clone, Copy, Debug, Default)]
+struct UnitKindPresence([u64; UnitKind::ALL.len().div_ceil(UNIT_KINDS_PER_WORD)]);
+
+impl UnitKindPresence {
+    fn insert(&mut self, kind: UnitKind) {
+        let index = kind.index();
+        self.0[index / UNIT_KINDS_PER_WORD] |= 1 << (index % UNIT_KINDS_PER_WORD);
+    }
+
+    fn remove(&mut self, kind: UnitKind) {
+        let index = kind.index();
+        self.0[index / UNIT_KINDS_PER_WORD] &= !(1 << (index % UNIT_KINDS_PER_WORD));
+    }
+}
 
 #[derive(Clone, Debug)]
 struct OwnerUnitKindCounts {
     counts: [u32; UnitKind::ALL.len()],
-    present: UnitKindPresence,
 }
 
 impl Default for OwnerUnitKindCounts {
     fn default() -> Self {
         Self {
             counts: [0; UnitKind::ALL.len()],
-            present: UnitKindPresence::default(),
         }
     }
 }
 
 impl OwnerUnitKindCounts {
     fn register(&mut self, kind: UnitKind) {
-        let index = kind.index();
-        self.counts[index] += 1;
-        self.present[index / UNIT_KINDS_PER_WORD] |= 1 << (index % UNIT_KINDS_PER_WORD);
+        self.counts[kind.index()] += 1;
     }
 
-    fn release(&mut self, kind: UnitKind) {
-        let index = kind.index();
-        self.counts[index] -= 1;
-        if self.counts[index] == 0 {
-            self.present[index / UNIT_KINDS_PER_WORD] &= !(1 << (index % UNIT_KINDS_PER_WORD));
-        }
+    fn release(&mut self, kind: UnitKind) -> bool {
+        let count = &mut self.counts[kind.index()];
+        *count -= 1;
+        *count == 0
+    }
+
+    fn get(&self, kind: UnitKind) -> u32 {
+        self.counts[kind.index()]
     }
 }
 
@@ -1480,29 +1494,27 @@ impl OwnerUnitRoster {
         }
     }
 
-    fn release_slot(&mut self, slot: usize, kind: UnitKind) {
-        self.kind_counts.release(kind);
+    fn release_slot(&mut self, slot: usize, kind: UnitKind) -> bool {
         self.slots[slot] = None;
         self.released.push(slot);
         if let Some(ids) = &mut self.stock_ids {
             ids.release(slot);
         }
+        self.kind_counts.release(kind)
     }
 
-    fn remove(&mut self, id: UnitId, kind: UnitKind, held: Option<OwnerUnitSlot>) -> bool {
-        let Some(slot) = self
+    /// Return `None` if the slot was absent, or whether this was the last release of the kind.
+    fn remove(&mut self, id: UnitId, kind: UnitKind, held: Option<OwnerUnitSlot>) -> Option<bool> {
+        let slot = self
             .slots
             .iter()
-            .position(|slot| matches!(slot, Some(OwnerUnitSlot::Live(unit)) if *unit == id))
-        else {
-            return false;
-        };
+            .position(|slot| matches!(slot, Some(OwnerUnitSlot::Live(unit)) if *unit == id))?;
         if held.is_some() {
             self.slots[slot] = held;
+            Some(false)
         } else {
-            self.release_slot(slot, kind);
+            Some(self.release_slot(slot, kind))
         }
-        true
     }
 }
 
@@ -1531,16 +1543,15 @@ impl OwnerUnitClose {
 
     pub(crate) fn finish(self, units: &mut UnitStore) {
         debug_assert!(self.remaining.is_empty());
-        if self.delayed.is_empty() {
-            return;
-        }
-        let roster = units.owner_rosters.get_mut(&self.owner).unwrap();
         for slot in self.delayed {
+            let roster = units.owner_rosters.get_mut(&self.owner).unwrap();
             let kind = roster.slots[slot]
                 .as_ref()
                 .and_then(OwnerUnitSlot::held_kind)
                 .expect("delayed owner slot");
-            roster.release_slot(slot, kind);
+            if roster.release_slot(slot, kind) {
+                units.clear_registered_kind_if_absent(kind);
+            }
         }
     }
 }
@@ -1735,6 +1746,7 @@ impl<'de> Deserialize<'de> for UnitStore {
             last_plot_entry,
             person_plot_entries: person_plot_entries.into(),
             owner_rosters: owner_rosters.into(),
+            registered_kinds: UnitKindPresence::default(),
             stock_owner_unit_ids,
             detached_owner_units,
             unplaced,
@@ -1769,6 +1781,7 @@ impl UnitStore {
             .entry(owner)
             .or_default()
             .insert(id, kind, track_stock_ids);
+        self.registered_kinds.insert(kind);
     }
 
     /// The stock ID word for a unit's current registration when its allocator history is known.
@@ -1946,19 +1959,13 @@ impl UnitStore {
                 .filter(|(_, unit)| *unit.kind() == kind)
                 .count() as u32;
         }
-        roster.kind_counts.counts[kind.index()]
+        roster.kind_counts.get(kind)
     }
 
     /// Tests whether a placed unit could have a matching kind. Roster counts
     /// include unplaced and held registrations, so a match can be conservative.
     pub(crate) fn might_have_placed_kind(&self, matches: impl Fn(UnitKind) -> bool) -> bool {
-        let mut present = UnitKindPresence::default();
-        for roster in self.owner_rosters.values() {
-            for (union, word) in present.iter_mut().zip(roster.kind_counts.present) {
-                *union |= word;
-            }
-        }
-        for (word_index, mut word) in present.into_iter().enumerate() {
+        for (word_index, mut word) in self.registered_kinds.0.into_iter().enumerate() {
             while word != 0 {
                 let index = word_index * UNIT_KINDS_PER_WORD + word.trailing_zeros() as usize;
                 if matches(UnitKind::ALL[index]) {
@@ -2077,17 +2084,29 @@ impl UnitStore {
         kind: UnitKind,
         held: Option<OwnerUnitSlot>,
     ) {
-        if self
+        let removed = self
             .owner_rosters
             .get_mut(&owner)
-            .is_some_and(|roster| roster.remove(id, kind, held.clone()))
-        {
-            return;
+            .and_then(|roster| roster.remove(id, kind, held.clone()))
+            .or_else(|| {
+                // Raw fixture edits can change Unit.owner without transferring the slot.
+                self.owner_rosters
+                    .values_mut()
+                    .find_map(|roster| roster.remove(id, kind, held.clone()))
+            });
+        if removed == Some(true) {
+            self.clear_registered_kind_if_absent(kind);
         }
-        // Raw fixture edits can change Unit.owner without transferring the slot.
-        self.owner_rosters
-            .values_mut()
-            .any(|roster| roster.remove(id, kind, held.clone()));
+    }
+
+    fn clear_registered_kind_if_absent(&mut self, kind: UnitKind) {
+        if !self
+            .owner_rosters
+            .values()
+            .any(|roster| roster.kind_counts.get(kind) != 0)
+        {
+            self.registered_kinds.remove(kind);
+        }
     }
 
     pub(crate) fn transfer_owner(
@@ -2283,6 +2302,7 @@ impl UnitStore {
     #[cold]
     fn rebuild_owner_kind_counts(&mut self) {
         self.presence.clear_kind_edits();
+        self.registered_kinds = UnitKindPresence::default();
         for roster in self.owner_rosters.values_mut() {
             let roster: &mut OwnerUnitRoster = roster;
             let mut counts = OwnerUnitKindCounts::default();
@@ -2302,6 +2322,7 @@ impl UnitStore {
                     _ => slot.held_kind().unwrap(),
                 };
                 counts.register(kind);
+                self.registered_kinds.insert(kind);
             }
             roster.kind_counts = counts;
         }
