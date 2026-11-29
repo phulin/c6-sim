@@ -702,6 +702,10 @@ pub(super) fn regional_yields_with_power(
     power: &ActorPowerLookup<'_>,
     local_coal_production: i32,
 ) -> Yields {
+    let mut sources = power.regional_sources_reaching(c.plot).peekable();
+    if sources.peek().is_none() && local_coal_production >= 0 {
+        return Yields::ZERO;
+    }
     let stacks = crate::diplomacy::regional_industrial_stacks(game, city);
 
     let england = std::cell::LazyCell::new(|| {
@@ -709,36 +713,39 @@ pub(super) fn regional_yields_with_power(
             .get(c.owner)
             .is_some_and(|p| p.major_civilization() == Some(CivilizationKind::England))
     });
-    let mut factories = Vec::new();
-    let mut plants = Vec::new();
+    let mut factory: i32 = if stacks { 0 } else { i32::MIN };
+    let mut own_factory: i32 = 0;
+    let mut plant: i32 = 0;
     let mut plant_science = 0;
-    for source in power.regional_sources_reaching(c.plot) {
-        for (factory, present) in REGIONAL_FACTORIES.into_iter().zip(source.factories) {
+    for source in sources {
+        for (building, present) in REGIONAL_FACTORIES.into_iter().zip(source.factories) {
             if present {
                 let bonus = if power.is_powered(source.city) {
-                    let extra = powered_building_yields(factory, rules.buildings.get(factory));
+                    let extra = powered_building_yields(building, rules.buildings.get(building));
                     english_powered_yield(extra.production, *england)
                 } else {
                     0
                 };
-                factories.push((source.city, 300i32.saturating_add(bonus)));
+                let production = 300i32.saturating_add(bonus);
+                factory = if stacks {
+                    factory.saturating_add(production)
+                } else {
+                    factory.max(production)
+                };
+                // Local building yields already include this contribution.
+                if source.city == city {
+                    own_factory = own_factory.saturating_add(production);
+                }
             }
         }
         if source.oil_plant {
-            plants.push((source.city, 300));
+            plant = if stacks { plant + 300 } else { plant.max(300) };
         }
         if source.nuclear_plant {
-            plants.push((source.city, 400));
-            plant_science = plant_science.max(300);
+            plant = if stacks { plant + 400 } else { plant.max(400) };
+            plant_science = 300;
         }
     }
-    // The city already counts its own Factory base yield and local modifier.
-    // Subtract their raw regional contribution before applying the top-up.
-    let own_factory = factories
-        .iter()
-        .filter(|(id, _)| *id == city)
-        .map(|(_, v)| *v)
-        .fold(0, i32::saturating_add);
     let own_plant = city_districts(game, city, c)
         .flat_map(|district| power_buildings(district))
         .filter(|b| {
@@ -754,19 +761,6 @@ pub(super) fn regional_yields_with_power(
             a.science = a.science.max(b.science);
             a
         });
-    let factory = if stacks {
-        factories
-            .iter()
-            .map(|(_, v)| *v)
-            .fold(0, i32::saturating_add)
-    } else {
-        factories.iter().map(|(_, v)| *v).max().unwrap_or(0)
-    };
-    let plant = if stacks {
-        plants.iter().map(|(_, v)| *v).sum::<i32>()
-    } else {
-        plants.iter().map(|(_, v)| *v).max().unwrap_or(0)
-    };
     let regional_plant = plant
         .saturating_sub(own_plant.production)
         .saturating_sub(local_coal_production)
@@ -1037,14 +1031,14 @@ pub(crate) fn renewable_installations(
     let improvements = c.into_iter().flat_map(move |c| {
         c.territory.iter().filter_map(move |id| {
             let p = game.board.get(*id)?;
+            let i = p.improvement.as_ref().filter(|i| !i.pillaged)?;
+            let power = improvement_power(i.kind)?;
             if p.owner != Some(c.owner)
                 || crate::air::fallout_at(game, *id)
                 || crate::environment::flood_at(game, *id)
             {
                 return None;
             }
-            let i = p.improvement.as_ref().filter(|i| !i.pillaged)?;
-            let power = improvement_power(i.kind)?;
             Some((
                 power,
                 game.board.distance(c.plot, *id).is_some_and(|d| d <= 3),
@@ -1207,6 +1201,67 @@ pub fn renewable_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
 mod tests {
     use super::*;
     use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn renewable_installations_follow_live_territory_and_hazards() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let plot = PlotId(1);
+        let city = game.cities.insert(City {
+            owner: actor,
+            plot: PlotId(0),
+            territory: [plot].into(),
+            ..City::default()
+        });
+        let tile = &mut game.board.plots[plot.0 as usize];
+        tile.owner = Some(actor);
+        tile.improvement = Some(crate::model::Improvement {
+            kind: ImprovementKind::SolarFarm,
+            pillaged: false,
+        });
+        let output = |game: &Game| renewable_installations(game, city).collect::<Vec<_>>();
+        assert_eq!(output(&game), [(2, true)]);
+
+        game.systems
+            .environment
+            .hazards
+            .entry(plot)
+            .or_default()
+            .flooded = true;
+        assert!(output(&game).is_empty());
+        game.systems.environment.hazards.remove(&plot);
+        game.systems.air.fallout.insert(plot, game.turn + 1);
+        assert!(output(&game).is_empty());
+        game.systems.air.fallout.remove(&plot);
+        assert_eq!(output(&game), [(2, true)]);
+
+        game.cities.get_mut(city).unwrap().territory.remove(&plot);
+        assert!(output(&game).is_empty());
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = None;
+        assert!(output(&game).is_empty());
+    }
+
+    #[test]
+    fn negative_local_coal_yield_can_raise_regional_top_up_without_sources() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = game.active_player;
+        let city = game.cities.insert(City {
+            owner,
+            ..City::default()
+        });
+        let city_data = game.cities.get(city).unwrap();
+        let power = ActorPowerLookup::new(&rules, &game, owner);
+        assert_eq!(
+            regional_yields_with_power(&rules, &game, city, city_data, &power, -100),
+            Yields {
+                production: 100,
+                ..Yields::ZERO
+            }
+        );
+    }
 
     #[test]
     fn fuel_settlement_records_only_changed_power() {
