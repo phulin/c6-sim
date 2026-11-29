@@ -112,6 +112,7 @@ pub(super) struct Bases {
     obstructions: Vec<u8>,
     detector_changes: BTreeMap<PlayerId, BTreeSet<PlotId>>,
     changed_city_centers: BTreeSet<CityId>,
+    changed_unit_footprints: Vec<(PlayerId, UnitId)>,
 }
 
 struct OwnerCoverage {
@@ -302,6 +303,7 @@ impl Bases {
         owner: PlayerId,
         interests: Option<&SightInterests>,
         previous: Option<&BTreeSet<PlotId>>,
+        changed_only: bool,
     ) -> Vec<UnitSightAddition> {
         let Some(interests) = interests else {
             return Vec::new();
@@ -315,9 +317,9 @@ impl Bases {
         }
         let mut seen = PlotBitmap::new(game.board.plots.len());
         let mut additions = Vec::new();
-        for (unit, _) in sites.units_of(game, std::iter::once(owner)) {
+        let mut add_footprint = |unit| {
             let Some(source) = self.units.get(&unit) else {
-                continue;
+                return;
             };
             let scout = crate::npc::observes_unit_sight(game, unit);
             for &plot in source.plots.iter() {
@@ -327,6 +329,17 @@ impl Bases {
                 {
                     additions.push(UnitSightAddition { unit, owner, plot });
                 }
+            }
+        };
+        if changed_only {
+            for &(source_owner, unit) in &self.changed_unit_footprints {
+                if source_owner == owner {
+                    add_footprint(unit);
+                }
+            }
+        } else {
+            for (unit, _) in sites.units_of(game, std::iter::once(owner)) {
+                add_footprint(unit);
             }
         }
         additions
@@ -342,6 +355,7 @@ impl Bases {
     ) {
         self.detector_changes.clear();
         self.changed_city_centers.clear();
+        self.changed_unit_footprints.clear();
         let plot_count = game.board.plots.len();
         let new_coverage = || OwnerCoverage::new(plot_count);
         for owner in game.players.ids() {
@@ -397,8 +411,9 @@ impl Bases {
             }) {
                 continue;
             }
-            if let Some(prior) = self.units.remove(&id) {
-                Self::note_detector(&mut self.detector_changes, game, &prior);
+            let prior = self.units.remove(&id);
+            if let Some(prior) = &prior {
+                Self::note_detector(&mut self.detector_changes, game, prior);
                 self.owners
                     .entry(prior.owner)
                     .or_insert_with(new_coverage)
@@ -406,6 +421,12 @@ impl Bases {
             }
             if let Some((owner, footprint)) = next {
                 let plots = footprint.plots(rules, game, terrain);
+                if prior
+                    .as_ref()
+                    .is_none_or(|prior| prior.owner != owner || prior.plots != plots)
+                {
+                    self.changed_unit_footprints.push((owner, id));
+                }
                 self.owners
                     .entry(owner)
                     .or_insert_with(new_coverage)

@@ -1048,6 +1048,7 @@ fn refresh(
             .last()
             .map_or_else(Vec::new, |last| (0..=last.index()).map(|_| None).collect());
         for &owner in &needed_bases {
+            let previous = &game.players.get(owner).unwrap().visible;
             current[owner.index()] = Some(PublishedSight {
                 plots: bases.plots(owner),
                 additions: bases.additions(
@@ -1055,9 +1056,12 @@ fn refresh(
                     sites,
                     owner,
                     sight_interests,
-                    passage
-                        .is_none()
-                        .then(|| &*game.players.get(owner).unwrap().visible),
+                    passage.is_none().then_some(&**previous),
+                    // A prior published view already covered every unchanged
+                    // own footprint, even if the current sharing has changed.
+                    passage.is_none()
+                        && world_changes.is_some()
+                        && coverage.uses_visible(owner, previous),
                 ),
             });
         }
