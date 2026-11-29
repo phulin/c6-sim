@@ -483,7 +483,7 @@ mod tests {
         use crate::engine::ProductionSource;
 
         let (mut rules, mut game) = fixture();
-        let actor = game.active_player;
+        let actor = PlayerId(1);
         rules.unique_content.buildings.insert(
             BuildingKind::Madrasa,
             crate::civilization::UniqueBuilding {
