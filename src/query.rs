@@ -370,13 +370,34 @@ fn non_luxury_amenities_with_modifiers(
             total += rules.buildings.get(b).map_or(0, |b| b.amenities);
         }
     }
-    for p in &city.territory {
-        if let Some(i) = game.board.get(*p).and_then(|p| p.improvement.as_ref())
-            && !i.pillaged
+    // A projected recipient can supply a different territory. The special
+    // improvement rules use the live city's plots and owner's Civics.
+    let live_territory = game
+        .cities
+        .get(city_id)
+        .is_some_and(|live| std::ptr::eq(live, city));
+    let mut special_improvements = crate::diplomacy::SpecialImprovementAmenities::default();
+    for &plot in &city.territory {
+        if let Some(improvement) = game
+            .board
+            .get(plot)
+            .and_then(|plot| plot.improvement.as_ref())
+            && !improvement.pillaged
         {
-            total += rules.improvements.get(i.kind).map_or(0, |d| d.amenities);
+            total += rules
+                .improvements
+                .get(improvement.kind)
+                .map_or(0, |def| def.amenities);
+            if live_territory {
+                special_improvements.add_intact(game, plot, improvement.kind);
+            }
         }
     }
+    let special_improvement_amenities = if live_territory {
+        special_improvements.total(game, city.owner)
+    } else {
+        crate::diplomacy::special_improvement_amenities(game, city_id)
+    };
     for (kind, id) in game.world.operational_wonders() {
         if game.cities.get(*id).is_some_and(|c| c.plot == city.plot) {
             total += rules.wonders.get(*kind).map_or(0, |d| d.amenities);
@@ -400,7 +421,7 @@ fn non_luxury_amenities_with_modifiers(
             modifiers.policies,
         )
         + crate::diplomacy::citystate_amenities(game, city_id)
-        + crate::diplomacy::special_improvement_amenities(game, city_id)
+        + special_improvement_amenities
         + crate::culture::regional_bonuses(game, city_id).1
         - crate::bankruptcy::amenity_penalty(game, city.owner)
         - amenity_demand(city.population);
@@ -6495,6 +6516,83 @@ mod tests {
         );
         assert_eq!(after[0].science - before[0].science, base.science);
         assert_eq!(after[1].science, before[1].science);
+    }
+
+    #[test]
+    fn improvement_amenities_share_the_live_scan_and_use_live_special_sources_for_projections() {
+        let mut rules = Ruleset::stock();
+        rules
+            .improvements
+            .get_mut(ImprovementKind::Farm)
+            .unwrap()
+            .amenities = 4;
+        rules
+            .improvements
+            .get_mut(ImprovementKind::CityPark)
+            .unwrap()
+            .amenities = 3;
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(15, 3, false, Plot::default());
+        game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
+        let owner = game.active_player;
+        let city = game.cities.insert(City {
+            owner,
+            plot: PlotId(10),
+            population: 1,
+            territory: [1, 4, 5, 6, 8, 13, 14, 100].map(PlotId).into(),
+            ..City::default()
+        });
+        for (plot, kind, pillaged) in [
+            (1, ImprovementKind::CityPark, false),
+            (4, ImprovementKind::CahokiaMounds, false),
+            (5, ImprovementKind::CahokiaMounds, false),
+            (6, ImprovementKind::CahokiaMounds, true),
+            (8, ImprovementKind::Farm, false),
+            (13, ImprovementKind::CityPark, false),
+            (14, ImprovementKind::Farm, true),
+        ] {
+            game.board.get_mut(PlotId(plot)).unwrap().improvement =
+                Some(crate::model::Improvement { kind, pillaged });
+        }
+        let live_balance = |game: &Game, recipient: &City| {
+            let powered = PoweredBuildingAmenities::new(&rules, game, owner);
+            non_luxury_amenities(
+                &rules,
+                game,
+                city,
+                recipient,
+                &powered,
+                CityAmenityInputs {
+                    war_weariness: 0,
+                    regional_buildings: Some(0),
+                },
+                None,
+            )
+            .base
+        };
+        let live = game.cities.get(city).unwrap();
+        let before_civic = live_balance(&game, live);
+        let mut projected = live.clone();
+        assert_eq!(before_civic, live_balance(&game, &projected));
+        projected.territory = [PlotId(8)].into();
+        assert_eq!(before_civic - live_balance(&game, &projected), 6);
+        assert_eq!(
+            crate::diplomacy::special_improvement_amenities(&game, city),
+            2
+        );
+
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .civics
+            .insert(CivicId::NaturalHistory);
+        let live = game.cities.get(city).unwrap();
+        assert_eq!(live_balance(&game, live), before_civic + 1);
+        assert_eq!(live_balance(&game, &projected), before_civic - 5);
+        assert_eq!(
+            crate::diplomacy::special_improvement_amenities(&game, city),
+            3
+        );
     }
 
     #[test]

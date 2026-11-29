@@ -1862,44 +1862,59 @@ fn special_improvement_housing_plots(
 pub fn special_improvement_housing(game: &Game, city: CityId) -> i32 {
     special_improvement_housing_plots(game, city).count() as i32
 }
+
+#[derive(Default)]
+pub(crate) struct SpecialImprovementAmenities {
+    mounds: usize,
+    parks: usize,
+}
+
+impl SpecialImprovementAmenities {
+    pub(crate) fn add_intact(&mut self, game: &Game, plot: PlotId, kind: ImprovementKind) {
+        match kind {
+            ImprovementKind::CahokiaMounds => self.mounds += 1,
+            ImprovementKind::CityPark
+                if game.board.neighbors(plot).iter().any(|&neighbor| {
+                    game.board.get(neighbor).is_some_and(crate::query::is_water)
+                }) =>
+            {
+                self.parks += 1;
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn total(&self, game: &Game, owner: PlayerId) -> i32 {
+        let cap = if self.mounds >= 2
+            && game.players.get(owner).is_some_and(|player| {
+                player
+                    .civics
+                    .contains(&crate::research::membership::CivicId::NaturalHistory)
+            }) {
+            2
+        } else {
+            1
+        };
+        self.mounds.min(cap) as i32 + self.parks as i32
+    }
+}
+
 pub fn special_improvement_amenities(game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
+    let Some(city) = game.cities.get(city) else {
         return 0;
     };
-    let mounds = c
-        .territory
-        .iter()
-        .filter(|&&id| {
-            game.board
-                .get(id)
-                .and_then(|p| p.improvement.as_ref())
-                .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::CahokiaMounds)
-        })
-        .count();
-    let cap = if game.players.get(c.owner).is_some_and(|p| {
-        p.civics
-            .contains(&crate::research::membership::CivicId::NaturalHistory)
-    }) {
-        2
-    } else {
-        1
-    };
-    let parks = c
-        .territory
-        .iter()
-        .filter(|&&id| {
-            game.board
-                .get(id)
-                .and_then(|p| p.improvement.as_ref())
-                .is_some_and(|i| !i.pillaged && i.kind == ImprovementKind::CityPark)
-                && game
-                    .board
-                    .neighbors(id)
-                    .iter()
-                    .any(|&n| game.board.get(n).is_some_and(crate::query::is_water))
-        })
-        .count();
-    mounds.min(cap) as i32 + parks as i32
+    let mut sources = SpecialImprovementAmenities::default();
+    for &plot in &city.territory {
+        if let Some(improvement) = game
+            .board
+            .get(plot)
+            .and_then(|plot| plot.improvement.as_ref())
+            && !improvement.pillaged
+        {
+            sources.add_intact(game, plot, improvement.kind);
+        }
+    }
+    sources.total(game, city.owner)
 }
 /// Consumes semantic transition events once. No read-only query consumes RNG.
 pub fn on_citystate_event(
