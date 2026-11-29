@@ -28,8 +28,7 @@ struct HazardIndexes {
     volcanoes: BTreeSet<PlotId>,
     fires: BTreeSet<PlotId>,
     // Keep nonzero deadlines while they remain in the metadata, even after expiration.
-    fallout_deadlines: BTreeSet<(u32, PlotId)>,
-    fallout_by_plot: BTreeMap<PlotId, u32>,
+    fallout_by_plot: Vec<(PlotId, u32)>,
     effects: Vec<PlotEffects>,
 }
 
@@ -79,10 +78,7 @@ impl HazardIndexes {
                 indexes.fires.insert(plot);
             }
             if hazard.fallout_until != 0 {
-                indexes
-                    .fallout_deadlines
-                    .insert((hazard.fallout_until, plot));
-                indexes.fallout_by_plot.insert(plot, hazard.fallout_until);
+                indexes.fallout_by_plot.push((plot, hazard.fallout_until));
             }
             indexes.set_effects(plot, PlotEffects::from_hazard(hazard));
         }
@@ -98,9 +94,7 @@ impl HazardIndexes {
         set_membership(&mut self.volcanoes, plot, hazard.is_some_and(is_volcano));
         set_membership(&mut self.fires, plot, hazard.is_some_and(has_fire_deadline));
         let fallout_until = hazard.map_or(0, |hazard| hazard.fallout_until);
-        if fallout_until != 0 || !self.fallout_by_plot.is_empty() {
-            self.refresh_fallout(plot, fallout_until);
-        }
+        self.refresh_fallout(plot, fallout_until);
         self.set_effects(
             plot,
             hazard.map_or(PlotEffects::NONE, PlotEffects::from_hazard),
@@ -108,27 +102,19 @@ impl HazardIndexes {
     }
 
     fn refresh_fallout(&mut self, plot: PlotId, fallout_until: u32) {
-        match self.fallout_by_plot.entry(plot) {
-            btree_map::Entry::Occupied(mut indexed) => {
-                let previous = *indexed.get();
-                if previous == fallout_until {
-                    return;
-                }
-                self.fallout_deadlines.remove(&(previous, plot));
-                if fallout_until == 0 {
-                    indexed.remove();
-                    return;
-                }
-                indexed.insert(fallout_until);
+        match self
+            .fallout_by_plot
+            .binary_search_by_key(&plot, |&(id, _)| id)
+        {
+            Ok(index) if fallout_until == 0 => {
+                self.fallout_by_plot.remove(index);
             }
-            btree_map::Entry::Vacant(indexed) => {
-                if fallout_until == 0 {
-                    return;
-                }
-                indexed.insert(fallout_until);
+            Ok(index) => self.fallout_by_plot[index].1 = fallout_until,
+            Err(index) if fallout_until != 0 => {
+                self.fallout_by_plot.insert(index, (plot, fallout_until));
             }
+            Err(_) => {}
         }
-        self.fallout_deadlines.insert((fallout_until, plot));
     }
 
     fn set_effects(&mut self, plot: PlotId, effects: PlotEffects) {
@@ -208,9 +194,9 @@ impl HazardStore {
         self.refresh_indexes();
         plots.extend(
             self.indexes
-                .fallout_deadlines
-                .range((turn, PlotId(0))..=(turn, PlotId(u32::MAX)))
-                .map(|&(_, plot)| plot),
+                .fallout_by_plot
+                .iter()
+                .filter_map(|&(plot, deadline)| (deadline == turn).then_some(plot)),
         );
     }
 
