@@ -82,6 +82,12 @@ pub(super) struct ObserverWork {
     pub(super) plots: BTreeSet<PlotId>,
     pub(super) detector_sharing_changed: bool,
     pub(super) resources_changed: bool,
+    pub(super) recalculation: Option<SightRecalculation>,
+}
+
+pub(super) enum SightRecalculation {
+    Raw,
+    Managed(SightSources),
 }
 
 pub(super) fn route_plots(
@@ -141,7 +147,6 @@ pub(super) struct ObserverInputs<'a> {
 
 pub(super) struct ObserverPlan {
     pub(super) work: BTreeMap<PlayerId, ObserverWork>,
-    pub(super) recalculations: BTreeMap<PlayerId, Option<SightSources>>,
     pub(super) visible_observers: Option<VisibleObservers>,
 }
 
@@ -168,7 +173,6 @@ impl ObserverPlan {
         #[cfg(test)]
         history.processed.clear();
         let mut work = BTreeMap::<PlayerId, ObserverWork>::new();
-        let mut recalculations = BTreeMap::new();
         if let Some(bases) = managed_bases {
             let mut candidates = sharing_changes.sight;
             candidates.extend(moved_owners);
@@ -245,8 +249,8 @@ impl ObserverPlan {
                 if moved_owners.contains(&id)
                     || !coverage.matches(id, &player.visible, &contributors)
                 {
-                    recalculations.insert(id, Some(contributors));
-                    work.entry(id).or_default();
+                    work.entry(id).or_default().recalculation =
+                        Some(SightRecalculation::Managed(contributors));
                 }
             }
             if targeted {
@@ -295,10 +299,8 @@ impl ObserverPlan {
                             .iter()
                             .any(|owner| sharing.suzerains.get(owner) == Some(&id))
                 });
-                if owner_changed {
-                    recalculations.insert(id, None);
-                }
-                work.entry(id).or_default();
+                work.entry(id).or_default().recalculation =
+                    owner_changed.then_some(SightRecalculation::Raw);
             }
         }
         if let Some(passage) = passage {
@@ -308,7 +310,6 @@ impl ObserverPlan {
         }
         Self {
             work,
-            recalculations,
             visible_observers,
         }
     }
@@ -333,10 +334,15 @@ mod tests {
         assert!(visible.contains(early, on_board));
         assert!(visible.contains(late, outside));
 
-        let mut queue = BTreeMap::new();
-        route_plots(&mut queue, &visible, [on_board, outside], Some(early));
-        assert_eq!(queue.len(), 1);
-        assert_eq!(queue[&late].plots, BTreeSet::from([on_board, outside]));
+        let mut queue = BTreeMap::from([(early, ObserverWork::default())]);
+        let (published, _) = queue.pop_first().unwrap();
+        assert!(queue.is_empty());
+        route_plots(&mut queue, &visible, [on_board, outside], Some(published));
+        let (next, work) = queue.pop_first().unwrap();
+        assert_eq!(next, late);
+        assert_eq!(work.plots, BTreeSet::from([on_board, outside]));
+        assert!(work.recalculation.is_none());
+        assert!(queue.is_empty());
 
         visible.update(late, &[], &[on_board, outside]);
         assert_eq!(

@@ -34,7 +34,7 @@ pub mod world_rankings;
 use coverage::Contributor;
 pub(crate) use coverage::SightCoverage;
 pub(crate) use opening::discover_opening_geography;
-use publication::{ObserverInputs, ObserverPlan, route_plots};
+use publication::{ObserverInputs, ObserverPlan, SightRecalculation, route_plots};
 use sharing::{Sharing, SharingChanges};
 pub(crate) use stock_sight::ShortFootprints;
 use unit_sight_events::{UnitSightEvents, collect_moved_unit_sight};
@@ -959,7 +959,6 @@ fn refresh(
     });
     let ObserverPlan {
         mut work,
-        mut recalculations,
         mut visible_observers,
     } = ObserverPlan::prepare(
         game,
@@ -978,9 +977,13 @@ fn refresh(
             passage,
         },
     );
+    let recalculating_observers = || {
+        work.iter()
+            .filter_map(|(&id, row)| row.recalculation.as_ref().map(|_| id))
+    };
     let mut needed_bases = BTreeSet::new();
     let mut shared_bases = BTreeSet::new();
-    for &id in recalculations.keys() {
+    for id in recalculating_observers() {
         needed_bases.insert(id);
         for partner in sharing.observers[&id]
             .partners()
@@ -1087,9 +1090,8 @@ fn refresh(
     let assault_reveals =
         city_state_assault_reveals::Source::new(rules, game, passage, moved_units).and_then(
             |source| {
-                let observer = recalculations
-                    .contains_key(&source.owner)
-                    .then_some(source.owner)?;
+                work.get(&source.owner)?.recalculation.as_ref()?;
+                let observer = source.owner;
                 let plots = source.district_additions(rules, game, terrain);
                 (!plots.is_empty()).then_some((observer, plots))
             },
@@ -1124,9 +1126,8 @@ fn refresh(
         }
     });
     // Suzerainty adds city-center sight outside the shareable base sight.
-    let suzerain_sight: BTreeMap<PlayerId, Shared<SightMembership>> = recalculations
-        .keys()
-        .filter_map(|&id| {
+    let suzerain_sight: BTreeMap<PlayerId, Shared<SightMembership>> = recalculating_observers()
+        .filter_map(|id| {
             if world_changes.is_some() && !tracks_passage && assault_reveals.is_none() {
                 return None;
             }
@@ -1180,10 +1181,7 @@ fn refresh(
         UnitSightEvents::new(
             game,
             &sharing,
-            recalculations
-                .keys()
-                .copied()
-                .chain(passage.map(|passage| passage.actor)),
+            recalculating_observers().chain(passage.map(|passage| passage.actor)),
             stationary_sight.filter(|_| tracks_passage),
             moved,
         )
@@ -1243,12 +1241,12 @@ fn refresh(
         let observer_sharing = &sharing.observers[&id];
         let detects_in_passage =
             passage.is_some_and(|p| id == p.actor || observer_sharing.detectors.contains(&p.actor));
-        let recalculation = recalculations.remove(&id);
+        let recalculation = observer_work.recalculation;
         let recalculate = recalculation.is_some();
         let partners = observer_sharing.partners();
         let passage_for_player =
             passage.filter(|p| id == p.actor || partners.clone().any(|partner| partner == p.actor));
-        let recalculated_sight = recalculation.map(|contributors| {
+        let recalculated_sight = recalculation.map(|recalculation| {
             // Partners can still need the frozen base after its owner publishes sight.
             let base = &mut base_sight[id.index()];
             let mut visible = if shared_bases.contains(&id) {
@@ -1260,7 +1258,7 @@ fn refresh(
             } else {
                 base.take().expect("recalculated sight owner")
             };
-            if let Some(contributors) = contributors {
+            if let SightRecalculation::Managed(contributors) = recalculation {
                 let (plots, changes) = coverage.publish_changes(
                     id,
                     plot_count,
