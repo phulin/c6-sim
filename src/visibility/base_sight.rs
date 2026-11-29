@@ -108,11 +108,61 @@ pub(super) struct Bases {
     units: BTreeMap<UnitId, UnitSource>,
     cities: BTreeMap<CityId, CitySource>,
     people: BTreeMap<(PlayerId, PlotId), Box<[PlotId]>>,
-    owners: BTreeMap<PlayerId, OwnerCoverage>,
+    owners: OwnerBases,
     obstructions: Vec<u8>,
     detector_changes: BTreeMap<PlayerId, BTreeSet<PlotId>>,
     changed_city_centers: BTreeSet<CityId>,
     changed_unit_footprints: Vec<(PlayerId, UnitId)>,
+}
+
+#[derive(Default)]
+struct OwnerBases {
+    // Owners without any sources share a stable empty snapshot. An owner's
+    // first coverage update can report its delta relative to that same snapshot.
+    empty: Plots,
+    coverage: BTreeMap<PlayerId, OwnerCoverage>,
+    // Record owners once when their first raw crossing arrives. After finishing
+    // the pass, this holds just the owners with sorted, nonempty deltas.
+    changed: Vec<PlayerId>,
+}
+
+impl OwnerBases {
+    fn update(
+        &mut self,
+        owner: PlayerId,
+        plot_count: usize,
+        plots: impl IntoIterator<Item = PlotId>,
+        add: bool,
+    ) {
+        let coverage = if add {
+            self.coverage
+                .entry(owner)
+                .or_insert_with(|| OwnerCoverage::new(plot_count, self.empty.clone()))
+        } else {
+            self.coverage.get_mut(&owner).expect("present sight owner")
+        };
+        let first_change = coverage.touched.is_empty();
+        coverage.update(plots, add);
+        if first_change && !coverage.touched.is_empty() {
+            self.changed.push(owner);
+        }
+    }
+
+    fn clear_changes(&mut self) {
+        for owner in self.changed.drain(..) {
+            let coverage = self.coverage.get_mut(&owner).expect("changed sight owner");
+            coverage.previous = None;
+            coverage.touched.clear();
+        }
+    }
+
+    fn finish_changes(&mut self) {
+        self.changed.retain(|owner| {
+            let coverage = self.coverage.get_mut(owner).expect("changed sight owner");
+            coverage.finish_changes()
+        });
+        self.changed.sort_unstable();
+    }
 }
 
 struct OwnerCoverage {
@@ -124,11 +174,11 @@ struct OwnerCoverage {
 }
 
 impl OwnerCoverage {
-    fn new(plot_count: usize) -> Self {
+    fn new(plot_count: usize, plots: Plots) -> Self {
         Self {
             counts: vec![0; plot_count],
             outside_board: BTreeMap::new(),
-            plots: Plots::default(),
+            plots,
             previous: None,
             touched: Vec::new(),
         }
@@ -165,8 +215,11 @@ impl OwnerCoverage {
             .unwrap_or(0)
     }
 
-    fn finish_changes(&mut self) {
+    fn finish_changes(&mut self) -> bool {
         coverage::retain_sight_crossings(&mut self.touched);
+        if self.touched.is_empty() {
+            return false;
+        }
         let count_at = |plot: PlotId| {
             self.counts
                 .get(plot.index())
@@ -174,27 +227,26 @@ impl OwnerCoverage {
                 .copied()
                 .unwrap_or(0)
         };
-        if !self.touched.is_empty() {
-            self.previous = Some(self.plots.clone());
-            let plots: &mut BTreeSet<_> = &mut self.plots;
-            for &plot in &self.touched {
-                if count_at(plot) != 0 {
-                    plots.insert(plot);
-                } else {
-                    plots.remove(&plot);
-                }
+        self.previous = Some(self.plots.clone());
+        let plots: &mut BTreeSet<_> = &mut self.plots;
+        for &plot in &self.touched {
+            if count_at(plot) != 0 {
+                plots.insert(plot);
+            } else {
+                plots.remove(&plot);
             }
-        } else {
-            self.previous = None;
         }
+        true
     }
 }
 
 impl Bases {
     pub(super) fn plots(&self, owner: PlayerId) -> Plots {
         self.owners
+            .coverage
             .get(&owner)
-            .map_or_else(Plots::default, |coverage| coverage.plots.clone())
+            .map_or(&self.owners.empty, |coverage| &coverage.plots)
+            .clone()
     }
 
     pub(super) fn membership(
@@ -202,7 +254,7 @@ impl Bases {
         owner: PlayerId,
         visible: &BTreeSet<PlotId>,
     ) -> Option<&[usize]> {
-        let coverage = self.owners.get(&owner)?;
+        let coverage = self.owners.coverage.get(&owner)?;
         std::ptr::eq(&*coverage.plots, visible).then_some(&coverage.counts)
     }
 
@@ -230,7 +282,9 @@ impl Bases {
         }
         for &owner in owners {
             let mut plots = self.plots(owner);
-            if let Some((coverage, removed)) = self.owners.get(&owner).zip(removed.remove(&owner)) {
+            if let Some((coverage, removed)) =
+                self.owners.coverage.get(&owner).zip(removed.remove(&owner))
+            {
                 for (plot, count) in removed {
                     if coverage.count_at(plot) == count {
                         plots.remove(&plot);
@@ -249,9 +303,7 @@ impl Bases {
     }
 
     pub(super) fn changed_owners(&self) -> impl Iterator<Item = PlayerId> + '_ {
-        self.owners
-            .iter()
-            .filter_map(|(&id, coverage)| (!coverage.touched.is_empty()).then_some(id))
+        self.owners.changed.iter().copied()
     }
 
     pub(super) fn changed_city_centers(&self) -> impl Iterator<Item = CityId> + '_ {
@@ -259,7 +311,7 @@ impl Bases {
     }
 
     pub(super) fn touched(&self, owner: PlayerId, previous: &Plots) -> Option<&[PlotId]> {
-        let coverage = self.owners.get(&owner)?;
+        let coverage = self.owners.coverage.get(&owner)?;
         coverage
             .previous
             .as_ref()
@@ -351,13 +403,7 @@ impl Bases {
         self.changed_city_centers.clear();
         self.changed_unit_footprints.clear();
         let plot_count = game.board.plots.len();
-        let new_coverage = || OwnerCoverage::new(plot_count);
-        for owner in game.players.ids() {
-            self.owners.entry(owner).or_insert_with(new_coverage);
-        }
-        for coverage in self.owners.values_mut() {
-            coverage.touched.clear();
-        }
+        self.owners.clear_changes();
         if self.obstructions.is_empty() {
             self.obstructions = game
                 .board
@@ -409,9 +455,7 @@ impl Bases {
             if let Some(prior) = &prior {
                 Self::note_detector(&mut self.detector_changes, game, prior);
                 self.owners
-                    .entry(prior.owner)
-                    .or_insert_with(new_coverage)
-                    .update(prior.plots.iter().copied(), false);
+                    .update(prior.owner, plot_count, prior.plots.iter().copied(), false);
             }
             if let Some((owner, footprint)) = next {
                 let plots = footprint.plots(rules, game, terrain);
@@ -422,9 +466,7 @@ impl Bases {
                     self.changed_unit_footprints.push((owner, id));
                 }
                 self.owners
-                    .entry(owner)
-                    .or_insert_with(new_coverage)
-                    .update(plots.iter().copied(), true);
+                    .update(owner, plot_count, plots.iter().copied(), true);
                 let source = UnitSource {
                     owner,
                     footprint,
@@ -444,34 +486,41 @@ impl Bases {
                 && !prior.center.footprint.affected(game, &changes.obstructions)
             {
                 if city.territory != prior.territory {
-                    let coverage = self.owners.entry(city.owner).or_insert_with(new_coverage);
-                    coverage.update(prior.territory.difference(&city.territory).copied(), false);
-                    coverage.update(city.territory.difference(&prior.territory).copied(), true);
+                    self.owners.update(
+                        city.owner,
+                        plot_count,
+                        prior.territory.difference(&city.territory).copied(),
+                        false,
+                    );
+                    self.owners.update(
+                        city.owner,
+                        plot_count,
+                        city.territory.difference(&prior.territory).copied(),
+                        true,
+                    );
                     prior.territory.clone_from(&city.territory);
                 }
                 continue;
             }
             self.changed_city_centers.insert(id);
             if let Some(prior) = self.cities.remove(&id) {
-                self.owners
-                    .entry(prior.center.owner)
-                    .or_insert_with(new_coverage)
-                    .update(
-                        prior.center.plots.iter().copied().chain(prior.territory),
-                        false,
-                    );
+                self.owners.update(
+                    prior.center.owner,
+                    plot_count,
+                    prior.center.plots.iter().copied().chain(prior.territory),
+                    false,
+                );
             }
             if let Some(city) = next {
                 let owner = city.owner;
                 let footprint = Footprint::ground(city.plot, CITY_SIGHT_RANGE);
                 let plots = footprint.plots(rules, game, terrain);
-                self.owners
-                    .entry(owner)
-                    .or_insert_with(new_coverage)
-                    .update(
-                        plots.iter().copied().chain(city.territory.iter().copied()),
-                        true,
-                    );
+                self.owners.update(
+                    owner,
+                    plot_count,
+                    plots.iter().copied().chain(city.territory.iter().copied()),
+                    true,
+                );
                 let center = UnitSource {
                     owner,
                     footprint,
@@ -496,24 +545,18 @@ impl Bases {
                 return true;
             }
             self.owners
-                .entry(owner)
-                .or_insert_with(new_coverage)
-                .update(plots.iter().copied(), false);
+                .update(owner, plot_count, plots.iter().copied(), false);
             false
         });
         for (owner, plot) in people {
             self.people.entry((owner, plot)).or_insert_with(|| {
                 let plots = Footprint::ground(plot, 2).plots(rules, game, terrain);
                 self.owners
-                    .entry(owner)
-                    .or_insert_with(new_coverage)
-                    .update(plots.iter().copied(), true);
+                    .update(owner, plot_count, plots.iter().copied(), true);
                 plots
             });
         }
-        for coverage in self.owners.values_mut() {
-            coverage.finish_changes();
-        }
+        self.owners.finish_changes();
     }
 }
 
@@ -526,21 +569,62 @@ mod tests {
         let [gained, kept, lost] = [1, 5, u32::MAX].map(PlotId);
         let owner = PlayerId(1);
         let mut bases = Bases::default();
-        let mut coverage = OwnerCoverage::new(8);
-        coverage.update([lost, kept], true);
-        coverage.finish_changes();
-        let initial = coverage.plots.clone();
-        coverage.touched.clear();
+        let earlier = PlayerId(0);
+        let unchanged = PlayerId(2);
+        bases.owners.update(owner, 8, [lost, kept], true);
+        bases.owners.update(unchanged, 8, [kept], true);
+        bases.owners.finish_changes();
+        let initial = bases.plots(owner);
+        let unchanged_view = bases.plots(unchanged);
+        bases.owners.clear_changes();
 
-        coverage.update([lost, kept], false);
-        coverage.update([gained, kept, gained], true);
-        coverage.update([gained], false);
-        coverage.finish_changes();
-        bases.owners.insert(owner, coverage);
+        bases.owners.update(owner, 8, [lost, kept], false);
+        bases.owners.update(owner, 8, [gained, kept, gained], true);
+        bases.owners.update(owner, 8, [gained], false);
+        bases.owners.update(earlier, 8, [kept], true);
+        bases.owners.update(unchanged, 8, [kept], false);
+        bases.owners.update(unchanged, 8, [kept], true);
+        bases.owners.finish_changes();
 
-        assert_eq!(bases.changed_owners().collect::<Vec<_>>(), [owner]);
+        assert_eq!(bases.changed_owners().collect::<Vec<_>>(), [earlier, owner]);
+        assert!(bases.touched(unchanged, &unchanged_view).is_none());
+        assert!(std::ptr::eq(&*bases.plots(unchanged), &*unchanged_view));
         assert_eq!(bases.touched(owner, &initial), Some(&[gained, lost][..]));
         assert_eq!(*initial, BTreeSet::from([kept, lost]));
         assert_eq!(*bases.plots(owner), BTreeSet::from([gained, kept]));
+    }
+
+    #[test]
+    fn owners_keep_empty_snapshots_and_publish_last_source_withdrawal() {
+        let mut bases = Bases::default();
+        let owner = PlayerId(u32::MAX);
+        let absent = PlayerId(2);
+        let plot = PlotId(u32::MAX);
+        let empty = bases.plots(owner);
+        assert!(std::ptr::eq(&*bases.plots(absent), &*empty));
+        assert!(bases.owners.coverage.is_empty());
+
+        bases.owners.update(owner, 8, [plot], true);
+        bases.owners.finish_changes();
+        let visible = bases.plots(owner);
+        assert_eq!(*visible, BTreeSet::from([plot]));
+        assert_eq!(bases.touched(owner, &empty), Some(&[plot][..]));
+        assert!(bases.touched(absent, &empty).is_none());
+        assert!(std::ptr::eq(&*bases.plots(absent), &*empty));
+
+        bases.owners.clear_changes();
+        bases.owners.update(owner, 8, [plot], false);
+        bases.owners.finish_changes();
+        let withdrawn = bases.plots(owner);
+        assert!(withdrawn.is_empty());
+        assert_eq!(bases.changed_owners().collect::<Vec<_>>(), [owner]);
+        assert_eq!(bases.touched(owner, &visible), Some(&[plot][..]));
+
+        bases.owners.clear_changes();
+        bases.owners.finish_changes();
+        assert!(bases.changed_owners().next().is_none());
+        assert!(bases.touched(owner, &visible).is_none());
+        assert!(std::ptr::eq(&*bases.plots(owner), &*withdrawn));
+        assert_eq!(*visible, BTreeSet::from([plot]));
     }
 }
