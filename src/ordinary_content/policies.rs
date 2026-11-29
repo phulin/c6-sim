@@ -8,10 +8,10 @@ use crate::rules::DistrictFamily;
 use crate::{
     culture::Class,
     modifier::{
-        CityStateCount, CombatRecipientCondition, Condition, Effect, GreatPersonPointRecipient,
-        ItemProductionModifier, ItemProductionSelector, Modifier, NationalYieldModifier, Operation,
+        CityStateCount, CombatRecipientCondition, Condition, GreatPersonPointRecipient,
+        ItemProductionModifier, ItemProductionSelector, NationalYieldModifier, Operation,
         PillageRewardChannel, RecipientCondition, RecipientKind, Rule, SpyOperationRecipient,
-        StrategicResourceSource, Target, TilePurchaseCostRecipient, TourismPolicyModifier,
+        StrategicResourceSource, TilePurchaseCostRecipient, TourismPolicyModifier,
         TourismPolicyScope, TradeRouteCondition, TradeRouteResourceSelector, UnitAcquisitionSource,
         UpgradeCostChannel, UpgradeCostRecipient, Value,
         recipient::{self, Adjustment, DistrictCondition, DistrictModifier},
@@ -19,7 +19,6 @@ use crate::{
     production_rules::{UnitProductionModifier, UnitSelector},
 };
 use CityCondition::*;
-use CombatCondition::ReligiousFriendly;
 use CombatRecipientCondition::*;
 use Operation::{Add, AddPercent};
 use PolicyEffect::*;
@@ -133,13 +132,6 @@ fn improved_resource_income(resources: [ResourceKind; 2]) -> PolicyEffect {
         source: StrategicResourceSource::ExtractingImprovement,
         operation: Add(Value::StrategicResourceIncome(1)),
     })
-}
-
-fn building_yield_modifiers(district: DistrictKind, bonus: Value) -> Vec<PolicyEffect> {
-    crate::modifier::BuildingYieldModifier::stock(district, bonus)
-        .into_iter()
-        .map(BuildingYieldModifier)
-        .collect()
 }
 
 pub(crate) fn public_transportation_yield_rules() -> &'static [Rule; 3] {
@@ -1068,7 +1060,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: building_yield_modifiers(DistrictKind::CommercialHub, Value::Gold(50)),
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Frescoes,
@@ -1447,10 +1439,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                ReligiousCombatStrength(5),
-                GovernorCitizenYields(y(0, 0, 0, 0, 0, 50)),
-            ],
+            effects: vec![GovernorCitizenYields(y(0, 0, 0, 0, 0, 50))],
         },
         PolicyRule {
             key: PolicyKind::GrandOpera,
@@ -1466,7 +1455,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: building_yield_modifiers(DistrictKind::TheaterSquare, Value::Culture(50)),
+            effects: vec![],
         },
         // This legacy key remains distinct for existing clients of the stock catalog.
         PolicyRule {
@@ -1597,7 +1586,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![InquisitionOneCharge, Combat(ReligiousFriendly, 15)],
+            effects: vec![InquisitionOneCharge],
         },
         PolicyRule {
             key: PolicyKind::Inspiration,
@@ -2649,7 +2638,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: building_yield_modifiers(DistrictKind::Campus, Value::Science(50)),
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ReformTheCoinage,
@@ -2681,7 +2670,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ReligiousCombatStrength(5)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ResourceManagement,
@@ -2913,7 +2902,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: building_yield_modifiers(DistrictKind::HolySite, Value::Faith(50)),
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SkyAndStars,
@@ -3495,9 +3484,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
     });
     rules
 }
-fn stock_adjacency_modifiers(
-    key: PolicyKind,
-) -> impl Iterator<Item = crate::rules::PolicyModifierDef> {
+fn stock_adjacency_modifiers(key: PolicyKind) -> impl Iterator<Item = recipient::Modifier> {
     use DistrictFamily::*;
     let families: &[DistrictFamily] = match key {
         PolicyKind::Aesthetics | PolicyKind::SportsMedia => &[TheaterSquare],
@@ -3515,32 +3502,68 @@ fn stock_adjacency_modifiers(
             conditions: vec![DistrictCondition::Family(family)],
             value: 100,
         }))
-        .into()
     })
+}
+
+fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
+    use crate::modifier::{BuildingYieldCondition, YieldChannel};
+    use recipient::{BuildingModifier, Modifier, PlayerModifier, UnitCondition, UnitModifier};
+
+    let mut modifiers: Vec<_> = stock_adjacency_modifiers(key).collect();
+    let building_yield = match key {
+        PolicyKind::FreeMarket => Some((DistrictFamily::CommercialHub, YieldChannel::Gold)),
+        PolicyKind::GrandOpera => Some((DistrictFamily::TheaterSquare, YieldChannel::Culture)),
+        PolicyKind::Rationalism => Some((DistrictFamily::Campus, YieldChannel::Science)),
+        PolicyKind::Simultaneum => Some((DistrictFamily::HolySite, YieldChannel::Faith)),
+        _ => None,
+    };
+    if let Some((district, channel)) = building_yield {
+        modifiers.extend(
+            [
+                BuildingYieldCondition::City(PopulationAtLeast(15)),
+                BuildingYieldCondition::DistrictAdjacencyAtLeast(400),
+            ]
+            .map(|condition| {
+                Modifier::Building(BuildingModifier::YieldPercent {
+                    district,
+                    condition,
+                    channel,
+                    percent: 50,
+                })
+            }),
+        );
+    }
+
+    let science = match key {
+        PolicyKind::DisinformationCampaign => -10,
+        PolicyKind::Inquisition => -25,
+        _ => 0,
+    };
+    if science != 0 {
+        modifiers.push(Modifier::Player(PlayerModifier::RecurringSciencePercent(
+            Adjustment {
+                conditions: vec![],
+                value: science,
+            },
+        )));
+    }
+
+    let religious_strength = match key {
+        PolicyKind::GovTheocracy | PolicyKind::ReligiousOrders => Some((5, vec![])),
+        PolicyKind::Inquisition => Some((15, vec![UnitCondition::InOwnedOrAlliedTerritory])),
+        _ => None,
+    };
+    if let Some((value, conditions)) = religious_strength {
+        modifiers.push(Modifier::Unit(UnitModifier::ReligiousStrength(
+            Adjustment { conditions, value },
+        )));
+    }
+    modifiers
 }
 
 pub(super) fn install(rules: &mut Ruleset) {
     for p in build_policy_rules() {
-        // These fixed Science penalties apply to the empire's recurring Science.
-        let science = match p.key {
-            PolicyKind::DisinformationCampaign => -10,
-            PolicyKind::Inquisition => -25,
-            _ => 0,
-        };
-        let mut modifiers: Vec<_> = stock_adjacency_modifiers(p.key).collect();
-        if science != 0 {
-            modifiers.push(
-                Modifier {
-                    target: Target::Player,
-                    condition: Condition::Always,
-                    effect: Effect::YieldPercent(Yields {
-                        science,
-                        ..Yields::ZERO
-                    }),
-                }
-                .into(),
-            );
-        }
+        let modifiers = stock_modifiers(p.key);
         rules.policies.insert(
             p.key,
             PolicyDef {

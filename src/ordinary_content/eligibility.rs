@@ -111,8 +111,6 @@ pub(crate) fn validate_policy_definition(
         | PolicyEffect::Amenities(condition, _)
         | PolicyEffect::Loyalty(condition, _)
         | PolicyEffect::Growth(condition, _) => city_condition_references_valid(rules, condition),
-        PolicyEffect::BuildingYieldPercent(key, _) => district(key),
-        PolicyEffect::BuildingYieldModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::BuildingYields(keys, _) => !keys.is_empty() && keys.iter().all(building),
         PolicyEffect::GreatPersonPointModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::GreatPeople {

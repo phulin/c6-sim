@@ -36,6 +36,8 @@ pub struct CivilizationDef {
     pub start_biases: Vec<TieredStartBias>,
     pub abilities: Vec<Ability>,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
     pub unsupported: Vec<String>,
 }
 /// A geographic preference for a civilization's land start.
@@ -76,6 +78,8 @@ pub struct LeaderDef {
     pub civilizations: Vec<CivilizationKind>,
     pub abilities: Vec<Ability>,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
     pub unsupported: Vec<String>,
 }
 /// A district only its civilization or leader may build, in place of `replaces`.

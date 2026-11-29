@@ -4,7 +4,10 @@ use crate::{
     diplomacy::{cultural_alliance_partner, stock_alliance_city_culture_share},
     ids::PlayerId,
     model::Game,
-    modifier::{Context, Effect, FounderIncome, Target, founder_recurring_income},
+    modifier::{
+        Context, Effect, FounderIncome, Target, founder_recurring_income,
+        recipient::{Modifier, PlayerModifier},
+    },
     ordinary_content,
     research::{ResearchKind, ResearchWork},
     rules::Ruleset,
@@ -43,6 +46,29 @@ fn research_modifiers(
             }
             Effect::YieldPercent(y) => result.percent += i64::from(research_yield(kind, y)),
             _ => {}
+        }
+    }
+    for (_, policy) in ordinary_content::ActivePolicySources::definitions(rules, game, actor, None)
+    {
+        for modifier in &policy.modifiers {
+            let adjustment = match (kind, modifier) {
+                (
+                    ResearchKind::Technology,
+                    Modifier::Player(PlayerModifier::RecurringSciencePercent(adjustment)),
+                )
+                | (
+                    ResearchKind::Civic,
+                    Modifier::Player(PlayerModifier::RecurringCulturePercent(adjustment)),
+                ) => adjustment,
+                _ => continue,
+            };
+            if adjustment
+                .conditions
+                .iter()
+                .all(|condition| condition.matches(game, actor))
+            {
+                result.percent += i64::from(adjustment.value);
+            }
         }
     }
     result

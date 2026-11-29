@@ -350,6 +350,8 @@ pub struct Player {
     )]
     pub expedition_project_sources: crate::space_race::ExpeditionProjectSources,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Governor {
@@ -473,6 +475,8 @@ pub struct City {
     pub founded_turn: u32,
     pub completed_projects: BTreeMap<ProjectKind, u32>,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
 }
 fn is_zero(value: &u8) -> bool {
     *value == 0

@@ -78,7 +78,6 @@ pub enum CombatCondition {
     EnemyEraAtLeast(Era),
     Cities,
     Units,
-    ReligiousFriendly,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TourismSource {
@@ -110,7 +109,6 @@ pub enum PolicyEffect {
         percent: i32,
         trade_routes: bool,
     },
-    ReligiousCombatStrength(i32),
     NuclearMaintenanceDiscount(i32),
     CulturePerSpecialtyDistrict(i32),
     KillEarlierEraGoldPercent(i32),
@@ -131,10 +129,6 @@ pub enum PolicyEffect {
     UnitProduction(crate::production_rules::UnitProductionModifier),
     WonderProduction(crate::modifier::WonderProductionModifier),
     ItemProduction(crate::modifier::ItemProductionModifier),
-    /// Legacy serialized building yield multiplier gated by population and adjacency.
-    BuildingYieldPercent(DistrictKind, Yields),
-    /// A conditional percentage adjustment scoped to buildings in a district family.
-    BuildingYieldModifier(crate::modifier::BuildingYieldModifier),
     BuildingYields(Vec<BuildingKind>, Yields),
     /// Legacy serialized additive yields for an operating improvement.
     ImprovementYields(ImprovementKind, Yields),

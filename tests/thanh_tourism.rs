@@ -6,10 +6,13 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
-    modifier::{Condition, Effect, Modifier, Target},
+    modifier::{
+        Condition, Effect, Modifier, Target,
+        recipient::{Adjustment, DistrictCondition},
+    },
     production::ConstructionStatus,
     query,
-    rules::Ruleset,
+    rules::{DistrictFamily, Ruleset},
     setup::{GameConfig, new_game},
     yields::Yields,
 };
@@ -90,14 +93,14 @@ fn flight_uses_current_modified_adjacency_excluding_building_and_city_culture() 
     assert_eq!(source(&r, &g, PlayerId(0)), 0);
     fly(&mut g, PlayerId(0));
     assert_eq!(source(&r, &g, PlayerId(0)), 200);
-    g.cities.get_mut(city).unwrap().modifiers.push(Modifier {
-        target: Target::City,
-        condition: Condition::Always,
-        effect: Effect::DistrictAdjacencyPercent {
-            district: DistrictKind::Encampment,
-            percent: 100,
-        },
-    });
+    g.cities
+        .get_mut(city)
+        .unwrap()
+        .district_adjacency_modifiers
+        .push(Adjustment {
+            conditions: vec![DistrictCondition::Family(DistrictFamily::Encampment)],
+            value: 100,
+        });
     g.cities.get_mut(city).unwrap().modifiers.push(Modifier {
         target: Target::City,
         condition: Condition::Always,

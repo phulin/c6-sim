@@ -18,19 +18,17 @@ use c6_sim::{
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Feature, Game, Improvement, Plot, Production, Religion, Terrain},
     modifier::{
-        AdjacentPlotCondition, Condition, DistrictAdjacencyRecipient,
-        DistrictAdjacencyYieldModifier, Effect, Modifier, Operation, Target, Value,
+        AdjacentPlotCondition, DistrictAdjacencyRecipient, DistrictAdjacencyYieldModifier,
+        Operation, Value,
         recipient::{
-            self, Adjustment, CityCondition, DistrictCondition, DistrictModifier, PlayerCondition,
+            self, Adjustment, CityCondition, DistrictAdjacencyAdjustment, DistrictCondition,
+            DistrictModifier, PlayerCondition,
         },
     },
     ordinary_content::{CityCondition as CityFact, PolicyEffect},
     production::{self, ConstructionStatus},
     query,
-    rules::{
-        DistrictAdjacencyRule, DistrictAdjacencySource, DistrictFamily, PolicyDef,
-        PolicyModifierDef, Ruleset,
-    },
+    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, DistrictFamily, PolicyDef, Ruleset},
     setup::{GameConfig, new_game},
     yields::Yields,
 };
@@ -527,9 +525,8 @@ fn stock_adjacency_cards_target_the_documented_district_families() {
             .modifiers
             .iter()
             .filter_map(|modifier| {
-                let PolicyModifierDef::Recipient(recipient::Modifier::District(
-                    DistrictModifier::AdjacencyPercent(adjustment),
-                )) = modifier
+                let recipient::Modifier::District(DistrictModifier::AdjacencyPercent(adjustment)) =
+                    modifier
                 else {
                     return None;
                 };
@@ -552,22 +549,26 @@ fn stock_adjacency_cards_target_the_documented_district_families() {
 }
 
 #[test]
-fn policy_modifier_list_round_trips_recipient_and_generic_declarations() {
-    let generic = legacy_adjacency(DistrictKind::Lavra, Condition::Always, 40);
+fn policy_modifier_list_round_trips_distinct_recipient_declarations() {
     let policy = PolicyDef {
         modifiers: vec![
             adjacency_adjustment(
                 vec![DistrictCondition::Family(DistrictFamily::HolySite)],
                 60,
             ),
-            generic.clone().into(),
+            recipient::Modifier::Player(recipient::PlayerModifier::RecurringSciencePercent(
+                Adjustment {
+                    conditions: vec![],
+                    value: -25,
+                },
+            )),
         ],
         ..PolicyDef::default()
     };
     let serialized = serde_json::to_value(&policy).unwrap();
     assert_eq!(
-        serialized["modifiers"][1],
-        serde_json::to_value(generic).unwrap()
+        serialized["modifiers"][1]["Player"]["RecurringSciencePercent"]["value"],
+        -25
     );
     let restored: PolicyDef = serde_json::from_value(serialized).unwrap();
     assert_eq!(restored.modifiers, policy.modifiers);
@@ -640,21 +641,27 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
     game.players
         .get_mut(OWNER)
         .unwrap()
-        .modifiers
-        .push(legacy_adjacency(
-            DistrictKind::Lavra,
-            Condition::HasCivic(CivicId::Theology),
-            33,
-        ));
+        .district_adjacency_modifiers
+        .push(Adjustment {
+            conditions: vec![
+                DistrictCondition::Family(DistrictFamily::HolySite),
+                DistrictCondition::City(CityCondition::Owner(PlayerCondition::HasCivic(
+                    CivicId::Theology,
+                ))),
+            ],
+            value: 33,
+        });
     game.cities
         .get_mut(city)
         .unwrap()
-        .modifiers
-        .push(legacy_adjacency(
-            DistrictKind::HolySite,
-            Condition::Capital,
-            34,
-        ));
+        .district_adjacency_modifiers
+        .push(Adjustment {
+            conditions: vec![
+                DistrictCondition::Family(DistrictFamily::HolySite),
+                DistrictCondition::City(CityCondition::City(CityFact::Capital)),
+            ],
+            value: 34,
+        });
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
         expected
@@ -672,18 +679,11 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
         starting
     );
-    let generic_only = starting.scale_percent(167);
-    game.cities
-        .get_mut(city)
-        .unwrap()
-        .modifiers
-        .last_mut()
-        .unwrap()
-        .condition = Condition::District(DistrictKind::Lavra);
+    let without_policy = starting.scale_percent(167);
     game.players.get_mut(OWNER).unwrap().policies.clear();
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
-        generic_only
+        without_policy
     );
     let player = game.players.get_mut(OWNER).unwrap();
     player.policies.insert(PolicyKind::Scripture);
@@ -692,23 +692,21 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
     };
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
-        generic_only
+        without_policy
     );
 }
 
-fn adjacency_adjustment(conditions: Vec<DistrictCondition>, value: i32) -> PolicyModifierDef {
+fn adjacency_adjustment(conditions: Vec<DistrictCondition>, value: i32) -> recipient::Modifier {
     recipient::Modifier::District(DistrictModifier::AdjacencyPercent(Adjustment {
         conditions,
         value,
     }))
-    .into()
 }
 
-fn legacy_adjacency(district: DistrictKind, condition: Condition, percent: i32) -> Modifier {
-    Modifier {
-        target: Target::City,
-        condition,
-        effect: Effect::DistrictAdjacencyPercent { district, percent },
+fn family_adjustment(family: DistrictFamily, value: i32) -> DistrictAdjacencyAdjustment {
+    Adjustment {
+        conditions: vec![DistrictCondition::Family(family)],
+        value,
     }
 }
 
@@ -762,22 +760,24 @@ fn city_and_building_sources_follow_the_installed_district() {
     let player = game.players.get_mut(OWNER).unwrap();
     player.civics.insert(CivicId::Theology);
     player.policies.insert(PolicyKind::Scripture);
-    for family in [DistrictKind::HolySite, DistrictKind::Campus] {
+    for family in [DistrictFamily::HolySite, DistrictFamily::Campus] {
         game.cities
             .get_mut(city)
             .unwrap()
-            .modifiers
-            .push(legacy_adjacency(family, Condition::Always, 40));
+            .district_adjacency_modifiers
+            .push(family_adjustment(family, 40));
         rules
             .buildings
             .get_mut(c6_sim::model::BuildingKind::Shrine)
             .unwrap()
-            .modifiers
-            .push(legacy_adjacency(
-                family,
-                Condition::Terrain(Terrain::Plains),
-                10,
-            ));
+            .district_adjacency_modifiers
+            .push(Adjustment {
+                conditions: vec![
+                    DistrictCondition::Family(family),
+                    DistrictCondition::Terrain(Terrain::Plains),
+                ],
+                value: 10,
+            });
     }
 
     let starting = |game: &Game, site| {

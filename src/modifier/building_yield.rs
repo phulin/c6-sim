@@ -1,70 +1,42 @@
-use super::{Operation, Value, Values};
-use crate::civilization::infrastructure::same_district_family;
-use crate::civilization::is_district;
-use crate::model::DistrictKind;
+use super::{
+    Values,
+    recipient::{BuildingModifier, Modifier},
+};
 use crate::{
     ids::CityId,
-    model::Game,
+    model::{DistrictKind, Game},
     ordinary_content::{
-        ActivePolicySources, CityCondition, PolicyEffect, city_condition,
-        city_condition_references_valid,
+        ActivePolicySources, CityCondition, city_condition, city_condition_references_valid,
     },
     production::district_operational,
-    query::{hosted_district_family_adjacency, starting_district_adjacency},
-    rules::Ruleset,
+    query::starting_district_adjacency,
+    rules::{DistrictFamily, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildingYieldCondition {
     City(CityCondition),
-    /// Current placement adjacency in the operation's yield, measured in hundredths.
+    /// Starting adjacency in the selected yield, measured in hundredths.
     DistrictAdjacencyAtLeast(i32),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BuildingYieldModifier {
-    /// District family of the affected buildings.
-    pub district: DistrictKind,
-    pub condition: BuildingYieldCondition,
-    pub operation: Operation,
-}
-
-const POPULATION: CityCondition = CityCondition::PopulationAtLeast(15);
-const ADJACENCY: i32 = 400;
-
-impl BuildingYieldModifier {
-    pub(crate) fn stock(district: DistrictKind, yield_percent: Value) -> [Self; 2] {
-        [
-            BuildingYieldCondition::City(POPULATION),
-            BuildingYieldCondition::DistrictAdjacencyAtLeast(ADJACENCY),
-        ]
-        .map(|condition| Self {
-            district,
-            condition,
-            operation: Operation::AddPercent(yield_percent),
-        })
-    }
-
-    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
-        self.percent().is_some()
-            && rules.districts.contains_key(self.district)
-            && match &self.condition {
-                BuildingYieldCondition::City(condition) => {
-                    city_condition_references_valid(rules, condition)
-                }
-                BuildingYieldCondition::DistrictAdjacencyAtLeast(minimum) => *minimum > 0,
+pub(crate) fn valid_building_yield_condition(
+    rules: &Ruleset,
+    district: DistrictFamily,
+    condition: BuildingYieldCondition,
+) -> bool {
+    rules
+        .districts
+        .keys()
+        .any(|kind| rules.district_family(kind) == district)
+        && match condition {
+            BuildingYieldCondition::City(condition) => {
+                city_condition_references_valid(rules, &condition)
             }
-    }
-
-    fn percent(&self) -> Option<Value> {
-        match self.operation {
-            Operation::AddPercent(value) if value.is_yield() => Some(value),
-            _ => None,
+            BuildingYieldCondition::DistrictAdjacencyAtLeast(minimum) => minimum > 0,
         }
-    }
 }
 
 pub(crate) fn building_yield_percents(
@@ -77,75 +49,39 @@ pub(crate) fn building_yield_percents(
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
-    let adjacency_matches = |value: Value, minimum, legacy| {
-        c.districts
-            .iter()
-            .filter_map(|id| game.districts.get(*id))
-            .filter(|d| {
-                district_operational(d)
-                    && if legacy {
-                        is_district(rules, d.kind, district)
-                    } else {
-                        same_district_family(rules, d.kind, district)
-                    }
-            })
-            .any(|d| {
-                let yields = if legacy {
-                    hosted_district_family_adjacency(rules, game, d, district)
-                } else {
-                    starting_district_adjacency(rules, game, d.plot, d.kind)
-                };
-                let amount = match value {
-                    Value::Food(_) => yields.food,
-                    Value::Production(_) => yields.production,
-                    Value::Gold(_) => yields.gold,
-                    Value::Science(_) => yields.science,
-                    Value::Culture(_) => yields.culture,
-                    Value::Faith(_) => yields.faith,
-                    _ => return false,
-                };
-                amount >= minimum
-            })
-    };
-
+    let family = rules.district_family(district);
     let mut total = Values::default();
-    for effect in ActivePolicySources::effects(rules, game, c.owner, policies) {
-        match effect {
-            PolicyEffect::BuildingYieldModifier(modifier)
-                if modifier.district == district
-                    || same_district_family(rules, district, modifier.district) =>
-            {
-                let Some(value) = modifier.percent() else {
-                    continue;
-                };
-                let matches = match &modifier.condition {
-                    BuildingYieldCondition::City(condition) => {
-                        city_condition(rules, game, city, condition)
-                    }
-                    BuildingYieldCondition::DistrictAdjacencyAtLeast(minimum) => {
-                        adjacency_matches(value, *minimum, false)
-                    }
-                };
-                if matches {
-                    total.add(value);
+    for (_, policy) in ActivePolicySources::definitions(rules, game, c.owner, policies) {
+        for modifier in &policy.modifiers {
+            let Modifier::Building(BuildingModifier::YieldPercent {
+                district,
+                condition,
+                channel,
+                percent,
+            }) = *modifier
+            else {
+                continue;
+            };
+            if family != district {
+                continue;
+            }
+            let applies = match condition {
+                BuildingYieldCondition::City(condition) => {
+                    city_condition(rules, game, city, &condition)
                 }
+                BuildingYieldCondition::DistrictAdjacencyAtLeast(minimum) => c
+                    .districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .filter(|d| district_operational(d) && rules.district_family(d.kind) == family)
+                    .any(|d| {
+                        channel.amount(starting_district_adjacency(rules, game, d.plot, d.kind))
+                            >= minimum
+                    }),
+            };
+            if applies {
+                total.add(channel.value(percent));
             }
-            PolicyEffect::BuildingYieldPercent(key, yields) if *key == district => {
-                let legacy_yield = match district {
-                    DistrictKind::CommercialHub => Some(Value::Gold(0)),
-                    DistrictKind::TheaterSquare => Some(Value::Culture(0)),
-                    DistrictKind::Campus => Some(Value::Science(0)),
-                    DistrictKind::HolySite => Some(Value::Faith(0)),
-                    _ => None,
-                };
-                let population = city_condition(rules, game, city, &POPULATION);
-                let adjacency =
-                    legacy_yield.is_some_and(|value| adjacency_matches(value, ADJACENCY, true));
-                // Scale the authored amount once to preserve rounding when both gates pass.
-                let percent = 50 * (i32::from(population) + i32::from(adjacency));
-                total.yields += yields.scale_percent(percent);
-            }
-            _ => {}
         }
     }
     total.yields

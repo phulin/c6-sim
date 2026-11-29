@@ -459,10 +459,10 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
         effect,
     };
     rules
-        .policies
-        .get_mut(PolicyKind::Colonization)
+        .governments
+        .get_mut(c6_sim::model::GovernmentKind::Chiefdom)
         .unwrap()
-        .modifiers = [
+        .modifiers = vec![
         modifier(Target::Player, Condition::Always, Effect::TradeCapacity(-1)),
         modifier(
             Target::Player,
@@ -512,18 +512,29 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
             Condition::District(DistrictKind::Campus),
             Effect::ProductionPercent(30),
         ),
-        modifier(
-            Target::City,
-            Condition::District(DistrictKind::Campus),
-            Effect::DistrictAdjacencyPercent {
-                district: DistrictKind::Campus,
-                percent: 25,
-            },
-        ),
-    ]
-    .into_iter()
-    .map(Into::into)
-    .collect();
+    ];
+    use c6_sim::modifier::recipient::{
+        Adjustment, DistrictCondition, DistrictModifier, Modifier as RecipientModifier,
+    };
+    use c6_sim::rules::DistrictFamily;
+    let adjustment = Adjustment {
+        conditions: vec![DistrictCondition::Family(DistrictFamily::Campus)],
+        value: 25,
+    };
+    rules
+        .policies
+        .get_mut(PolicyKind::Colonization)
+        .unwrap()
+        .modifiers = vec![RecipientModifier::District(
+        DistrictModifier::AdjacencyPercent(adjustment.clone()),
+    )];
+    game.cities
+        .iter_mut()
+        .next()
+        .unwrap()
+        .1
+        .district_adjacency_modifiers
+        .push(adjustment.clone());
     rules
         .wonders
         .get_mut(WonderKind::Pyramids)
@@ -553,6 +564,7 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
     let snapshot = admitted.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(admitted.rules, &snapshot).unwrap();
     let city = restored.game.cities.iter().next().unwrap().1;
+    assert_eq!(city.district_adjacency_modifiers, vec![adjustment]);
     assert_eq!(
         serde_json::to_value(&city.modifiers.last().unwrap().condition).unwrap(),
         serde_json::json!({ "UnitClass": "legacy_unknown" })

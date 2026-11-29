@@ -27,8 +27,8 @@ mod tile_purchase_cost;
 mod tourism;
 mod upgrade_cost;
 pub use builder_charges::UnitAcquisitionSource;
-pub(crate) use building_yield::building_yield_percents;
-pub use building_yield::{BuildingYieldCondition, BuildingYieldModifier};
+pub use building_yield::BuildingYieldCondition;
+pub(crate) use building_yield::{building_yield_percents, valid_building_yield_condition};
 pub use combat::{
     CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
 };
@@ -56,7 +56,7 @@ pub use district_adjacency::{
     AdjacentPlotCondition, DistrictAdjacencyRecipient, DistrictAdjacencyYieldModifier,
 };
 pub(crate) use district_adjacency::{
-    DistrictAdjacencyFacts, DistrictAdjacencyModifiers, valid_policy_adjacency_modifier,
+    DistrictAdjacencyFacts, DistrictAdjacencyModifiers, valid_adjacency_adjustment,
 };
 pub use district_yield::DistrictAdjacencyYieldCopy;
 pub(crate) use district_yield::{
@@ -313,11 +313,6 @@ pub enum Effect {
     Housing(i32),
     Amenities(i32),
     ProductionPercent(i32),
-    /// Applies only to the named district family, after its ordinary adjacency.
-    DistrictAdjacencyPercent {
-        district: DistrictKind,
-        percent: i32,
-    },
     TradeCapacity(i32),
     ReligiousStrength(i32),
 }

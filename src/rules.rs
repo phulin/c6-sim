@@ -623,6 +623,8 @@ pub struct BuildingDef {
     pub mutually_exclusive_buildings: Vec<BuildingKind>,
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
 }
 /// Definition-owned effects per distinct adjacent plot. Improvement sources must
 /// be operational; feature sources describe terrain regardless of its owner.
@@ -888,6 +890,8 @@ pub struct GovernmentDef {
     pub wildcard_slots: u32,
     pub requirements: Requirements,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
 }
 /// Bounded active clauses supplied by the installed government to domain owners.
 /// Percentages add to their existing yield category before its integer rounding.
@@ -950,35 +954,7 @@ pub struct PolicyDef {
     pub requirements: Requirements,
     pub eligibility: PolicyEligibility,
     pub effects: Vec<crate::ordinary_content::PolicyEffect>,
-    pub modifiers: Vec<PolicyModifierDef>,
-}
-
-impl PolicyDef {
-    pub(crate) fn generic_modifiers(&self) -> impl Iterator<Item = &Modifier> {
-        self.modifiers.iter().filter_map(|modifier| match modifier {
-            PolicyModifierDef::Legacy(modifier) => Some(modifier),
-            PolicyModifierDef::Recipient(_) => None,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum PolicyModifierDef {
-    Recipient(crate::modifier::recipient::Modifier),
-    Legacy(Modifier),
-}
-
-impl From<crate::modifier::recipient::Modifier> for PolicyModifierDef {
-    fn from(modifier: crate::modifier::recipient::Modifier) -> Self {
-        Self::Recipient(modifier)
-    }
-}
-
-impl From<Modifier> for PolicyModifierDef {
-    fn from(modifier: Modifier) -> Self {
-        Self::Legacy(modifier)
-    }
+    pub modifiers: Vec<crate::modifier::recipient::Modifier>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1031,6 +1007,8 @@ pub struct WonderDef {
     pub housing: i32,
     pub amenities: i32,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
 }
 impl WonderDef {
     pub(crate) fn has_canal_layout(&self) -> bool {
@@ -1105,6 +1083,8 @@ pub struct ProjectDef {
 pub struct BeliefDef {
     pub name: String,
     pub modifiers: Vec<Modifier>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub district_adjacency_modifiers: Vec<crate::modifier::recipient::DistrictAdjacencyAdjustment>,
     /// Catalog Pantheons may grant owned-plot yields, local Housing and Amenities,
     /// or local Great Person points. Catalog Follower Beliefs may grant flat yields
     /// and Housing from operating buildings, copies of intrinsic building yields or operating

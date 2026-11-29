@@ -7,7 +7,7 @@ use crate::{
         CityItemProductionModifier, Condition, Effect, Modifier, Operation, RecipientCondition,
         RecipientKind, Rule, Target, TradeRouteCondition, TradeRouteEndpoint, Value,
     },
-    rules::{Domain, PolicyModifierDef, Requirements, Ruleset},
+    rules::{Domain, Requirements, Ruleset},
     yields::Yields,
 };
 use std::collections::BTreeSet;
@@ -517,6 +517,11 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             }
         }
         validate_modifiers(rules, &p.modifiers, format_args!("player {}", id.0))?;
+        validate_adjacency_modifiers(
+            rules,
+            &p.district_adjacency_modifiers,
+            format_args!("player {}", id.0),
+        )?;
     }
     require(
         cities.len() == game.cities.len() && units.len() == game.units.len(),
@@ -634,6 +639,11 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             validate_production(rules, game, id, c, p)?;
         }
         validate_modifiers(rules, &c.modifiers, format_args!("city {}", id.0))?;
+        validate_adjacency_modifiers(
+            rules,
+            &c.district_adjacency_modifiers,
+            format_args!("city {}", id.0),
+        )?;
     }
     require(
         districts.len() == game.districts.len(),
@@ -909,6 +919,20 @@ fn validate_modifiers(
     Ok(())
 }
 
+fn validate_adjacency_modifiers(
+    rules: &Ruleset,
+    modifiers: &[crate::modifier::recipient::DistrictAdjacencyAdjustment],
+    source: std::fmt::Arguments<'_>,
+) -> Result<(), String> {
+    for (index, modifier) in modifiers.iter().enumerate() {
+        require(
+            crate::modifier::valid_adjacency_adjustment(rules, modifier),
+            format!("{source} district adjacency modifier [{index}]: invalid condition"),
+        )?;
+    }
+    Ok(())
+}
+
 fn validate_modifier(
     rules: &Ruleset,
     m: &Modifier,
@@ -926,8 +950,7 @@ fn validate_modifier(
             | Effect::YieldPercent(_)
             | Effect::Amenities(_)
             | Effect::Housing(_)
-            | Effect::ProductionPercent(_)
-            | Effect::DistrictAdjacencyPercent { .. },
+            | Effect::ProductionPercent(_),
         )
         | (
             Target::Unit,
@@ -945,7 +968,7 @@ fn validate_modifier(
             "Player supports TradeCapacity and YieldPercent for recurring Science only. Use City for local yield effects."
         }
         (Target::City, _) => {
-            "City supports FlatYields, YieldPercent, Amenities, Housing, ProductionPercent and DistrictAdjacencyPercent."
+            "City supports FlatYields, YieldPercent, Amenities, Housing, and ProductionPercent."
         }
         (Target::Plot, _) => {
             "Use WonderDef::modifier_rules with a typed Rule and RecipientKind::Plot for wonder tile yields, or use a typed improvement effect."
@@ -1785,6 +1808,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers, format_args!("building {key:?}"))?;
+        validate_adjacency_modifiers(
+            rules,
+            &d.district_adjacency_modifiers,
+            format_args!("building {key:?}"),
+        )?;
         for rule in &d.modifier_rules {
             validate_building_modifier(rules, rule)
                 .map_err(|error| format!("invalid building modifier: {key}: {error}"))?;
@@ -1876,21 +1904,55 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         )?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers, format_args!("government {key:?}"))?;
+        validate_adjacency_modifiers(
+            rules,
+            &d.district_adjacency_modifiers,
+            format_args!("government {key:?}"),
+        )?;
     }
     for (key, policy) in rules.policies.iter() {
         validate_requirements(rules, &policy.requirements)?;
         for (index, modifier) in policy.modifiers.iter().enumerate() {
-            match modifier {
-                PolicyModifierDef::Recipient(modifier) => require(
-                    crate::modifier::valid_policy_adjacency_modifier(rules, modifier),
-                    format!(
-                        "policy {key:?} modifier [{index}]: invalid or unsupported recipient modifier"
-                    ),
-                )?,
-                PolicyModifierDef::Legacy(modifier) => {
-                    validate_modifier(rules, modifier, format_args!("policy {key:?}"), index)?;
+            use crate::modifier::recipient::{
+                BuildingModifier, DistrictModifier, Modifier as RecipientModifier, PlayerModifier,
+                UnitCondition, UnitDefinitionCondition, UnitModifier,
+            };
+            let valid = match modifier {
+                RecipientModifier::District(DistrictModifier::AdjacencyPercent(adjustment)) => {
+                    crate::modifier::valid_adjacency_adjustment(rules, adjustment)
                 }
-            }
+                RecipientModifier::Building(BuildingModifier::YieldPercent {
+                    district,
+                    condition,
+                    ..
+                }) => crate::modifier::valid_building_yield_condition(rules, *district, *condition),
+                RecipientModifier::Player(
+                    PlayerModifier::RecurringSciencePercent(adjustment)
+                    | PlayerModifier::RecurringCulturePercent(adjustment),
+                ) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| condition.references_valid(rules)),
+                RecipientModifier::Unit(UnitModifier::ReligiousStrength(adjustment)) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| match condition {
+                        UnitCondition::Owner(condition) => condition.references_valid(rules),
+                        UnitCondition::Definition(UnitDefinitionCondition::Kind(kind)) => {
+                            rules.units.contains_key(*kind)
+                        }
+                        UnitCondition::OtherThanSourceUnit
+                        | UnitCondition::WithinSourceRadius(_) => false,
+                        _ => true,
+                    }),
+                _ => false,
+            };
+            require(
+                valid,
+                format!(
+                    "policy {key:?} modifier [{index}]: invalid or unsupported recipient modifier"
+                ),
+            )?;
         }
         crate::ordinary_content::validate_policy_definition(rules, key, policy)?;
     }
@@ -1908,6 +1970,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(d.cost > 0, "invalid wonder cost")?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers, format_args!("wonder {key:?}"))?;
+        validate_adjacency_modifiers(
+            rules,
+            &d.district_adjacency_modifiers,
+            format_args!("wonder {key:?}"),
+        )?;
         for modifier in &d.modifier_rules {
             validate_wonder_modifier(rules, modifier)?;
         }
@@ -2006,6 +2073,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for (key, d) in rules.beliefs.iter() {
         validate_modifiers(rules, &d.modifiers, format_args!("belief {key:?}"))?;
+        validate_adjacency_modifiers(
+            rules,
+            &d.district_adjacency_modifiers,
+            format_args!("belief {key:?}"),
+        )?;
         if !d.founder_yield_modifiers.is_empty() {
             require(
                 key.category() == crate::religion::Category::Founder,
@@ -2065,9 +2137,19 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             .ok_or_else(|| format!("missing default leader for {key}"))?;
         crate::civilization::validate_selection_keys(rules, key, leader)?;
         validate_modifiers(rules, &c.modifiers, format_args!("civilization {key:?}"))?;
+        validate_adjacency_modifiers(
+            rules,
+            &c.district_adjacency_modifiers,
+            format_args!("civilization {key:?}"),
+        )?;
     }
     for (key, l) in rules.leaders.iter() {
         validate_modifiers(rules, &l.modifiers, format_args!("leader {key:?}"))?;
+        validate_adjacency_modifiers(
+            rules,
+            &l.district_adjacency_modifiers,
+            format_args!("leader {key:?}"),
+        )?;
     }
     crate::civilization::infrastructure::validate_rules(rules)?;
     for (key, u) in rules.unique_content.items.iter() {

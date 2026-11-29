@@ -1222,6 +1222,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                 housing: 0,
                 amenities: w.amenities,
                 modifiers: Vec::new(),
+                district_adjacency_modifiers: Vec::new(),
             },
         );
     }

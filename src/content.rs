@@ -861,6 +861,7 @@ fn add_buildings(r: &mut Ruleset) {
                 prerequisite_building_any: Vec::new(),
                 mutually_exclusive_buildings: Vec::new(),
                 requirements: requirements(tech, civic),
+                district_adjacency_modifiers: Vec::new(),
                 modifiers,
             },
         );
@@ -1818,6 +1819,7 @@ fn add_governments(r: &mut Ruleset) {
                 diplomatic_slots: diplomatic,
                 wildcard_slots: wildcard,
                 requirements: requirements(None, civic),
+                district_adjacency_modifiers: Vec::new(),
                 modifiers: {
                     let mut modifiers: Vec<_> = effect
                         .into_iter()

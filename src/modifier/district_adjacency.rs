@@ -1,13 +1,15 @@
 use super::{
-    Condition, Context, Effect, LiveSuzerainties, Modifier, Operation, Recipient,
-    RecipientCondition, RecipientFacts, Value, Values,
-    recipient::{self, CityCondition, DistrictCondition, DistrictModifier, PlayerCondition},
+    LiveSuzerainties, Operation, Recipient, RecipientCondition, RecipientFacts, Value, Values,
+    recipient::{
+        self, CityCondition, DistrictAdjacencyAdjustment, DistrictCondition, DistrictModifier,
+        PlayerCondition,
+    },
 };
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{DistrictKind, Feature, Game, Plot, Terrain},
     ordinary_content::ActivePolicySources,
-    rules::{DistrictFamily, PolicyModifierDef, Ruleset},
+    rules::{DistrictFamily, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -80,8 +82,8 @@ impl DistrictAdjacencyYieldModifier {
 
 /// Percentage rules from the sources in one immutable city yield read.
 pub(crate) struct DistrictAdjacencyModifiers<'a> {
-    all: Vec<AdjacencyAdjustment<'a>>,
-    by_family: [Vec<AdjacencyAdjustment<'a>>; DistrictFamily::COUNT],
+    all: Vec<&'a DistrictAdjacencyAdjustment>,
+    by_family: [Vec<&'a DistrictAdjacencyAdjustment>; DistrictFamily::COUNT],
 }
 
 impl Default for DistrictAdjacencyModifiers<'_> {
@@ -93,60 +95,92 @@ impl Default for DistrictAdjacencyModifiers<'_> {
     }
 }
 
-enum AdjacencyConditions<'a> {
-    Legacy(&'a Condition),
-    Typed(&'a [DistrictCondition]),
-}
-
-struct AdjacencyAdjustment<'a> {
-    conditions: AdjacencyConditions<'a>,
-    percent: i32,
-}
-
 impl<'a> DistrictAdjacencyModifiers<'a> {
-    pub(crate) fn from_policies(
+    pub(crate) fn new(
         rules: &'a Ruleset,
         game: &'a Game,
         owner: PlayerId,
+        city: Option<CityId>,
         policies: Option<&ActivePolicySources<'a>>,
     ) -> Self {
         let mut result = Self::default();
+        let Some(player) = game.players.get(owner) else {
+            return result;
+        };
+        result.extend(&player.district_adjacency_modifiers);
+        if let Some(definition) = player
+            .major_civilization()
+            .and_then(|kind| rules.civilizations.get(kind))
+        {
+            result.extend(&definition.district_adjacency_modifiers);
+        }
+        if let Some(definition) = player.leader.and_then(|kind| rules.leaders.get(kind)) {
+            result.extend(&definition.district_adjacency_modifiers);
+        }
+        if let Some(definition) = player
+            .active_government()
+            .and_then(|kind| rules.governments.get(kind))
+        {
+            result.extend(&definition.district_adjacency_modifiers);
+        }
         for (_, definition) in ActivePolicySources::definitions(rules, game, owner, policies) {
-            for modifier in &definition.modifiers {
-                let PolicyModifierDef::Recipient(recipient::Modifier::District(
-                    DistrictModifier::AdjacencyPercent(adjustment),
-                )) = modifier
-                else {
-                    continue;
-                };
-                let family = adjustment
-                    .conditions
+            result.extend(
+                definition
+                    .modifiers
                     .iter()
-                    .find_map(|condition| match condition {
-                        DistrictCondition::Family(family) => Some(*family),
+                    .filter_map(|modifier| match modifier {
+                        recipient::Modifier::District(DistrictModifier::AdjacencyPercent(
+                            adjustment,
+                        )) => Some(adjustment),
                         _ => None,
-                    });
-                let bucket = match family {
-                    Some(family) => &mut result.by_family[family.index()],
-                    None => &mut result.all,
-                };
-                bucket.push(AdjacencyAdjustment {
-                    conditions: AdjacencyConditions::Typed(&adjustment.conditions),
-                    percent: adjustment.value,
-                });
+                    }),
+            );
+        }
+        if let Some((id, city)) = city
+            .and_then(|id| game.cities.get(id).map(|city| (id, city)))
+            .filter(|(_, city)| city.owner == owner)
+        {
+            result.extend(&city.district_adjacency_modifiers);
+            for (_, _, _, building) in
+                crate::ordinary_content::intact_building_definitions(rules, game, id)
+            {
+                result.extend(&building.district_adjacency_modifiers);
+            }
+            for (kind, source) in game.world.operational_wonders() {
+                if *source == id
+                    && let Some(wonder) = rules.wonders.get(*kind)
+                {
+                    result.extend(&wonder.district_adjacency_modifiers);
+                }
+            }
+        }
+        if let Some(religion) = player.religion.and_then(|id| game.world.religions.get(id)) {
+            for belief in religion
+                .beliefs
+                .iter()
+                .filter_map(|key| rules.beliefs.get(key))
+            {
+                result.extend(&belief.district_adjacency_modifiers);
             }
         }
         result
     }
 
-    pub(crate) fn add_legacy(&mut self, rules: &Ruleset, modifier: &'a Modifier) {
-        let Effect::DistrictAdjacencyPercent { district, percent } = modifier.effect else {
-            return;
-        };
-        self.by_family[rules.district_family(district).index()].push(AdjacencyAdjustment {
-            conditions: AdjacencyConditions::Legacy(&modifier.condition),
-            percent,
-        });
+    fn extend(&mut self, adjustments: impl IntoIterator<Item = &'a DistrictAdjacencyAdjustment>) {
+        for adjustment in adjustments {
+            let family = adjustment
+                .conditions
+                .iter()
+                .find_map(|condition| match condition {
+                    DistrictCondition::Family(family) => Some(*family),
+                    _ => None,
+                });
+            match family {
+                Some(family) => &mut self.by_family[family.index()],
+                None => &mut self.all,
+            }
+            .push(adjustment);
+        }
     }
 
     pub(crate) fn percent(&self, facts: &DistrictAdjacencyFacts<'_>) -> i32 {
@@ -154,9 +188,11 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
             .iter()
             .chain(&self.by_family[facts.family.index()])
             .filter_map(|adjustment| {
-                facts
-                    .matches_adjustment(&adjustment.conditions)
-                    .then_some(i64::from(adjustment.percent))
+                adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| facts.matches(*condition))
+                    .then_some(i64::from(adjustment.value))
             })
             .sum::<i64>()
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
@@ -175,7 +211,6 @@ pub(crate) struct DistrictAdjacencyFacts<'a> {
     appeal: OnceCell<i16>,
     suzerainties: LiveSuzerainties<'a>,
     city_facts: OnceCell<Option<RecipientFacts<'a>>>,
-    legacy_context: OnceCell<Context<'a>>,
 }
 
 impl<'a> DistrictAdjacencyFacts<'a> {
@@ -200,39 +235,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
             appeal: OnceCell::new(),
             suzerainties: LiveSuzerainties::new(game, owner),
             city_facts: OnceCell::new(),
-            legacy_context: OnceCell::new(),
         }
-    }
-
-    fn matches_adjustment(&self, conditions: &AdjacencyConditions<'_>) -> bool {
-        match conditions {
-            AdjacencyConditions::Typed(conditions) => {
-                conditions.iter().all(|condition| self.matches(*condition))
-            }
-            AdjacencyConditions::Legacy(Condition::District(kind)) => {
-                self.family == self.rules.district_family(*kind)
-            }
-            AdjacencyConditions::Legacy(condition) => {
-                condition.matches(self.legacy_context.get_or_init(|| self.legacy_context()))
-            }
-        }
-    }
-
-    fn legacy_context(&self) -> Context<'a> {
-        let mut context = if let Some(city) = self.city.and_then(|city| self.game.cities.get(city))
-        {
-            crate::query::city_context(self.game, city)
-        } else {
-            let owner = self.game.players.get(self.owner);
-            Context {
-                technologies: owner.map(|player| &player.technologies),
-                civics: owner.map(|player| &player.civics),
-                at_war: self.owner_matches(PlayerCondition::AtWar),
-                ..Context::default()
-            }
-        };
-        context.terrain = Some(self.terrain);
-        context
     }
 
     fn matches(&self, condition: DistrictCondition) -> bool {
@@ -254,16 +257,6 @@ impl<'a> DistrictAdjacencyFacts<'a> {
 
     fn owner_matches(&self, condition: PlayerCondition) -> bool {
         match condition {
-            PlayerCondition::HasTechnology(key) => self
-                .game
-                .players
-                .get(self.owner)
-                .is_some_and(|player| player.technologies.contains(&key)),
-            PlayerCondition::HasCivic(key) => self
-                .game
-                .players
-                .get(self.owner)
-                .is_some_and(|player| player.civics.contains(&key)),
             PlayerCondition::AtWar => *self.at_war.get_or_init(|| {
                 self.game
                     .players
@@ -273,6 +266,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
             PlayerCondition::SuzeraintiesAtLeast { category, minimum } => {
                 self.suzerainties.count(category) >= minimum
             }
+            _ => condition.matches(self.game, self.owner),
         }
     }
 
@@ -301,14 +295,10 @@ impl<'a> DistrictAdjacencyFacts<'a> {
     }
 }
 
-pub(crate) fn valid_policy_adjacency_modifier(
+pub(crate) fn valid_adjacency_adjustment(
     rules: &Ruleset,
-    modifier: &recipient::Modifier,
+    adjustment: &DistrictAdjacencyAdjustment,
 ) -> bool {
-    let recipient::Modifier::District(DistrictModifier::AdjacencyPercent(adjustment)) = modifier
-    else {
-        return false;
-    };
     adjustment
         .conditions
         .iter()
@@ -323,11 +313,8 @@ pub(crate) fn valid_policy_adjacency_modifier(
             DistrictCondition::City(CityCondition::City(fact)) => {
                 crate::ordinary_content::city_condition_references_valid(rules, fact)
             }
-            DistrictCondition::City(CityCondition::Owner(PlayerCondition::HasTechnology(key))) => {
-                rules.technologies.contains_key(&(*key).into())
-            }
-            DistrictCondition::City(CityCondition::Owner(PlayerCondition::HasCivic(key))) => {
-                rules.civics.contains_key(&(*key).into())
+            DistrictCondition::City(CityCondition::Owner(condition)) => {
+                condition.references_valid(rules)
             }
             DistrictCondition::City(
                 CityCondition::SameCity

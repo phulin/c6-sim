@@ -164,7 +164,6 @@ impl<'a> CombatFacts<'a> {
             CombatCondition::Cities => OpponentCity,
             CombatCondition::Units => OpponentUnit,
             // This legacy predicate belongs to the theological combat evaluator.
-            CombatCondition::ReligiousFriendly => return false,
         };
         self.matches(&condition)
     }

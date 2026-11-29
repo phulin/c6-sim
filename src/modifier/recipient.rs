@@ -13,9 +13,10 @@ use crate::{
     culture::Class,
     diplomacy::CityStateCategory,
     engine::Currency,
+    ids::PlayerId,
     model::{
-        BuildingKind, DistrictKind, Feature, ImprovementKind, Production, ResourceKind, Terrain,
-        UnitKind,
+        BuildingKind, DistrictKind, Feature, Game, ImprovementKind, Production, ResourceKind,
+        Terrain, UnitKind,
     },
     ordinary_content::{CityCondition as CityFact, TradeScope},
     production_rules::UnitSelector,
@@ -57,6 +58,33 @@ pub enum PlayerCondition {
         category: CityStateCategory,
         minimum: u32,
     },
+}
+
+impl PlayerCondition {
+    pub(crate) fn matches(self, game: &Game, owner: PlayerId) -> bool {
+        let Some(player) = game.players.get(owner) else {
+            return false;
+        };
+        match self {
+            Self::HasTechnology(key) => player.technologies.contains(&key),
+            Self::HasCivic(key) => player.civics.contains(&key),
+            Self::AtWar => game
+                .players
+                .ids()
+                .any(|other| crate::query::at_war(game, owner, other)),
+            Self::SuzeraintiesAtLeast { category, minimum } => {
+                super::LiveSuzerainties::new(game, owner).count(category) >= minimum
+            }
+        }
+    }
+
+    pub(crate) fn references_valid(self, rules: &Ruleset) -> bool {
+        match self {
+            Self::HasTechnology(key) => rules.technologies.contains_key(&key.into()),
+            Self::HasCivic(key) => rules.civics.contains_key(&key.into()),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,11 +267,13 @@ pub enum DistrictCondition {
     AppealAtLeast(i16),
 }
 
+pub type DistrictAdjacencyAdjustment = Adjustment<DistrictCondition, i32>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum DistrictModifier {
     FlatYields(Adjustment<DistrictCondition, Yields>),
-    AdjacencyPercent(Adjustment<DistrictCondition, i32>),
+    AdjacencyPercent(DistrictAdjacencyAdjustment),
     /// Adds the stated yield for each neighboring plot that meets the condition.
     AdjacencyPerPlot {
         family: DistrictKind,
@@ -266,7 +296,7 @@ pub enum BuildingCondition {
 pub enum BuildingModifier {
     FlatYields(Adjustment<BuildingCondition, Yields>),
     YieldPercent {
-        district: DistrictKind,
+        district: DistrictFamily,
         condition: BuildingYieldCondition,
         channel: YieldChannel,
         percent: i32,
@@ -286,6 +316,7 @@ pub enum UnitCondition {
     Owner(PlayerCondition),
     Definition(UnitDefinitionCondition),
     Terrain(Terrain),
+    InOwnedOrAlliedTerritory,
     OtherThanSourceUnit,
     WithinSourceRadius(u32),
 }

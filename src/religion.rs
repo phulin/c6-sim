@@ -2144,33 +2144,52 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
         .map(|(id, _)| crate::diplomacy::religious_strength_bonus(game, id))
         .max()
         .unwrap_or(0);
-    use crate::ordinary_content::{CombatCondition, PolicyEffect};
-    let friendly = game
-        .board
-        .get(u.plot)
-        .and_then(|t| t.owner)
-        .is_some_and(|owner| {
-            owner == u.owner
-                || game
-                    .diplomacy
-                    .relation(u.owner, owner)
-                    .is_some_and(|r| r.alliance)
-        });
-    let typed: i32 = crate::ordinary_content::active_policy_keys(rules, game, u.owner)
-        .filter_map(|key| rules.policies.get(key))
-        .flat_map(|r| {
-            r.effects.iter().filter_map(move |e| match e {
-                PolicyEffect::ReligiousCombatStrength(n)
-                    if !r
-                        .generic_modifiers()
-                        .any(|m| matches!(m.effect, Effect::ReligiousStrength(_))) =>
-                {
-                    Some(*n)
-                }
-                PolicyEffect::Combat(CombatCondition::ReligiousFriendly, n) if friendly => Some(*n),
-                _ => None,
+    use crate::modifier::recipient::{
+        Modifier, UnitCondition, UnitDefinitionCondition, UnitModifier,
+    };
+    let typed: i32 =
+        crate::ordinary_content::ActivePolicySources::definitions(rules, game, u.owner, None)
+            .flat_map(|(_, policy)| &policy.modifiers)
+            .filter_map(|modifier| {
+                let Modifier::Unit(UnitModifier::ReligiousStrength(adjustment)) = modifier else {
+                    return None;
+                };
+                adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| match condition {
+                        UnitCondition::Owner(condition) => condition.matches(game, u.owner),
+                        UnitCondition::Definition(UnitDefinitionCondition::Kind(kind)) => {
+                            u.kind == *kind
+                        }
+                        UnitCondition::Definition(UnitDefinitionCondition::Class(class)) => rules
+                            .units
+                            .get(u.kind)
+                            .is_some_and(|unit| unit.class == *class),
+                        UnitCondition::Definition(UnitDefinitionCondition::Domain(domain)) => rules
+                            .units
+                            .get(u.kind)
+                            .is_some_and(|unit| unit.domain == *domain),
+                        UnitCondition::Terrain(terrain) => game
+                            .board
+                            .get(u.plot)
+                            .is_some_and(|plot| plot.terrain == *terrain),
+                        UnitCondition::InOwnedOrAlliedTerritory => game
+                            .board
+                            .get(u.plot)
+                            .and_then(|plot| plot.owner)
+                            .is_some_and(|owner| {
+                                owner == u.owner
+                                    || game
+                                        .diplomacy
+                                        .relation(u.owner, owner)
+                                        .is_some_and(|r| r.alliance)
+                            }),
+                        UnitCondition::OtherThanSourceUnit
+                        | UnitCondition::WithinSourceRadius(_) => false,
+                    })
+                    .then_some(adjustment.value)
             })
-        })
-        .sum();
+            .sum();
     modifier_bonus + governor + typed
 }

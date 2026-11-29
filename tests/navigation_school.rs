@@ -1,19 +1,23 @@
 //! Public-description coverage for the approximate simulator, not native parity.
-use c6_sim::model::PolicyKind;
-use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
+use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
     engine::Simulator,
     ids::{CityId, DistrictId, PlotId},
     model::{District, Production, Terrain},
+    modifier::{
+        BuildingYieldCondition, YieldChannel,
+        recipient::{BuildingModifier, Modifier},
+    },
     ordinary_content::{self, PolicyEffect, ProductionSelector},
     production::ConstructionStatus,
     production_rules::{ProductionRuleSource, adapter::unit_production_breakdown},
     query,
-    rules::{PolicyDef, Ruleset},
+    rules::{DistrictFamily, PolicyDef, Ruleset},
     setup::{GameConfig, new_game},
 };
 use std::sync::Arc;
@@ -91,13 +95,12 @@ fn terrain_science_is_city_income_independent_of_building_multiplier_and_power()
     Arc::make_mut(&mut sim.rules).policies.insert(
         PolicyKind::PublicWorks,
         PolicyDef {
-            effects: vec![PolicyEffect::BuildingYieldPercent(
-                DistrictKind::Campus,
-                c6_sim::yields::Yields {
-                    science: 200,
-                    ..Default::default()
-                },
-            )],
+            modifiers: vec![Modifier::Building(BuildingModifier::YieldPercent {
+                district: DistrictFamily::Campus,
+                condition: BuildingYieldCondition::DistrictAdjacencyAtLeast(400),
+                channel: YieldChannel::Science,
+                percent: 100,
+            })],
             ..Default::default()
         },
     );
