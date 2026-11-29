@@ -23,7 +23,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use crate::city_economy::{BorderCulture, CityJobs, HappinessLevel, amenity_demand};
+use crate::city_economy::{BorderCulture, HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
 use crate::engine::Currency;
 use crate::formation_production::pricing::{
@@ -619,7 +619,6 @@ pub(crate) struct CityYieldFacts {
     pub(crate) yields: Yields,
     pub(crate) happiness: HappinessLevel,
     pub(crate) wonder_modifiers: Adjustments,
-    pub(crate) opening_jobs: Option<CityJobs>,
     pub(crate) build_production: BuildProduction,
     pub(crate) stock_gold_q8: i32,
     pub(crate) stock_faith_q8: i32,
@@ -641,7 +640,7 @@ pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Opti
         id,
         city,
         CityYieldContext::default(),
-        false,
+        None,
     ))
 }
 
@@ -662,6 +661,9 @@ pub(crate) fn city_build_base_yields(
     id: CityId,
 ) -> Option<CityBuildBaseYields> {
     let city = game.cities.get(id)?;
+    let snapshot = WorkedPlotYieldSnapshot::default();
+    let compose = worked_plot_yields_for_city(rules, game, id, city, None);
+    let plot_yields = |plot| snapshot.read_or_compose(plot, &compose);
     let mut inputs = city_yield_inputs(
         rules,
         game,
@@ -669,10 +671,11 @@ pub(crate) fn city_build_base_yields(
         city,
         CityYieldContext::default(),
         CityYieldScope::All,
+        &plot_yields,
     );
     let mut yields = inputs.initial;
     // Older saves can project their workforce from the current city conditions.
-    crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &mut yields, false);
+    crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &plot_yields, &mut yields);
     inputs.percent = Yields::ZERO;
     inputs.city_yield_percent = 100;
     inputs.loyalty_percent = 100;
@@ -746,34 +749,30 @@ impl<'r> CitySettlementQueries<'r> {
         }
     }
 
-    /// Batch opening yields and citizen jobs from one immutable game state.
+    /// Batch opening yields from one immutable game state.
     pub(crate) fn opening_yields<'a>(
         &'a self,
         rules: &'a Ruleset,
         game: &'a Game,
         cities: &'a [CityId],
     ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
-        owner_city_yield_facts_inner(rules, game, cities, true, self)
+        owner_city_yield_facts_inner(rules, game, cities, self)
     }
 
-    /// Read current yields and the jobs responsible for them before Production.
-    pub(crate) fn city_yields_and_jobs(
+    /// Read current yields before Production.
+    pub(crate) fn city_yields_before_production(
         &self,
         rules: &Ruleset,
         game: &Game,
         cities: &[CityId],
         id: CityId,
-    ) -> (Yields, CityJobs, BuildProduction, BorderCulture) {
+        snapshot: &WorkedPlotYieldSnapshot,
+    ) -> (Yields, BuildProduction, BorderCulture) {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        let facts = city_yields_inner(rules, game, id, city, context, true);
+        let facts = city_yields_inner(rules, game, id, city, context, Some(snapshot));
         let border_culture = facts.border_culture(rules);
-        (
-            facts.yields,
-            facts.opening_jobs.expect("requested opening jobs"),
-            facts.build_production,
-            border_culture,
-        )
+        (facts.yields, facts.build_production, border_culture)
     }
 
     /// Read current Food after Production changes the workforce or yield sources.
@@ -783,12 +782,30 @@ impl<'r> CitySettlementQueries<'r> {
         game: &Game,
         cities: &[CityId],
         id: CityId,
+        snapshot: &WorkedPlotYieldSnapshot,
     ) -> i32 {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        let inputs = city_yield_inputs(rules, game, id, city, context, CityYieldScope::Food);
+        let compose = worked_plot_yields_for_city(rules, game, id, city, self.improvements);
+        let plot_yields = |plot| snapshot.read_or_compose(plot, &compose);
+        let inputs = city_yield_inputs(
+            rules,
+            game,
+            id,
+            city,
+            context,
+            CityYieldScope::Food,
+            &plot_yields,
+        );
         let mut yields = inputs.initial;
-        crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &mut yields, false);
+        crate::city_economy::add_citizen_yields(
+            rules,
+            game,
+            id,
+            &inputs,
+            &plot_yields,
+            &mut yields,
+        );
         inputs.food_projection(rules, game, id)(yields.food, yields.production)
     }
 
@@ -799,10 +816,11 @@ impl<'r> CitySettlementQueries<'r> {
         game: &Game,
         cities: &[CityId],
         id: CityId,
+        snapshot: &WorkedPlotYieldSnapshot,
     ) -> BorderCulture {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        city_yields_inner(rules, game, id, city, context, false).border_culture(rules)
+        city_yields_inner(rules, game, id, city, context, Some(snapshot)).border_culture(rules)
     }
 }
 
@@ -867,20 +885,13 @@ pub(crate) fn owner_city_yield_facts<'a>(
     owner: PlayerId,
     cities: &'a [CityId],
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
-    owner_city_yield_facts_inner(
-        rules,
-        game,
-        cities,
-        false,
-        CitySettlementQueries::new(owner, None),
-    )
+    owner_city_yield_facts_inner(rules, game, cities, CitySettlementQueries::new(owner, None))
 }
 
 fn owner_city_yield_facts_inner<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     cities: &'a [CityId],
-    capture_jobs: bool,
     queries: impl Borrow<CitySettlementQueries<'a>> + 'a,
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
     let owner_amenities = CityAmenities::new(rules, game, queries.borrow().owner);
@@ -889,10 +900,7 @@ fn owner_city_yield_facts_inner<'a>(
         let context = queries
             .borrow()
             .context(game, cities, city, Some(&owner_amenities));
-        Some((
-            id,
-            city_yields_inner(rules, game, id, city, context, capture_jobs),
-        ))
+        Some((id, city_yields_inner(rules, game, id, city, context, None)))
     })
 }
 
@@ -900,20 +908,28 @@ fn city_yields_inner<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     id: CityId,
-    c: &City,
+    c: &'a City,
     context: CityYieldContext<'_, 'a>,
-    capture_jobs: bool,
+    snapshot: Option<&WorkedPlotYieldSnapshot>,
 ) -> CityYieldFacts {
-    let inputs = city_yield_inputs(rules, game, id, c, context, CityYieldScope::All);
-    let mut yields = inputs.initial;
-    let opening_jobs = crate::city_economy::add_citizen_yields(
+    let projected = WorkedPlotYieldSnapshot::default();
+    let snapshot = snapshot.or_else(|| c.workforce.is_none().then_some(&projected));
+    let compose = worked_plot_yields_for_city(rules, game, id, c, context.improvements);
+    let plot_yields = |plot| match snapshot {
+        Some(snapshot) => snapshot.read_or_compose(plot, &compose),
+        None => compose(plot),
+    };
+    let inputs = city_yield_inputs(
         rules,
         game,
         id,
-        &inputs,
-        &mut yields,
-        capture_jobs,
+        c,
+        context,
+        CityYieldScope::All,
+        &plot_yields,
     );
+    let mut yields = inputs.initial;
+    crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &plot_yields, &mut yields);
     let (yields, build_production, stock_yields) = inputs.finish(rules, game, id, yields);
     CityYieldFacts {
         yields,
@@ -924,7 +940,6 @@ fn city_yields_inner<'a>(
         stock_culture_q8: stock_yields.culture_q8,
         happiness: inputs.happiness,
         wonder_modifiers: inputs.wonder_modifiers,
-        opening_jobs,
     }
 }
 
@@ -974,7 +989,6 @@ enum CityYieldScope {
 }
 
 pub(crate) struct CityYieldInputs<'a> {
-    pub(crate) improvements: Option<&'a CompiledImprovements>,
     pub(crate) initial: Yields,
     additions: CityYieldAdditions,
     percent: Yields,
@@ -997,7 +1011,13 @@ pub(crate) struct CityYieldInputs<'a> {
 }
 
 impl<'a> CityYieldInputs<'a> {
-    pub(crate) fn for_food(rules: &'a Ruleset, game: &'a Game, id: CityId, city: &City) -> Self {
+    pub(crate) fn for_food(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        id: CityId,
+        city: &City,
+        plot_yields: &impl Fn(PlotId) -> Yields,
+    ) -> Self {
         city_yield_inputs(
             rules,
             game,
@@ -1005,6 +1025,7 @@ impl<'a> CityYieldInputs<'a> {
             city,
             CityYieldContext::default(),
             CityYieldScope::Food,
+            plot_yields,
         )
     }
 
@@ -1324,6 +1345,7 @@ fn city_yield_inputs<'a>(
     c: &City,
     query_context: CityYieldContext<'_, 'a>,
     scope: CityYieldScope,
+    plot_yields: &impl Fn(PlotId) -> Yields,
 ) -> CityYieldInputs<'a> {
     use crate::civilization::traits::{
         CityYieldTraits, city_yield_percent_by_type_with_traits, city_yield_percent_with_traits,
@@ -1342,7 +1364,7 @@ fn city_yield_inputs<'a>(
     let yield_amenities = query_context
         .amenities
         .unwrap_or_else(|| &*standalone_amenities);
-    let mut initial = worked_plot_yields_with(rules, game, id, c.plot, query_context.improvements);
+    let mut initial = plot_yields(c.plot);
     if needs_production && crate::capital::has_operational_palace(game, id) {
         initial += Yields {
             production: 200,
@@ -1568,7 +1590,6 @@ fn city_yield_inputs<'a>(
         crate::setup::game_difficulty::Modifiers::default()
     };
     CityYieldInputs {
-        improvements: query_context.improvements,
         initial,
         additions,
         percent,
@@ -3920,28 +3941,40 @@ pub fn trade_route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Y
 
 /// Tile output in the context of a city's citizen assignment.
 pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
-    worked_plot_yields_with(rules, game, city, plot, None)
+    composed_plot_yields(rules, game, city, plot, false, PlotYieldContext::default())
 }
 
-pub(crate) fn worked_plot_yields_with(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    plot: PlotId,
-    improvements: Option<&CompiledImprovements>,
-) -> Yields {
-    composed_plot_yields(
-        rules,
-        game,
-        city,
-        plot,
-        false,
-        PlotYieldContext {
-            improvements,
-            owner: None,
-            wonders: None,
-        },
-    )
+/// Composed plot yields for one city while its plot yield inputs remain unchanged.
+/// Reuse the allocation when discarding the contents at a settlement boundary.
+#[derive(Default)]
+pub(crate) struct WorkedPlotYieldSnapshot {
+    plots: std::cell::RefCell<Vec<(PlotId, Yields)>>,
+}
+
+impl WorkedPlotYieldSnapshot {
+    pub(crate) fn clear(&mut self) {
+        self.plots.get_mut().clear();
+    }
+
+    pub(crate) fn populated(&self) -> Option<&Self> {
+        (!self.plots.borrow().is_empty()).then_some(self)
+    }
+
+    pub(crate) fn get(&self, plot: PlotId) -> Option<Yields> {
+        self.plots
+            .borrow()
+            .iter()
+            .find_map(|&(id, yields)| (id == plot).then_some(yields))
+    }
+
+    fn read_or_compose(&self, plot: PlotId, compose: &impl Fn(PlotId) -> Yields) -> Yields {
+        if let Some(yields) = self.get(plot) {
+            return yields;
+        }
+        let yields = compose(plot);
+        self.plots.borrow_mut().push((plot, yields));
+        yields
+    }
 }
 
 /// Borrow the city and its owner's rules once for a set of candidate plots.
@@ -3952,17 +3985,18 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
     city: &'a City,
     improvements: Option<&'a CompiledImprovements>,
 ) -> impl Fn(PlotId) -> Yields + 'a {
-    let owner = game.players.get(city.owner).map(|player| {
+    let owner = LazyCell::new(|| {
+        let player = game.players.get(city.owner)?;
         let abilities = civilization::ability_sources(rules, player);
         let traits =
             civilization::traits::rule_traits_from_abilities(abilities.into_iter().flatten());
-        PlotYieldOwner {
+        Some(PlotYieldOwner {
             player,
             abilities,
             traits,
-        }
+        })
     });
-    let wonders = crate::geography::CityPlotWonders::new(game, city);
+    let wonders = LazyCell::new(|| crate::geography::CityPlotWonders::new(game, city));
     move |plot| {
         composed_plot_yields_in_city(
             rules,
@@ -4167,7 +4201,11 @@ impl<'a> PurchaseQuotes<'a> {
 
     fn military_percent(&self, faith: bool) -> i32 {
         *self.military_percent[usize::from(faith)].get_or_init(|| {
-            let currency = if faith { Currency::Faith } else { Currency::Gold };
+            let currency = if faith {
+                Currency::Faith
+            } else {
+                Currency::Gold
+            };
             crate::congress::purchase_percent(self.game, currency.into())
         })
     }
@@ -5628,6 +5666,80 @@ mod tests {
                 .resources
                 .remove(ResourceKind::Diamonds);
         }
+    }
+
+    #[test]
+    fn city_settlement_shares_plot_yields_with_food_culture_and_ranking() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(4, 3, false, Plot::default());
+        let owner = game.active_player;
+        let center = PlotId(5);
+        let worked = PlotId(6);
+        let candidate = PlotId(9);
+        let city = game.cities.insert(City {
+            owner,
+            plot: center,
+            population: 1,
+            territory: [center, worked, candidate].into(),
+            worked_plots: [worked].into(),
+            workforce: Some(crate::city_economy::Workforce::default()),
+            ..City::default()
+        });
+        for plot in [center, worked, candidate] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(owner);
+            tile.terrain = Terrain::Grassland;
+        }
+        game.board.get_mut(worked).unwrap().improvement = Some(Improvement {
+            kind: ImprovementKind::Farm,
+            pillaged: false,
+        });
+        game.board.get_mut(center).unwrap().city = Some(city);
+        game.players.get_mut(owner).unwrap().cities.push(city);
+
+        let queries = CitySettlementQueries::new(owner, None);
+        let mut snapshot = WorkedPlotYieldSnapshot::default();
+        let (yields, _, culture) =
+            queries.city_yields_before_production(&rules, &game, &[city], city, &snapshot);
+        assert_eq!(snapshot.plots.borrow().len(), 2);
+        assert_eq!(
+            queries.city_food(&rules, &game, &[city], city, &snapshot),
+            yields.food
+        );
+        assert_eq!(
+            queries.city_border_culture(&rules, &game, &[city], city, &snapshot),
+            culture
+        );
+        assert_eq!(snapshot.plots.borrow().len(), 2);
+        // Three reads share one composition of the center and worked plot.
+        let mut uncached = game.clone();
+        crate::city_economy::assign_citizens(&rules, &mut uncached, city);
+        crate::city_economy::assign_citizens_with_snapshot(
+            &rules,
+            &mut game,
+            city,
+            Some(&snapshot),
+        );
+        assert_eq!(snapshot.plots.borrow().len(), 2);
+        assert_eq!(
+            crate::city_economy::citizen_tiles(&rules, &game, city),
+            crate::city_economy::citizen_tiles(&rules, &uncached, city)
+        );
+
+        // A newly pillaged improvement must be read from the new state.
+        let before_pillage = worked_plot_yields(&rules, &game, city, worked);
+        snapshot.clear();
+        game.board.get_mut(worked).unwrap().improvement = Some(Improvement {
+            kind: ImprovementKind::Farm,
+            pillaged: true,
+        });
+        let compose =
+            worked_plot_yields_for_city(&rules, &game, city, game.cities.get(city).unwrap(), None);
+        let after_pillage = worked_plot_yields(&rules, &game, city, worked);
+        assert_ne!(before_pillage, after_pillage);
+        assert_eq!(snapshot.read_or_compose(worked, &compose), after_pillage);
+        assert_eq!(snapshot.plots.borrow().len(), 1);
     }
 
     #[test]

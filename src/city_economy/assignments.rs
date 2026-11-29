@@ -5,8 +5,8 @@ use crate::{
     model::{CitizenFocus, CitizenYieldPreferences, City, Game, YieldPreference},
     modifier::YieldChannel,
     query::{
-        CityYieldInputs, workable_plots_with_rules, worked_plot_yields_for_city,
-        worked_plot_yields_with,
+        CityYieldInputs, WorkedPlotYieldSnapshot, workable_plots_with_rules,
+        worked_plot_yields_for_city,
     },
     rules::Ruleset,
     yields::Yields,
@@ -40,9 +40,8 @@ struct RankedJob {
     yields: Yields,
 }
 
-/// Work selected for opening yields and recurring city settlement.
 #[derive(Default)]
-pub(crate) struct CityJobs {
+struct CityJobs {
     jobs: Vec<(Job, u32)>,
     unemployed: u32,
 }
@@ -137,22 +136,18 @@ impl CityJobs {
         rules: &Ruleset,
         game: &Game,
         city: CityId,
-        population: u32,
-        inputs: &CityYieldInputs<'_>,
+        plot_yields: &impl Fn(PlotId) -> Yields,
         total: &mut Yields,
     ) {
-        let mut remaining = population;
         let mut specialist_yields = Yields::ZERO;
-        // Authored settlement may reuse its opening jobs after a Settler completed.
         for &(job, opening_count) in &self.jobs {
             let count = { opening_count };
             if count == 0 {
                 break;
             }
-            remaining = remaining.saturating_sub(count);
             match job {
                 Job::Tile(plot) => {
-                    *total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements);
+                    *total += plot_yields(plot);
                 }
                 Job::District { id, .. } => {
                     specialist_yields += district_output(rules, game, city, id, count);
@@ -178,14 +173,13 @@ fn district_output(
     specialist_output(specialists::stock_worker_yields(rules, district), count)
 }
 
-fn projected_jobs(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    inputs: Option<&CityYieldInputs<'_>>,
-) -> CityJobs {
+fn projected_jobs(rules: &Ruleset, game: &Game, city: CityId) -> CityJobs {
+    let Some(c) = game.cities.get(city) else {
+        return CityJobs::default();
+    };
+    let plot_yields = worked_plot_yields_for_city(rules, game, city, c, None);
     let workable = workable_plots_with_rules(rules, game, city);
-    assess(rules, game, city, &workable, inputs, None)
+    assess(rules, game, city, &workable, None, None, &plot_yields)
 }
 
 pub(crate) fn assigned_specialists<'a>(
@@ -196,7 +190,7 @@ pub(crate) fn assigned_specialists<'a>(
     let stored = StoredJobs::read(rules, game, city);
     let projected = stored.is_none().then(|| {
         let mut counts = BTreeMap::new();
-        for (id, count) in projected_jobs(rules, game, city, None).specialists() {
+        for (id, count) in projected_jobs(rules, game, city).specialists() {
             let assigned = counts.entry(id).or_insert(0_u32);
             *assigned = assigned.saturating_add(count);
         }
@@ -212,7 +206,7 @@ pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> 
     if let Some(jobs) = StoredJobs::read(rules, game, city) {
         jobs.plots().collect()
     } else {
-        projected_jobs(rules, game, city, None).plots().collect()
+        projected_jobs(rules, game, city).plots().collect()
     }
 }
 
@@ -236,21 +230,28 @@ pub(crate) fn add_citizen_yields(
     game: &Game,
     city: CityId,
     inputs: &CityYieldInputs<'_>,
+    plot_yields: &impl Fn(PlotId) -> Yields,
     total: &mut Yields,
-    capture_jobs: bool,
-) -> Option<CityJobs> {
+) {
     if let Some(jobs) = StoredJobs::read(rules, game, city) {
         for plot in jobs.plots() {
-            *total += worked_plot_yields_with(rules, game, city, plot, inputs.improvements);
+            *total += plot_yields(plot);
         }
         *total += district_yields(rules, game, city, jobs.specialists());
         *total += unemployed_yields(jobs.workforce.unassigned);
-        return capture_jobs.then(|| jobs.snapshot());
+        return;
     }
-    let jobs = projected_jobs(rules, game, city, Some(inputs));
-    let population = game.cities.get(city).map_or(0, |c| c.population);
-    jobs.add_yields(rules, game, city, population, inputs, total);
-    capture_jobs.then_some(jobs)
+    let workable = workable_plots_with_rules(rules, game, city);
+    let jobs = assess(
+        rules,
+        game,
+        city,
+        &workable,
+        Some(inputs),
+        None,
+        plot_yields,
+    );
+    jobs.add_yields(rules, game, city, plot_yields, total);
 }
 
 fn unemployed_yields(count: u32) -> Yields {
@@ -267,6 +268,7 @@ fn assess(
     workable: &[PlotId],
     inputs: Option<&CityYieldInputs<'_>>,
     retained: Option<(CityJobs, u32)>,
+    plot_yields: &impl Fn(PlotId) -> Yields,
 ) -> CityJobs {
     let Some(c) = game.cities.get(city) else {
         return CityJobs::default();
@@ -297,7 +299,6 @@ fn assess(
         }
         (jobs, remaining)
     });
-    let improvements = inputs.and_then(|inputs| inputs.improvements);
     let mut ranked = Vec::new();
     if remaining > 0 {
         let order = LazyCell::new(|| {
@@ -320,7 +321,6 @@ fn assess(
             }
         };
         let taken: BTreeSet<_> = jobs.plots().collect();
-        let plot_yields = worked_plot_yields_for_city(rules, game, city, c, improvements);
         ranked.extend(
             workable
                 .iter()
@@ -373,11 +373,12 @@ fn assess(
                 let inputs = match inputs {
                     Some(inputs) => inputs,
                     None => {
-                        standalone_inputs = CityYieldInputs::for_food(rules, game, city, c);
+                        standalone_inputs =
+                            CityYieldInputs::for_food(rules, game, city, c, plot_yields);
                         &standalone_inputs
                     }
                 };
-                let initial = fixed_food_output(rules, game, city, &jobs, inputs);
+                let initial = fixed_food_output(rules, game, city, &jobs, inputs, plot_yields);
                 let food = initial.project(&mut inputs.food_projection(rules, game, city));
                 FoodBalance::new(c.population, food).whole_food_needed()
             });
@@ -407,10 +408,11 @@ fn fixed_food_output(
     city: CityId,
     jobs: &CityJobs,
     inputs: &CityYieldInputs<'_>,
+    plot_yields: &impl Fn(PlotId) -> Yields,
 ) -> FoodOutput {
-    let locked_yields = jobs.plots().fold(inputs.initial, |total, plot| {
-        total + worked_plot_yields_with(rules, game, city, plot, inputs.improvements)
-    });
+    let locked_yields = jobs
+        .plots()
+        .fold(inputs.initial, |total, plot| total + plot_yields(plot));
     let specialist_yields = jobs.specialists().fold(Yields::ZERO, |total, (id, count)| {
         total + district_output(rules, game, city, id, count)
     });
@@ -572,9 +574,30 @@ fn best_stock_jobs(
 }
 
 pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
+    assign_citizens_with_snapshot(rules, game, city, None);
+}
+
+pub(crate) fn assign_citizens_with_snapshot(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    snapshot: Option<&WorkedPlotYieldSnapshot>,
+) {
     let workable = workable_plots_with_rules(rules, game, city);
     normalize(rules, game, city, &workable);
-    let jobs = assess(rules, game, city, &workable, None, None);
+    let Some(c) = game.cities.get(city) else {
+        return;
+    };
+    let jobs = {
+        let compose = worked_plot_yields_for_city(rules, game, city, c, None);
+        let snapshot = snapshot.and_then(WorkedPlotYieldSnapshot::populated);
+        let plot_yields = |plot| {
+            snapshot
+                .and_then(|snapshot| snapshot.get(plot))
+                .unwrap_or_else(|| compose(plot))
+        };
+        assess(rules, game, city, &workable, None, None, &plot_yields)
+    };
     store_jobs(rules, game, city, jobs);
 }
 
@@ -587,14 +610,18 @@ pub(crate) fn population_changed(rules: &Ruleset, game: &mut Game, city: CityId,
         && let Ok(openings) = u32::try_from(i64::from(jobs.workforce.unassigned) + delta)
     {
         let workable = workable_plots_with_rules(rules, game, city);
-        let jobs = assess(
-            rules,
-            game,
-            city,
-            &workable,
-            None,
-            Some((jobs.snapshot(), openings)),
-        );
+        let jobs = {
+            let plot_yields = worked_plot_yields_for_city(rules, game, city, c, None);
+            assess(
+                rules,
+                game,
+                city,
+                &workable,
+                None,
+                Some((jobs.snapshot(), openings)),
+                &plot_yields,
+            )
+        };
         store_jobs(rules, game, city, jobs);
     } else {
         assign_citizens(rules, game, city);

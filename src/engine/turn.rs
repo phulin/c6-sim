@@ -1063,11 +1063,13 @@ fn settle_cities(
     // Trade Routes start and advance outside this loop. Removed routes are
     // skipped by ID, and Loyalty transfers follow settlement of every city.
     let mut loyalty_transfers = Vec::new();
+    let mut plot_yields = query::WorkedPlotYieldSnapshot::default();
     for (index, &id) in cities.iter().enumerate() {
         let Some(c) = game.cities.get(id).filter(|city| city.owner == actor) else {
             settlement.invalidate_owner();
             continue;
         };
+        plot_yields.clear();
         let previous_order = c.production.clone();
         crate::fortifications::reconcile_recovery(rules, game, id);
         let unavailable_repair = previous_order.as_ref().is_some_and(|item| {
@@ -1091,15 +1093,15 @@ fn settle_cities(
                 settlement.invalidate_city(index);
             }
         }
-        let (yields, build_production, opening_border_culture) =
-            if let Some(row) = settlement.opening_city(index, id) {
-                (row.yields, row.build_production, row.border_culture)
-            } else {
-                let (yields, _, work, culture) = settlement
-                    .queries
-                    .city_yields_and_jobs(rules, game, &cities, id);
-                (yields, work, culture)
-            };
+        let (yields, build_production, opening_border_culture) = if let Some(row) =
+            settlement.opening_city(index, id)
+        {
+            (row.yields, row.build_production, row.border_culture)
+        } else {
+            settlement
+                .queries
+                .city_yields_before_production(rules, game, &cities, id, &plot_yields)
+        };
         let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
@@ -1144,7 +1146,10 @@ fn settle_cities(
             || c.production != opening_order;
         let food = if production_changed {
             settlement.invalidate_owner();
-            settlement.queries.city_food(rules, game, &cities, id)
+            plot_yields.clear();
+            settlement
+                .queries
+                .city_food(rules, game, &cities, id, &plot_yields)
         } else {
             yields.food
         };
@@ -1156,7 +1161,10 @@ fn settle_cities(
             let bank = &game.cities.get(id).unwrap().production_bank;
             crate::production::district_projects::stored_yields(bank)
         };
+        // Population and religious followers can change a worked plot's yield.
+        // Without growth, the Food credit only updated the bank.
         let culture = if population_changed {
+            plot_yields.clear();
             if game
                 .flow
                 .pending_events
@@ -1174,11 +1182,11 @@ fn settle_cities(
             }
             settlement
                 .queries
-                .city_border_culture(rules, game, &cities, id)
+                .city_border_culture(rules, game, &cities, id, &plot_yields)
         } else if production_changed || conversion_before != conversion_after {
             settlement
                 .queries
-                .city_border_culture(rules, game, &cities, id)
+                .city_border_culture(rules, game, &cities, id, &plot_yields)
         } else {
             opening_border_culture
         };
@@ -1190,14 +1198,23 @@ fn settle_cities(
         let loyalty_changed = game.cities.get(id).map(City::loyalty_units) != loyalty_before;
         // Loyalty conditions affect this city; transfers and changes to
         // settled Luxury allocations can also affect other cities.
-        if borders.claimed_plot.is_some() || amenities_changed || loyalty_transfer.is_some() {
+        let owner_yields_changed =
+            borders.claimed_plot.is_some() || amenities_changed || loyalty_transfer.is_some();
+        if owner_yields_changed {
             settlement.invalidate_owner();
         } else if loyalty_changed {
             settlement.invalidate_city(index);
         }
         events.extend(borders.events);
         loyalty_transfers.extend(loyalty_transfer);
-        crate::city_economy::assign_citizens(rules, game, id);
+        let unchanged_plot_inputs =
+            !owner_yields_changed && !loyalty_changed && game.flow.pending_events.is_empty();
+        crate::city_economy::assign_citizens_with_snapshot(
+            rules,
+            game,
+            id,
+            unchanged_plot_inputs.then_some(&plot_yields),
+        );
         if !game.flow.pending_events.is_empty() {
             settle_semantic_effects(rules, game, events);
             settlement.invalidate_owner();
