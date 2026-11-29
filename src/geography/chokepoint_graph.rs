@@ -38,27 +38,51 @@ struct Bottleneck {
 impl DualGraph {
     pub(crate) fn from_faces(faces: impl IntoIterator<Item = ([Hex; 3], Option<Circle>)>) -> Self {
         let mut graph = Self::default();
-        let mut accepted_faces = Vec::new();
-        for (face, circle) in faces {
+        let mut incidences = Vec::new();
+        for (mut face, circle) in faces {
             let Some(circle) = circle else {
                 continue;
             };
             let index = graph.cells.len();
-            let mut links = Vec::new();
-            for (earlier_index, earlier_face) in accepted_faces.iter().enumerate() {
-                if share_open_edge(&face, earlier_face) {
-                    links.push(earlier_index);
-                    graph.cells[earlier_index].links.push(index);
-                }
-            }
             graph.cells.push(Cell {
                 circle,
-                links,
+                links: Vec::new(),
                 is_region: false,
                 is_chokepoint: false,
                 region_pairs: Vec::new(),
             });
-            accepted_faces.push(face);
+            face.sort_unstable();
+            // A repeated vertex opens a zero-length edge to every earlier face
+            // containing that vertex, including faces with no repeated vertices.
+            for vertices in face.chunk_by(|a, b| a == b) {
+                let vertex = vertices[0];
+                incidences.push(([vertex, vertex], index, vertices.len() > 1));
+            }
+            let [a, b, c] = face;
+            for [start, end] in [[a, b], [a, c], [b, c]] {
+                // Whole axial coordinates have M = 3 exactly on the six unit edges.
+                if start != end && start.distance(end) != 1 {
+                    incidences.push(([start, end], index, true));
+                }
+            }
+        }
+        // Within each edge, the earlier faces precede the later ones.
+        incidences.sort_unstable();
+        incidences.dedup();
+        for edge in incidences.chunk_by(|a, b| a.0 == b.0) {
+            for (position, &(_, later, open)) in edge.iter().enumerate() {
+                if open {
+                    for &(_, earlier, _) in &edge[..position] {
+                        graph.cells[earlier].links.push(later);
+                        graph.cells[later].links.push(earlier);
+                    }
+                }
+            }
+        }
+        for cell in &mut graph.cells {
+            // Multiple edges can connect a pair. Keep links in accepted face order.
+            cell.links.sort_unstable();
+            cell.links.dedup();
         }
         graph
     }
@@ -320,13 +344,6 @@ impl DualGraph {
     }
 }
 
-fn share_open_edge(face: &[Hex; 3], earlier: &[Hex; 3]) -> bool {
-    [(0, 1), (1, 2), (2, 0)].into_iter().any(|(a, b)| {
-        // For whole axial coordinates, M is 3 exactly on the six unit edges.
-        face[a].distance(face[b]) != 1 && earlier.contains(&face[a]) && earlier.contains(&face[b])
-    })
-}
-
 fn rounded_center([q, r]: [i32; 2]) -> (Hex, [i32; 2]) {
     let q_floor = q >> 8;
     let r_floor = r >> 8;
@@ -448,6 +465,56 @@ mod tests {
         assert_eq!(graph.cells.len(), 4);
         assert_eq!(graph.cells[0].links, [1, 2, 3]);
         assert_eq!(graph.cells[3].links, [0, 1, 2]);
+    }
+
+    #[test]
+    fn edge_incidence_matches_pairwise_links_for_raw_faces() {
+        let vertices = [
+            hex(0, 0),
+            hex(1, 0),
+            hex(0, -1),
+            hex(2, 3),
+            hex(i32::MIN, i32::MIN),
+            hex(i32::MAX, i32::MAX),
+        ];
+        let mut faces = Vec::new();
+        let mut accepted = Vec::new();
+        for a in vertices {
+            for b in vertices {
+                for c in vertices {
+                    let face = [a, b, c];
+                    let index = faces.len() as i32;
+                    let circle = (index % 7 != 0).then_some(Circle {
+                        center: [index, -index],
+                        radius: 512,
+                    });
+                    faces.push((face, circle));
+                    if let Some(circle) = circle {
+                        accepted.push((face, circle));
+                    }
+                }
+            }
+        }
+        let actual = DualGraph::from_faces(faces);
+        assert_eq!(actual.cells.len(), accepted.len());
+        for (index, cell) in actual.cells.iter().enumerate() {
+            assert_eq!(cell.circle, accepted[index].1);
+            let expected: Vec<_> = (0..accepted.len())
+                .filter(|&other| {
+                    if other == index {
+                        return false;
+                    }
+                    let earlier = accepted[index.min(other)].0;
+                    let later = accepted[index.max(other)].0;
+                    [(0, 1), (1, 2), (2, 0)].into_iter().any(|(a, b)| {
+                        later[a].distance(later[b]) != 1
+                            && earlier.contains(&later[a])
+                            && earlier.contains(&later[b])
+                    })
+                })
+                .collect();
+            assert_eq!(cell.links, expected, "accepted face {index}");
+        }
     }
 
     #[test]
