@@ -123,12 +123,10 @@ impl NpcPolicy {
         }
         for &(unit, _) in &units {
             // The roster filter already checked NPC readiness for this unit.
-            commands.extend(
-                view.move_unit_destinations_where(unit, |to| {
-                    used_moves.binary_search(&(unit, to)).is_err()
-                })
-                .into_iter()
-                .map(|to| Command::MoveUnit { unit, to }),
+            view.visit_move_unit_destinations(
+                unit,
+                |to| used_moves.binary_search(&(unit, to)).is_err(),
+                |to| commands.push(Command::MoveUnit { unit, to }),
             );
             if founders.binary_search(&unit).is_ok() {
                 let found = Command::FoundCity {

@@ -684,14 +684,15 @@ impl<'g> PlayerView<'g> {
             .map_or_else(Vec::new, |navigation| navigation.destinations())
     }
 
-    pub(crate) fn move_unit_destinations_where(
+    pub(crate) fn visit_move_unit_destinations(
         &self,
         unit: UnitId,
         include: impl FnMut(PlotId) -> bool,
-    ) -> Vec<PlotId> {
-        self.navigation(unit).map_or_else(Vec::new, |navigation| {
-            navigation.destinations_where(include)
-        })
+        visit: impl FnMut(PlotId),
+    ) {
+        if let Some(navigation) = self.navigation(unit) {
+            navigation.visit_destinations(include, visit);
+        }
     }
 
     /// Whether the disclosed terrain cost fits the unit's remaining movement.

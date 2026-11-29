@@ -591,15 +591,18 @@ impl<'a> Navigation<'a> {
     }
 
     pub(crate) fn destinations(&self) -> Vec<PlotId> {
-        self.destinations_where(|_| true)
+        let mut destinations = Vec::new();
+        self.visit_destinations(|_| true, |to| destinations.push(to));
+        destinations
     }
 
-    pub(crate) fn destinations_where(
+    pub(crate) fn visit_destinations(
         &self,
         mut include: impl FnMut(PlotId) -> bool,
-    ) -> Vec<PlotId> {
+        mut visit: impl FnMut(PlotId),
+    ) {
         if !self.query.can_step() {
-            return Vec::new();
+            return;
         }
         let query = &self.query;
         let mut neighbors = [PlotId(0); 6];
@@ -607,32 +610,36 @@ impl<'a> Navigation<'a> {
             .geometry
             .neighbors_into(query.unit.plot, &mut neighbors);
         let tunnels = self.tunnels();
-        adjacent
-            .iter()
-            .copied()
-            .map(|to| RouteEdge {
+        for &to in adjacent {
+            if !include(to) {
+                continue;
+            }
+            let edge = RouteEdge {
                 to,
                 adjacent: true,
                 tunnel: tunnels.contains(&to),
-            })
-            .chain(
-                tunnels
-                    .iter()
-                    .copied()
-                    .filter(|to| !adjacent.contains(to))
-                    .map(|to| RouteEdge {
-                        to,
-                        adjacent: false,
-                        tunnel: true,
-                    }),
-            )
-            .filter(|edge| include(edge.to))
-            .filter(|edge| {
-                edge.adjacent || edge.to != query.unit.plot && query.geometry.hex(edge.to).is_some()
-            })
-            .filter(|&edge| self.assess_edge(edge, false) != StepAssessment::Blocked)
-            .map(|edge| edge.to)
-            .collect()
+            };
+            if self.assess_edge(edge, false) != StepAssessment::Blocked {
+                visit(to);
+            }
+        }
+        for &to in tunnels {
+            if adjacent.contains(&to)
+                || !include(to)
+                || to == query.unit.plot
+                || query.geometry.hex(to).is_none()
+            {
+                continue;
+            }
+            let edge = RouteEdge {
+                to,
+                adjacent: false,
+                tunnel: true,
+            };
+            if self.assess_edge(edge, false) != StepAssessment::Blocked {
+                visit(to);
+            }
+        }
     }
 
     pub(crate) fn accepts_step(&self, to: PlotId) -> bool {
@@ -870,14 +877,22 @@ mod tests {
         let id = unit(&mut game, ACTOR, UnitKind::Warrior, from);
         refresh_visibility(&rules, &mut game);
         let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
-        let destinations = navigation.destinations();
+        let destinations: Vec<_> = game
+            .board
+            .neighbors(from)
+            .into_iter()
+            .filter(|&plot| navigation.accepts_step(plot))
+            .collect();
+        assert_eq!(navigation.destinations(), destinations);
         assert!(destinations.contains(&to));
         assert!(destinations.len() > 1);
         let expected: Vec<_> = destinations
             .into_iter()
             .filter(|&plot| plot != to)
             .collect();
-        assert_eq!(navigation.destinations_where(|plot| plot != to), expected);
+        let mut filtered = Vec::new();
+        navigation.visit_destinations(|plot| plot != to, |plot| filtered.push(plot));
+        assert_eq!(filtered, expected);
     }
 
     #[test]
