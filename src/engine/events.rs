@@ -305,7 +305,9 @@ fn reconcile_entities(
         game.world.camps.len(),
     );
     crate::espionage::reconcile(rules, game);
-    crate::tactics::cleanup(game);
+    if !changes.trusted_tactics {
+        crate::tactics::cleanup(game);
+    }
     let mission_validation = if changes.full {
         crate::npc::CampMissionValidation::Full
     } else {
@@ -372,6 +374,7 @@ pub(super) struct PublicationChanges {
     full: bool,
     followup_full: bool,
     managed_religion: bool,
+    trusted_tactics: bool,
     moved_units: Vec<UnitId>,
     ordinary_move: Option<UnitId>,
     changed_plot: Option<PlotId>,
@@ -610,6 +613,9 @@ impl PublicationState {
             changes.require_full();
         }
         changes.managed_religion = self.managed;
+        // After the first publication, the exclusive session's unit and city
+        // lifecycles keep tactical records and escort membership current.
+        changes.trusted_tactics = self.managed && self.full_count != 0;
         if self.managed && self.full_count == 0 {
             // A Game cloned out of another session may carry its derived cursor.
             game.cities.stop_secondary_changes();
@@ -860,6 +866,61 @@ mod publication_tests {
         assert!(!branch.systems.religion.initialized_units.contains(&missing));
         publication.stop(&mut branch);
         assert_eq!(branch.cities.take_secondary_changes(), None);
+    }
+
+    #[test]
+    fn fresh_managed_publication_cleans_raw_tactics_after_failed_commands() {
+        let rules = stock_ruleset();
+        let mut game = reconciliation_game(&rules, 0);
+        managed_baseline(&rules, &mut game).stop(&mut game);
+        let actor = game.active_player;
+        let unit = game.players.get(actor).unwrap().units[0];
+        let missing_unit = UnitId(u32::MAX);
+        let missing_city = CityId(u32::MAX);
+        let tactics = &mut game.systems.tactics;
+        tactics.free_promotions.insert(unit, 0);
+        tactics.promotion_levels.insert(missing_unit, 1);
+        tactics.civilian_origins.insert(missing_unit, actor);
+        tactics.units.entry(unit).or_default().escort =
+            Some(crate::tactics::EscortMembership::Companion {
+                anchor: missing_unit,
+            });
+        tactics.units.entry(missing_unit).or_default();
+        tactics.city_attacks.insert(missing_city);
+        tactics.city_attack_counts.insert(missing_city, 1);
+
+        let mut state = PublicationState::managed(true);
+        for _ in 0..2 {
+            assert!(
+                Simulator::execute_with_publication(
+                    &rules,
+                    &mut game,
+                    actor,
+                    Command::SkipUnit { unit: missing_unit },
+                    &mut state,
+                    None,
+                )
+                .is_err()
+            );
+            assert_eq!(state.counts(), (0, 0));
+            assert!(game.systems.tactics.city_attacks.contains(&missing_city));
+        }
+        execute_with_full_oracle(
+            &rules,
+            &mut game,
+            &mut state,
+            Command::SkipUnit { unit },
+            true,
+        );
+        let tactics = &game.systems.tactics;
+        assert!(!tactics.free_promotions.contains_key(&unit));
+        assert!(!tactics.promotion_levels.contains_key(&missing_unit));
+        assert!(!tactics.civilian_origins.contains_key(&missing_unit));
+        assert!(!tactics.units.contains_key(&missing_unit));
+        assert!(tactics.units[&unit].escort.is_none());
+        assert!(!tactics.city_attacks.contains(&missing_city));
+        assert!(!tactics.city_attack_counts.contains_key(&missing_city));
+        state.stop(&mut game);
     }
 
     fn execute_with_full_oracle(
@@ -1153,7 +1214,28 @@ mod publication_tests {
                 .iter()
                 .all(|&id| game.units.get(id).unwrap().owner == actor)
         );
+        let levied = units[0];
+        let plot = game.units.get(levied).unwrap().plot;
+        let companion = crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: actor,
+                kind: UnitKind::Builder,
+                plot,
+                hp: 100,
+                movement: crate::MovementPoints::from_whole(2),
+                ..Unit::default()
+            },
+        );
         let mut state = managed_baseline(&rules, &mut game);
+        execute_with_full_oracle(
+            &rules,
+            &mut game,
+            &mut state,
+            link_escort(levied, companion),
+            true,
+        );
+        assert_eq!(crate::tactics::escort(&game, levied), Some(companion));
 
         game.players
             .get_mut(actor)
@@ -1172,6 +1254,119 @@ mod publication_tests {
                 .iter()
                 .all(|&id| game.units.get(id).unwrap().owner == city_state)
         );
+        assert_eq!(crate::tactics::escort(&game, levied), None);
+        assert_eq!(crate::tactics::escort(&game, companion), None);
+        assert_eq!(game.units.get(companion).unwrap().owner, actor);
+    }
+
+    fn link_escort(military: UnitId, civilian: UnitId) -> Command {
+        Command::System(crate::systems::SystemCommand::Tactics(
+            crate::tactics::Command::LinkEscort { military, civilian },
+        ))
+    }
+
+    #[test]
+    fn warm_managed_disband_retires_tactics_and_detaches_companion() {
+        let rules = stock_ruleset();
+        let mut game = reconciliation_game(&rules, 0);
+        let actor = game.active_player;
+        let find = |kind| {
+            game.units
+                .iter()
+                .find(|(_, unit)| unit.owner == actor && unit.kind == kind)
+                .unwrap()
+                .0
+        };
+        let warrior = find(UnitKind::Warrior);
+        let settler = find(UnitKind::Settler);
+        let plot = game.units.get(settler).unwrap().plot;
+        game.units.relocate(warrior, plot).unwrap();
+        crate::tactics::grant_free_promotion(&rules, &mut game, warrior, 1).unwrap();
+        let mut state = managed_baseline(&rules, &mut game);
+        execute_with_full_oracle(
+            &rules,
+            &mut game,
+            &mut state,
+            link_escort(warrior, settler),
+            true,
+        );
+        assert_eq!(crate::tactics::escort(&game, settler), Some(warrior));
+
+        execute_with_full_oracle(
+            &rules,
+            &mut game,
+            &mut state,
+            Command::DisbandUnit { unit: warrior },
+            true,
+        );
+        assert!(!game.units.contains(warrior));
+        assert!(!game.systems.tactics.units.contains_key(&warrior));
+        assert!(!game.systems.tactics.free_promotions.contains_key(&warrior));
+        assert!(!game.systems.tactics.promotion_levels.contains_key(&warrior));
+        assert_eq!(crate::tactics::escort(&game, settler), None);
+    }
+
+    #[test]
+    fn warm_managed_raze_retires_city_attack_records() {
+        use crate::systems::{CaptureDisposition, PendingCapture, SystemCommand};
+
+        let rules = stock_ruleset();
+        let mut game = reconciliation_game(&rules, 0);
+        let actor = game.active_player;
+        let rival = game
+            .players
+            .iter()
+            .find(|&(id, player)| id != actor && player.kind == PlayerKind::Major)
+            .unwrap()
+            .0;
+        let plot = game
+            .board
+            .ids()
+            .find(|&plot| {
+                game.board.get(plot).is_some_and(query::is_passable_land)
+                    && crate::geography::natural_wonder_at(&game, plot).is_none()
+            })
+            .unwrap();
+        let city = crate::lifecycle::insert_city(
+            &mut game,
+            crate::model::City {
+                owner: actor,
+                founder: rival,
+                owner_before_occupation: Some(rival),
+                occupied: true,
+                plot,
+                population: 2,
+                territory: [plot].into(),
+                ..Default::default()
+            },
+        );
+        game.board.get_mut(plot).unwrap().city = Some(city);
+        game.systems.pending_captures.insert(
+            city,
+            PendingCapture {
+                captor: actor,
+                previous_owner: rival,
+            },
+        );
+        game.systems.tactics.city_attacks.insert(city);
+        game.systems.tactics.city_attack_counts.insert(city, 1);
+        let mut state = managed_baseline(&rules, &mut game);
+        assert_eq!(game.systems.tactics.city_attack_counts[&city], 1);
+
+        let events = execute_with_full_oracle(
+            &rules,
+            &mut game,
+            &mut state,
+            Command::System(SystemCommand::ResolveCapturedCity {
+                city,
+                disposition: CaptureDisposition::Raze,
+            }),
+            true,
+        );
+        assert!(events.contains(&format!("Razed captured city {}", city.0)));
+        assert!(!game.cities.contains(city));
+        assert!(!game.systems.tactics.city_attacks.contains(&city));
+        assert!(!game.systems.tactics.city_attack_counts.contains_key(&city));
     }
 
     #[test]

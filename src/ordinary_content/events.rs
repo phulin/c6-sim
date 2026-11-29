@@ -318,7 +318,13 @@ fn complete_wonder(
                     .map(|(id, _)| id)
                     .collect();
                 for id in ids {
-                    *game.systems.tactics.free_promotions.entry(id).or_default() += 1;
+                    let credits = &mut game.systems.tactics.free_promotions;
+                    let count = credits.entry(id).or_default();
+                    *count += 1;
+                    if *count == 0 {
+                        // A release-mode wrap leaves no promotion credit.
+                        credits.remove(&id);
+                    }
                 }
             }
             WonderGrant::ForeignContinentLowerTierBuildings => {
