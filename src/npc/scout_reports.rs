@@ -1,8 +1,8 @@
-use crate::model::UnitKind;
 use super::{
     CampKind, CampPhase, CampTribeNameVariant, CampUnit, RaidTarget, Role, StockOperationKind,
     barbarian, camp_tribe_name, camps, captive_safety, operations,
 };
+use crate::model::UnitKind;
 use crate::{
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, Player, PlayerKind, Unit},
@@ -12,6 +12,7 @@ use crate::{
     store::Store,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const BOLDNESS_PER_ACTIVATION: i32 = 2;
 const ORDINARY_RAID_BOLDNESS: i32 = 10;
@@ -43,6 +44,17 @@ impl Scouting {
         self.boldness < CITY_ATTACK_BOLDNESS
             && city.living_owner(game).is_some()
             && city.has_empty_slot(&game.players)
+    }
+
+    pub(super) fn reconcile(&mut self, home: PlotId, missions: &BTreeMap<UnitId, CampUnit>) {
+        if let Some(returning) = self.returning
+            && !matches!(missions.get(&returning.unit), Some(CampUnit {
+                home: assigned, role: Role::Scout { report: Some(_) }
+            }) if *assigned == home)
+        {
+            self.returning = None;
+            self.return_tree_ended = true;
+        }
     }
 }
 
@@ -188,22 +200,6 @@ fn report_for(game: &Game, home: PlotId, unit: UnitId) -> Option<RaidTarget> {
             role: Role::Scout { report },
         } if *assigned == home => *report,
         _ => None,
-    }
-}
-
-pub(super) fn reconcile(game: &mut Game) {
-    let npc = &mut game.systems.npc;
-    npc.scout_birth_sight
-        .retain(|unit, _| npc.units.contains_key(unit));
-    for (&home, camp) in &mut game.world.camps {
-        if let Some(returning) = camp.scouting.returning
-            && !matches!(game.systems.npc.units.get(&returning.unit), Some(CampUnit {
-                home: assigned, role: Role::Scout { report: Some(_) }
-            }) if *assigned == home)
-        {
-            camp.scouting.returning = None;
-            camp.scouting.return_tree_ended = true;
-        }
     }
 }
 
@@ -719,6 +715,68 @@ mod tests {
         activate_upkeep(rules, game, home);
         game.systems.npc.scout_activation_pending = Some(owner);
         finish_scout_activation(rules, game);
+    }
+
+    #[test]
+    fn reconciliation_clears_claimed_outposts_and_releases_their_references() {
+        let (_, mut game, owner) = fixture(CampKind::Land, CampTribeNameVariant::One);
+        let enemy = game.active_player;
+        let claimed_home = PlotId(68);
+        game.world.camps.insert(claimed_home, Camp::default());
+        game.board.get_mut(claimed_home).unwrap().owner = Some(enemy);
+
+        let target = city(&mut game, enemy, PlotId(90), PlotId(91));
+        let component = CityComponent::for_target(&game, target).unwrap();
+        let displaced = scout(&mut game, owner, UnitKind::Scout, claimed_home);
+        *game.systems.npc.units.get_mut(&displaced).unwrap() = CampUnit {
+            home: claimed_home,
+            role: Role::Scout {
+                report: Some(target),
+            },
+        };
+        let live = scout(&mut game, owner, UnitKind::Scout, CAMP);
+        let raid_role = Role::Raider {
+            target: Some(target),
+        };
+        game.systems.npc.units.get_mut(&live).unwrap().role = raid_role;
+        let mut operation = super::super::StockOperation::start(
+            StockOperationKind::Raid,
+            target,
+            component,
+            game.turn,
+        );
+        operation.members = [(displaced, raid_role), (live, raid_role)].into();
+        operation.new_members = vec![displaced, live];
+        operation.return_pending = vec![live, displaced];
+
+        let camp = game.world.camps.get_mut(&CAMP).unwrap();
+        camp.stock_operations.active = Some(operation);
+        camp.scouting.returning = Some(ReturningScout {
+            unit: displaced,
+            city: component,
+            selected: true,
+        });
+        game.systems.npc.scout_birth_sight = [(displaced, CampKind::Land)].into();
+
+        for validation in [
+            super::super::CampMissionValidation::Scoped,
+            super::super::CampMissionValidation::Full,
+        ] {
+            let mut game = game.clone();
+            super::super::reconcile_with_mission_validation(&mut game, validation);
+
+            assert!(!game.world.camps.contains_key(&claimed_home));
+            assert!(!game.systems.npc.units.contains_key(&displaced));
+            assert!(game.systems.npc.scout_birth_sight.is_empty());
+            assert_eq!(game.systems.npc.camp_history, [CAMP, claimed_home]);
+            let camp = &game.world.camps[&CAMP];
+            assert!(camp.scouting.returning.is_none());
+            assert!(camp.scouting.return_tree_ended);
+            let operation = camp.stock_operations.active.as_ref().unwrap();
+            assert_eq!(operation.members, [(live, raid_role)].into());
+            assert_eq!(operation.new_members, [live]);
+            assert_eq!(operation.return_pending, [live]);
+        }
     }
 
     #[test]

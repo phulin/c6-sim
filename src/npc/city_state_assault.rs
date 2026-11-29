@@ -298,10 +298,10 @@ pub(crate) fn replace_members(
 }
 
 pub(super) fn reconcile(game: &mut Game) {
-    let registry = std::mem::take(&mut game.systems.npc.city_state_assaults.0);
-    for (owner, mut assault) in registry {
+    let mut registry = std::mem::take(&mut game.systems.npc.city_state_assaults.0);
+    registry.retain(|&owner, assault| {
         if !valid_opponents(game, owner, assault.enemy) {
-            continue;
+            return false;
         }
         assault
             .land_members
@@ -310,12 +310,9 @@ pub(super) fn reconcile(game: &mut Game) {
             members.retain(|&id| live_member(game, owner, id));
         }
         // Target and rally ownership may change before the next controller update.
-        game.systems
-            .npc
-            .city_state_assaults
-            .0
-            .insert(owner, assault);
-    }
+        true
+    });
+    game.systems.npc.city_state_assaults.0 = registry;
 }
 
 pub(super) fn valid(game: &Game) -> bool {

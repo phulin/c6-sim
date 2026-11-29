@@ -289,20 +289,6 @@ pub(crate) fn reconcile_with_mission_validation(
     game: &mut Game,
     validation: CampMissionValidation,
 ) {
-    let invalid: Vec<_> = game
-        .world
-        .camps
-        .keys()
-        .copied()
-        .filter(|plot| {
-            game.board.get(*plot).is_none_or(|tile| {
-                !crate::query::is_passable_land(tile) || tile.owner.is_some() || tile.city.is_some()
-            }) || crate::geography::natural_wonder_at(game, *plot).is_some()
-        })
-        .collect();
-    for plot in invalid {
-        remove_camp(game, plot);
-    }
     if matches!(validation, CampMissionValidation::Full) {
         game.systems.npc.units.retain(|id, mission| {
             game.world.camps.contains_key(&mission.home)
@@ -318,7 +304,16 @@ pub(crate) fn reconcile_with_mission_validation(
         }
     }
     let missions = &game.systems.npc.units;
-    for (&home, camp) in &mut game.world.camps {
+    let mut camps = std::mem::take(&mut game.world.camps);
+    let mut invalid = Vec::new();
+    for (&home, camp) in &mut camps {
+        if game.board.get(home).is_none_or(|tile| {
+            !crate::query::is_passable_land(tile) || tile.owner.is_some() || tile.city.is_some()
+        }) || crate::geography::natural_wonder_at(game, home).is_some()
+        {
+            invalid.push(home);
+            continue;
+        }
         if let Some(state) = &mut camp.stock_reinforcements {
             state.recruited_scouts.retain(|unit| {
                 missions
@@ -326,11 +321,20 @@ pub(crate) fn reconcile_with_mission_validation(
                     .is_some_and(|mission| mission.home == home)
             });
         }
+        camp.stock_operations.reconcile(home, missions);
+        camp.scouting.reconcile(home, missions);
     }
+    game.world.camps = camps;
+    // Removing a camp only releases its own missions. Valid camps' references
+    // were checked against assignments matching their respective homes.
+    for home in invalid {
+        remove_camp(game, home);
+    }
+    let npc = &mut game.systems.npc;
+    npc.scout_birth_sight
+        .retain(|unit, _| npc.units.contains_key(unit));
     city_state_defense::reconcile(game);
     city_state_assault::reconcile(game);
-    operations::reconcile(game);
-    scout_reports::reconcile(game);
 }
 
 pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {

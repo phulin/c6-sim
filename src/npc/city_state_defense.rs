@@ -100,18 +100,19 @@ fn owned_city(game: &Game, city: CityId, owner: PlayerId) -> bool {
 }
 
 pub(super) fn reconcile(game: &mut Game) {
-    let defenses = std::mem::take(&mut game.systems.npc.city_state_defenses.0);
-    for (city, mut defense) in defenses {
+    let mut defenses = std::mem::take(&mut game.systems.npc.city_state_defenses.0);
+    defenses.retain(|&city, defense| {
         if !owned_city(game, city, defense.owner) {
-            continue;
+            return false;
         }
         for members in std::iter::once(&mut defense.members)
             .chain(defense.naval.iter_mut().map(|naval| &mut naval.members))
         {
             members.retain(|&id| controlled(game, defense.owner, id).is_some());
         }
-        game.systems.npc.city_state_defenses.0.insert(city, defense);
-    }
+        true
+    });
+    game.systems.npc.city_state_defenses.0 = defenses;
 }
 
 pub(super) fn valid(game: &Game) -> bool {

@@ -1,5 +1,5 @@
 use super::{
-    Camp, CampPhase, Game, PlotId, RaidTarget, Role, UnitId, barbarian, camp_tribe_name,
+    Camp, CampPhase, CampUnit, Game, PlotId, RaidTarget, Role, UnitId, barbarian, camp_tribe_name,
     captive_safety, scout_reports::CityComponent,
 };
 use crate::{model::Unit, rules::Ruleset};
@@ -28,6 +28,25 @@ pub struct StockOperations {
 impl StockOperations {
     pub(super) fn is_empty(&self) -> bool {
         self.active.is_none() && self.attack_targets.is_empty() && self.raid_pillage_score == 0
+    }
+
+    pub(super) fn reconcile(&mut self, home: PlotId, missions: &BTreeMap<UnitId, CampUnit>) {
+        if let Some(operation) = &mut self.active {
+            let role = Role::Raider {
+                target: Some(operation.target),
+            };
+            operation.members.retain(|id, _| {
+                missions
+                    .get(id)
+                    .is_some_and(|mission| mission.home == home && mission.role == role)
+            });
+            operation
+                .new_members
+                .retain(|id| operation.members.contains_key(id));
+            operation
+                .return_pending
+                .retain(|id| operation.members.contains_key(id));
+        }
     }
 }
 
@@ -106,28 +125,6 @@ pub(super) fn unit_operation(game: &Game, id: UnitId) -> Option<(PlotId, &StockO
         .members
         .contains_key(&id)
         .then_some((home, operation))
-}
-
-pub(super) fn reconcile(game: &mut Game) {
-    let missions = &game.systems.npc.units;
-    for (&home, camp) in &mut game.world.camps {
-        if let Some(operation) = &mut camp.stock_operations.active {
-            let role = Role::Raider {
-                target: Some(operation.target),
-            };
-            operation.members.retain(|id, _| {
-                missions
-                    .get(id)
-                    .is_some_and(|mission| mission.home == home && mission.role == role)
-            });
-            operation
-                .new_members
-                .retain(|id| operation.members.contains_key(id));
-            operation
-                .return_pending
-                .retain(|id| operation.members.contains_key(id));
-        }
-    }
 }
 
 pub(super) fn refresh(camp: &mut Camp) {
