@@ -1,10 +1,12 @@
+use super::{HexGeometry, MovementEdges, RiverEdge, RiverEdges};
+use crate::model::Shared;
 use crate::{
     ids::{PlayerId, PlotId},
     model::Plot,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ops::{Deref, DerefMut},
     slice,
     sync::{Arc, Mutex},
@@ -19,6 +21,8 @@ pub struct PlotStorage {
     resources: Mutex<Option<OwnedResourcePlots>>,
     #[serde(skip)]
     city_sites: Mutex<Option<CitySitePlots>>,
+    #[serde(skip)]
+    movement_edges: Option<MovementEdges>,
 }
 
 impl Clone for PlotStorage {
@@ -39,6 +43,7 @@ impl From<Vec<Plot>> for PlotStorage {
             plots,
             resources: Mutex::default(),
             city_sites: Mutex::default(),
+            movement_edges: None,
         }
     }
 }
@@ -62,6 +67,7 @@ impl DerefMut for PlotStorage {
         // An arbitrary mutable slice or Vec edit may rewrite or reorder every plot.
         *self.resources.get_mut().unwrap() = None;
         *self.city_sites.get_mut().unwrap() = None;
+        self.movement_edges = None;
         &mut self.plots
     }
 }
@@ -102,7 +108,27 @@ impl PlotStorage {
         if let Some(sites) = self.city_sites.get_mut().unwrap() {
             sites.edited.push((id, has_city_site(plot)));
         }
+        if let Some(edges) = &mut self.movement_edges {
+            edges.mark_edited(id);
+        }
         Some(plot)
+    }
+
+    pub(super) fn movement_edges(&self) -> Option<&MovementEdges> {
+        self.movement_edges.as_ref()
+    }
+
+    pub(super) fn refresh_movement_edges(
+        &mut self,
+        geometry: HexGeometry,
+        rivers: &RiverEdges,
+        cliffs: &Shared<BTreeSet<RiverEdge>>,
+    ) {
+        if let Some(edges) = &mut self.movement_edges {
+            edges.refresh(geometry, &self.plots, rivers, cliffs);
+        } else {
+            self.movement_edges = Some(MovementEdges::new(geometry, self, rivers, cliffs));
+        }
     }
 
     /// Candidates depend only on raw plot ownership and resource presence.

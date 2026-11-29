@@ -5,7 +5,7 @@ use crate::{
     MovementPoints, RouteTier,
     engine::AttackTarget,
     geography::NaturalWonder,
-    hex::HexGeometry,
+    hex::{HexGeometry, TileMovement},
     ids::{PlayerId, PlotId, ReligionId, UnitId},
     model::{Feature, Game, Plot, Terrain, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef, compiled_units::UnitKind},
@@ -106,6 +106,7 @@ fn formation_ignores_zone_of_control(rules: &Ruleset, game: &Game, id: UnitId) -
 struct StepTerrain<'a> {
     from: &'a Plot,
     to: &'a Plot,
+    tiles: [TileMovement; 2],
     river_crossing: bool,
     natural_wonder: Option<NaturalWonder>,
     embark_facility: bool,
@@ -670,16 +671,18 @@ pub(crate) fn recheck_zone_of_control_after_unit_loss(
 }
 
 pub(crate) fn route_edge_cost(from: &Plot, to: &Plot, river: bool) -> Option<MovementPoints> {
-    if super::is_water(from) || super::is_water(to) {
+    land_route_cost(TileMovement::new(from), TileMovement::new(to), river)
+}
+
+fn land_route_cost(from: TileMovement, to: TileMovement, river: bool) -> Option<MovementPoints> {
+    if from.water() || to.water() {
         return None;
     }
-    let from = from.operational_route();
-    let to = to.operational_route();
     // Both land routes must support a bridge to bypass the crossing and terrain costs.
-    if river && from.min(to) < RouteTier::Classical {
+    if river && from.route.min(to.route) < RouteTier::Classical {
         return None;
     }
-    from.edge_cost(to, river)
+    from.route.edge_cost(to.route, river)
 }
 
 /// The bridge's route is usable by Land units approaching or departing on land.
@@ -688,13 +691,18 @@ pub(crate) fn golden_gate_route_cost(
     to: &Plot,
     bridge: crate::bridges::Step,
 ) -> Option<MovementPoints> {
-    if super::is_water(from) && !bridge.stock_source()
-        || super::is_water(to) && !bridge.stock_destination()
-    {
+    stock_bridge_route_cost(TileMovement::new(from), TileMovement::new(to), bridge)
+}
+
+fn stock_bridge_route_cost(
+    from: TileMovement,
+    to: TileMovement,
+    bridge: crate::bridges::Step,
+) -> Option<MovementPoints> {
+    if from.water() && !bridge.stock_source() || to.water() && !bridge.stock_destination() {
         return None;
     }
-    from.operational_route()
-        .edge_cost(to.operational_route(), false)
+    from.route.edge_cost(to.route, false)
 }
 
 #[derive(Clone, Copy)]
@@ -963,11 +971,10 @@ fn step_cost(
     zone_of_control: bool,
 ) -> StepCost {
     let base = &profile.base;
-    let (from_water, to_water) = step.bridge.cliff_surfaces(
-        unit.embarked,
-        super::is_water(step.from),
-        super::is_water(step.to),
-    );
+    let [from, to] = step.tiles;
+    let (from_water, to_water) =
+        step.bridge
+            .cliff_surfaces(unit.embarked, from.water(), to.water());
     let stock_bridge = step.bridge.stock();
     let transition = base.land_transition && !stock_bridge && from_water != to_water;
     let stock_formation = matches!(pricing, StepPricing::Formation { .. });
@@ -982,15 +989,15 @@ fn step_cost(
     let price = if base.naval {
         MovementPoints::ONE
     } else if step.bridge.directional_connection(unit.embarked) {
-        let route = |p: &Plot| {
-            if super::is_water(p) {
-                crate::RouteTier::Modern
+        let route = |tile: TileMovement| {
+            if tile.water() {
+                RouteTier::Modern
             } else {
-                p.operational_route()
+                tile.route
             }
         };
-        route(step.from)
-            .edge_cost(route(step.to), river)
+        route(from)
+            .edge_cost(route(to), river)
             .unwrap_or(MovementPoints::ONE)
     } else if transition {
         let directional_cost = if to_water {
@@ -1019,9 +1026,9 @@ fn step_cost(
     } else if !stock_bridge && (from_water || to_water) {
         MovementPoints::ONE
     } else if let Some(cost) = if stock_bridge {
-        golden_gate_route_cost(step.from, step.to, step.bridge)
+        stock_bridge_route_cost(from, to, step.bridge)
     } else {
-        route_edge_cost(step.from, step.to, river)
+        land_route_cost(from, to, river)
     } {
         cost
     } else if stock_formation {
@@ -1934,13 +1941,18 @@ fn truth_step_terrain<'a>(
 ) -> Result<StepTerrain<'a>, &'static str> {
     let from = game.board.get(unit.plot).ok_or("unknown origin")?;
     let destination = game.board.get(to).ok_or("unknown destination")?;
+    let tiles = [
+        game.board.movement_tile(unit.plot, from),
+        game.board.movement_tile(to, destination),
+    ];
     Ok(StepTerrain {
         from,
         to: destination,
+        tiles,
         river_crossing: game.board.is_river_crossing(unit.plot, to),
         natural_wonder: crate::geography::natural_wonder_at(game, to).map(|(_, kind)| kind),
         embark_facility: embark_facility(game, from) || embark_facility(game, destination),
-        bridge: if domain == Domain::Land {
+        bridge: if domain == Domain::Land && tiles.into_iter().any(TileMovement::bridge_site) {
             crate::bridges::step(rules, game, unit.plot, to)
         } else {
             crate::bridges::Step::default()
@@ -2471,10 +2483,13 @@ fn fact_step_terrain<'a>(
     to: PlotId,
     profile: &MovementCostProfile,
 ) -> Option<StepTerrain<'a>> {
+    let from = facts.tile(unit.plot)?;
+    let destination = facts.tile(to)?;
     Some(StepTerrain {
-        from: facts.tile(unit.plot)?,
-        to: facts.tile(to)?,
-        river_crossing: facts.river(unit.plot, to),
+        from,
+        to: destination,
+        tiles: [TileMovement::new(from), TileMovement::new(destination)],
+        river_crossing: facts.game.board.is_river_crossing(unit.plot, to),
         natural_wonder: facts.wonder(to),
         embark_facility: facts.embark_facility(unit.plot) || facts.embark_facility(to),
         bridge: if profile.land_transition {
@@ -2505,6 +2520,7 @@ pub(crate) struct RouteEdgeFacts<'a, 'r> {
     bridge: OnceCell<crate::bridges::Step>,
     visible: OnceCell<bool>,
     wonder: OnceCell<Option<NaturalWonder>>,
+    river: OnceCell<bool>,
 }
 
 impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
@@ -2527,6 +2543,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             bridge: OnceCell::new(),
             visible: OnceCell::new(),
             wonder: OnceCell::new(),
+            river: OnceCell::new(),
         }
     }
 
@@ -2579,25 +2596,26 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             return truth_step_terrain(self.rules, self.facts.game, unit, self.to, domain).ok();
         }
         let from = self.source()?;
+        let tiles = [TileMovement::new(from), TileMovement::new(self.destination)];
         let bridge = if profile.land_transition {
             self.bridge()
         } else {
             crate::bridges::Step::default()
         };
         let embark_facility = profile.land_transition && !bridge.stock() && {
-            let (from_water, to_water) = bridge.cliff_surfaces(
-                unit.embarked,
-                super::is_water(from),
-                super::is_water(self.destination),
-            );
+            let (from_water, to_water) =
+                bridge.cliff_surfaces(unit.embarked, tiles[0].water(), tiles[1].water());
             from_water != to_water
                 && (self.facts.embark_facility(self.from) || self.facts.embark_facility(self.to))
         };
         Some(StepTerrain {
             from,
             to: self.destination,
+            tiles,
             // Both remembered endpoints are present.
-            river_crossing: self.facts.game.board.is_river_crossing(self.from, self.to),
+            river_crossing: *self
+                .river
+                .get_or_init(|| self.facts.game.board.is_river_crossing(self.from, self.to)),
             natural_wonder: self.wonder(),
             embark_facility,
             bridge,

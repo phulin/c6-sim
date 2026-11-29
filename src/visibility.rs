@@ -452,6 +452,7 @@ pub(crate) fn refresh_visibility_with_passage(
     passage: Option<&PassageSight>,
     moved_units: &[UnitId],
 ) {
+    game.board.refresh_movement_edges();
     game.bookkeeping.sight_sites = None;
     game.bookkeeping.sight_support_changes = Default::default();
     let mut sites = intelligence::Sites::new(game);
@@ -917,6 +918,7 @@ pub(crate) fn publish_incremental_observing_npc(
     let previous = game.bookkeeping.sight_sites.take();
     let mut sites =
         previous.unwrap_or_else(|| Box::new(intelligence::Sites::for_decision_session()));
+    game.board.refresh_movement_edges();
     let geometry = game.board.geometry();
     if let Some(mut changes) = WorldChanges::take(game).filter(|_| {
         sites.bases.is_some()

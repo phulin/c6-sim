@@ -2801,6 +2801,7 @@ impl Game {
         self.bookkeeping.sight_sites = None;
         self.bookkeeping.short_sight = None;
         bookkeeping::GameBookkeeping::rebuild(self);
+        self.board.refresh_movement_edges();
         if let Some(geometry) =
             HexGeometry::new(self.board.width, self.board.height, self.board.wrap_x)
             && geometry.plot_count() == self.board.plots.len()

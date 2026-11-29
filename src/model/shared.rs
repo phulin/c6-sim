@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, btree_map, btree_set};
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// State shared with a snapshot until either owner makes a change.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,10 @@ impl<T: Clone> Shared<T> {
 }
 
 impl<T> Shared<T> {
+    pub(crate) fn downgrade(&self) -> Weak<T> {
+        Arc::downgrade(&self.0)
+    }
+
     pub(crate) fn unique_mut(&mut self) -> Option<&mut T> {
         Arc::get_mut(&mut self.0)
     }

@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
+mod movement_edges;
+use movement_edges::MovementEdges;
+pub(crate) use movement_edges::TileMovement;
 mod plot_storage;
 pub use plot_storage::PlotStorage;
 
@@ -304,6 +307,46 @@ impl HexGeometry {
         }
         &out[..len]
     }
+    /// Own horizontal edges to the east, and downward edges on the upper row.
+    /// A wrapped pair that collapses to one neighbor has one canonical slot.
+    fn movement_edge_index(self, a: PlotId, b: PlotId) -> Option<(usize, usize)> {
+        let (low, high) = (a.0.min(b.0), a.0.max(b.0));
+        let width = self.width;
+        if high as usize >= self.plot_count() || low == high {
+            return None;
+        }
+        let gap = high - low;
+        if gap == width {
+            return Some((low as usize, 1));
+        }
+        let row = low / width;
+        let column = low % width;
+        if gap == 1 && column + 1 < width {
+            return Some((low as usize, 0));
+        }
+        if self.wrap_x && gap == width - 1 && column == 0 {
+            return Some((high as usize, 0));
+        }
+
+        let horizontal = if row & 1 == 0 {
+            if column > 0 {
+                -1
+            } else if self.wrap_x {
+                i64::from(width - 1)
+            } else {
+                0
+            }
+        } else if column + 1 < width {
+            1
+        } else if self.wrap_x {
+            -i64::from(width - 1)
+        } else {
+            0
+        };
+        (i64::from(gap) == i64::from(width) + horizontal && horizontal != 0)
+            .then_some((low as usize, 2))
+    }
+
     /// Visit each neighbor with a greater ID in ascending order, including across the seam.
     #[inline]
     pub(crate) fn visit_forward_neighbors(&self, id: PlotId, mut visit: impl FnMut(PlotId)) {
@@ -792,8 +835,36 @@ impl Board {
                 .any(|&edge| edge.owner == id && edge.opposite(self).is_none())
     }
 
+    pub(crate) fn refresh_movement_edges(&mut self) {
+        let Some(geometry) = HexGeometry::new(self.width, self.height, self.wrap_x)
+            .filter(|geometry| geometry.plot_count() == self.plots.len())
+        else {
+            return;
+        };
+        self.plots
+            .refresh_movement_edges(geometry, &self.river_edges, &self.cliff_edges);
+    }
+
+    pub(crate) fn movement_tile(&self, id: PlotId, tile: &crate::model::Plot) -> TileMovement {
+        self.plots
+            .movement_edges()
+            .and_then(|table| table.tile(id))
+            .unwrap_or_else(|| TileMovement::new(tile))
+    }
+
     pub fn is_river_crossing(&self, a: PlotId, b: PlotId) -> bool {
-        self.river_edges.contains(&river_edge(a, b))
+        self.plots
+            .movement_edges()
+            .filter(|table| table.rivers_match(&self.river_edges))
+            .and_then(|table| {
+                table.edge(
+                    (self.width, self.height, self.wrap_x),
+                    a,
+                    b,
+                    MovementEdges::RIVER,
+                )
+            })
+            .unwrap_or_else(|| self.river_edges.contains(&river_edge(a, b)))
     }
     pub fn has_river(&self, id: PlotId) -> bool {
         self.river_edges.iter().any(|&(a, b)| a == id || b == id) || self.has_border_river(id)
@@ -816,7 +887,18 @@ impl Board {
         true
     }
     pub fn has_cliff(&self, a: PlotId, b: PlotId) -> bool {
-        self.cliff_edges.contains(&crate::cliffs::edge(a, b))
+        self.plots
+            .movement_edges()
+            .filter(|table| table.cliffs_match(&self.cliff_edges))
+            .and_then(|table| {
+                table.edge(
+                    (self.width, self.height, self.wrap_x),
+                    a,
+                    b,
+                    MovementEdges::CLIFF,
+                )
+            })
+            .unwrap_or_else(|| self.cliff_edges.contains(&crate::cliffs::edge(a, b)))
     }
     pub fn ids(&self) -> impl Iterator<Item = PlotId> + '_ {
         (0..self.plots.len()).map(|n| PlotId(n as u32))
