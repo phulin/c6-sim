@@ -268,11 +268,21 @@ fn land(board: &Board, plot: PlotId) -> bool {
         .is_some_and(|p| !matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
 }
 
-fn land_crossings(board: &Board) -> impl Iterator<Item = ((PlotId, PlotId), RiverId)> {
+fn land_crossings(
+    board: &Board,
+    mut includes: impl FnMut(RiverId) -> bool,
+) -> impl Iterator<Item = (PlotId, PlotId)> {
     board
-        .shared_river_registrations()
-        .filter(move |&((a, b), _)| {
-            land(board, a) && land(board, b) && board.is_river_crossing(a, b)
+        .river_registrations()
+        .iter()
+        .filter_map(move |&registration| {
+            if !includes(registration.river()) {
+                return None;
+            }
+            let [Some(a), Some(b)] = registration.banks(board) else {
+                return None;
+            };
+            (land(board, a) && land(board, b) && board.is_river_crossing(a, b)).then_some((a, b))
         })
 }
 
@@ -293,7 +303,9 @@ pub(crate) fn has_pending_plots(rules: &Ruleset, game: &Game) -> bool {
     {
         return false;
     }
-    land_crossings(&game.board).any(|(_, river)| !names.contains_key(&river))
+    land_crossings(&game.board, |river| !names.contains_key(&river))
+        .next()
+        .is_some()
 }
 
 pub(crate) fn pending_at(game: &Game, plot: PlotId) -> impl Iterator<Item = RiverId> + '_ {
@@ -480,9 +492,8 @@ pub(crate) fn discover(rules: &Ruleset, game: &mut Game, actor: PlayerId, ids: V
         if names.contains_key(&id) {
             continue;
         }
-        let banks: BTreeSet<_> = land_crossings(&game.board)
-            .filter(|&(_, river)| river == id)
-            .flat_map(|((a, b), _)| [a, b])
+        let banks: BTreeSet<_> = land_crossings(&game.board, |river| river == id)
+            .flat_map(|(a, b)| [a, b])
             .collect();
         if banks.is_empty() {
             continue;
@@ -550,6 +561,63 @@ pub(super) fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::rng::Rng;
+
+    #[test]
+    fn river_discovery_uses_live_land_crossings_and_deduplicates_wrapped_banks() {
+        use crate::hex::{OwnedRiverEdge, RiverFlow, RiverSide};
+
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+        game.board = Board::new(6, 2, true, Default::default());
+        game.systems.geography.river_names.clear();
+        let actor = game.active_player;
+        let named = RiverId(72);
+        let pending = RiverId(4);
+        assert!(game.board.set_river_id(PlotId(1), PlotId(2), named));
+        discover_at(&rules, &mut game, actor, PlotId(1));
+        let record = game.systems.geography.river_names[&named].clone();
+        let mut expected_rng = game.rng.clone();
+
+        let wrapped = OwnedRiverEdge {
+            owner: PlotId(5),
+            side: RiverSide::East,
+        };
+        assert_eq!(wrapped.opposite(&game.board), Some(PlotId(0)));
+        for _ in 0..2 {
+            game.board
+                .register_native_river_edge(wrapped, RiverFlow::North, pending);
+        }
+        let border = OwnedRiverEdge {
+            owner: PlotId(4),
+            side: RiverSide::Southwest,
+        };
+        assert_eq!(border.opposite(&game.board), None);
+        game.board
+            .register_native_river_edge(border, RiverFlow::South, pending);
+        assert!(has_pending_plots(&rules, &game));
+        game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
+        assert!(!has_pending_plots(&rules, &game));
+        assert!(pending_at(&game, PlotId(5)).next().is_none());
+        game.board.clear_native_river_flags_at(PlotId(0));
+        game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Grassland;
+        assert!(!has_pending_plots(&rules, &game));
+        discover_at(&rules, &mut game, actor, PlotId(5));
+        assert_eq!(game.rng.gameplay, expected_rng.gameplay);
+
+        game.board
+            .register_native_river_edge(wrapped, RiverFlow::North, pending);
+        assert!(has_pending_plots(&rules, &game));
+        discover_at(&rules, &mut game, actor, PlotId(5));
+        assert_eq!(game.systems.geography.river_names[&named], record);
+        let discovered = &game.systems.geography.river_names[&pending];
+        assert_eq!(discovered.discoverer, actor);
+        assert_eq!(discovered.banks, BTreeSet::from([PlotId(0), PlotId(5)]));
+        assert!(!has_pending_plots(&rules, &game));
+
+        assert!(discovered.stock_name_ordinal().is_some());
+        expected_rng.gameplay.below(1).unwrap();
+        assert_eq!(game.rng, expected_rng);
+    }
 
     #[test]
     fn river_name_records_preserve_stock_historical_and_authored_wire() {
