@@ -7,7 +7,7 @@ use crate::{
     rules::{Ruleset, UnitClass},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicUnit {
@@ -367,9 +367,7 @@ pub(crate) struct Sites {
     wonder_footprints:
         BTreeMap<crate::geography::WonderId, (crate::geography::NaturalWonder, BTreeSet<PlotId>)>,
     aircraft: BTreeSet<UnitId>,
-    naval_sight: BTreeMap<PlayerId, i32>,
-    capitals: BTreeMap<PlayerId, (Option<CityId>, Option<CityId>)>,
-    urban_defenses: BTreeSet<PlayerId>,
+    player_support: BTreeMap<PlayerId, PlayerSupport>,
     pub(super) observer_history: super::publication::ObserverHistory,
     unit_placements: BTreeMap<UnitId, UnitPlacement>,
     unit_samples: BTreeMap<UnitId, (PublicUnit, bool)>,
@@ -398,11 +396,24 @@ struct PublishedCliffTopology {
     edges: Shared<BTreeSet<(PlotId, PlotId)>>,
 }
 
+struct PlayerSupport {
+    capital: Option<CityId>,
+    domination_city: Option<CityId>,
+    naval_sight: i32,
+    urban_defenses: bool,
+}
+
 #[derive(PartialEq, Eq)]
 struct UnitPlacement {
     plot: PlotId,
     owner: PlayerId,
     kind: UnitKind,
+}
+
+impl UnitPlacement {
+    fn detector_owner(&self) -> Option<PlayerId> {
+        (self.kind != UnitKind::Spy).then_some(self.owner)
+    }
 }
 
 impl From<&Unit> for UnitPlacement {
@@ -541,36 +552,56 @@ impl Sites {
         changes.units.extend(self.aircraft.iter().chain(&aircraft));
         self.aircraft = aircraft;
         for (actor, player) in game.players.iter() {
-            let capitals = (
-                player.capital,
-                player
+            let next = PlayerSupport {
+                capital: player.capital,
+                domination_city: player
                     .capital_identity
                     .map(|identity| identity.domination_city),
-            );
-            if let Some(before) = self
-                .capitals
-                .insert(actor, capitals)
-                .filter(|before| *before != capitals)
-            {
-                changes.cities.extend(
-                    [before.0, before.1, capitals.0, capitals.1]
-                        .into_iter()
-                        .flatten(),
-                );
-            }
-            if crate::fortifications::steel(game, actor) && self.urban_defenses.insert(actor) {
-                changes.cities.extend(&player.cities);
-            }
-            let next = crate::culture::empire_bonus(
-                game,
-                actor,
-                crate::culture::EmpireBonusKind::NavalSight,
-            );
-            if self
-                .naval_sight
-                .insert(actor, next)
-                .is_some_and(|previous| previous != next)
-            {
+                naval_sight: crate::culture::empire_bonus(
+                    game,
+                    actor,
+                    crate::culture::EmpireBonusKind::NavalSight,
+                ),
+                urban_defenses: player
+                    .technologies
+                    .contains(&crate::research::membership::TechnologyId::Steel),
+            };
+            let changed_naval_sight = match self.player_support.entry(actor) {
+                Entry::Occupied(mut entry) => {
+                    let prior = entry.get_mut();
+                    if (prior.capital, prior.domination_city)
+                        != (next.capital, next.domination_city)
+                    {
+                        changes.cities.extend(
+                            [
+                                prior.capital,
+                                prior.domination_city,
+                                next.capital,
+                                next.domination_city,
+                            ]
+                            .into_iter()
+                            .flatten(),
+                        );
+                        prior.capital = next.capital;
+                        prior.domination_city = next.domination_city;
+                    }
+                    if next.urban_defenses && !prior.urban_defenses {
+                        changes.cities.extend(&player.cities);
+                        prior.urban_defenses = true;
+                    }
+                    let changed = prior.naval_sight != next.naval_sight;
+                    prior.naval_sight = next.naval_sight;
+                    changed
+                }
+                Entry::Vacant(entry) => {
+                    if next.urban_defenses {
+                        changes.cities.extend(&player.cities);
+                    }
+                    entry.insert(next);
+                    false
+                }
+            };
+            if changed_naval_sight {
                 changes
                     .units
                     .extend(self.units_of(game, std::iter::once(actor)).filter_map(
@@ -613,22 +644,22 @@ impl Sites {
                     self.unit_samples.remove(&id);
                 }
             }
-            let previous = self.unit_placements.get(&id);
+            let next = next.map(UnitPlacement::from);
+            let entry = self.unit_placements.entry(id);
+            let previous = match &entry {
+                Entry::Occupied(entry) => Some(entry.get()),
+                Entry::Vacant(_) => None,
+            };
+            if previous == next.as_ref() {
+                continue;
+            }
             if previous.map(|unit| (unit.plot, unit.kind))
-                != next.map(|unit| (unit.plot, unit.kind))
+                != next.as_ref().map(|unit| (unit.plot, unit.kind))
             {
                 changes.gift_units.insert(id);
             }
-            if let Some(previous) = self.unit_placements.get(&id)
-                && next.is_some_and(|unit| *previous == UnitPlacement::from(unit))
-            {
-                continue;
-            }
-            if let Some(unit) = next
-                && self
-                    .unit_placements
-                    .get(&id)
-                    .is_none_or(|previous| previous.owner != unit.owner)
+            if let Some(unit) = &next
+                && previous.is_none_or(|previous| previous.owner != unit.owner)
             {
                 changes
                     .new_owners
@@ -637,13 +668,27 @@ impl Sites {
                     .units
                     .push(id);
             }
-            if let Some(previous) = self.unit_placements.remove(&id)
-                && previous.kind != UnitKind::Spy
-            {
-                remove_from_bucket(&mut self.detector_owners, previous.owner, id);
+            let previous_detector = previous.and_then(UnitPlacement::detector_owner);
+            let next_detector = next.as_ref().and_then(UnitPlacement::detector_owner);
+            if previous_detector != next_detector {
+                if let Some(owner) = previous_detector {
+                    remove_from_bucket(&mut self.detector_owners, owner, id);
+                }
+                if let Some(owner) = next_detector {
+                    self.detector_owners.entry(owner).or_default().insert(id);
+                }
             }
-            if let Some(unit) = next {
-                self.add_unit(id, unit);
+            match (entry, next) {
+                (Entry::Occupied(mut entry), Some(next)) => {
+                    *entry.get_mut() = next;
+                }
+                (Entry::Occupied(entry), None) => {
+                    entry.remove();
+                }
+                (Entry::Vacant(entry), Some(next)) => {
+                    entry.insert(next);
+                }
+                (Entry::Vacant(_), None) => {}
             }
         }
         for &id in &changes.districts {
@@ -1203,8 +1248,109 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        WorldChanges,
+        tests::{add_sight_unit, sight_scenario},
+    };
     use super::*;
     use crate::{hex::Board, model::Plot};
+
+    #[test]
+    fn detector_membership_tracks_ownership_and_spy_changes_after_movement() {
+        let rules = Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let rival = PlayerId(1);
+        let (from, to) = (PlotId(1), PlotId(2));
+        let unit = add_sight_unit(&mut game, actor, from, UnitKind::Warrior);
+        let mut sites = Sites::new(&game);
+        let apply = |sites: &mut Sites, game: &Game| {
+            let mut changes = WorldChanges {
+                units: vec![unit],
+                ..WorldChanges::default()
+            };
+            sites.apply_changes(&rules, game, &mut changes);
+            changes
+        };
+        apply(&mut sites, &game);
+
+        game.units.relocate(unit, to).unwrap();
+        let changes = apply(&mut sites, &game);
+        assert_eq!(changes.gift_units, BTreeSet::from([unit]));
+        assert_eq!(changes.plots, BTreeSet::from([from, to]));
+        assert!(changes.new_owners.is_empty());
+        assert_eq!(sites.detector_owners[&actor], BTreeSet::from([unit]));
+
+        game.units.get_mut(unit).unwrap().owner = rival;
+        let changes = apply(&mut sites, &game);
+        assert!(changes.gift_units.is_empty());
+        assert_eq!(changes.new_owners[&rival].units, [unit]);
+        assert!(!sites.detector_owners.contains_key(&actor));
+        assert_eq!(sites.detector_owners[&rival], BTreeSet::from([unit]));
+
+        game.units.get_mut(unit).unwrap().kind = UnitKind::Spy;
+        apply(&mut sites, &game);
+        assert!(sites.detector_owners.is_empty());
+        game.units.get_mut(unit).unwrap().kind = UnitKind::Warrior;
+        apply(&mut sites, &game);
+        assert_eq!(sites.detector_owners[&rival], BTreeSet::from([unit]));
+
+        game.units.remove(unit);
+        apply(&mut sites, &game);
+        assert!(sites.detector_owners.is_empty());
+    }
+
+    #[test]
+    fn player_support_resamples_only_the_affected_cities_and_naval_units() {
+        use crate::{culture::EmpireBonusKind, research::membership::TechnologyId};
+
+        let rules = Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (old_capital, capital, other_city) = (CityId(0), CityId(1), CityId(2));
+        let player = game.players.get_mut(actor).unwrap();
+        player.capital = Some(old_capital);
+        player.cities.extend([old_capital, capital, other_city]);
+        let naval = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Galley);
+        add_sight_unit(&mut game, actor, PlotId(2), UnitKind::Warrior);
+        let mut sites = Sites::new(&game);
+        let record = |sites: &mut Sites, game: &Game| {
+            let mut changes = WorldChanges::default();
+            sites.record_support_changes(&rules, game, &mut changes);
+            changes
+        };
+        assert!(record(&mut sites, &game).cities.is_empty());
+
+        game.players.get_mut(actor).unwrap().capital = Some(capital);
+        let changes = record(&mut sites, &game);
+        assert_eq!(changes.cities, BTreeSet::from([old_capital, capital]));
+        assert!(changes.units.is_empty());
+
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert(TechnologyId::Steel);
+        game.systems
+            .culture
+            .people_effects
+            .empire
+            .entry(actor)
+            .or_default()
+            .insert(EmpireBonusKind::NavalSight, 1);
+        let changes = record(&mut sites, &game);
+        assert_eq!(
+            changes.cities,
+            BTreeSet::from([old_capital, capital, other_city])
+        );
+        assert_eq!(changes.units, [naval]);
+
+        let changes = record(&mut sites, &game);
+        assert!(changes.cities.is_empty());
+        assert!(changes.units.is_empty());
+        game.systems.culture.people_effects.empire.remove(&actor);
+        assert_eq!(record(&mut sites, &game).units, [naval]);
+    }
 
     #[test]
     fn scoped_cliff_changes_follow_direct_edits_and_replacements() {
