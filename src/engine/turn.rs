@@ -5,7 +5,7 @@ use super::{
 use std::collections::BTreeSet;
 
 use crate::{
-    city_economy::{BorderCulture, CityJobs},
+    city_economy::BorderCulture,
     model::{Era, GOLD_Q8_SCALE, Victory},
     query,
     research::ResearchKind,
@@ -752,9 +752,12 @@ fn settle_owner_economy(
         allocated || parks
     };
     if weariness_changed || amenities_changed || city_yields_depend_on_stock(rules, game, actor) {
-        opening_cities.opening.clear();
-        opening_cities.queries.invalidate_amenities();
+        opening_cities.invalidate_owner();
     }
+    // Auckland reads the personal Era, while Trade Route yields can read
+    // Cultural Dominance updated after the opening income sample.
+    opening_cities.keep_other_cities &=
+        pre_check_era == game.players.get(actor).unwrap().era && game.trade_routes.is_empty();
     crate::congress::sample_owner_favor(game, actor);
     if crate::diplomacy::advance_stock_governor_activation(rules, game, actor, events) {
         opening_cities.opening.clear();
@@ -766,7 +769,7 @@ fn settle_owner_economy(
     {
         crate::tactics::sample_stock_land_military_strength(rules, game, actor, pre_check_era);
     }
-    settle_cities(rules, game, actor, events, opening_cities);
+    settle_cities(rules, game, actor, events, &mut opening_cities);
 
     settle_semantic_effects(rules, game, events);
     // Income and city settlement use the preceding paid Power. Settle new
@@ -803,16 +806,41 @@ fn city_yields_depend_on_stock(rules: &Ruleset, game: &Game, actor: PlayerId) ->
 
 struct CitySettlement {
     id: CityId,
+    dirty: bool,
     yields: Yields,
     stock_gold_q8: i32,
     border_culture: BorderCulture,
-    jobs: CityJobs,
     build_production: crate::production::BuildProduction,
 }
 
 struct CitySettlements<'r> {
     opening: Vec<CitySettlement>,
+    keep_other_cities: bool,
     queries: query::CitySettlementQueries<'r>,
+}
+
+impl CitySettlements<'_> {
+    fn invalidate_owner(&mut self) {
+        self.opening.clear();
+        self.queries.invalidate_amenities();
+    }
+
+    fn invalidate_city(&mut self, index: usize) {
+        if !self.keep_other_cities {
+            self.invalidate_owner();
+            return;
+        }
+        if let Some(row) = self.opening.get_mut(index) {
+            row.dirty = true;
+        }
+        self.queries.invalidate_amenities();
+    }
+
+    fn opening_city(&self, index: usize, id: CityId) -> Option<&CitySettlement> {
+        self.opening
+            .get(index)
+            .filter(|row| !row.dirty && row.id == id)
+    }
 }
 
 struct StockTreasuryIncomeQ8(i32);
@@ -850,6 +878,7 @@ impl<'r> OwnerIncome<'r> {
             founder: crate::modifier::founder_recurring_income(rules, game, actor),
             cities: CitySettlements {
                 opening: Vec::with_capacity(player.cities.len()),
+                keep_other_cities: true,
                 queries: query::CitySettlementQueries::new(actor, improvements),
             },
         };
@@ -869,10 +898,10 @@ impl<'r> OwnerIncome<'r> {
             income.city_culture += i64::from(facts.stock_culture_q8);
             income.cities.opening.push(CitySettlement {
                 id,
+                dirty: false,
                 yields,
                 stock_gold_q8: facts.stock_gold_q8,
                 border_culture: facts.border_culture(rules),
-                jobs: facts.opening_jobs.expect("requested opening jobs"),
                 build_production: facts.build_production,
             });
         }
@@ -991,14 +1020,17 @@ fn settle_owner_income<'r>(
         !bankruptcy.is_empty() || old_penalty != crate::bankruptcy::amenity_penalty(game, actor);
     events.extend(bankruptcy);
     if game.players.get(actor).unwrap().kind != PlayerKind::Barbarian {
+        let events_before = events.len();
         events.extend(crate::diplomacy::expire_agreements(rules, game));
         crate::diplomacy::finish_installments(rules, game, actor, events);
+        income.cities.keep_other_cities &= events.len() == events_before;
         refresh |= crate::resources::reconcile_luxury_amenities(rules, game);
     }
     if !game.players.get(actor).unwrap().alive {
         return (
             CitySettlements {
                 opening: Vec::new(),
+                keep_other_cities: true,
                 queries: query::CitySettlementQueries::new(actor, improvements),
             },
             None,
@@ -1024,22 +1056,16 @@ fn settle_cities(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
-    CitySettlements {
-        opening,
-        mut queries,
-    }: CitySettlements<'_>,
+    settlement: &mut CitySettlements<'_>,
 ) {
     let cities = game.players.get(actor).unwrap().cities.clone();
 
-    // Keep opening yields while cities only accrue progress. Live reads after
-    // a change can still share the current owner-wide query inputs.
     // Trade Routes start and advance outside this loop. Removed routes are
     // skipped by ID, and Loyalty transfers follow settlement of every city.
-    let mut cached = opening.into_iter();
     let mut loyalty_transfers = Vec::new();
-    for &id in &cities {
+    for (index, &id) in cities.iter().enumerate() {
         let Some(c) = game.cities.get(id).filter(|city| city.owner == actor) else {
-            cached = Default::default();
+            settlement.invalidate_owner();
             continue;
         };
         let previous_order = c.production.clone();
@@ -1055,21 +1081,25 @@ fn settle_cities(
 
         let opening_order = game.cities.get(id).unwrap().production.clone();
         if opening_order != previous_order {
-            cached = Default::default();
-            queries.invalidate_amenities();
-        }
-        let (yields, _jobs, build_production, opening_border_culture) = match cached.next() {
-            Some(settlement) => {
-                debug_assert_eq!(settlement.id, id);
-                (
-                    settlement.yields,
-                    settlement.jobs,
-                    settlement.build_production,
-                    settlement.border_culture,
-                )
+            if matches!(
+                opening_order,
+                Some(Production::District { .. } | Production::Wonder { .. })
+            ) {
+                // Placing a site can change other cities' Adjacencies, work or Amenities.
+                settlement.invalidate_owner();
+            } else {
+                settlement.invalidate_city(index);
             }
-            None => queries.city_yields_and_jobs(rules, game, &cities, id),
-        };
+        }
+        let (yields, build_production, opening_border_culture) =
+            if let Some(row) = settlement.opening_city(index, id) {
+                (row.yields, row.build_production, row.border_culture)
+            } else {
+                let (yields, _, work, culture) = settlement
+                    .queries
+                    .city_yields_and_jobs(rules, game, &cities, id);
+                (yields, work, culture)
+            };
         let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
@@ -1113,9 +1143,8 @@ fn settle_cities(
             || resolution == ProductionResolution::Completed
             || c.production != opening_order;
         let food = if production_changed {
-            cached = Default::default();
-            queries.invalidate_amenities();
-            queries.city_food(rules, game, &cities, id)
+            settlement.invalidate_owner();
+            settlement.queries.city_food(rules, game, &cities, id)
         } else {
             yields.food
         };
@@ -1136,12 +1165,20 @@ fn settle_cities(
             {
                 // City growth can complete a civic before the border calculation.
                 settle_semantic_effects(rules, game, events);
+                settlement.invalidate_owner();
+            } else {
+                // The new population and workforce belong to this city. The
+                // settled city allocations of Luxuries and War Weariness stay
+                // in place. Any remaining semantic effects are handled below.
+                settlement.invalidate_city(index);
             }
-            cached = Default::default();
-            queries.invalidate_amenities();
-            queries.city_border_culture(rules, game, &cities, id)
+            settlement
+                .queries
+                .city_border_culture(rules, game, &cities, id)
         } else if production_changed || conversion_before != conversion_after {
-            queries.city_border_culture(rules, game, &cities, id)
+            settlement
+                .queries
+                .city_border_culture(rules, game, &cities, id)
         } else {
             opening_border_culture
         };
@@ -1151,26 +1188,22 @@ fn settle_cities(
         let loyalty_transfer =
             crate::diplomacy::record_city_loyalty_with_food(rules, game, id, food);
         let loyalty_changed = game.cities.get(id).map(City::loyalty_units) != loyalty_before;
-        // Changed Loyalty can affect Amenity allocation through conditional modifiers.
-        if borders.claimed_plot.is_some()
-            || amenities_changed
-            || loyalty_changed
-            || loyalty_transfer.is_some()
-        {
-            cached = Default::default();
-            queries.invalidate_amenities();
+        // Loyalty conditions affect this city; transfers and changes to
+        // settled Luxury allocations can also affect other cities.
+        if borders.claimed_plot.is_some() || amenities_changed || loyalty_transfer.is_some() {
+            settlement.invalidate_owner();
+        } else if loyalty_changed {
+            settlement.invalidate_city(index);
         }
         events.extend(borders.events);
         loyalty_transfers.extend(loyalty_transfer);
         crate::city_economy::assign_citizens(rules, game, id);
         if !game.flow.pending_events.is_empty() {
             settle_semantic_effects(rules, game, events);
-            cached = Default::default();
-            queries.invalidate_amenities();
+            settlement.invalidate_owner();
         }
         if crate::environment::refresh_city_power(rules, game, id) {
-            cached = Default::default();
-            queries.invalidate_amenities();
+            settlement.invalidate_owner();
         }
     }
     for transfer in loyalty_transfers {
