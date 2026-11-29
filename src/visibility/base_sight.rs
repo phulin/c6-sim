@@ -252,14 +252,14 @@ impl Bases {
             .map(|source| source.shared_center.clone())
     }
 
-    pub(super) fn owner_changed(&self, owner: PlayerId) -> bool {
+    pub(super) fn changed_owners(&self) -> impl Iterator<Item = PlayerId> + '_ {
         self.owners
-            .get(&owner)
-            .is_some_and(|coverage| !coverage.touched.is_empty())
+            .iter()
+            .filter_map(|(&id, coverage)| (!coverage.touched.is_empty()).then_some(id))
     }
 
-    pub(super) fn city_center_changed(&self, city: CityId) -> bool {
-        self.changed_city_centers.contains(&city)
+    pub(super) fn changed_city_centers(&self) -> impl Iterator<Item = CityId> + '_ {
+        self.changed_city_centers.iter().copied()
     }
 
     pub(super) fn touched(&self, owner: PlayerId, previous: &Plots) -> Option<&BTreeSet<PlotId>> {
@@ -271,12 +271,10 @@ impl Bases {
             .then_some(&coverage.touched)
     }
 
-    pub(super) fn detector_changes(&self, owner: PlayerId) -> impl Iterator<Item = PlotId> + '_ {
-        self.detector_changes
-            .get(&owner)
-            .into_iter()
-            .flatten()
-            .copied()
+    pub(super) fn detector_changes(
+        &self,
+    ) -> impl Iterator<Item = (PlayerId, &BTreeSet<PlotId>)> + '_ {
+        self.detector_changes.iter().map(|(&id, plots)| (id, plots))
     }
 
     fn note_detector(

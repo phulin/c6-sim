@@ -126,6 +126,7 @@ pub(crate) struct ResourceRevealRequirements {
     requirements: Vec<(ResourceKind, TechnologyId)>,
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct HiddenResources([bool; ResourceKind::ALL.len()]);
 
 impl Default for HiddenResources {

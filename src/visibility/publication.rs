@@ -1,0 +1,338 @@
+//! Route changed plots to the observers that can currently see them.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct VisibleObservers {
+    plots: Vec<u64>,
+    // Outside-board plots and player IDs past the first machine word are valid
+    // for authored states with arbitrary stable IDs.
+    sparse: BTreeMap<PlotId, BTreeSet<PlayerId>>,
+}
+
+impl VisibleObservers {
+    pub(super) fn rebuild(&mut self, game: &Game) {
+        self.plots.resize(game.board.plots.len(), 0);
+        self.plots.fill(0);
+        self.sparse.clear();
+        for (actor, player) in game.players.iter() {
+            for &plot in player.visible.iter() {
+                self.add(actor, plot);
+            }
+        }
+    }
+
+    pub(super) fn observers_at(&self, plot: PlotId) -> impl Iterator<Item = PlayerId> + '_ {
+        let mut observers = self.plots.get(plot.index()).copied().unwrap_or(0);
+        std::iter::from_fn(move || {
+            let index = observers.trailing_zeros();
+            if index == u64::BITS {
+                return None;
+            }
+            observers &= observers - 1;
+            Some(PlayerId(index))
+        })
+        .chain(self.sparse.get(&plot).into_iter().flatten().copied())
+    }
+
+    pub(super) fn contains(&self, actor: PlayerId, plot: PlotId) -> bool {
+        match self.plots.get(plot.index()).zip(1u64.checked_shl(actor.0)) {
+            Some((&observers, bit)) => observers & bit != 0,
+            None => self
+                .sparse
+                .get(&plot)
+                .is_some_and(|ids| ids.contains(&actor)),
+        }
+    }
+
+    pub(super) fn update(
+        &mut self,
+        actor: PlayerId,
+        gained: &BTreeSet<PlotId>,
+        lost: &BTreeSet<PlotId>,
+    ) {
+        for &plot in lost {
+            if let Some((observers, bit)) = self
+                .plots
+                .get_mut(plot.index())
+                .zip(1u64.checked_shl(actor.0))
+            {
+                *observers &= !bit;
+            } else if let std::collections::btree_map::Entry::Occupied(mut row) =
+                self.sparse.entry(plot)
+            {
+                row.get_mut().remove(&actor);
+                if row.get().is_empty() {
+                    row.remove();
+                }
+            }
+        }
+        for &plot in gained {
+            self.add(actor, plot);
+        }
+    }
+
+    fn add(&mut self, actor: PlayerId, plot: PlotId) {
+        if let Some((observers, bit)) = self
+            .plots
+            .get_mut(plot.index())
+            .zip(1u64.checked_shl(actor.0))
+        {
+            *observers |= bit;
+        } else {
+            self.sparse.entry(plot).or_default().insert(actor);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ObserverWork {
+    pub(super) plots: BTreeSet<PlotId>,
+    pub(super) detector_sharing_changed: bool,
+    pub(super) resources_changed: bool,
+}
+
+pub(super) fn route_plots(
+    work: &mut BTreeMap<PlayerId, ObserverWork>,
+    observation: &VisibleObservers,
+    plots: impl IntoIterator<Item = PlotId>,
+    after: Option<PlayerId>,
+) {
+    for plot in plots {
+        for actor in observation.observers_at(plot) {
+            if after.is_none_or(|previous| actor > previous) {
+                work.entry(actor).or_default().plots.insert(plot);
+            }
+        }
+    }
+}
+
+type SightSources = Vec<(Contributor, Shared<BTreeSet<PlotId>>)>;
+
+#[derive(Default)]
+pub(super) struct ObserverHistory {
+    pub(super) resources: BTreeMap<PlayerId, HiddenResources>,
+    detectors: BTreeMap<PlayerId, Vec<PlayerId>>,
+    pub(super) visible: Option<VisibleObservers>,
+    #[cfg(test)]
+    pub(super) processed: Vec<PlayerId>,
+}
+
+pub(super) struct ObserverInputs<'a> {
+    pub(super) coverage: &'a SightCoverage,
+    pub(super) sharing: &'a Sharing,
+    pub(super) previous_sharing: Option<&'a Sharing>,
+    pub(super) sharing_rebuilt: bool,
+    pub(super) roster_changed: bool,
+    pub(super) managed_bases: Option<&'a base_sight::Bases>,
+    pub(super) requirements: &'a ResourceRevealRequirements,
+    pub(super) targeted: bool,
+    pub(super) changed_owners: Option<&'a BTreeSet<PlayerId>>,
+    pub(super) changed_entities: Option<&'a BTreeSet<PlotId>>,
+    pub(super) world_changes: Option<&'a WorldChanges>,
+    pub(super) moved_owners: &'a BTreeSet<PlayerId>,
+    pub(super) passage: Option<&'a PassageSight>,
+}
+
+pub(super) struct ObserverPlan {
+    pub(super) work: BTreeMap<PlayerId, ObserverWork>,
+    pub(super) recalculations: BTreeMap<PlayerId, Option<SightSources>>,
+    pub(super) visible_observers: Option<VisibleObservers>,
+}
+
+impl ObserverPlan {
+    pub(super) fn prepare(
+        game: &Game,
+        history: &mut ObserverHistory,
+        inputs: ObserverInputs<'_>,
+    ) -> Self {
+        let ObserverInputs {
+            coverage,
+            sharing,
+            previous_sharing,
+            sharing_rebuilt,
+            roster_changed,
+            managed_bases,
+            requirements,
+            targeted,
+            changed_owners,
+            changed_entities,
+            world_changes,
+            moved_owners,
+            passage,
+        } = inputs;
+        let mut visible_observers = history.visible.take();
+        #[cfg(test)]
+        history.processed.clear();
+        let mut work = BTreeMap::<PlayerId, ObserverWork>::new();
+        let mut recalculations = BTreeMap::new();
+        if let Some(bases) = managed_bases {
+            let mut candidates = moved_owners.clone();
+            for owner in bases
+                .changed_owners()
+                .chain(changed_owners.into_iter().flatten().copied())
+            {
+                candidates.insert(owner);
+                candidates.extend(sharing.recipients(owner));
+            }
+            if let Some(owners) = changed_owners {
+                candidates.extend(
+                    owners
+                        .iter()
+                        .filter_map(|owner| sharing.suzerains.get(owner).copied()),
+                );
+            }
+            candidates.extend(
+                bases
+                    .changed_city_centers()
+                    .filter_map(|city| sharing.city_recipients.get(&city).copied()),
+            );
+            let mut rebuild_observers = roster_changed;
+            for (id, player) in game.players.iter() {
+                if !coverage.uses_visible(id, &player.visible) {
+                    candidates.insert(id);
+                    rebuild_observers = true;
+                }
+                if sharing_rebuilt {
+                    let observer = &sharing.observers[&id];
+                    if previous_sharing.and_then(|prior| prior.observers.get(&id)) != Some(observer)
+                    {
+                        candidates.insert(id);
+                    }
+                    let prior = history.detectors.insert(id, observer.detectors.clone());
+                    if prior.is_some_and(|detectors| detectors != observer.detectors) {
+                        work.entry(id).or_default().detector_sharing_changed = true;
+                    }
+                }
+                let mut hidden = HiddenResources::default();
+                let grants = game
+                    .systems
+                    .culture
+                    .people_effects
+                    .revealed_resources
+                    .get(&id);
+                requirements.collect_hidden(player, grants, &mut hidden);
+                if let std::collections::btree_map::Entry::Occupied(mut entry) =
+                    history.resources.entry(id)
+                {
+                    if *entry.get() != hidden {
+                        entry.insert(hidden);
+                        work.entry(id).or_default().resources_changed = true;
+                    }
+                } else {
+                    history.resources.insert(id, hidden);
+                }
+                if !targeted || game.systems.entity_knowledge.for_player(id).is_none() {
+                    work.entry(id).or_default();
+                }
+            }
+            for id in candidates {
+                let Some(player) = game.players.get(id) else {
+                    continue;
+                };
+                let contributors = sharing.observers[&id].contributors(game, bases, id);
+                if moved_owners.contains(&id)
+                    || !coverage.matches(id, &player.visible, &contributors)
+                {
+                    recalculations.insert(id, Some(contributors));
+                    work.entry(id).or_default();
+                }
+            }
+            if targeted {
+                if rebuild_observers || visible_observers.is_none() {
+                    visible_observers
+                        .get_or_insert_with(Default::default)
+                        .rebuild(game);
+                }
+                let observation = visible_observers.as_ref().unwrap();
+                let changes = world_changes.unwrap();
+                route_plots(
+                    &mut work,
+                    observation,
+                    changed_entities.unwrap().iter().copied(),
+                    None,
+                );
+                for &(first, second) in &changes.cliff_edges {
+                    for actor in observation.observers_at(first) {
+                        if observation.contains(actor, second) {
+                            work.entry(actor).or_default();
+                        }
+                    }
+                }
+                for (owner, plots) in bases.detector_changes() {
+                    for recipient in
+                        std::iter::once(owner).chain(sharing.detector_recipients(owner))
+                    {
+                        for &plot in plots {
+                            if observation.contains(recipient, plot) {
+                                work.entry(recipient).or_default().plots.insert(plot);
+                            }
+                        }
+                    }
+                }
+                for &actor in changes.new_owners.keys() {
+                    work.entry(actor).or_default();
+                }
+            }
+        } else {
+            for id in game.players.ids() {
+                let observer = &sharing.observers[&id];
+                let owner_changed = changed_owners.is_none_or(|owners| {
+                    owners.contains(&id)
+                        || observer.partners().any(|partner| owners.contains(&partner))
+                        || owners
+                            .iter()
+                            .any(|owner| sharing.suzerains.get(owner) == Some(&id))
+                });
+                if owner_changed {
+                    recalculations.insert(id, None);
+                }
+                work.entry(id).or_default();
+            }
+        }
+        if let Some(passage) = passage {
+            for id in std::iter::once(passage.actor).chain(sharing.recipients(passage.actor)) {
+                work.entry(id).or_default();
+            }
+        }
+        Self {
+            work,
+            recalculations,
+            visible_observers,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prior_visibility_routes_sparse_ids_and_only_later_contact_observers() {
+        let mut visible = VisibleObservers {
+            plots: vec![0; 3],
+            sparse: BTreeMap::new(),
+        };
+        let on_board = PlotId(2);
+        let outside = PlotId(9);
+        let early = PlayerId(3);
+        let late = PlayerId(71);
+        visible.add(early, on_board);
+        visible.add(late, on_board);
+        visible.add(late, outside);
+        assert!(visible.contains(early, on_board));
+        assert!(visible.contains(late, outside));
+
+        let mut queue = BTreeMap::new();
+        route_plots(&mut queue, &visible, [on_board, outside], Some(early));
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[&late].plots, BTreeSet::from([on_board, outside]));
+
+        visible.update(late, &BTreeSet::new(), &BTreeSet::from([on_board, outside]));
+        assert_eq!(
+            visible.observers_at(on_board).collect::<Vec<_>>(),
+            vec![early]
+        );
+        assert_eq!(visible.observers_at(outside).next(), None);
+        assert!(!visible.contains(late, on_board));
+    }
+}

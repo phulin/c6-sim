@@ -1,41 +1,40 @@
 //! Ordered plot additions by actual unit sight sources.
 use super::*;
 
-pub(super) struct UnitSightEvents {
+pub(super) struct UnitSightEvents<'a> {
     previous: BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>,
-    incoming: BTreeMap<PlayerId, Vec<PlayerId>>,
-    outgoing: BTreeMap<PlayerId, Vec<PlayerId>>,
+    sharing: &'a Sharing,
     stationary: Option<Vec<Option<Shared<BTreeSet<PlotId>>>>>,
     moved: BTreeMap<PlayerId, PublishedSight>,
 }
 
-impl UnitSightEvents {
+impl<'a> UnitSightEvents<'a> {
     pub(super) fn new(
         game: &Game,
-        observers: &[PlayerSight],
+        sharing: &'a Sharing,
+        recalculated: impl Iterator<Item = PlayerId>,
         stationary: Option<Vec<Option<Shared<BTreeSet<PlotId>>>>>,
         moved: BTreeMap<PlayerId, PublishedSight>,
     ) -> Self {
-        let mut previous = BTreeMap::new();
-        let mut incoming = BTreeMap::<_, Vec<_>>::new();
-        let mut outgoing = BTreeMap::<_, Vec<_>>::new();
-        for sight in observers {
-            previous.insert(
-                sight.actor,
-                game.players.get(sight.actor).unwrap().visible.clone(),
-            );
-            for partner in sight.partners() {
-                outgoing.entry(partner).or_default().push(sight.actor);
-                incoming.entry(sight.actor).or_default().push(partner);
-            }
-        }
+        let previous = recalculated
+            .chain(moved.keys().copied())
+            .flat_map(|owner| std::iter::once(owner).chain(sharing.recipients(owner)))
+            .map(|id| (id, game.players.get(id).unwrap().visible.clone()))
+            .collect();
         Self {
             previous,
-            incoming,
-            outgoing,
+            sharing,
             stationary,
             moved,
         }
+    }
+
+    pub(super) fn moved_owners(&self) -> impl Iterator<Item = PlayerId> + '_ {
+        self.moved.keys().copied()
+    }
+
+    pub(super) fn has_moved(&self, owner: PlayerId) -> bool {
+        self.moved.contains_key(&owner)
     }
 
     pub(super) fn transitions_for(
@@ -49,7 +48,7 @@ impl UnitSightEvents {
         let stationary = |recipient, plot| {
             self.previous[&recipient].contains(&plot)
                 && (self.stationary.as_ref().is_some_and(|sight| {
-                    let partners = self.incoming.get(&recipient).into_iter().flatten().copied();
+                    let partners = self.sharing.observers[&recipient].partners();
                     std::iter::once(recipient).chain(partners).any(|id| {
                         matches!(sight.get(id.index()), Some(Some(base)) if base.contains(&plot))
                     })
@@ -58,11 +57,8 @@ impl UnitSightEvents {
                     .is_some_and(|shared| shared.contains(&plot)))
         };
         let recipients = std::iter::once(owner).chain(
-            self.outgoing
-                .get(&owner)
-                .into_iter()
-                .flatten()
-                .copied()
+            self.sharing
+                .recipients(owner)
                 .filter(|_| check_shared_recipients),
         );
         let moved = self.moved.get(&owner);

@@ -5,6 +5,9 @@ pub(super) struct Sharing {
     pub(super) turn: u32,
     pub(super) observers: BTreeMap<PlayerId, ObserverSharing>,
     pub(super) suzerains: BTreeMap<PlayerId, PlayerId>,
+    pub(super) city_recipients: BTreeMap<CityId, PlayerId>,
+    recipients: BTreeMap<PlayerId, Vec<PlayerId>>,
+    detector_recipients: BTreeMap<PlayerId, Vec<PlayerId>>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -58,27 +61,55 @@ impl Sharing {
                 }
             }
         }
+        let mut recipients = BTreeMap::<_, Vec<_>>::new();
+        let mut detector_recipients = BTreeMap::<_, Vec<_>>::new();
+        let mut city_recipients = BTreeMap::new();
+        for (&actor, observer) in &observers {
+            for partner in observer.partners() {
+                recipients.entry(partner).or_default().push(actor);
+            }
+            for &partner in &observer.detectors {
+                detector_recipients.entry(partner).or_default().push(actor);
+            }
+            city_recipients.extend(
+                observer
+                    .suzerain_cities
+                    .iter()
+                    .map(|&(city, _)| (city, actor)),
+            );
+        }
         Self {
             turn: game.turn,
             observers,
             suzerains,
+            city_recipients,
+            recipients,
+            detector_recipients,
         }
+    }
+
+    pub(super) fn recipients(
+        &self,
+        owner: PlayerId,
+    ) -> impl Iterator<Item = PlayerId> + Clone + '_ {
+        self.recipients.get(&owner).into_iter().flatten().copied()
+    }
+
+    pub(super) fn detector_recipients(
+        &self,
+        owner: PlayerId,
+    ) -> impl Iterator<Item = PlayerId> + '_ {
+        self.detector_recipients
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .copied()
     }
 }
 
 impl ObserverSharing {
     pub(super) fn partners(&self) -> impl Iterator<Item = PlayerId> + Clone + '_ {
         self.detectors.iter().chain(&self.military).copied()
-    }
-
-    pub(super) fn source_changed(&self, actor: PlayerId, bases: &base_sight::Bases) -> bool {
-        std::iter::once(actor)
-            .chain(self.partners())
-            .any(|owner| bases.owner_changed(owner))
-            || self
-                .suzerain_cities
-                .iter()
-                .any(|&(city, _)| bases.city_center_changed(city))
     }
 
     pub(super) fn contributors(
