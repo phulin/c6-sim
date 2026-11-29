@@ -46,6 +46,68 @@ stock_kind!(
     }
 );
 
+/// A base district and its stock replacements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DistrictFamily {
+    Aerodrome,
+    Aqueduct,
+    Campus,
+    Canal,
+    CityCenter,
+    CommercialHub,
+    Dam,
+    DiplomaticQuarter,
+    Encampment,
+    EntertainmentComplex,
+    GovernmentPlaza,
+    Harbor,
+    HolySite,
+    IndustrialZone,
+    Neighborhood,
+    Preserve,
+    Spaceport,
+    TheaterSquare,
+    WaterPark,
+}
+
+impl DistrictFamily {
+    pub(crate) const COUNT: usize = Self::WaterPark.index() + 1;
+
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+impl DistrictKind {
+    /// The family assigned to this kind in the stock rules.
+    pub fn stock_family(self) -> DistrictFamily {
+        match self {
+            Self::Aerodrome => DistrictFamily::Aerodrome,
+            Self::Aqueduct | Self::Bath => DistrictFamily::Aqueduct,
+            Self::Campus | Self::Observatory | Self::Seowon => DistrictFamily::Campus,
+            Self::Canal => DistrictFamily::Canal,
+            Self::CityCenter => DistrictFamily::CityCenter,
+            Self::CommercialHub | Self::Suguba => DistrictFamily::CommercialHub,
+            Self::Dam => DistrictFamily::Dam,
+            Self::DiplomaticQuarter => DistrictFamily::DiplomaticQuarter,
+            Self::Encampment | Self::Ikanda | Self::Thanh => DistrictFamily::Encampment,
+            Self::EntertainmentComplex | Self::Hippodrome | Self::StreetCarnival => {
+                DistrictFamily::EntertainmentComplex
+            }
+            Self::GovernmentPlaza => DistrictFamily::GovernmentPlaza,
+            Self::Harbor | Self::Cothon | Self::RoyalNavyDockyard => DistrictFamily::Harbor,
+            Self::HolySite | Self::Lavra => DistrictFamily::HolySite,
+            Self::IndustrialZone | Self::Hansa | Self::Oppidum => DistrictFamily::IndustrialZone,
+            Self::Neighborhood | Self::Mbanza => DistrictFamily::Neighborhood,
+            Self::Preserve => DistrictFamily::Preserve,
+            Self::Spaceport => DistrictFamily::Spaceport,
+            Self::TheaterSquare | Self::Acropolis => DistrictFamily::TheaterSquare,
+            Self::WaterPark | Self::Copacabana => DistrictFamily::WaterPark,
+        }
+    }
+}
+
 /// Placeholder kind for partially built records; real districts always set it.
 impl Default for DistrictKind {
     fn default() -> Self {

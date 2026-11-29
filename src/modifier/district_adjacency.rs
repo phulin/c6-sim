@@ -7,7 +7,7 @@ use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{DistrictKind, Feature, Game, Plot, Terrain},
     ordinary_content::{ActivePolicySources, PolicyEffect},
-    rules::Ruleset,
+    rules::{DistrictFamily, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -78,31 +78,17 @@ impl DistrictAdjacencyYieldModifier {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct DistrictFamily(DistrictKind);
-
-impl DistrictFamily {
-    fn of(rules: &Ruleset, kind: DistrictKind) -> Self {
-        Self(rules.district_base(kind))
-    }
-
-    fn index(self) -> usize {
-        self.0.index()
-    }
-}
-
 /// Percentage rules from the sources in one immutable city yield read.
 pub(crate) struct DistrictAdjacencyModifiers<'a> {
     all: Vec<AdjacencyAdjustment<'a>>,
-    // The ruleset defines which district kinds supply the family indices.
-    by_family: [Vec<AdjacencyAdjustment<'a>>; DistrictKind::ALL.len()],
+    by_family: [Vec<AdjacencyAdjustment<'a>>; DistrictFamily::COUNT],
 }
 
 impl Default for DistrictAdjacencyModifiers<'_> {
     fn default() -> Self {
         Self {
             all: Vec::new(),
-            by_family: [const { Vec::new() }; DistrictKind::ALL.len()],
+            by_family: [const { Vec::new() }; DistrictFamily::COUNT],
         }
     }
 }
@@ -137,7 +123,7 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
                     .conditions
                     .iter()
                     .find_map(|condition| match condition {
-                        DistrictCondition::Family(kind) => Some(DistrictFamily::of(rules, *kind)),
+                        DistrictCondition::Family(kind) => Some(rules.district_family(*kind)),
                         _ => None,
                     });
                 let bucket = match family {
@@ -157,7 +143,7 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
         let Effect::DistrictAdjacencyPercent { district, percent } = modifier.effect else {
             return;
         };
-        self.by_family[DistrictFamily::of(rules, district).index()].push(AdjacencyAdjustment {
+        self.by_family[rules.district_family(district).index()].push(AdjacencyAdjustment {
             conditions: AdjacencyConditions::Legacy(&modifier.condition),
             percent,
         });
@@ -209,7 +195,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
             city,
             plot,
             terrain,
-            family: DistrictFamily::of(rules, kind),
+            family: rules.district_family(kind),
             at_war: OnceCell::new(),
             appeal: OnceCell::new(),
             suzerainties: LiveSuzerainties::new(game, owner),
@@ -224,7 +210,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
                 conditions.iter().all(|condition| self.matches(*condition))
             }
             AdjacencyConditions::Legacy(Condition::District(kind)) => {
-                self.family == DistrictFamily::of(self.rules, *kind)
+                self.family == self.rules.district_family(*kind)
             }
             AdjacencyConditions::Legacy(condition) => {
                 condition.matches(self.legacy_context.get_or_init(|| self.legacy_context()))
@@ -251,7 +237,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
 
     fn matches(&self, condition: DistrictCondition) -> bool {
         match condition {
-            DistrictCondition::Family(kind) => self.family == DistrictFamily::of(self.rules, kind),
+            DistrictCondition::Family(kind) => self.family == self.rules.district_family(kind),
             DistrictCondition::City(CityCondition::Owner(condition)) => {
                 self.owner_matches(condition)
             }
@@ -347,4 +333,48 @@ pub(crate) fn valid_policy_adjacency_modifier(
             ) => false,
             _ => true,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn adjacency_buckets_cover_only_base_district_families() {
+        let rules = crate::content::stock_ruleset();
+        let mut base_indices = BTreeSet::new();
+
+        for &kind in DistrictKind::ALL {
+            let base = rules.district_base(kind);
+            let family = kind.stock_family();
+            assert_eq!(family, base.stock_family(), "{kind}");
+            assert_eq!(family, rules.district_family(kind), "{kind}");
+            if kind == base {
+                assert!(base_indices.insert(family.index()), "{kind}");
+            }
+        }
+
+        let buckets = DistrictAdjacencyModifiers::default();
+        assert_eq!(
+            base_indices.into_iter().collect::<Vec<_>>(),
+            (0..buckets.by_family.len()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn adjacency_family_respects_an_installed_replacement_parent() {
+        let mut rules = crate::content::stock_ruleset();
+        rules
+            .unique_districts
+            .get_mut(DistrictKind::Lavra)
+            .unwrap()
+            .replaces = Some(DistrictKind::Campus);
+
+        assert_eq!(DistrictKind::Lavra.stock_family(), DistrictFamily::HolySite);
+        assert_eq!(
+            rules.district_family(DistrictKind::Lavra),
+            DistrictFamily::Campus
+        );
+    }
 }

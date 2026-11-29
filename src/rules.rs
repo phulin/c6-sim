@@ -30,7 +30,7 @@ pub use compiled_buildings::BuildingKind;
 pub use compiled_civilizations::{
     CivilizationCatalog, CivilizationKind, LeaderCatalog, LeaderKind,
 };
-pub use compiled_districts::DistrictKind;
+pub use compiled_districts::{DistrictFamily, DistrictKind};
 pub use compiled_governments::GovernmentKind;
 pub use compiled_improvements::ImprovementKind;
 pub(crate) use compiled_policies::PolicyPrerequisites;
@@ -118,6 +118,11 @@ impl Ruleset {
             .get(kind)
             .and_then(|unique| unique.replaces)
             .unwrap_or(kind)
+    }
+
+    /// The stock family of the district after resolving its installed replacement parent.
+    pub fn district_family(&self, kind: DistrictKind) -> DistrictFamily {
+        self.district_base(kind).stock_family()
     }
 
     pub(crate) fn stock_unit_location_layer(
