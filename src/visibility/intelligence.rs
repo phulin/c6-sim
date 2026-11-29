@@ -524,8 +524,9 @@ impl Sites {
                     changes.wonder_plots.extend(plots);
                 }
             }
-            self.ground_sight =
-                crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), true);
+            if let Some(ground) = &mut self.ground_sight {
+                ground.update_wonder_obstructions(game, &changes.wonder_plots);
+            }
             self.wonder_footprints = wonders;
         }
         // Aircraft can change patrol or carrier assignments through their

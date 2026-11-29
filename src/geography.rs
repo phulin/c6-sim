@@ -1075,6 +1075,23 @@ impl GroundSight {
         Some(ground)
     }
 
+    pub(crate) fn update_wonder_obstructions(&mut self, game: &Game, plots: &BTreeSet<PlotId>) {
+        for &plot in plots {
+            if plot.index() >= self.geometry.plot_count() {
+                continue;
+            }
+            let mountain =
+                natural_wonder_at(game, plot).is_some_and(|(_, kind)| definition(kind).mountain);
+            if mountain && self.mountain_wonders.is_empty() {
+                self.mountain_wonders
+                    .resize(self.geometry.plot_count(), false);
+            }
+            if let Some(obstruction) = self.mountain_wonders.get_mut(plot.index()) {
+                *obstruction = mountain;
+            }
+        }
+    }
+
     pub(crate) fn unobstructed_in_radius(
         &self,
         board: &Board,

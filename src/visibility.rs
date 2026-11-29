@@ -4233,6 +4233,53 @@ mod tests {
     }
 
     #[test]
+    fn incremental_sight_updates_obstructions_from_changed_natural_wonder_footprints() {
+        use crate::geography::{NaturalWonder, WonderId, WonderInstance, remove_wonder};
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (origin, obstruction, target) = (PlotId(1), PlotId(2), PlotId(3));
+        let (lower, higher) = (WonderId(0), WonderId(1));
+        add_sight_unit(&mut game, actor, origin, UnitKind::Warrior);
+        let check_sight = |game: &mut Game, expected| {
+            let mut oracle = game.clone();
+            refresh_visibility(&rules, &mut oracle);
+            publish_incremental(&rules, game, None, None, &[], None);
+            assert_eq!(
+                game.players.get(actor).unwrap().visible.contains(&target),
+                expected,
+            );
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&oracle).unwrap(),
+            );
+        };
+
+        check_sight(&mut game, true);
+        game.systems.geography.wonders.insert(
+            higher,
+            WonderInstance {
+                kind: NaturalWonder::Matterhorn,
+                tiles: BTreeSet::from([obstruction]),
+            },
+        );
+        check_sight(&mut game, false);
+        game.systems.geography.wonders.insert(
+            lower,
+            WonderInstance {
+                kind: NaturalWonder::FountainOfYouth,
+                tiles: BTreeSet::from([obstruction]),
+            },
+        );
+        check_sight(&mut game, true);
+        remove_wonder(&mut game, lower);
+        check_sight(&mut game, false);
+        remove_wonder(&mut game, higher);
+        check_sight(&mut game, true);
+    }
+
+    #[test]
     fn scoped_cliff_publication_refreshes_topology_and_repairs_unseeded_knowledge() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
