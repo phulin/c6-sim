@@ -576,7 +576,7 @@ fn finish_stock_failure(
         && hold_placement::overstacked(rules, game, id)
         && let Some(steps) = movement::prepare_stock_route_return(rules, game, id, to)
     {
-        let changes = publication.route_return(game, actor, id, from, to);
+        let changes = publication.route_return(game, actor, id, to);
         for step in steps {
             crate::tactics::place_moving_unit(game, step.id, to, step.remaining, step.embarked);
         }

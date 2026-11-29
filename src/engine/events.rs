@@ -3,7 +3,6 @@
 use crate::model::ImprovementKind;
 use crate::research::ResearchKey;
 use crate::{
-    city_economy::CitizenChanges,
     ids::*,
     model::{Era, Game, Phase, PlayerKind, Production, UnitKind},
     rules::{Ruleset, compiled_resources::ResourceRevealRequirements},
@@ -202,7 +201,7 @@ fn settle_semantic_effects_with_changes(
     crate::resources::reconcile_luxury_amenities(rules, game);
     report_pending_research_boosts(game, trace);
     while let Some(event) = game.flow.pending_events.pop_front() {
-        changes.event(game, &event);
+        changes.event(&event);
         if let GameEvent::ResearchCompleted { key, civic, .. } = &event {
             trace.push(if *civic {
                 format!("Completed civic {key}")
@@ -295,15 +294,11 @@ fn reconcile_entities(
     if levies_changed || air_changed {
         changes.require_full();
     }
-    if changes.full {
-        changes.citizens.all();
-    }
     crate::resources::reconcile_luxury_amenities(rules, game);
-    trace.extend(crate::city_economy::reconcile_changes(
-        rules,
-        game,
-        &mut changes.citizens,
-    ));
+    if changes.full {
+        // Citizen assignments are updated at their action or city settlement.
+        crate::city_economy::initialize_workforces(rules, game);
+    }
     let entities = (
         game.units.len(),
         game.trade_routes.len(),
@@ -380,7 +375,6 @@ pub(super) struct PublicationChanges {
     moved_units: Vec<UnitId>,
     ordinary_move: Option<UnitId>,
     changed_plot: Option<PlotId>,
-    citizens: CitizenChanges,
 }
 
 impl PublicationChanges {
@@ -395,25 +389,9 @@ impl PublicationChanges {
         self.full = true;
     }
 
-    fn city_center(&mut self, game: &Game, plot: PlotId) {
-        if let Some(city) = game.board.get(plot).and_then(|tile| tile.city) {
-            self.citizens.city_outputs(city);
-        }
-    }
-
-    fn record_placement(&mut self, game: &Game, unit: UnitId, from: PlotId, to: PlotId) {
-        self.moved_units.push(unit);
-        if !self.full {
-            self.city_center(game, from);
-            self.city_center(game, to);
-        }
-    }
-
-    fn event(&mut self, game: &Game, event: &GameEvent) {
+    fn event(&mut self, event: &GameEvent) {
         match *event {
-            GameEvent::UnitMoved { unit, from, to, .. } => {
-                self.record_placement(game, unit, from, to)
-            }
+            GameEvent::UnitMoved { unit, .. } => self.moved_units.push(unit),
             // Semantic listeners can mutate remote actors and plots.
             _ => self.require_full(),
         }
@@ -543,23 +521,18 @@ impl PublicationState {
                         if rules
                             .units
                             .get(unit.kind)
-                            .is_some_and(|definition| definition.resource_cost.is_none()) =>
-                    {
-                        changes.citizens.city(*city);
-                    }
-                    Production::Building(_) | Production::Repair(_) => {
-                        changes.citizens.city(*city);
-                    }
+                            .is_some_and(|definition| definition.resource_cost.is_none()) => {}
+                    Production::Building(_) | Production::Repair(_) => {}
                     _ => changes.require_full(),
                 }
             }
-            AssignCitizen { city, .. }
-            | SetCitizenFocus { city, .. }
+            AssignCitizen { .. }
+            | SetCitizenFocus { .. }
             | System(SystemCommand::CityEconomy(
-                City::LockTile { city, .. }
-                | City::AssignSpecialists { city, .. }
-                | City::ClearSpecialistAssignment { city, .. },
-            )) => changes.citizens.city(*city),
+                City::LockTile { .. }
+                | City::AssignSpecialists { .. }
+                | City::ClearSpecialistAssignment { .. },
+            )) => {}
             RepairTile { builder } | RemoveImprovement { builder }
                 if game.systems.air.aircraft.is_empty() =>
             {
@@ -567,14 +540,6 @@ impl PublicationState {
                     return PublicationChanges::full();
                 };
                 changes.changed_plot = Some(plot);
-                changes.citizens.plot(plot);
-                if let Some(tile) = game.board.get(plot)
-                    && let Some(improvement) = &tile.improvement
-                    && crate::environment::improvement_power(improvement.kind).is_some()
-                    && let Some(owner) = tile.owner
-                {
-                    changes.citizens.player(owner);
-                }
             }
             _ => changes.require_full(),
         }
@@ -623,14 +588,13 @@ impl PublicationState {
         game: &Game,
         actor: PlayerId,
         unit: UnitId,
-        from: PlotId,
         to: PlotId,
     ) -> PublicationChanges {
         let mut changes = self.movement(game, actor, unit, &[to]);
         changes.ordinary_move = None;
-        for id in crate::tactics::movement_participants(game, unit) {
-            changes.record_placement(game, id, from, to);
-        }
+        changes
+            .moved_units
+            .extend(crate::tactics::movement_participants(game, unit));
         changes
     }
 
@@ -1291,15 +1255,12 @@ mod publication_tests {
 
         game.units.get_mut(spy).unwrap().plot = spy_destination;
         let mut changes = PublicationChanges::default();
-        changes.event(
-            &game,
-            &GameEvent::UnitMoved {
-                actor: rival,
-                unit: spy,
-                from: waypoint,
-                to: spy_destination,
-            },
-        );
+        changes.event(&GameEvent::UnitMoved {
+            actor: rival,
+            unit: spy,
+            from: waypoint,
+            to: spy_destination,
+        });
         let mut full = game.clone();
         refresh_visibility(&rules, &mut full);
         let before = state.counts();

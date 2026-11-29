@@ -1,196 +1,8 @@
 use super::assign_citizens;
-#[cfg(test)]
-use crate::model::UnitKind;
-use crate::{
-    ids::{CityId, PlayerId, PlotId},
-    model::{CitizenFocus, City, Game, Production},
-    rules::{ProjectProcess, ResourceClass, Ruleset},
-};
+use crate::{model::Game, rules::Ruleset};
 use std::collections::BTreeSet;
 
-/// Assignment inputs changed during one action and its semantic effects.
-#[derive(Default)]
-pub(crate) struct CitizenChanges {
-    all: bool,
-    cities: BTreeSet<CityId>,
-    city_outputs: BTreeSet<CityId>,
-    plots: BTreeSet<PlotId>,
-    players: BTreeSet<PlayerId>,
-    luxuries: bool,
-}
-
-impl CitizenChanges {
-    /// Unclassified changes require the canonical full pass.
-    pub(crate) fn all(&mut self) {
-        *self = Self {
-            all: true,
-            ..Self::default()
-        };
-    }
-
-    /// A change confined to this city's assignments, such as a focus or lock.
-    pub(crate) fn city(&mut self, city: CityId) {
-        if !self.all {
-            self.cities.insert(city);
-        }
-    }
-
-    /// Local city conditions, including population and garrison status.
-    pub(crate) fn city_outputs(&mut self, city: CityId) {
-        if !self.all {
-            self.city_outputs.insert(city);
-        }
-    }
-
-    /// A physical change to a tile, including an improvement or a reservation.
-    /// Report previous owners, lost deposits, and removed renewable
-    /// installations separately when they change.
-    pub(crate) fn plot(&mut self, plot: PlotId) {
-        if !self.all {
-            self.plots.insert(plot);
-        }
-    }
-
-    /// Empire-wide and regional inputs such as research, policies and Power.
-    /// A changed district or Wonder site also needs its physical plot marked.
-    pub(crate) fn player(&mut self, player: PlayerId) {
-        if !self.all {
-            self.players.insert(player);
-        }
-    }
-
-    /// Luxury copies can cross borders through leases and City-State access.
-    pub(crate) fn luxuries(&mut self) {
-        if !self.all {
-            self.luxuries = true;
-        }
-    }
-
-    fn affected_cities(mut self, rules: &Ruleset, game: &Game) -> BTreeSet<CityId> {
-        let mut amenity_owners = BTreeSet::new();
-        if !self.plots.is_empty() {
-            let mut nearby = BTreeSet::new();
-            let mut changed_luxuries = false;
-            let geometry = game.board.geometry();
-            for &plot in &self.plots {
-                nearby.insert(plot);
-                let mut neighbors = [PlotId(0); 6];
-                nearby.extend(geometry.neighbors_into(plot, &mut neighbors));
-                if let Some(tile) = game.board.get(plot) {
-                    amenity_owners.extend(tile.owner);
-                    let resource = tile
-                        .resource
-                        .and_then(|key| rules.resources.get(key))
-                        .map(|resource| resource.class);
-                    changed_luxuries |= resource == Some(ResourceClass::Luxury);
-                    if resource == Some(ResourceClass::Strategic)
-                        || tile.improvement.as_ref().is_some_and(|improvement| {
-                            crate::environment::improvement_power(improvement.kind).is_some()
-                        })
-                    {
-                        self.players.extend(tile.owner);
-                    }
-                }
-            }
-            if changed_luxuries {
-                self.luxuries();
-            }
-            // Check only the changed footprint. An unworked or currently
-            // unworkable lot can affect rankings, adjacency or city yields.
-            self.city_outputs
-                .extend(game.cities.iter().filter_map(|(id, city)| {
-                    (nearby.contains(&city.plot) || !nearby.is_disjoint(&city.territory))
-                        .then_some(id)
-                }));
-        }
-
-        for &id in &self.city_outputs {
-            if let Some(city) = game.cities.get(id) {
-                // Local amenities can change where each luxury is allocated.
-                amenity_owners.insert(city.owner);
-            }
-        }
-        self.cities.extend(&self.city_outputs);
-        for &player in &self.players {
-            self.cities.extend(owner_cities(game, player));
-        }
-        if self.luxuries {
-            self.cities.extend(
-                game.cities
-                    .iter()
-                    .filter_map(|(id, city)| uses_food_process(rules, city).then_some(id)),
-            );
-        } else {
-            for owner in amenity_owners.difference(&self.players) {
-                self.cities.extend(owner_cities(game, *owner).filter(|id| {
-                    game.cities
-                        .get(*id)
-                        .is_some_and(|city| uses_food_process(rules, city))
-                }));
-            }
-        }
-
-        if !self.city_outputs.is_empty() || !self.plots.is_empty() || !self.players.is_empty() {
-            for (_, route) in game.trade_routes.iter() {
-                let endpoints = [route.origin, route.destination];
-                if self.players.contains(&route.owner)
-                    || endpoints.iter().any(|id| {
-                        self.city_outputs.contains(id)
-                            || game
-                                .cities
-                                .get(*id)
-                                .is_some_and(|city| self.players.contains(&city.owner))
-                    })
-                    || (!self.plots.is_empty()
-                        && route.path.iter().any(|plot| self.plots.contains(plot)))
-                {
-                    self.cities.extend(endpoints.into_iter().filter(|id| {
-                        game.cities
-                            .get(*id)
-                            .is_some_and(|city| city.focus == CitizenFocus::Balanced)
-                    }));
-                }
-            }
-        }
-        self.cities
-    }
-}
-
-fn owner_cities(game: &Game, owner: PlayerId) -> impl Iterator<Item = CityId> + '_ {
-    game.players
-        .get(owner)
-        .into_iter()
-        .flat_map(|player| player.cities.iter().copied())
-}
-
-fn uses_food_process(rules: &Ruleset, city: &City) -> bool {
-    let Some(Production::Project(key)) = &city.production else {
-        return false;
-    };
-    city.focus == CitizenFocus::Balanced
-        && rules
-            .projects
-            .get(*key)
-            .is_some_and(|project| project.process == Some(ProjectProcess::Food))
-}
-
-pub(crate) fn reconcile_changes(
-    rules: &Ruleset,
-    game: &mut Game,
-    changes: &mut CitizenChanges,
-) -> Vec<String> {
-    let changes = std::mem::take(changes);
-    {
-        // Publication resolves derived state. Stock reassigns workers at the
-        // action or city settlement that changed them.
-        if changes.all {
-            initialize_workforces(rules, game);
-        }
-        return Vec::new();
-    }
-}
-
-/// Initialize missing workforces from pre-workforce saves.
+/// Initialize missing workforces and discard orphaned city economy state.
 pub(crate) fn initialize_workforces(rules: &Ruleset, game: &mut Game) {
     game.systems
         .city_economy
@@ -224,11 +36,13 @@ mod tests {
     use super::*;
     use crate::model::DistrictKind;
     use crate::model::{CivilizationKind, LeaderKind, PlayerCivilization};
-    use crate::model::{ImprovementKind, ProjectKind, ResourceKind};
+    use crate::model::{ImprovementKind, ResourceKind};
     use crate::{
         hex::Board,
-        ids::UnitId,
-        model::{District, Feature, Improvement, Plot, Terrain, Unit},
+        ids::{CityId, PlayerId, PlotId, UnitId},
+        model::{
+            CitizenFocus, City, District, Feature, Improvement, Plot, Terrain, Unit, UnitKind,
+        },
         rules::{ImprovementAdjacencyEffect, ImprovementAdjacencySource},
         setup::{GameConfig, new_game},
         trade::TradeRoute,
@@ -286,12 +100,11 @@ mod tests {
         game
     }
 
-    fn assert_matches_full(rules: &Ruleset, game: &mut Game, changes: &mut CitizenChanges) {
+    fn assert_matches_full(rules: &Ruleset, game: &Game) {
         let mut full = game.clone();
         reconcile(rules, &mut full);
-        reconcile_changes(rules, game, changes);
         assert_eq!(
-            serde_json::to_value(&*game).unwrap(),
+            serde_json::to_value(game).unwrap(),
             serde_json::to_value(&full).unwrap(),
         );
     }
@@ -330,15 +143,13 @@ mod tests {
         );
 
         game.board.get_mut(source).unwrap().feature = Some(Feature::Woods);
-        let mut changes = CitizenChanges::default();
-        changes.plot(source);
-        reconcile_changes(&rules, &mut game, &mut changes);
+        initialize_workforces(&rules, &mut game);
         assert_eq!(
             game.cities.get(city).unwrap().worked_plots,
             [old_best].into()
         );
         assign_citizens(&rules, &mut game, city);
-        assert_matches_full(&rules, &mut game, &mut changes);
+        assert_matches_full(&rules, &game);
         assert_eq!(
             game.cities.get(city).unwrap().worked_plots,
             [candidate].into()
@@ -352,9 +163,8 @@ mod tests {
             .locked_tiles
             .insert(candidate);
         game.board.get_mut(candidate).unwrap().feature = Some(Feature::Ice);
-        changes.plot(candidate);
         assign_citizens(&rules, &mut game, city);
-        assert_matches_full(&rules, &mut game, &mut changes);
+        assert_matches_full(&rules, &game);
         assert!(
             game.systems.city_economy.cities[&city]
                 .locked_tiles
@@ -363,56 +173,6 @@ mod tests {
         assert_eq!(
             game.cities.get(city).unwrap().worked_plots,
             [old_best].into()
-        );
-    }
-
-    #[test]
-    fn scope_includes_regional_owner_and_foreign_food_dependencies() {
-        let rules = Ruleset::stock();
-        let mut game = fixture(&rules);
-        let source = add_city(&mut game, PlayerId(0), PlotId(0), &[]);
-        let regional = add_city(&mut game, PlayerId(0), PlotId(6), &[]);
-        let foreign_route = add_city(&mut game, PlayerId(1), PlotId(3), &[]);
-        let foreign_process = add_city(&mut game, PlayerId(1), PlotId(9), &[]);
-        for city in [regional, foreign_process] {
-            let city = game.cities.get_mut(city).unwrap();
-            city.focus = CitizenFocus::Balanced;
-            city.production = Some(Production::Project(ProjectKind::LijiaFood));
-        }
-        game.cities.get_mut(foreign_route).unwrap().focus = CitizenFocus::Balanced;
-        game.trade_routes.insert(TradeRoute {
-            owner: PlayerId(1),
-            origin: foreign_route,
-            destination: source,
-            trader: UnitId(0),
-            path: vec![PlotId(3), PlotId(2), PlotId(1), PlotId(0)],
-            path_domains: Vec::new(),
-            path_index: 0,
-            returning: false,
-            elapsed_turns: 0,
-            started_turn: None,
-        });
-
-        let mut changes = CitizenChanges::default();
-        changes.city(source);
-        assert_eq!(changes.affected_cities(&rules, &game), [source].into());
-        let mut changes = CitizenChanges::default();
-        changes.city_outputs(source);
-        assert_eq!(
-            changes.affected_cities(&rules, &game),
-            [source, regional, foreign_route].into()
-        );
-        let mut changes = CitizenChanges::default();
-        changes.player(PlayerId(0));
-        assert_eq!(
-            changes.affected_cities(&rules, &game),
-            [source, regional, foreign_route].into()
-        );
-        let mut changes = CitizenChanges::default();
-        changes.luxuries();
-        assert_eq!(
-            changes.affected_cities(&rules, &game),
-            [regional, foreign_process].into()
         );
     }
 
@@ -497,10 +257,7 @@ mod tests {
             .districts
             .push(district);
         game.board.get_mut(plot).unwrap().district = Some(district);
-        let mut changes = CitizenChanges::default();
-        changes.plot(plot);
-        changes.player(PlayerId(0));
-        reconcile_changes(&rules, &mut game, &mut changes);
+        initialize_workforces(&rules, &mut game);
         assert_eq!(
             game.cities.get(origin).unwrap().worked_plots,
             [food_tile, plains_mine].into()
@@ -508,7 +265,7 @@ mod tests {
         for city in [origin, destination] {
             assign_citizens(&rules, &mut game, city);
         }
-        assert_matches_full(&rules, &mut game, &mut changes);
+        assert_matches_full(&rules, &game);
         assert_eq!(
             game.cities.get(origin).unwrap().worked_plots,
             [plains_mine, desert_mine].into()
@@ -619,16 +376,20 @@ mod tests {
     }
 
     #[test]
-    fn full_fallback_removes_orphaned_city_state() {
+    fn initialization_assigns_missing_workforce_and_removes_orphaned_city_state() {
         let rules = Ruleset::stock();
         let mut game = fixture(&rules);
+        let plot = PlotId(1);
+        let city = add_city(&mut game, PlayerId(0), PlotId(0), &[plot]);
+        assert!(game.cities.get(city).unwrap().workforce.is_none());
         game.systems
             .city_economy
             .cities
             .insert(CityId(5), Default::default());
-        let mut changes = CitizenChanges::default();
-        changes.all();
-        assert_matches_full(&rules, &mut game, &mut changes);
-        assert!(game.systems.city_economy.cities.is_empty());
+        initialize_workforces(&rules, &mut game);
+        let city = game.cities.get(city).unwrap();
+        assert_eq!(city.worked_plots, [plot].into());
+        assert_eq!(city.workforce.as_ref().unwrap().unassigned, 0);
+        assert!(!game.systems.city_economy.cities.contains_key(&CityId(5)));
     }
 }

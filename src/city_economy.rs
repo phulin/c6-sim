@@ -27,8 +27,8 @@ pub(crate) use assignments::{
     stock_city_plots,
 };
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
+pub(crate) use reconciliation::initialize_workforces;
 pub use reconciliation::reconcile;
-pub(crate) use reconciliation::{CitizenChanges, initialize_workforces, reconcile_changes};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
