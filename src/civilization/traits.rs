@@ -390,16 +390,13 @@ pub(crate) fn district_adjacency_with_sources(
     };
     let has = trait_check(r, owner);
     let fam = family(r, kind);
-    let adjacent = std::cell::LazyCell::new(|| {
-        let mut ids = [PlotId(0); 6];
-        let mut tiles = [None; 6];
-        for (tile, &id) in tiles.iter_mut().zip(g.board.neighbors_into(plot, &mut ids)) {
-            *tile = g.board.get(id);
-        }
-        tiles
-    });
-    let neighbors = || adjacent.iter().flatten().copied();
-    let districts = || neighbors().filter(|tile| tile.district.is_some()).count() as i32;
+    let neighbors: Vec<_> = g
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .filter_map(|id| g.board.get(id))
+        .collect();
+    let districts = neighbors.iter().filter(|p| p.district.is_some()).count() as i32;
     let contribution = sources.map_or(0, |s| s.contribution);
     let mut out = base;
     if has(Trait::MeijiRestoration)
@@ -415,10 +412,11 @@ pub(crate) fn district_adjacency_with_sources(
             )
         )
     {
-        out += def.adjacency.scale_percent(sources.map_or_else(
-            || districts() * 50,
-            |s| (s.districts_for_major_bonus * 100).saturating_sub(s.district_amount),
-        ));
+        out += def
+            .adjacency
+            .scale_percent(sources.map_or(districts * 50, |s| {
+                (s.districts_for_major_bonus * 100).saturating_sub(s.district_amount)
+            }));
     }
     if has(Trait::GroteRivieren)
         && p.river
@@ -463,7 +461,8 @@ pub(crate) fn district_adjacency_with_sources(
     {
         let amount = sources.map_or_else(
             || {
-                let rainforests = neighbors()
+                let rainforests = neighbors
+                    .iter()
                     .filter(|p| p.feature == Some(Feature::Rainforest))
                     .count() as i32;
                 rainforests
@@ -489,19 +488,20 @@ pub(crate) fn district_adjacency_with_sources(
         )
     {
         out += def.adjacency.scale_percent(
-            neighbors()
+            neighbors
+                .iter()
                 .filter(|p| matches!(p.terrain, Terrain::Coast | Terrain::Ocean))
                 .count() as i32
                 * 50,
         );
     }
     if has(Trait::Seowon) && kind == DistrictKind::Seowon {
-        out = y(0, 0, 0, 4 - districts(), 0, 0) + def.adjacency.scale_percent(contribution);
+        out = y(0, 0, 0, 4 - districts, 0, 0) + def.adjacency.scale_percent(contribution);
         out.science = out.science.max(0);
     }
     if has(Trait::Observatory) && kind == DistrictKind::Observatory {
-        let mut amount = districts() * 50;
-        for n in neighbors() {
+        let mut amount = districts * 50;
+        for n in &neighbors {
             if let Some(i) = &n.improvement
                 && !i.pillaged
             {
@@ -518,10 +518,10 @@ pub(crate) fn district_adjacency_with_sources(
     }
     if has(Trait::Acropolis) && kind == DistrictKind::Acropolis {
         out += def.adjacency.scale_percent(
-            sources.map_or_else(
-                || districts() * 50,
-                |s| (districts() * 100).saturating_sub(s.district_amount),
-            ) + neighbors()
+            sources.map_or(districts * 50, |s| {
+                (districts * 100).saturating_sub(s.district_amount)
+            }) + neighbors
+                .iter()
                 .filter(|p| p.city.is_some())
                 .map(|p| if p.district.is_some() { 100 } else { 200 })
                 .sum::<i32>(),

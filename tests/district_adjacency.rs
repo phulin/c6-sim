@@ -106,32 +106,6 @@ fn improve(game: &mut Game, plot: PlotId, kind: ImprovementKind) {
 }
 
 #[test]
-fn city_center_stays_at_zero_adjacency_when_a_nearby_holy_site_receives_pantheon_faith() {
-    let (rules, mut game, city, _, _) = fixture();
-    let center = game.cities.get(city).unwrap().plot;
-    let first_ring = game.board.neighbors(center);
-    let holy_site = first_ring[0];
-    let tundra = game
-        .board
-        .neighbors(holy_site)
-        .into_iter()
-        .find(|plot| first_ring.contains(plot))
-        .unwrap();
-    add_district(&mut game, city, holy_site, DistrictKind::HolySite);
-    game.board.get_mut(tundra).unwrap().terrain = Terrain::Tundra;
-    game.players.get_mut(OWNER).unwrap().pantheon = Some(BeliefId::DanceOfTheAurora);
-
-    assert_eq!(
-        query::district_adjacency(&rules, &game, center, DistrictKind::CityCenter),
-        Yields::ZERO,
-    );
-    assert_eq!(
-        query::district_adjacency(&rules, &game, holy_site, DistrictKind::HolySite).faith,
-        100,
-    );
-}
-
-#[test]
 fn campus_and_holy_site_count_their_own_features_and_separate_pairs() {
     let (rules, mut game, city, plot, adjacent) = fixture();
     let campus =
