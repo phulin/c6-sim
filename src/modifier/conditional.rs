@@ -311,8 +311,6 @@ pub enum Value {
         channel: PillageRewardChannel,
         percent: i32,
     },
-    /// Percentage points added to the Gold discount on a border tile purchase.
-    TilePurchaseGoldDiscount(i32),
 }
 
 pub(crate) struct LiveSuzerainties<'a> {
@@ -476,7 +474,6 @@ impl WonderChannel {
                     | Value::RenewablePower(_)
                     | Value::DistrictAdjacencyYieldCopy(_)
                     | Value::PillageReward { .. }
-                    | Value::TilePurchaseGoldDiscount(_)
                     | Value::IntrinsicBuildingYield { .. }
             ),
             Self::Yields => value.is_yield(),
@@ -873,7 +870,6 @@ impl Values {
             | Value::RenewablePower(_)
             | Value::DistrictAdjacencyYieldCopy(_)
             | Value::PillageReward { .. }
-            | Value::TilePurchaseGoldDiscount(_)
             | Value::IntrinsicBuildingYield { .. }
             | Value::Tourism { .. } => return,
         };

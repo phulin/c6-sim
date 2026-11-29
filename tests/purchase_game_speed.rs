@@ -1,9 +1,9 @@
 //! Focused approximate currency-price regressions; no native-parity claim.
-use c6_sim::model::UnitKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::UnitKind;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use c6_sim::{
     civilization::CivilizationSelection,
@@ -219,7 +219,7 @@ fn special_faith_units_retain_their_dedicated_quotes() {
 fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
     use c6_sim::{
         congress::{Enactment, Resolution, Side, Target},
-        ordinary_content::PolicyEffect,
+        modifier::recipient::{Modifier, UnitModifier},
     };
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
@@ -229,8 +229,8 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
         .policies
         .get_mut(PolicyKind::GodKing)
         .unwrap()
-        .effects
-        .push(PolicyEffect::UnitProductionCostPercent(50));
+        .modifiers
+        .push(Modifier::Unit(UnitModifier::LandProductionCostPercent(50)));
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert(CivicId::CodeOfLaws);
     player.policies = [PolicyKind::GodKing].into();
@@ -257,19 +257,19 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
 
 #[test]
 fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
-    use c6_sim::ordinary_content::PolicyEffect;
+    use c6_sim::modifier::recipient::{Modifier, PlayerModifier, UnitModifier};
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
     rules
         .policies
         .get_mut(PolicyKind::GodKing)
         .unwrap()
-        .effects
+        .modifiers
         .extend([
-            PolicyEffect::BuilderPurchaseDiscount(i32::MIN),
-            PolicyEffect::UnitProductionCostPercent(i32::MAX),
-            PolicyEffect::UnitProductionCostPercent(1),
-            PolicyEffect::FaithEntertainmentPurchase,
+            Modifier::Unit(UnitModifier::BuilderPurchaseDiscountPercent(i32::MIN)),
+            Modifier::Unit(UnitModifier::LandProductionCostPercent(i32::MAX)),
+            Modifier::Unit(UnitModifier::LandProductionCostPercent(1)),
+            Modifier::Player(PlayerModifier::FaithEntertainmentPurchase),
         ]);
     let player = sim.game.players.get_mut(actor).unwrap();
     player.civics.insert(CivicId::CodeOfLaws);

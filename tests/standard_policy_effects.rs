@@ -330,3 +330,94 @@ fn native_conquest_awards_gold_for_earlier_era_units_after_combat() {
         1000
     );
 }
+
+#[test]
+fn isolationism_blocks_settler_recruitment_and_founding_until_removed() {
+    use c6_sim::{engine::Currency, production::QueueEdit, query};
+
+    let mut sim = simulator();
+    let actor = PlayerId(0);
+    sim.game.world.era = Era::Classical;
+    sim.game
+        .systems
+        .environment
+        .eras
+        .entry(actor)
+        .or_default()
+        .age = environment::Age::Dark;
+    slot(&mut sim, &[]);
+    super::founding::found_first_city(&mut sim, actor);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let city = player.cities[0];
+    player.gold.set_cents(100_000);
+    sim.game.cities.get_mut(city).unwrap().population = 3;
+
+    let settler = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: UnitKind::Settler,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Unit::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(settler);
+    let found = Command::FoundCity {
+        settler,
+        name: "Second city".into(),
+    };
+    let plots: Vec<_> = sim.game.board.ids().collect();
+    assert!(plots.into_iter().any(|plot| {
+        sim.game.units.get_mut(settler).unwrap().plot = plot;
+        sim.validate(actor, &found).is_ok()
+    }));
+
+    let item = Production::Unit(UnitKind::Settler.into());
+    let select = Command::SetProduction {
+        city,
+        production: item.clone(),
+    };
+    let enqueue = Command::EditProductionQueue {
+        city,
+        edit: QueueEdit::Append { item: item.clone() },
+    };
+    let purchase = Command::Purchase {
+        city,
+        item: item.clone(),
+        currency: Currency::Gold,
+    };
+    for command in [&select, &enqueue, &purchase] {
+        sim.validate(actor, command).unwrap();
+    }
+    sim.execute(actor, select.clone()).unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .credit(Some(&item), cost)
+        .unwrap();
+
+    slot(&mut sim, &[PolicyKind::Isolationism]);
+    assert!(query::can_produce(&sim.rules, &sim.game, city, &item).is_err());
+    for command in [&select, &enqueue, &purchase, &found] {
+        assert!(sim.validate(actor, command).is_err(), "{command:?}");
+    }
+    assert!(!c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+    assert!(sim.game.units.contains(settler));
+
+    slot(&mut sim, &[]);
+    assert!(c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut Vec::new()
+    ));
+    for command in [&select, &enqueue, &purchase, &found] {
+        sim.validate(actor, command).unwrap();
+    }
+}

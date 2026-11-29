@@ -1060,6 +1060,15 @@ fn resolve_city_production(
         return ProductionResolution::NotReady;
     }
     let placement = if let Production::Unit(key) = &item {
+        if let Err(reason) = crate::founding::check_settler_recruitment(
+            rules,
+            game,
+            c.owner,
+            rules.units.get(key.kind),
+        ) {
+            trace.push(format!("City {} production blocked: {reason}", city.0));
+            return ProductionResolution::Unavailable;
+        }
         // Direct completion can encounter a ready order after a museum changes.
         // Check that the simulator can record a home before spending its investment.
         if key.kind == UnitKind::Archaeologist

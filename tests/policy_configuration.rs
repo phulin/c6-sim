@@ -162,7 +162,9 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
             PolicyKind::Aesthetics,
         ],
     );
-    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
+    assert!(ordinary_content::city_founding_prohibited(
+        &s.rules, &s.game, A
+    ));
 
     s.execute(
         A,
@@ -193,8 +195,10 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
         A,
         PolicyKind::Bastions
     ));
-    assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
-    assert!(!ordinary_content::no_settlers_for_player(
+    assert!(!ordinary_content::city_founding_prohibited(
+        &s.rules, &s.game, A
+    ));
+    assert!(!ordinary_content::city_founding_prohibited_for_player(
         &s.rules,
         s.game.players.get(A).unwrap(),
     ));
@@ -215,8 +219,10 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
             PolicyKind::Agoge,
         ],
     );
-    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
-    assert!(ordinary_content::no_settlers_for_player(
+    assert!(ordinary_content::city_founding_prohibited(
+        &s.rules, &s.game, A
+    ));
+    assert!(ordinary_content::city_founding_prohibited_for_player(
         &s.rules,
         s.game.players.get(A).unwrap(),
     ));
@@ -456,9 +462,13 @@ fn ineligible_cards_are_retained_pending_external_repair_and_snapshot_roundtrip(
     let mut s = fixture(r);
     grant(&mut s, &ResearchKey::Civic(CivicId::CodeOfLaws), true);
     set(&mut s, &[PolicyKind::Agoge, PolicyKind::Aesthetics]);
-    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
+    assert!(ordinary_content::city_founding_prohibited(
+        &s.rules, &s.game, A
+    ));
     s.game.world.era = Era::Classical;
-    assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
+    assert!(!ordinary_content::city_founding_prohibited(
+        &s.rules, &s.game, A
+    ));
     assert!(
         s.game
             .players
@@ -983,7 +993,9 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
             PolicyKind::Caravansaries,
         ],
     );
-    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
+    assert!(ordinary_content::city_founding_prohibited(
+        &s.rules, &s.game, A
+    ));
     s.game
         .systems
         .congress
@@ -1001,7 +1013,9 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
     assert!(s.game.players.get(PlayerId(1)).unwrap().free_configuration);
     assert_eq!(s.game.players.get(A).unwrap().policies.len(), 3);
     assert_eq!(c6_sim::congress::policy_favor(&s.rules, &s.game, A), 0);
-    assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
+    assert!(!ordinary_content::city_founding_prohibited(
+        &s.rules, &s.game, A
+    ));
     assert!(!ordinary_content::policy_effects_enabled(
         &s.rules, &s.game, A
     ));
@@ -1013,7 +1027,7 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
         c6_sim::congress::policy_favor(&restored.rules, &restored.game, A),
         1
     );
-    assert!(ordinary_content::no_settlers(
+    assert!(ordinary_content::city_founding_prohibited(
         &restored.rules,
         &restored.game,
         A

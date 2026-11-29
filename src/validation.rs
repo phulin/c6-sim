@@ -1821,7 +1821,15 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .conditions
                     .iter()
                     .all(|condition| condition.is_valid(rules, false)),
-                RecipientModifier::City(CityModifier::LoyaltyPerGovernorPromotion(_)) => true,
+                RecipientModifier::City(
+                    CityModifier::LoyaltyPerGovernorPromotion(_)
+                    | CityModifier::ProductionYieldPercentWhileTrainingUnits(_)
+                    | CityModifier::SpaceportResourcesAndPower,
+                ) => true,
+                RecipientModifier::City(CityModifier::BorderTileGoldDiscountPercent(adjustment)) => {
+                    (0..=100).contains(&adjustment.value)
+                        && adjustment.conditions.iter().all(|condition| condition.is_valid(rules, false))
+                }
                 RecipientModifier::City(CityModifier::RegionalBuildingAmenities {
                     building,
                     ..
@@ -1917,12 +1925,15 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                         | PlayerModifier::HomeWarWearinessImmune
                         | PlayerModifier::InfluenceDisabled
                         | PlayerModifier::CityFoundingProhibited
+                        | PlayerModifier::SettlerRecruitmentProhibited
                         | PlayerModifier::GovernorsDisabled
                         | PlayerModifier::GrievanceDecayDisabled
                         | PlayerModifier::DoubleFirstEnvoy
                         | PlayerModifier::DoubleEnvoysAgainstDifferentGovernment
                         | PlayerModifier::OpenCityStateBorders
-                        | PlayerModifier::ForeignRockBandsProhibited,
+                        | PlayerModifier::ForeignRockBandsProhibited
+                        | PlayerModifier::FaithCivilianPurchase
+                        | PlayerModifier::FaithEntertainmentPurchase,
                 ) => true,
                 RecipientModifier::Player(PlayerModifier::InquisitionLaunchChargeCost(charges)) => {
                     *charges > 0
@@ -1964,7 +1975,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     | UnitModifier::AllSpyPromotions
                     | UnitModifier::HealingRequiresFriendlyTerritory
                     | UnitModifier::TraderPlunderImmune
-                    | UnitModifier::AllRockBandPromotions,
+                    | UnitModifier::AllRockBandPromotions
+                    | UnitModifier::BuilderPurchaseDiscountPercent(_)
+                    | UnitModifier::NonRockBandPurchaseSurchargePercent(_)
+                    | UnitModifier::LandProductionCostPercent(_),
                 ) => true,
                 RecipientModifier::Unit(UnitModifier::CombatStrength(adjustment)) => adjustment
                     .conditions

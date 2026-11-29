@@ -13,7 +13,6 @@ use crate::{
         UpgradeCostChannel,
         recipient::{Modifier, UnitModifier},
     },
-    ordinary_content::PolicyEffect,
     rules::{
         ResourceClass, Ruleset, UnitClass, UnitDef,
         compiled_units::{CompiledUnitAccess, UnitType},
@@ -566,11 +565,10 @@ pub fn plan_upgrade_at_speed<'r>(
     }
     let policy_cost_percent = eligible_policies
         .iter()
-        .filter(|&&key| key != crate::model::PolicyKind::FlowerPower)
         .filter_map(|&key| rules.policies.get(key))
-        .flat_map(|policy| &policy.effects)
-        .filter_map(|effect| match *effect {
-            PolicyEffect::UnitProductionCostPercent(percent) => Some(percent),
+        .flat_map(|policy| &policy.modifiers)
+        .filter_map(|modifier| match *modifier {
+            Modifier::Unit(UnitModifier::LandProductionCostPercent(percent)) => Some(percent),
             _ => None,
         })
         .sum();

@@ -259,11 +259,11 @@ fn unclaimed_border_plot(game: &Game, plot: PlotId) -> Option<&Plot> {
 /// Tile purchase quote at the saved Game Speed, in hundredths of Gold.
 pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Option<i32> {
     let c = game.cities.get(city)?;
-    Some(tile_purchase_quote(rules, game, c, plot)?.cost)
+    Some(tile_purchase_quote(rules, game, city, c, plot)?.cost)
 }
 
 #[derive(Clone, Copy)]
-struct TilePurchaseOwnerFacts {
+struct TilePurchaseFacts {
     progress_percent: i32,
     discount: i32,
     last_best_west: bool,
@@ -271,19 +271,19 @@ struct TilePurchaseOwnerFacts {
     gold: i32,
 }
 
-impl TilePurchaseOwnerFacts {
+impl TilePurchaseFacts {
     fn allows_kind(kind: PlayerKind) -> bool {
         kind != PlayerKind::CityState
     }
 
-    fn read(rules: &Ruleset, game: &Game, owner: PlayerId) -> Option<Self> {
+    fn read(rules: &Ruleset, game: &Game, city: CityId, owner: PlayerId) -> Option<Self> {
         let player = game.players.get(owner)?;
         if !Self::allows_kind(player.kind) {
             return None;
         }
         Some(Self {
             progress_percent: research_progress_percent(rules, player),
-            discount: crate::ordinary_content::plot_purchase_discount(rules, game, owner),
+            discount: crate::modifier::border_tile_purchase_discount(rules, game, city, owner),
             last_best_west: crate::civilization::traits::has(
                 rules,
                 player,
@@ -321,11 +321,12 @@ impl TilePurchaseQuote {
 fn tile_purchase_quote(
     rules: &Ruleset,
     game: &Game,
+    city: CityId,
     c: &City,
     plot: PlotId,
 ) -> Option<TilePurchaseQuote> {
     let (distance, tile) = eligible_border_lot(game, c, plot, TILE_PURCHASE_RADIUS)?;
-    Some(TilePurchaseOwnerFacts::read(rules, game, c.owner)?.quote(distance, tile.terrain))
+    Some(TilePurchaseFacts::read(rules, game, city, c.owner)?.quote(distance, tile.terrain))
 }
 
 fn tile_cost_at_speed(progress_percent: i32, distance: u32, discount: i32, speed: u32) -> i32 {
@@ -344,7 +345,7 @@ fn prepare_purchase(
     plot: PlotId,
 ) -> Result<i32, String> {
     let c = owned_city(game, actor, city)?;
-    tile_purchase_quote(rules, game, c, plot)
+    tile_purchase_quote(rules, game, city, c, plot)
         .ok_or("tile must be unowned, connected to this city and within three tiles")?
         .affordable_cost()
         .ok_or_else(|| "insufficient gold".into())

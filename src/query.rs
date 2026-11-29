@@ -1556,7 +1556,7 @@ fn typed_city_production_percent(
             raw += percent_q8(-30);
         }
         raw += percent_q8(i64::from(
-            crate::ordinary_content::flower_power_production_percent(
+            crate::ordinary_content::production_yield_percent_while_training_units(
                 rules,
                 game,
                 state.owner,
@@ -4790,7 +4790,7 @@ impl<'a> PurchaseQuotes<'a> {
             .saturating_add(self.monumentality_discount(kind))
             .saturating_add(builder_discount)
             .saturating_add(additional_discount)
-            .saturating_sub(self.policies().flower_power_percent(kind));
+            .saturating_sub(self.policies().non_rock_band_surcharge_percent(kind));
         let military = unit.formation_class() != FormationClass::Civilian;
         UnitPurchaseTerms::StockFaith {
             terms: StockUnitPurchaseTerms {
@@ -5042,7 +5042,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             0
         };
         let percent = (base - discount + builder_percent - owner.government_discount(faith))
-            .saturating_add(owner.policies().flower_power_percent(kind))
+            .saturating_add(owner.policies().non_rock_band_surcharge_percent(kind))
             .max(0);
         let policy_cost = if crate::ordinary_content::land_unit_cost_applies(kind, unit) {
             owner.policies().land_unit_percent()

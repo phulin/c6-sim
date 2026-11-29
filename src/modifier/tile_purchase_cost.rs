@@ -1,27 +1,26 @@
-use super::{Operation, Value};
-use serde::{Deserialize, Serialize};
+use super::{CityModifierFacts, recipient::CityModifier};
+use crate::{
+    ids::{CityId, PlayerId},
+    model::Game,
+    ordinary_content::active_city_policy_modifiers,
+    rules::Ruleset,
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TilePurchaseCostRecipient {
-    /// An eligible border tile purchase by a city controlled by the policy owner.
-    OwnedCityBorderTilePurchase,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TilePurchaseCostModifier {
-    pub recipient: TilePurchaseCostRecipient,
-    pub operation: Operation,
-}
-
-impl TilePurchaseCostModifier {
-    pub(crate) fn discount(self) -> Option<i32> {
-        match (self.recipient, self.operation) {
-            (
-                TilePurchaseCostRecipient::OwnedCityBorderTilePurchase,
-                Operation::AddPercent(Value::TilePurchaseGoldDiscount(percent)),
-            ) if (0..=100).contains(&percent) => Some(percent),
+pub(crate) fn border_tile_purchase_discount(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    owner: PlayerId,
+) -> i32 {
+    let facts = CityModifierFacts::new(rules, game, city, owner);
+    active_city_policy_modifiers(rules, game, owner)
+        .filter_map(|modifier| match modifier {
+            CityModifier::BorderTileGoldDiscountPercent(adjustment)
+                if facts.matches(&adjustment.conditions, None) =>
+            {
+                Some(adjustment.value)
+            }
             _ => None,
-        }
-    }
+        })
+        .sum()
 }

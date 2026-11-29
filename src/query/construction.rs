@@ -291,6 +291,7 @@ fn unit_gate(
     let deny = RecruitmentDenial::from_static;
     let c = game.cities.get(city).ok_or_else(|| deny("unknown city"))?;
     let owner = c.owner;
+    crate::founding::check_settler_recruitment(rules, game, owner, unit).map_err(deny)?;
     let required = unit.and_then(|d| d.required_local_building);
     if kind == UnitKind::MilitaryEngineer && required == Some(BuildingKind::Armory) {
         // The stock prerequisite reads the Armory's own pillage state.

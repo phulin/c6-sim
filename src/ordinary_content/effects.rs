@@ -10,7 +10,10 @@ use crate::{
         city_policy_effects, national_policy_yield_percent, national_policy_yields, plot_modifiers,
         plot_policy_modifiers_with_sources, policy_city_tourism_percents,
         policy_player_tourism_percents,
-        recipient::{PlayerModifier, PlayerTourismSource, ProductionOrderSelector, UnitModifier},
+        recipient::{
+            CityModifier, Modifier, PlayerModifier, PlayerTourismSource, ProductionOrderSelector,
+            UnitModifier,
+        },
         regional_building_amenities, wonder_modifiers_in_channel, wonder_plot_amenities,
     },
 };
@@ -781,17 +784,15 @@ pub fn governors_disabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool
     active_player_policy_modifiers(rules, game, actor)
         .any(|modifier| *modifier == PlayerModifier::GovernorsDisabled)
 }
-/// Trusted fixture/pure evaluator over caller-validated cards; live queries use `no_settlers`.
-pub fn no_settlers_for_player(rules: &Ruleset, player: &Player) -> bool {
+/// Trusted fixture/pure evaluator over caller-validated cards; live queries use `city_founding_prohibited`.
+pub fn city_founding_prohibited_for_player(rules: &Ruleset, player: &Player) -> bool {
     player_policy_definitions(rules, player).any(|(_, policy)| {
         policy
             .modifiers
-            .contains(&crate::modifier::recipient::Modifier::Player(
-                PlayerModifier::CityFoundingProhibited,
-            ))
+            .contains(&Modifier::Player(PlayerModifier::CityFoundingProhibited))
     })
 }
-pub fn no_settlers(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+pub fn city_founding_prohibited(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     active_player_policy_modifiers(rules, game, actor)
         .any(|modifier| *modifier == PlayerModifier::CityFoundingProhibited)
 }
@@ -811,16 +812,16 @@ pub fn faith_purchase_allowed(
             faith_unit_purchase_allowed(
                 unit,
                 || {
-                    active_policy_effects(rules, game, actor)
-                        .any(|effect| *effect == PolicyEffect::FaithCivilianPurchase)
+                    active_player_policy_modifiers(rules, game, actor)
+                        .any(|modifier| *modifier == PlayerModifier::FaithCivilianPurchase)
                 },
                 || has_land_faith_purchase(rules, game, actor),
             )
         }),
         Production::Building(key) => rules.buildings.get(*key).is_some_and(|building| {
             faith_building_purchase_allowed(building, || {
-                active_policy_effects(rules, game, actor)
-                    .any(|effect| *effect == PolicyEffect::FaithEntertainmentPurchase)
+                active_player_policy_modifiers(rules, game, actor)
+                    .any(|modifier| *modifier == PlayerModifier::FaithEntertainmentPurchase)
             })
         }),
         _ => false,
@@ -867,7 +868,7 @@ pub(crate) fn faith_building_purchase_allowed(
 pub(crate) struct PurchasePolicyEffects {
     builder_percent: i64,
     land_unit_percent: i64,
-    flower_power_percent: i64,
+    non_rock_band_surcharge_percent: i64,
     pub(crate) faith_civilian: bool,
     pub(crate) faith_entertainment: bool,
 }
@@ -875,22 +876,24 @@ pub(crate) struct PurchasePolicyEffects {
 impl PurchasePolicyEffects {
     pub(crate) fn collect(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
         let mut effects = Self::default();
-        for (key, policy) in super::active_policy_definitions(rules, game, actor) {
-            for effect in &policy.effects {
-                match *effect {
-                    PolicyEffect::BuilderPurchaseDiscount(percent) => {
+        for (_, policy) in active_policy_definitions(rules, game, actor) {
+            for modifier in &policy.modifiers {
+                match *modifier {
+                    Modifier::Unit(UnitModifier::BuilderPurchaseDiscountPercent(percent)) => {
                         effects.builder_percent -= i64::from(percent);
                     }
-                    PolicyEffect::UnitProductionCostPercent(percent)
-                        if key == PolicyKind::FlowerPower =>
-                    {
-                        effects.flower_power_percent += i64::from(percent);
+                    Modifier::Unit(UnitModifier::NonRockBandPurchaseSurchargePercent(percent)) => {
+                        effects.non_rock_band_surcharge_percent += i64::from(percent);
                     }
-                    PolicyEffect::UnitProductionCostPercent(percent) => {
+                    Modifier::Unit(UnitModifier::LandProductionCostPercent(percent)) => {
                         effects.land_unit_percent += i64::from(percent);
                     }
-                    PolicyEffect::FaithCivilianPurchase => effects.faith_civilian = true,
-                    PolicyEffect::FaithEntertainmentPurchase => effects.faith_entertainment = true,
+                    Modifier::Player(PlayerModifier::FaithCivilianPurchase) => {
+                        effects.faith_civilian = true;
+                    }
+                    Modifier::Player(PlayerModifier::FaithEntertainmentPurchase) => {
+                        effects.faith_entertainment = true;
+                    }
                     _ => {}
                 }
             }
@@ -908,11 +911,11 @@ impl PurchasePolicyEffects {
         self.land_unit_percent as i32
     }
 
-    pub(crate) fn flower_power_percent(&self, unit: UnitKind) -> i32 {
+    pub(crate) fn non_rock_band_surcharge_percent(&self, unit: UnitKind) -> i32 {
         if unit == UnitKind::RockBand {
             0
         } else {
-            self.flower_power_percent as i32
+            self.non_rock_band_surcharge_percent as i32
         }
     }
 }
@@ -921,32 +924,12 @@ pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Pr
     if !matches!(item, Production::Unit(key) if key.kind == UnitKind::Builder) {
         return 0;
     }
-    active_policy_effects(rules, game, actor)
-        .filter_map(|effect| match effect {
-            PolicyEffect::BuilderPurchaseDiscount(percent) => Some(-percent),
+    active_unit_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::BuilderPurchaseDiscountPercent(percent) => Some(-i64::from(*percent)),
             _ => None,
         })
-        .sum()
-}
-
-/// Additional channels produced by a district's already computed adjacency.
-fn plot_purchase_discount_from_effects<'a>(effects: impl Iterator<Item = &'a PolicyEffect>) -> i32 {
-    effects
-        .filter_map(|effect| match *effect {
-            PolicyEffect::TilePurchaseCostModifier(modifier) => modifier.discount(),
-            PolicyEffect::PlotPurchaseDiscount(percent) => Some(percent),
-            _ => None,
-        })
-        .sum()
-}
-
-/// Trusted pure evaluator over caller-validated cards; no world eligibility is inferred.
-pub fn plot_purchase_discount_for_player(rules: &Ruleset, player: &Player) -> i32 {
-    plot_purchase_discount_from_effects(player_policy_effects(rules, player))
-}
-
-pub fn plot_purchase_discount(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    plot_purchase_discount_from_effects(active_policy_effects(rules, game, actor))
+        .sum::<i64>() as i32
 }
 /// Installed policy rate for a deposit of this type with an extracting improvement.
 pub fn resource_accumulation_bonus(
@@ -966,8 +949,8 @@ pub fn spaceport_resource_and_power(rules: &Ruleset, game: &Game, city: CityId) 
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    if active_policy_effects(rules, game, c.owner)
-        .any(|e| e == &PolicyEffect::SpaceportResourcesAndPower)
+    if active_city_policy_modifiers(rules, game, c.owner)
+        .any(|modifier| *modifier == CityModifier::SpaceportResourcesAndPower)
         && c.districts
             .iter()
             .filter_map(|d| game.districts.get(*d))
@@ -1324,39 +1307,32 @@ pub fn unit_production_cost_percent(
     key: UnitKind,
 ) -> i32 {
     if land_unit_cost_applies(key, rules.units.get(key)) {
-        super::active_policy_definitions(rules, game, actor)
-            .filter(|(policy, _)| *policy != PolicyKind::FlowerPower)
-            .flat_map(|(_, policy)| &policy.effects)
-            .filter_map(unit_cost_effect)
+        active_unit_policy_modifiers(rules, game, actor)
+            .filter_map(|modifier| match *modifier {
+                UnitModifier::LandProductionCostPercent(percent) => Some(percent),
+                _ => None,
+            })
             .sum()
     } else {
         0
     }
 }
 
-// Stock Flower Power uses city yield and purchase modifiers. Older installed
-// definitions encode both through the original positive cost effect.
-pub(crate) fn flower_power_production_percent(
+pub(crate) fn production_yield_percent_while_training_units(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     policies: Option<&ActivePolicySources<'_>>,
 ) -> i32 {
-    if !super::policy_has_active_bit(game, actor, PolicyKind::FlowerPower) {
-        return 0;
-    }
     ActivePolicySources::definitions(rules, game, actor, policies)
-        .filter(|(key, _)| *key == PolicyKind::FlowerPower)
-        .flat_map(|(_, policy)| &policy.effects)
-        .filter_map(unit_cost_effect)
-        .fold(0i32, i32::saturating_sub)
-}
-
-fn unit_cost_effect(effect: &PolicyEffect) -> Option<i32> {
-    match effect {
-        PolicyEffect::UnitProductionCostPercent(percent) => Some(*percent),
-        _ => None,
-    }
+        .flat_map(|(_, policy)| &policy.modifiers)
+        .filter_map(|modifier| match *modifier {
+            Modifier::City(CityModifier::ProductionYieldPercentWhileTrainingUnits(percent)) => {
+                Some(percent)
+            }
+            _ => None,
+        })
+        .fold(0i32, i32::saturating_add)
 }
 
 pub(crate) fn land_unit_cost_applies(key: UnitKind, unit: Option<&UnitDef>) -> bool {

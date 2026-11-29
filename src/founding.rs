@@ -63,6 +63,24 @@ pub(crate) fn player_can_found(rules: &Ruleset, game: &Game, player: &Player) ->
             && player.capital_identity.is_none())
 }
 
+/// Applies to training and purchase. Existing Settlers and awarded units follow their own rules.
+pub(crate) fn check_settler_recruitment(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    definition: Option<&crate::rules::UnitDef>,
+) -> Result<(), &'static str> {
+    use crate::modifier::recipient::PlayerModifier;
+
+    if definition.is_some_and(|definition| definition.can_found)
+        && crate::ordinary_content::active_player_policy_modifiers(rules, game, actor)
+            .any(|modifier| *modifier == PlayerModifier::SettlerRecruitmentProhibited)
+    {
+        return Err("current policy forbids recruiting Settlers");
+    }
+    Ok(())
+}
+
 /// Only an owned unit capable of founding receives a permission fact. There is
 /// deliberately no observation API for testing arbitrary remote plots.
 pub(crate) fn assess(
@@ -76,7 +94,7 @@ pub(crate) fn assess(
         .units
         .get(unit)
         .filter(|u| u.owner == actor && rules.units.get(u.kind).is_some_and(|d| d.can_found))?;
-    let blocker = if crate::ordinary_content::no_settlers(rules, game, actor) {
+    let blocker = if crate::ordinary_content::city_founding_prohibited(rules, game, actor) {
         Some(Blocker::Policy)
     } else if !player_can_found(rules, game, p) {
         Some(Blocker::PlayerKind)

@@ -9,9 +9,8 @@ use crate::{
     culture::Class,
     modifier::{
         CombatRecipientCondition, ItemProductionSelector, Operation, PillageRewardChannel,
-        StrategicResourceSource, TilePurchaseCostRecipient, TradeRouteCondition,
-        TradeRouteEndpoint, TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel,
-        Value,
+        StrategicResourceSource, TradeRouteCondition, TradeRouteEndpoint,
+        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel, Value,
         recipient::{
             self, Adjustment, CityModifier, CityStateYield, DistrictCondition, DistrictModifier,
             Modifier, NationalYield, OrderProductionRate, PlayerModifier, ProductionOrderModifier,
@@ -40,13 +39,6 @@ const fn y(
         culture,
         faith,
     }
-}
-
-fn tile_purchase_discount(percent: i32) -> PolicyEffect {
-    TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier {
-        recipient: TilePurchaseCostRecipient::OwnedCityBorderTilePurchase,
-        operation: AddPercent(Value::TilePurchaseGoldDiscount(percent)),
-    })
 }
 
 struct PolicyRule {
@@ -418,7 +410,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![FaithEntertainmentPurchase],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CyberWarfare,
@@ -642,7 +634,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![tile_purchase_discount(20)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FeudalContract,
@@ -706,7 +698,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![UnitProductionCostPercent(100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ForceModernization,
@@ -898,7 +890,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![SpaceportResourcesAndPower],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GodKing,
@@ -1347,7 +1339,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Expropriation],
-            effects: vec![tile_purchase_discount(20)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LeveeEnMasse,
@@ -1704,7 +1696,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![FaithCivilianPurchase, BuilderPurchaseDiscount(30)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MusicCensorship,
@@ -3608,10 +3600,10 @@ fn stock_tourism_modifiers(key: PolicyKind) -> Vec<Modifier> {
     }
 }
 
-fn stock_permission_modifier(key: PolicyKind) -> Option<Modifier> {
+fn stock_permission_modifiers(key: PolicyKind) -> Vec<Modifier> {
     use recipient::UnitModifier;
 
-    Some(match key {
+    let modifier = match key {
         PolicyKind::Containment => {
             Modifier::Player(PlayerModifier::DoubleEnvoysAgainstDifferentGovernment)
         }
@@ -3619,15 +3611,49 @@ fn stock_permission_modifier(key: PolicyKind) -> Option<Modifier> {
         PolicyKind::DiplomaticLeague => Modifier::Player(PlayerModifier::DoubleFirstEnvoy),
         PolicyKind::GunboatDiplomacy => Modifier::Player(PlayerModifier::OpenCityStateBorders),
         PolicyKind::Inquisition => Modifier::Player(PlayerModifier::InquisitionLaunchChargeCost(1)),
-        PolicyKind::Isolationism => Modifier::Player(PlayerModifier::CityFoundingProhibited),
+        PolicyKind::Isolationism => {
+            return vec![
+                Modifier::Player(PlayerModifier::CityFoundingProhibited),
+                Modifier::Player(PlayerModifier::SettlerRecruitmentProhibited),
+            ];
+        }
         PolicyKind::MusicCensorship => Modifier::Player(PlayerModifier::ForeignRockBandsProhibited),
         PolicyKind::RogueState => Modifier::Player(PlayerModifier::InfluenceDisabled),
         PolicyKind::Samoderzhaviye => Modifier::Player(PlayerModifier::GovernorsDisabled),
         PolicyKind::FutureVictoryCulture => Modifier::Unit(UnitModifier::AllRockBandPromotions),
         PolicyKind::ReformTheCoinage => Modifier::Unit(UnitModifier::TraderPlunderImmune),
         PolicyKind::TwilightValor => Modifier::Unit(UnitModifier::HealingRequiresFriendlyTerritory),
-        _ => return None,
-    })
+        _ => return vec![],
+    };
+    vec![modifier]
+}
+
+fn stock_purchase_and_production_modifiers(key: PolicyKind) -> Vec<Modifier> {
+    use recipient::UnitModifier;
+
+    match key {
+        PolicyKind::CultureIndustry => {
+            vec![Modifier::Player(PlayerModifier::FaithEntertainmentPurchase)]
+        }
+        PolicyKind::Expropriation | PolicyKind::LandSurveyors => vec![Modifier::City(
+            CityModifier::BorderTileGoldDiscountPercent(Adjustment {
+                conditions: vec![],
+                value: 20,
+            }),
+        )],
+        PolicyKind::FlowerPower => vec![
+            Modifier::City(CityModifier::ProductionYieldPercentWhileTrainingUnits(-100)),
+            Modifier::Unit(UnitModifier::NonRockBandPurchaseSurchargePercent(100)),
+        ],
+        PolicyKind::FutureVictoryScience => {
+            vec![Modifier::City(CityModifier::SpaceportResourcesAndPower)]
+        }
+        PolicyKind::Monumentality => vec![
+            Modifier::Player(PlayerModifier::FaithCivilianPurchase),
+            Modifier::Unit(UnitModifier::BuilderPurchaseDiscountPercent(30)),
+        ],
+        _ => vec![],
+    }
 }
 
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
@@ -3650,7 +3676,8 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_great_person_modifiers(key))
         .chain(stock_diplomacy_and_arsenal_modifiers(key))
         .chain(stock_tourism_modifiers(key))
-        .chain(stock_permission_modifier(key))
+        .chain(stock_permission_modifiers(key))
+        .chain(stock_purchase_and_production_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

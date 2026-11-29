@@ -65,7 +65,6 @@ pub enum TourismSource {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyEffect {
-    UnitProductionCostPercent(i32),
     /// Legacy Trade Route-only percentage, also used by Letters of Marque.
     TradePlunderYieldPercent(i32),
     /// Legacy serialized tile pillage percentage, optionally also applied to Trade Routes.
@@ -74,14 +73,8 @@ pub enum PolicyEffect {
         trade_routes: bool,
     },
     KillEarlierEraGoldPercent(i32),
-    /// Legacy serialized discount on the Gold fee for a border tile purchase.
-    PlotPurchaseDiscount(i32),
-    TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier),
     CongressRefundPercent(i32),
     GovernorForeignPressure(i32),
-    FaithCivilianPurchase,
-    BuilderPurchaseDiscount(i32),
-    FaithEntertainmentPurchase,
     ProjectBuildingGreatPeoplePercent(i32),
     ProjectCitizenPressure(i32),
     WonderForeignPressure {
@@ -89,7 +82,6 @@ pub enum PolicyEffect {
         amount: i32,
     },
     FavorFromAlliancesAndSuzerainty(i32),
-    SpaceportResourcesAndPower,
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
     PillageRewardModifier(crate::modifier::Operation),
 }
@@ -306,6 +298,20 @@ pub(crate) fn active_player_policy_modifiers<'a>(
         })
 }
 
+pub(crate) fn active_city_policy_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = &'a crate::modifier::recipient::CityModifier> + 'a {
+    use crate::modifier::recipient::Modifier;
+    active_policy_definitions(rules, game, actor)
+        .flat_map(|(_, policy)| &policy.modifiers)
+        .filter_map(|modifier| match modifier {
+            Modifier::City(modifier) => Some(modifier),
+            _ => None,
+        })
+}
+
 pub(crate) fn active_unit_policy_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -351,14 +357,6 @@ pub(crate) fn player_policy_definitions<'a>(
         .then(|| player.policies.definitions(&rules.policies))
         .into_iter()
         .flatten()
-}
-
-/// Trusted Player-only evaluator: callers must prevalidate world-dependent eligibility.
-pub(crate) fn player_policy_effects<'a>(
-    rules: &'a Ruleset,
-    player: &'a Player,
-) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
-    player_policy_definitions(rules, player).flat_map(|(_, policy)| &policy.effects)
 }
 
 pub(crate) use wonders::is_lake;

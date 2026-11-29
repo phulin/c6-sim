@@ -751,7 +751,7 @@ fn training_percentage_admission_and_extreme_combat_gain() {
 fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     use c6_sim::{
         action_space::Availability,
-        ordinary_content::PolicyEffect,
+        modifier::recipient::{Modifier, UnitModifier},
         player_view::{ConstructionCategory, ConstructionMethod},
         setup::GameSpeed,
     };
@@ -774,8 +774,8 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
         .policies
         .get_mut(policy)
         .unwrap()
-        .effects
-        .push(PolicyEffect::UnitProductionCostPercent(13));
+        .modifiers
+        .push(Modifier::Unit(UnitModifier::LandProductionCostPercent(13)));
     s.game.systems.environment.speed_percent = GameSpeed::Quick.percent();
 
     let center = s.game.cities.get(city).unwrap().plot;

@@ -150,6 +150,7 @@ pub enum PlayerModifier {
     HomeWarWearinessImmune,
     InfluenceDisabled,
     CityFoundingProhibited,
+    SettlerRecruitmentProhibited,
     GovernorsDisabled,
     GrievanceDecayDisabled,
     DoubleFirstEnvoy,
@@ -157,6 +158,8 @@ pub enum PlayerModifier {
     OpenCityStateBorders,
     ForeignRockBandsProhibited,
     InquisitionLaunchChargeCost(u32),
+    FaithCivilianPurchase,
+    FaithEntertainmentPurchase,
     NuclearMaintenanceDiscountPercent(Adjustment<PlayerCondition, i32>),
     FounderYields {
         scope: FounderYieldScope,
@@ -279,6 +282,9 @@ pub enum CityModifier {
     },
     /// Positive values lower the price of an eligible border tile purchase.
     BorderTileGoldDiscountPercent(Adjustment<CityCondition, i32>),
+    /// Changes the city's Production yield while training any unit.
+    ProductionYieldPercentWhileTrainingUnits(i32),
+    SpaceportResourcesAndPower,
     /// A price adjustment for an eligible unit purchase in the specified currency.
     UnitPurchaseCostPercent {
         unit: UnitSelector,
@@ -594,6 +600,12 @@ pub enum UnitModifier {
     Healing(Adjustment<UnitCondition, i32>),
     HealingRequiresFriendlyTerritory,
     TraderPlunderImmune,
+    /// Positive values lower the Builder's purchase price in either currency.
+    BuilderPurchaseDiscountPercent(i32),
+    /// Applies at the purchase percentage stage, excluding Rock Bands.
+    NonRockBandPurchaseSurchargePercent(i32),
+    /// Applies to the land unit's production cost basis, excluding Rock Bands.
+    LandProductionCostPercent(i32),
     AllRockBandPromotions,
     CombatRange(Adjustment<UnitCondition, i32>),
     InjuryPenaltyReductionPercent(Adjustment<UnitCondition, i32>),
