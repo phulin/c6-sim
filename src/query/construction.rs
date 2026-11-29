@@ -987,7 +987,7 @@ fn gate(
 enum Tiles<'a> {
     Truth(&'a Board),
     Known {
-        plots: &'a BTreeMap<PlotId, Plot>,
+        plots: &'a KnownPlots,
         visible: &'a SightMembership,
         discovered: &'a SightMembership,
     },

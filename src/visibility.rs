@@ -2072,7 +2072,7 @@ fn refresh(
 fn publish_observed_plots(
     board: &crate::hex::Board,
     observed: intelligence::ObservedPlots<'_>,
-    known_plots: &mut Shared<BTreeMap<PlotId, Plot>>,
+    known_plots: &mut KnownPlots,
     is_hidden: impl Fn(&ResourceKind) -> bool,
 ) {
     let Some((first, last)) = observed.bounds() else {
@@ -3232,7 +3232,7 @@ mod tests {
         let (deposit, changed, fogged, missing) = (PlotId(2), PlotId(3), PlotId(5), PlotId(6));
         let mut observed = SightMembership::with_plot_count(board.plots.len());
         observed.extend((1..=11).map(PlotId).filter(|&plot| plot != fogged));
-        let mut known: Shared<BTreeMap<_, _>> = (0..14)
+        let mut known: KnownPlots = (0..14)
             .map(PlotId)
             .filter(|&plot| plot != missing)
             .map(|plot| (plot, board.get(plot).unwrap().clone()))

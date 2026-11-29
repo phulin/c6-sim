@@ -21,6 +21,7 @@ pub(crate) mod bookkeeping;
 mod district_slots;
 pub(crate) use district_slots::{DistrictOwnerSlots, DistrictSlotSite};
 pub(crate) mod improvement_ownership;
+mod known_plots;
 mod owner_unit_ids;
 #[cfg(test)]
 mod owner_unit_kind_counts;
@@ -30,6 +31,7 @@ mod shared;
 mod sight_membership;
 mod treasury;
 pub use improvement_ownership::ImprovementOwnership;
+pub use known_plots::{KnownPlotEntry, KnownPlotIter, KnownPlots, RememberedPlotMap};
 use owner_unit_ids::{StockOwnerUnitId, StockOwnerUnitIds};
 pub use shared::Shared;
 pub use sight_membership::SightMembership;
@@ -308,7 +310,7 @@ pub struct Player {
     pub capital_identity: Option<crate::capital::CapitalIdentity>,
     #[serde(default, with = "crate::cliffs::knowledge_serde")]
     pub known_cliff_edges: KnownCliffEdges,
-    pub known_plots: Shared<BTreeMap<PlotId, Plot>>,
+    pub known_plots: KnownPlots,
     pub discovered: SightMembership,
     pub visible: Shared<SightMembership>,
     pub met: BTreeSet<PlayerId>,
