@@ -9,7 +9,7 @@ use crate::{
         RecipientLocation, TourismPolicyScope, UnitAcquisitionSource, WonderChannel,
         city_modifiers, city_policy_effects, national_policy_yield_percent, national_policy_yields,
         plot_modifiers, plot_policy_modifiers_with_sources, policy_tourism_percents,
-        recipient::{ProductionOrderSelector, UnitModifier},
+        recipient::{PlayerModifier, ProductionOrderSelector, UnitModifier},
         regional_building_amenities, wonder_modifiers_in_channel, wonder_plot_amenities,
     },
 };
@@ -685,13 +685,14 @@ pub fn influence_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
         return None;
     }
     Some(
-        active_policy_effects(rules, game, actor)
-            .filter_map(|e| {
-                if let PolicyEffect::Influence(n) = e {
-                    Some(i64::from(*n))
-                } else {
-                    None
+        active_player_policy_modifiers(rules, game, actor)
+            .filter_map(|modifier| match modifier {
+                PlayerModifier::InfluencePerTurn(adjustment)
+                    if adjustment.matches_player(game, actor) =>
+                {
+                    Some(i64::from(adjustment.value))
                 }
+                _ => None,
             })
             .sum::<i64>()
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
@@ -981,13 +982,14 @@ pub fn spy_extra_boost(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
         .any(|modifier| matches!(modifier, UnitModifier::ExtraUndetectedTechBoost))
 }
 pub fn alliance_points_per_turn(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::AlliancePoints(n) = e {
-                Some(n)
-            } else {
-                None
+    active_player_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match modifier {
+            PlayerModifier::AlliancePointsPerTurn(adjustment)
+                if adjustment.matches_player(game, actor) =>
+            {
+                Some(adjustment.value)
             }
+            _ => None,
         })
         .sum()
 }

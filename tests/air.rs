@@ -1,8 +1,8 @@
-use c6_sim::tactics::PromotionId;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::tactics::PromotionId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
@@ -147,6 +147,33 @@ fn nuclear_sim(rules: Ruleset, mut game: Game) -> Simulator {
         .civic_research
         .selected = Some(ResearchKey::Civic(CivicId::CodeOfLaws));
     Simulator::new(Arc::new(rules), game).unwrap()
+}
+
+#[test]
+fn second_strike_capability_reduces_arsenal_upkeep_while_eligible() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [1, 0, 0, 0]);
+    let player = game.players.get_mut(actor).unwrap();
+    player.gold.set_cents(10_000);
+    player.civics.insert(CivicId::ColdWar);
+    player.policies.insert(PolicyKind::SecondStrikeCapability);
+    game.systems.air.arsenals.insert(
+        actor,
+        air::Arsenal {
+            nuclear: 1,
+            thermonuclear: 1,
+            ..Default::default()
+        },
+    );
+
+    air::on_player_turn(&rules, &mut game, actor);
+    let player = game.players.get_mut(actor).unwrap();
+    assert_eq!(player.gold.cents(), 8_500);
+    player.civics.remove(&CivicId::ColdWar);
+
+    air::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(game.players.get(actor).unwrap().gold.cents(), 5_500);
 }
 
 #[test]

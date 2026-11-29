@@ -137,6 +137,14 @@ pub enum PlayerModifier {
     RecurringSciencePercent(Adjustment<PlayerCondition, i32>),
     RecurringCulturePercent(Adjustment<PlayerCondition, i32>),
     CityStateYields(CityStateYield),
+    /// Influence in hundredths per round.
+    InfluencePerTurn(Adjustment<PlayerCondition, i32>),
+    DiplomaticFavorPerTurn(Adjustment<PlayerCondition, i32>),
+    /// Alliance Points in hundredths per round.
+    AlliancePointsPerTurn(Adjustment<PlayerCondition, i32>),
+    WarWearinessPercent(Adjustment<PlayerCondition, i32>),
+    HomeWarWearinessImmune,
+    NuclearMaintenanceDiscountPercent(Adjustment<PlayerCondition, i32>),
     FounderYields {
         scope: FounderYieldScope,
         per_group: NationalYield,
@@ -226,6 +234,7 @@ pub enum CityModifier {
     YieldPercent(Adjustment<CityCondition, Yields>),
     Housing(Adjustment<CityCondition, i32>),
     Amenities(Adjustment<CityCondition, i32>),
+    DiplomaticFavorPerTurn(Adjustment<CityCondition, i32>),
     RegionalBuildingAmenities {
         building: BuildingKind,
         radius: u32,

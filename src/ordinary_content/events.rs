@@ -3,7 +3,10 @@ use super::*;
 use crate::engine::{GameEvent, ProductionSource};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
-use crate::modifier::UnitAcquisitionSource;
+use crate::modifier::{
+    CityModifierFacts, UnitAcquisitionSource,
+    recipient::{CityModifier, Modifier, PlayerModifier},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitGrantSource {
@@ -513,15 +516,25 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
     trace
 }
 pub(crate) fn government_and_policy_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
-    let favor = active_policy_effects(rules, game, actor)
-        .map(|e| match e {
-            PolicyEffect::Favor(n) => i64::from(*n),
-            PolicyEffect::FavorPerBuilding(k, n) => {
-                game.cities
+    let favor = active_policy_definitions(rules, game, actor)
+        .flat_map(|(_, policy)| &policy.modifiers)
+        .map(|modifier| match modifier {
+            Modifier::Player(PlayerModifier::DiplomaticFavorPerTurn(adjustment))
+                if adjustment.matches_player(game, actor) =>
+            {
+                i64::from(adjustment.value)
+            }
+            Modifier::City(CityModifier::DiplomaticFavorPerTurn(adjustment)) => {
+                let cities = game
+                    .cities
                     .iter()
-                    .filter(|(id, c)| c.owner == actor && has_building(rules, game, *id, *k))
-                    .count() as i64
-                    * i64::from(*n)
+                    .filter(|(id, city)| {
+                        city.owner == actor
+                            && CityModifierFacts::new(rules, game, *id, actor)
+                                .matches(&adjustment.conditions, None)
+                    })
+                    .count();
+                cities as i64 * i64::from(adjustment.value)
             }
             _ => 0,
         })

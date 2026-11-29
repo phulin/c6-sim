@@ -40,12 +40,10 @@ pub(crate) fn validate_policy_definition(
     {
         return Err(format!("invalid policy eligibility: {key}"));
     }
-    let building = |key: &crate::model::BuildingKind| rules.buildings.contains_key(*key);
     if policy.effects.iter().any(|effect| !match effect {
         PolicyEffect::TilePurchaseCostModifier(modifier) => modifier.discount().is_some(),
         PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
-        PolicyEffect::FavorPerBuilding(key, _) => building(key),
         _ => true,
     }) {
         return Err(format!("invalid policy effect: {key}"));

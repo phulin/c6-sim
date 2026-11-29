@@ -1808,6 +1808,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .all(|condition| condition.is_valid(rules, false)),
                 RecipientModifier::City(
                     CityModifier::Amenities(adjustment)
+                    | CityModifier::DiplomaticFavorPerTurn(adjustment)
                     | CityModifier::Housing(adjustment)
                     | CityModifier::Loyalty(adjustment)
                     | CityModifier::GrowthPercent(adjustment)
@@ -1893,7 +1894,12 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 RecipientModifier::Player(
                     PlayerModifier::RecurringSciencePercent(adjustment)
                     | PlayerModifier::RecurringCulturePercent(adjustment)
-                    | PlayerModifier::GreatPersonPointsPercent(adjustment),
+                    | PlayerModifier::GreatPersonPointsPercent(adjustment)
+                    | PlayerModifier::InfluencePerTurn(adjustment)
+                    | PlayerModifier::DiplomaticFavorPerTurn(adjustment)
+                    | PlayerModifier::AlliancePointsPerTurn(adjustment)
+                    | PlayerModifier::WarWearinessPercent(adjustment)
+                    | PlayerModifier::NuclearMaintenanceDiscountPercent(adjustment),
                 ) => adjustment
                     .conditions
                     .iter()
@@ -1904,7 +1910,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .iter()
                     .all(|condition| condition.references_valid(rules)),
                 RecipientModifier::Player(
-                    PlayerModifier::CityStateYields(_) | PlayerModifier::GreatPersonMovement { .. },
+                    PlayerModifier::CityStateYields(_)
+                        | PlayerModifier::GreatPersonMovement { .. }
+                        | PlayerModifier::HomeWarWearinessImmune,
                 ) => true,
                 RecipientModifier::Player(PlayerModifier::StrategicResourceIncome {
                     resources,

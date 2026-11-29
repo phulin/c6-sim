@@ -28,6 +28,8 @@ use crate::{
     fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
+    modifier::recipient::PlayerModifier,
+    ordinary_content::active_player_policy_modifiers,
     rules::{Domain, Ruleset, UnitClass, UnitDef},
     tactics::{CombatDamageRoll, roll_damage_base},
 };
@@ -1624,10 +1626,12 @@ pub(crate) fn arsenal_gold_maintenance(rules: &Ruleset, game: &Game, actor: Play
     let Some(arsenal) = game.systems.air.arsenals.get(&actor) else {
         return 0;
     };
-    let discount: i32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
-        .filter_map(|effect| match effect {
-            crate::ordinary_content::PolicyEffect::NuclearMaintenanceDiscount(percent) => {
-                Some(percent)
+    let discount: i32 = active_player_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match modifier {
+            PlayerModifier::NuclearMaintenanceDiscountPercent(adjustment)
+                if adjustment.matches_player(game, actor) =>
+            {
+                Some(adjustment.value)
             }
             _ => None,
         })

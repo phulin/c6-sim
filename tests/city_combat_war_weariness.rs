@@ -8,7 +8,8 @@ use c6_sim::model::UnitKind;
 use c6_sim::{
     engine::{AttackMode, AttackTarget, Simulator},
     ids::{PlayerId, PlotId},
-    ordinary_content::{PolicyEffect, active_policy_effects},
+    modifier::recipient::{Modifier, PlayerModifier},
+    ordinary_content::active_policy_keys,
 };
 use support::{attack, fixture, unit};
 
@@ -55,8 +56,13 @@ fn defense_of_the_motherland_does_not_reduce_district_weariness() {
     owner.civics.insert(CivicId::Communism);
     owner.policies = [PolicyKind::DefenseOfMotherland].into();
     assert!(
-        active_policy_effects(&sim.rules, &sim.game, CITY_OWNER)
-            .any(|effect| matches!(effect, PolicyEffect::HomeWarWearinessImmune))
+        sim.rules.policies[PolicyKind::DefenseOfMotherland]
+            .modifiers
+            .contains(&Modifier::Player(PlayerModifier::HomeWarWearinessImmune))
+    );
+    assert!(
+        active_policy_keys(&sim.rules, &sim.game, CITY_OWNER)
+            .any(|key| key == PolicyKind::DefenseOfMotherland)
     );
 
     let plot = sim.game.cities.get(city).unwrap().plot;

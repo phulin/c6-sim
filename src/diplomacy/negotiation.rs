@@ -1,5 +1,7 @@
 use super::*;
 use crate::model::LeaderKind;
+use crate::modifier::recipient::PlayerModifier;
+use crate::ordinary_content::active_player_policy_modifiers;
 use crate::research::{ResearchKey, membership::CivicId};
 
 /// Receipt of an offer authorizes its response even before reciprocal map contact.
@@ -993,11 +995,13 @@ fn weariness_modifiers(
 ) -> (i64, bool) {
     let mut modifier = 0;
     let mut home_immune = false;
-    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
-        match effect {
-            crate::ordinary_content::PolicyEffect::HomeWarWearinessImmune => home_immune = true,
-            crate::ordinary_content::PolicyEffect::WarWeariness(percent) => {
-                modifier += i64::from(*percent);
+    for policy_modifier in active_player_policy_modifiers(rules, game, actor) {
+        match policy_modifier {
+            PlayerModifier::HomeWarWearinessImmune => home_immune = true,
+            PlayerModifier::WarWearinessPercent(adjustment)
+                if adjustment.matches_player(game, actor) =>
+            {
+                modifier += i64::from(adjustment.value);
             }
             _ => {}
         }

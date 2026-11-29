@@ -191,7 +191,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::GunboatDiplomacy],
-            effects: vec![Influence(200)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Chivalry,
@@ -479,7 +479,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![HomeWarWearinessImmune],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DespoticPaternalism,
@@ -543,7 +543,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![FavorPerBuilding(BuildingKind::BroadcastCenter, 3)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DrillManuals,
@@ -818,7 +818,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![CongressRefundPercent(50), Favor(1)],
+            effects: vec![CongressRefundPercent(50)],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterDomination,
@@ -882,7 +882,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Favor(4)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryDomination,
@@ -1010,7 +1010,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![AlliancePoints(25)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovFascism,
@@ -1026,7 +1026,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![WarWeariness(-15)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovMerchantRepublic,
@@ -1058,7 +1058,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![FavorPerBuilding(BuildingKind::RenaissanceWalls, 2)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovOligarchy,
@@ -1155,7 +1155,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Influence(400), OpenCityStates],
+            effects: vec![OpenCityStates],
         },
         PolicyRule {
             key: PolicyKind::HeartbeatOfSteam,
@@ -1574,7 +1574,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![WarWeariness(-25)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MedinaQuarter,
@@ -1976,7 +1976,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![WarWeariness(-25)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PublicTransport,
@@ -2270,7 +2270,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![NuclearMaintenanceDiscount(50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Serfdom,
@@ -2650,7 +2650,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![AlliancePoints(25)],
+            effects: vec![],
         },
     ];
     for card in &mut rules {
@@ -3557,6 +3557,42 @@ fn stock_great_person_modifiers(key: PolicyKind) -> Vec<Modifier> {
     }
 }
 
+fn stock_diplomacy_and_arsenal_modifiers(key: PolicyKind) -> Option<Modifier> {
+    use PlayerModifier::*;
+
+    let adjustment = |value| Adjustment {
+        conditions: vec![],
+        value,
+    };
+    let city_favor = |building, value| {
+        Modifier::City(CityModifier::DiplomaticFavorPerTurn(Adjustment {
+            conditions: vec![recipient::CityCondition::City(Building(building))],
+            value,
+        }))
+    };
+    let modifier = match key {
+        PolicyKind::CharismaticLeader => InfluencePerTurn(adjustment(200)),
+        PolicyKind::GunboatDiplomacy => InfluencePerTurn(adjustment(400)),
+        PolicyKind::DefenseOfMotherland => HomeWarWearinessImmune,
+        PolicyKind::GovFascism => WarWearinessPercent(adjustment(-15)),
+        PolicyKind::MartialLaw | PolicyKind::Propaganda => WarWearinessPercent(adjustment(-25)),
+        PolicyKind::FutureCounterDiplomatic => DiplomaticFavorPerTurn(adjustment(1)),
+        PolicyKind::FutureVictoryDiplomatic => DiplomaticFavorPerTurn(adjustment(4)),
+        PolicyKind::DisinformationCampaign => {
+            return Some(city_favor(BuildingKind::BroadcastCenter, 3));
+        }
+        PolicyKind::GovMonarchy => {
+            return Some(city_favor(BuildingKind::RenaissanceWalls, 2));
+        }
+        PolicyKind::GovDemocracy | PolicyKind::Wisselbanken => {
+            AlliancePointsPerTurn(adjustment(25))
+        }
+        PolicyKind::SecondStrikeCapability => NuclearMaintenanceDiscountPercent(adjustment(50)),
+        _ => return None,
+    };
+    Some(Modifier::Player(modifier))
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3575,6 +3611,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_trade_route_modifiers(key))
         .chain(stock_city_state_and_resource_modifiers(key))
         .chain(stock_great_person_modifiers(key))
+        .chain(stock_diplomacy_and_arsenal_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};
