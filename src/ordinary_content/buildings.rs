@@ -678,13 +678,16 @@ pub(crate) struct PreparedPlotBuildingYields<'a> {
     city: CityId,
     claim: Option<&'a City>,
     effects: OnceCell<PlotBuildingEffects<'a>>,
-    earlier_claims: OnceCell<BTreeMap<PlotId, Yields>>,
 }
 
-#[derive(Default)]
 struct PlotBuildingEffects<'a> {
     ordinary: Vec<PlotBuildingEffect<'a>>,
-    feature: Yields,
+    feature: Option<FeaturePlotBuildingYields>,
+}
+
+struct FeaturePlotBuildingYields {
+    own: Yields,
+    earlier_claims: BTreeMap<PlotId, Yields>,
 }
 
 impl<'a> PreparedPlotBuildingYields<'a> {
@@ -698,19 +701,19 @@ impl<'a> PreparedPlotBuildingYields<'a> {
                 .get(city)
                 .filter(|actual| std::ptr::eq(*actual, claim)),
             effects: OnceCell::new(),
-            earlier_claims: OnceCell::new(),
         }
     }
 
     fn effects(&self) -> &PlotBuildingEffects<'a> {
         self.effects.get_or_init(|| {
-            let mut effects = PlotBuildingEffects::default();
+            let mut ordinary = Vec::new();
+            let mut feature = Yields::ZERO;
             for (district, source, _, definition) in
                 intact_building_definitions(self.rules, self.game, self.city)
             {
                 for &effect in &definition.effects {
                     if effect.is_ordinary_plot_yield() {
-                        effects.ordinary.push(PlotBuildingEffect::Legacy(effect));
+                        ordinary.push(PlotBuildingEffect::Legacy(effect));
                     } else if let PassableFeatureYields(yields) = effect
                         && self
                             .game
@@ -718,14 +721,20 @@ impl<'a> PreparedPlotBuildingYields<'a> {
                             .get(district)
                             .is_some_and(|d| !d.pillaged)
                     {
-                        effects.feature += yields;
+                        feature += yields;
                     }
                 }
-                effects
-                    .ordinary
-                    .extend(PlotBuildingEffect::modifier_rules(source, definition));
+                ordinary.extend(PlotBuildingEffect::modifier_rules(source, definition));
             }
-            effects
+            let feature = self.claim.and_then(|claim| {
+                let earlier_claims = self.earlier_claim_yields(claim);
+                (feature != Yields::ZERO || earlier_claims.values().any(|y| *y != Yields::ZERO))
+                    .then_some(FeaturePlotBuildingYields {
+                        own: feature,
+                        earlier_claims,
+                    })
+            });
+            PlotBuildingEffects { ordinary, feature }
         })
     }
 
@@ -746,17 +755,22 @@ impl<'a> PreparedPlotBuildingYields<'a> {
         tile: &Plot,
         wonder: Option<crate::geography::NaturalWonder>,
     ) -> Yields {
-        let Some(claim) = self.claim else {
+        if self.claim.is_none() {
             return canonical_feature_plot_yields(self.rules, self.game, plot, tile, wonder);
-        };
-        if !passable_feature(self.game, plot, tile, wonder) {
-            return Yields::ZERO;
         }
-        self.earlier_claims
-            .get_or_init(|| self.earlier_claim_yields(claim))
+        let Some(feature) = &self.effects().feature else {
+            return Yields::ZERO;
+        };
+        let yields = feature
+            .earlier_claims
             .get(&plot)
             .copied()
-            .unwrap_or_else(|| self.effects().feature)
+            .unwrap_or(feature.own);
+        if yields != Yields::ZERO && passable_feature(self.game, plot, tile, wonder) {
+            yields
+        } else {
+            Yields::ZERO
+        }
     }
 
     fn earlier_claim_yields(&self, claim: &City) -> BTreeMap<PlotId, Yields> {
