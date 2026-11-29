@@ -74,11 +74,14 @@ impl<'g> Choices<'g> {
     pub(crate) fn allows(&self, command: &Command) -> bool {
         debug_assert_eq!(command.city(), self.city);
         match *command {
-            Command::BuyTile { plot, .. } => self
-                .purchase_cost(plot, || {
-                    TilePurchaseOwnerFacts::read(self.rules, self.game, self.owned.owner)
-                })
-                .is_some(),
+            Command::BuyTile { plot, .. } => {
+                // Current purchase permission is disclosed only for charted lots.
+                self.player.known_plots.contains_key(&plot)
+                    && !self.owned.territory.contains(&plot)
+                    && tile_purchase_quote(self.rules, self.game, self.owned, plot)
+                        .and_then(TilePurchaseQuote::affordable_cost)
+                        .is_some()
+            }
             Command::SwapTile {
                 from_city, plot, ..
             } => self.swap_donor(plot) == Some(from_city),
@@ -109,24 +112,31 @@ impl<'g> Choices<'g> {
     }
 
     pub(crate) fn append_system_options(&self, commands: &mut Vec<EngineCommand>) {
-        let geometry = self.game.board.geometry();
         let city = self.city;
         let mut push =
             |command| commands.push(EngineCommand::System(SystemCommand::CityEconomy(command)));
         let can_buy = TilePurchaseOwnerFacts::allows_kind(self.player.kind);
         let can_swap = self.player.cities.len() >= 2;
         if can_buy || can_swap {
-            let lots = local_plots(
-                geometry,
-                self.owned.plot,
-                TILE_PURCHASE_RADIUS.max(TILE_SWAP_RADIUS),
-            );
+            let lots = self.claim_frontier();
             if can_buy {
                 let owner = std::cell::LazyCell::new(|| {
                     TilePurchaseOwnerFacts::read(self.rules, self.game, self.owned.owner)
                 });
                 for &plot in &lots {
-                    if self.purchase_cost(plot, || *owner).is_some() {
+                    let Some((distance, tile)) =
+                        border_lot_in_range(self.game, self.owned, plot, TILE_PURCHASE_RADIUS)
+                    else {
+                        continue;
+                    };
+                    if self.player.known_plots.contains_key(&plot)
+                        && owner.is_some_and(|facts| {
+                            facts
+                                .quote(distance, tile.terrain)
+                                .affordable_cost()
+                                .is_some()
+                        })
+                    {
                         push(Command::BuyTile { city, plot });
                     }
                 }
@@ -158,21 +168,18 @@ impl<'g> Choices<'g> {
         }
     }
 
-    fn purchase_cost(
-        &self,
-        plot: PlotId,
-        owner: impl FnOnce() -> Option<TilePurchaseOwnerFacts>,
-    ) -> Option<i32> {
-        // Current purchase permission is disclosed only for charted local lots.
-        if !is_known_purchase_lot(
-            self.game.board.geometry(),
-            self.owned,
-            plot,
-            &self.player.known_plots,
-        ) {
-            return None;
+    fn claim_frontier(&self) -> Vec<PlotId> {
+        let mut frontier = Vec::new();
+        let mut neighbors = [PlotId(0); 6];
+        for &plot in &self.owned.territory {
+            if is_current_claim(self.game, self.owned, plot) {
+                frontier.extend_from_slice(self.game.board.neighbors_into(plot, &mut neighbors));
+            }
         }
-        quote_border_lot(self.game, self.owned, plot, owner)?.affordable_cost()
+        frontier.sort_unstable();
+        frontier.dedup();
+        frontier.retain(|plot| !self.owned.territory.contains(plot));
+        frontier
     }
 
     fn swap_donor(&self, plot: PlotId) -> Option<CityId> {
@@ -271,4 +278,92 @@ pub(crate) fn specialist_choices(
                     count,
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        hex::Board,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn claim_frontier_matches_individual_options_in_plot_order() {
+        let rules = Ruleset::stock();
+        let original = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = original.active_player;
+        for (width, wrap) in [(13, false), (13, true), (2, true), (1, true)] {
+            let mut game = original.clone();
+            game.board = Board::new(width, 13, wrap, Plot::default());
+            let plot_at_row = |row: u32| PlotId(row * width);
+            let center = plot_at_row(6);
+            let donor_center = plot_at_row(12);
+            let swap = plot_at_row(7);
+            let fringe = plot_at_row(2);
+            let city = game.cities.insert(City {
+                owner: actor,
+                plot: center,
+                territory: [center, fringe].into(),
+                ..City::default()
+            });
+            let donor = game.cities.insert(City {
+                owner: actor,
+                plot: donor_center,
+                territory: [donor_center, swap].into(),
+                ..City::default()
+            });
+            for plot in [center, donor_center, swap, fringe] {
+                game.board.get_mut(plot).unwrap().owner = Some(actor);
+            }
+            game.board.get_mut(center).unwrap().city = Some(city);
+            game.board.get_mut(donor_center).unwrap().city = Some(donor);
+            let player = game.players.get_mut(actor).unwrap();
+            player.cities = vec![city, donor];
+            player.gold.set_cents(i32::MAX);
+            player.known_plots = game
+                .board
+                .ids()
+                .filter(|&plot| plot != plot_at_row(5))
+                .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
+                .collect::<BTreeMap<_, _>>()
+                .into();
+
+            let choices = Choices::new(&rules, &game, actor, city).unwrap();
+            let buys = game.board.ids().map(|plot| Command::BuyTile { city, plot });
+            let swaps = game.board.ids().map(|plot| Command::SwapTile {
+                city,
+                from_city: donor,
+                plot,
+            });
+            let expected: Vec<_> = buys
+                .chain(swaps)
+                .filter(|command| choices.allows(command))
+                .map(|command| EngineCommand::System(SystemCommand::CityEconomy(command)))
+                .collect();
+            let actual: Vec<_> = choices
+                .options()
+                .into_iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        EngineCommand::System(SystemCommand::CityEconomy(
+                            Command::BuyTile { .. } | Command::SwapTile { .. }
+                        ))
+                    )
+                })
+                .collect();
+
+            assert_eq!(actual, expected, "width {width}, wrap {wrap}");
+            assert!(choices.allows(&Command::BuyTile {
+                city,
+                plot: plot_at_row(3),
+            }));
+            assert!(choices.allows(&Command::SwapTile {
+                city,
+                from_city: donor,
+                plot: swap,
+            }));
+        }
+    }
 }

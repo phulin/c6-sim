@@ -210,22 +210,41 @@ pub fn eligible_border_tile(game: &Game, city: CityId, plot: PlotId, radius: u32
 }
 
 fn eligible_border_distance(game: &Game, city: &City, plot: PlotId, radius: u32) -> Option<u32> {
-    unclaimed_border_plot(game, plot)?;
-    let distance = game.board.distance(city.plot, plot)?;
+    eligible_border_lot(game, city, plot, radius).map(|(distance, _)| distance)
+}
+
+fn eligible_border_lot<'g>(
+    game: &'g Game,
+    city: &City,
+    plot: PlotId,
+    radius: u32,
+) -> Option<(u32, &'g Plot)> {
+    let lot = border_lot_in_range(game, city, plot, radius)?;
     let mut neighbors = [PlotId(0); 6];
-    ((1..=radius).contains(&distance)
-        && touches_city(game, city, game.board.neighbors_into(plot, &mut neighbors)))
-    .then_some(distance)
+    touches_city(game, city, game.board.neighbors_into(plot, &mut neighbors)).then_some(lot)
+}
+
+fn border_lot_in_range<'g>(
+    game: &'g Game,
+    city: &City,
+    plot: PlotId,
+    radius: u32,
+) -> Option<(u32, &'g Plot)> {
+    let tile = unclaimed_border_plot(game, plot)?;
+    let distance = game.board.distance(city.plot, plot)?;
+    (1..=radius).contains(&distance).then_some((distance, tile))
 }
 
 fn touches_city(game: &Game, city: &City, neighbors: &[PlotId]) -> bool {
-    neighbors.iter().any(|&plot| {
-        city.territory.contains(&plot)
-            && game
-                .board
-                .get(plot)
-                .is_some_and(|tile| tile.owner == Some(city.owner))
-    })
+    neighbors
+        .iter()
+        .any(|&plot| city.territory.contains(&plot) && is_current_claim(game, city, plot))
+}
+
+fn is_current_claim(game: &Game, city: &City, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .is_some_and(|tile| tile.owner == Some(city.owner))
 }
 
 fn unclaimed_border_plot(game: &Game, plot: PlotId) -> Option<&Plot> {
@@ -305,19 +324,8 @@ fn tile_purchase_quote(
     c: &City,
     plot: PlotId,
 ) -> Option<TilePurchaseQuote> {
-    quote_border_lot(game, c, plot, || {
-        TilePurchaseOwnerFacts::read(rules, game, c.owner)
-    })
-}
-
-fn quote_border_lot(
-    game: &Game,
-    c: &City,
-    plot: PlotId,
-    owner: impl FnOnce() -> Option<TilePurchaseOwnerFacts>,
-) -> Option<TilePurchaseQuote> {
-    let distance = eligible_border_distance(game, c, plot, TILE_PURCHASE_RADIUS)?;
-    Some(owner()?.quote(distance, game.board.get(plot)?.terrain))
+    let (distance, tile) = eligible_border_lot(game, c, plot, TILE_PURCHASE_RADIUS)?;
+    Some(TilePurchaseOwnerFacts::read(rules, game, c.owner)?.quote(distance, tile.terrain))
 }
 
 fn tile_cost_at_speed(progress_percent: i32, distance: u32, discount: i32, speed: u32) -> i32 {
@@ -340,41 +348,6 @@ fn prepare_purchase(
         .ok_or("tile must be unowned, connected to this city and within three tiles")?
         .affordable_cost()
         .ok_or_else(|| "insufficient gold".into())
-}
-
-fn is_known_purchase_lot(
-    geometry: crate::hex::HexGeometry,
-    city: &City,
-    plot: PlotId,
-    known: &BTreeMap<PlotId, Plot>,
-) -> bool {
-    let mut neighbors = [PlotId(0); 6];
-    known.contains_key(&plot)
-        && !city.territory.contains(&plot)
-        && geometry
-            .distance(city.plot, plot)
-            .is_some_and(|d| (1..=TILE_PURCHASE_RADIUS).contains(&d))
-        && geometry
-            .neighbors_into(plot, &mut neighbors)
-            .iter()
-            .any(|p| city.territory.contains(p))
-}
-
-fn local_plots(geometry: crate::hex::HexGeometry, center: PlotId, radius: u32) -> BTreeSet<PlotId> {
-    let Some(center) = geometry.hex(center) else {
-        return BTreeSet::new();
-    };
-    let radius = radius as i32;
-    (-radius..=radius)
-        .flat_map(|dq| {
-            ((-radius).max(-dq - radius)..=radius.min(-dq + radius)).filter_map(move |dr| {
-                geometry.id_at(crate::hex::Hex {
-                    q: center.q + dq,
-                    r: center.r + dr,
-                })
-            })
-        })
-        .collect()
 }
 
 const TILE_SWAP_RADIUS: u32 = 3;
