@@ -139,7 +139,8 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) -> bool {
         }
         Condition::CompletedSpecialtyDistrict => add(S::Districts),
         Condition::UniversityByMountain => {
-            add(S::Districts);
+            // Map setup establishes mountain adjacency. During play it can
+            // only decrease, and building notifications read the live terrain.
             add(S::Building(BuildingKind::University));
         }
         Condition::BreathtakingNeighborhood => {
@@ -761,7 +762,6 @@ mod tests {
         assert_eq!(
             standing_keys,
             [
-                TechnologyId::Astronomy.into(),
                 CivicId::ReformedChurch.into(),
                 CivicId::Conservation.into(),
                 CivicId::CulturalHeritage.into(),
@@ -775,6 +775,13 @@ mod tests {
         }));
 
         for (source, keys) in [
+            (
+                Source::Building(BuildingKind::University),
+                vec![
+                    TechnologyId::Astronomy.into(),
+                    TechnologyId::Printing.into(),
+                ],
+            ),
             (Source::Pantheon, vec![CivicId::Mysticism.into()]),
             (Source::Religion, vec![CivicId::Theology.into()]),
             (Source::MetMajor, vec![TechnologyId::Writing.into()]),
@@ -839,6 +846,116 @@ mod tests {
         assert_eq!(
             serde_json::to_vec(game).unwrap(),
             serde_json::to_vec(&oracle).unwrap()
+        );
+    }
+
+    #[test]
+    fn astronomy_follows_operating_universities_with_live_mountain_adjacency() {
+        let (mut rules, mut game) = fixture();
+        let actor = PlayerId(1);
+        let new_owner = PlayerId(2);
+        let key = TechnologyId::Astronomy.into();
+        let plot = PlotId(0);
+        let neighbors = game.board.neighbors(plot);
+        for &neighbor in &neighbors {
+            game.board.get_mut(neighbor).unwrap().terrain = Terrain::Grassland;
+        }
+        let mountain = neighbors[0];
+        game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let district = game.districts.insert(District {
+            city,
+            plot,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        mark(&mut game, actor, Source::Districts);
+        let selected = take_standing_selection(&mut game, actor, false).unwrap();
+        assert!(standing_entries(&game, selected).all(|entry| entry.key != key));
+
+        // Use the Madrasa alias and merge the exact callback into a scheduled pass.
+        require_standing_pass(&mut game);
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .install(BuildingKind::Madrasa);
+        reconcile_buildings(&mut game);
+        assert_eq!(next_dirty_actor(&game, None), Some(actor));
+        assert!(!begin_standing_pass(&rules, &mut game));
+        let mut oracle = game.clone();
+        let result = TriggerPass::new(&rules).apply_standing(&mut game, actor, false);
+        assert_eq!(result, TriggerPass::new(&rules).apply(&mut oracle, actor));
+        assert_eq!(
+            result.iter().map(|boost| boost.key).collect::<Vec<_>>(),
+            [key]
+        );
+
+        // Repair schedules another callback, but Astronomy already has its boost.
+        for pillaged in [true, false] {
+            game.districts
+                .get_mut(district)
+                .unwrap()
+                .buildings
+                .set_pillaged(BuildingKind::Madrasa, pillaged);
+            reconcile_buildings(&mut game);
+            assert_dirty_matches_oracle(&rules, &mut game, actor, &[]);
+        }
+
+        // A city changes hands before the last neighboring Mountain disappears.
+        game.cities.get_mut(city).unwrap().owner = new_owner;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .cities
+            .retain(|&id| id != city);
+        game.players.get_mut(new_owner).unwrap().cities.push(city);
+        reconcile_buildings(&mut game);
+        assert_eq!(next_dirty_actor(&game, Some(actor)), Some(new_owner));
+        game.board.get_mut(mountain).unwrap().terrain = Terrain::Coast;
+        assert_dirty_matches_oracle(&rules, &mut game, actor, &[]);
+        assert_dirty_matches_oracle(&rules, &mut game, new_owner, &[]);
+
+        // A new session reads public edits to the terrain and replacement rules.
+        let mut loaded: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        loaded.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+        let set_replacement = |rules: &mut Ruleset, base| {
+            rules
+                .unique_content
+                .buildings
+                .get_mut(BuildingKind::Madrasa)
+                .unwrap()
+                .replaces = Some(base);
+        };
+        set_replacement(&mut rules, BuildingKind::Market);
+
+        track(&mut loaded);
+        let anchor = begin_standing_pass(&rules, &mut loaded);
+        assert!(anchor);
+        assert!(
+            TriggerPass::new(&rules)
+                .apply_standing(&mut loaded, new_owner, anchor)
+                .is_empty()
+        );
+
+        untrack(&mut loaded);
+        set_replacement(&mut rules, BuildingKind::University);
+        track(&mut loaded);
+        let anchor = begin_standing_pass(&rules, &mut loaded);
+        assert!(anchor);
+        let indexed = IndexedTriggers::new(&rules);
+        let result =
+            TriggerPass::indexed(&rules, &indexed).apply_standing(&mut loaded, new_owner, anchor);
+        assert_eq!(
+            result.iter().map(|boost| boost.key).collect::<Vec<_>>(),
+            [key]
         );
     }
 
