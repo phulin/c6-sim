@@ -1671,22 +1671,17 @@ pub(crate) fn apply_unit_fallout(rules: &Ruleset, game: &mut Game, id: UnitId) -
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     {
-        let expired: Vec<_> = game
+        let mut expired: Vec<_> = game
             .systems
             .air
             .fallout
             .iter()
             .filter_map(|(&plot, &until)| (until <= game.turn).then_some(plot))
-            .chain(
-                game.systems
-                    .environment
-                    .hazards
-                    .iter()
-                    .filter_map(|(&plot, hazard)| {
-                        (hazard.fallout_until == game.turn).then_some(plot)
-                    }),
-            )
             .collect();
+        game.systems
+            .environment
+            .hazards
+            .append_fallout_expirations(game.turn, &mut expired);
         for plot in expired {
             crate::resources::note_luxury_plot_change(game, plot);
         }

@@ -9,7 +9,7 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-/// Plot hazard metadata with sparse indexes for coastal floods, volcanoes and fires.
+/// Plot hazard metadata with sparse indexes for coastal floods, volcanoes, fires and fallout.
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(transparent)]
 pub struct HazardStore {
@@ -27,6 +27,9 @@ struct HazardIndexes {
     coastal_floods: BTreeSet<PlotId>,
     volcanoes: BTreeSet<PlotId>,
     fires: BTreeSet<PlotId>,
+    // Keep nonzero deadlines while they remain in the metadata, even after expiration.
+    fallout_deadlines: BTreeSet<(u32, PlotId)>,
+    fallout_by_plot: BTreeMap<PlotId, u32>,
     effects: Vec<PlotEffects>,
 }
 
@@ -75,6 +78,12 @@ impl HazardIndexes {
             if has_fire_deadline(hazard) {
                 indexes.fires.insert(plot);
             }
+            if hazard.fallout_until != 0 {
+                indexes
+                    .fallout_deadlines
+                    .insert((hazard.fallout_until, plot));
+                indexes.fallout_by_plot.insert(plot, hazard.fallout_until);
+            }
             indexes.set_effects(plot, PlotEffects::from_hazard(hazard));
         }
         indexes
@@ -88,10 +97,38 @@ impl HazardIndexes {
         );
         set_membership(&mut self.volcanoes, plot, hazard.is_some_and(is_volcano));
         set_membership(&mut self.fires, plot, hazard.is_some_and(has_fire_deadline));
+        let fallout_until = hazard.map_or(0, |hazard| hazard.fallout_until);
+        if fallout_until != 0 || !self.fallout_by_plot.is_empty() {
+            self.refresh_fallout(plot, fallout_until);
+        }
         self.set_effects(
             plot,
             hazard.map_or(PlotEffects::NONE, PlotEffects::from_hazard),
         );
+    }
+
+    fn refresh_fallout(&mut self, plot: PlotId, fallout_until: u32) {
+        match self.fallout_by_plot.entry(plot) {
+            btree_map::Entry::Occupied(mut indexed) => {
+                let previous = *indexed.get();
+                if previous == fallout_until {
+                    return;
+                }
+                self.fallout_deadlines.remove(&(previous, plot));
+                if fallout_until == 0 {
+                    indexed.remove();
+                    return;
+                }
+                indexed.insert(fallout_until);
+            }
+            btree_map::Entry::Vacant(indexed) => {
+                if fallout_until == 0 {
+                    return;
+                }
+                indexed.insert(fallout_until);
+            }
+        }
+        self.fallout_deadlines.insert((fallout_until, plot));
     }
 
     fn set_effects(&mut self, plot: PlotId, effects: PlotEffects) {
@@ -164,6 +201,17 @@ impl HazardStore {
     pub(super) fn fires(&mut self) -> &BTreeSet<PlotId> {
         self.refresh_indexes();
         &self.indexes.fires
+    }
+
+    /// Append plots with this deadline in ascending plot order.
+    pub(crate) fn append_fallout_expirations(&mut self, turn: u32, plots: &mut Vec<PlotId>) {
+        self.refresh_indexes();
+        plots.extend(
+            self.indexes
+                .fallout_deadlines
+                .range((turn, PlotId(0))..=(turn, PlotId(u32::MAX)))
+                .map(|&(_, plot)| plot),
+        );
     }
 
     fn refresh_indexes(&mut self) {
@@ -256,6 +304,74 @@ impl<'a> IntoIterator for &'a mut HazardStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expirations(hazards: &mut HazardStore, turn: u32) -> Vec<PlotId> {
+        let mut plots = Vec::new();
+        hazards.append_fallout_expirations(turn, &mut plots);
+        plots
+    }
+
+    #[test]
+    fn fallout_expirations_track_deadline_changes_and_removals() {
+        let earlier = PlotId(2);
+        let later = PlotId(10);
+        let mut hazards = HazardStore::default();
+        hazards.entry(later).or_default().fallout_until = 8;
+        hazards.entry(earlier).or_default().fallout_until = 8;
+        let mut plots = vec![PlotId(1), later];
+        hazards.append_fallout_expirations(8, &mut plots);
+        assert_eq!(plots, [PlotId(1), later, earlier, later]);
+        assert_eq!(expirations(&mut hazards, 8), [earlier, later]);
+        assert!(expirations(&mut hazards, 9).is_empty());
+        assert_eq!(expirations(&mut hazards, 8), [earlier, later]);
+        assert_eq!(hazards[&later].fallout_until, 8);
+
+        hazards.get_mut(&earlier).unwrap().fallout_until = 10;
+        hazards.remove(&earlier);
+        hazards.get_mut(&later).unwrap().fallout_until = 9;
+        hazards.insert(
+            later,
+            HazardMetadata {
+                fallout_until: 7,
+                ..HazardMetadata::default()
+            },
+        );
+        assert_eq!(expirations(&mut hazards, 7), [later]);
+        for turn in 8..=10 {
+            assert!(expirations(&mut hazards, turn).is_empty());
+        }
+        hazards.get_mut(&later).unwrap().fallout_until = 0;
+        assert!(expirations(&mut hazards, 7).is_empty());
+    }
+
+    #[test]
+    fn fallout_expirations_rebuild_for_bulk_edits_and_serialized_metadata() {
+        let unset = PlotId(1);
+        let expiring = PlotId(u32::MAX);
+        let mut hazards = HazardStore::from(BTreeMap::from([
+            (unset, HazardMetadata::default()),
+            (
+                expiring,
+                HazardMetadata {
+                    fallout_until: u32::MAX,
+                    ..HazardMetadata::default()
+                },
+            ),
+        ]));
+        assert_eq!(expirations(&mut hazards, u32::MAX), [expiring]);
+
+        for (&plot, hazard) in &mut hazards {
+            hazard.fallout_until = if plot == unset { 12 } else { 0 };
+        }
+        assert_eq!(expirations(&mut hazards, 12), [unset]);
+        assert!(expirations(&mut hazards, u32::MAX).is_empty());
+        let saved = serde_json::to_vec(&hazards).unwrap();
+        let mut restored: HazardStore = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(expirations(&mut restored, 12), [unset]);
+        assert_eq!(serde_json::to_vec(&restored).unwrap(), saved);
+        restored.clear();
+        assert!(expirations(&mut restored, 12).is_empty());
+    }
 
     #[test]
     fn live_effect_reads_see_entry_edits_and_bulk_rebuilds() {
