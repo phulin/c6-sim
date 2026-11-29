@@ -3041,6 +3041,16 @@ fn district_adjacency_with_modifiers(
     let pantheon = owned_by.and_then(|(_, player)| player.pantheon);
     let pantheon_modifiers =
         crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
+    let mut pantheon_modifiers = pantheon_modifiers.peekable();
+    // City Centers have no flat adjacency from stock civilization or wonder
+    // effects. Percent modifiers and neighboring districts require a base.
+    if kind == DistrictKind::CityCenter
+        && family == DistrictKind::CityCenter
+        && def.adjacency == Yields::ZERO
+        && pantheon_modifiers.peek().is_none()
+    {
+        return Yields::ZERO;
+    }
     let (sources, pantheon_yields) = district_adjacency::ordinary_adjacency(
         rules,
         game,
