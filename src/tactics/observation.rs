@@ -5,7 +5,7 @@ use crate::model::UnitKind;
 #[path = "attack_discovery.rs"]
 pub(super) mod attack_discovery;
 pub(crate) use attack_discovery::{
-    attack_availability, attack_options, attack_options_with_entities, attack_sight,
+    attack_availability, attack_options, attack_sight, visit_confirmed_attacks,
 };
 /// A concealment ability; attack-reveal duration belongs to core unit state.
 pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
@@ -105,6 +105,65 @@ mod tests {
             .into_iter()
             .map(|choice| choice.target)
             .collect()
+    }
+
+    #[test]
+    fn confirmed_attacks_keep_public_target_order_and_report_the_melee_defender() {
+        use crate::{
+            action_space::{ActionFamily, Availability},
+            engine::{AttackMode, AttackTarget},
+        };
+
+        let (rules, mut game) = fixture();
+        let attacker = place(&mut game, ACTOR, UnitKind::Warrior, PlotId(0), false);
+        place(&mut game, RIVAL, UnitKind::Slinger, PlotId(1), false);
+        let defender = place(&mut game, RIVAL, UnitKind::Warrior, PlotId(1), false);
+        game.units.get_mut(defender).unwrap().hp = 77;
+        place(&mut game, RIVAL, UnitKind::Warrior, PlotId(7), false);
+        refresh_visibility(&rules, &mut game);
+
+        let published = attack_options(&rules, &game, ACTOR, attacker)
+            .into_iter()
+            .filter(|family| !matches!(family.availability, Availability::Unconfirmed { .. }))
+            .flat_map(|family| match family.choices {
+                ActionFamily::Attack(attack) => attack
+                    .targets
+                    .into_iter()
+                    .map(move |target| (attack.mode, target)),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        let mut confirmed = Vec::new();
+        let entities = game.systems.entity_knowledge.for_player(ACTOR).unwrap();
+        visit_confirmed_attacks(
+            &rules,
+            &game,
+            ACTOR,
+            attacker,
+            entities,
+            |mode, target, defender| {
+                assert_eq!(defender.owner, RIVAL);
+                assert!(!defender.city);
+                confirmed.push(((mode, target), defender.hp));
+            },
+        );
+        assert_eq!(
+            published,
+            confirmed
+                .iter()
+                .map(|(target, _)| *target)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            confirmed,
+            [
+                ((AttackMode::Melee, AttackTarget::Plot(PlotId(1))), Some(77)),
+                (
+                    (AttackMode::Melee, AttackTarget::Plot(PlotId(7))),
+                    Some(100)
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -1132,7 +1132,7 @@ mod engineer_scopes;
 pub(crate) mod local_actions;
 mod observation;
 pub(crate) use observation::{
-    attack_availability, attack_options, attack_options_with_entities, attack_sight,
+    attack_availability, attack_options, attack_sight, visit_confirmed_attacks,
 };
 pub use observation::{concealed, reveals_concealed};
 mod cities;
@@ -1623,6 +1623,88 @@ pub(crate) fn prepare_formation(
         .ok_or_else(|| "tactical prerequisites unmet".into())
 }
 
+#[derive(Clone, Copy)]
+struct FormationCivics {
+    corps: Option<Formation>,
+    army: Option<Formation>,
+}
+
+impl FormationCivics {
+    fn new(rules: &Ruleset, player: &Player, domain: Domain) -> Self {
+        let unlocked = |rank: Formation| {
+            let civic = crate::civilization::complete::formation_civic(
+                rules,
+                player,
+                domain == Domain::Sea,
+                rank.size(),
+            );
+            player.civics.contains(&civic).then_some(rank)
+        };
+        Self {
+            corps: unlocked(Formation::CorpsOrFleet),
+            army: unlocked(Formation::ArmyOrArmada),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FormationSource {
+    kind: UnitKind,
+    domain: Domain,
+    single_peer: Option<Formation>,
+    corps_peer: Option<Formation>,
+}
+
+impl FormationSource {
+    fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        id: UnitId,
+        unit: &Unit,
+        civics: impl FnOnce(Domain) -> FormationCivics,
+    ) -> Option<Self> {
+        let definition = rules.units.get(unit.kind)?;
+        let domain = definition.domain;
+        if unit.movement.is_empty()
+            || !military(rules, unit)
+            || domain == Domain::Air
+            || matches!(
+                definition.class,
+                UnitClass::GiantDeathRobot | UnitClass::NavalCarrier
+            )
+            || player.kind == PlayerKind::CityState
+            || crate::diplomacy::is_levied_unit(game, id)
+        {
+            return None;
+        }
+        let civics = civics(domain);
+        let (single_peer, corps_peer) = match formation(game, id) {
+            1 => (civics.corps, civics.army),
+            2 => (civics.army, None),
+            _ => return None,
+        };
+        (single_peer.is_some() || corps_peer.is_some()).then_some(Self {
+            kind: unit.kind,
+            domain,
+            single_peer,
+            corps_peer,
+        })
+    }
+
+    fn rank(&self, game: &Game, peer: UnitId, unit: &Unit) -> Option<Formation> {
+        if unit.kind != self.kind {
+            return None;
+        }
+        let rank = match formation(game, peer) {
+            1 => self.single_peer,
+            2 => self.corps_peer,
+            _ => None,
+        }?;
+        (!crate::diplomacy::is_levied_unit(game, peer)).then_some(rank)
+    }
+}
+
 impl FormationPlan {
     fn prepare(
         rules: &Ruleset,
@@ -1635,43 +1717,18 @@ impl FormationPlan {
         let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
         let first = own(survivor)?;
         let second = own(consumed)?;
-        let definition = rules.units.get(first.kind)?;
-        let domain = definition.domain;
-
-        if survivor == consumed
-            || first.movement.is_empty()
-            || first.kind != second.kind
-            || !military(rules, first)
-            || domain == Domain::Air
-            || definition.class == UnitClass::GiantDeathRobot
-            || definition.class == UnitClass::NavalCarrier
-            || player.kind == PlayerKind::CityState
-            || crate::diplomacy::is_levied_unit(game, survivor)
-            || crate::diplomacy::is_levied_unit(game, consumed)
-            || game
-                .board
-                .distance(first.plot, second.plot)
-                .is_none_or(|d| d > 1 || d == 0)
-        {
+        let source = FormationSource::prepare(rules, game, player, survivor, first, |domain| {
+            FormationCivics::new(rules, player, domain)
+        })?;
+        if survivor == consumed || game.board.distance(first.plot, second.plot) != Some(1) {
             return None;
         }
-        let rank = match (formation(game, survivor), formation(game, consumed)) {
-            (1, 1) => Formation::CorpsOrFleet,
-            (1, 2) | (2, 1) => Formation::ArmyOrArmada,
-            _ => return None,
-        };
-        let civic = crate::civilization::complete::formation_civic(
-            rules,
-            player,
-            domain == Domain::Sea,
-            rank.size(),
-        );
-        player.civics.contains(&civic).then_some(Self {
+        Some(Self {
             actor,
             survivor,
             consumed,
-            rank,
-            domain,
+            rank: source.rank(game, consumed, second)?,
+            domain: source.domain,
         })
     }
 

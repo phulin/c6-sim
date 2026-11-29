@@ -1,6 +1,5 @@
 use crate::{
     MovementPoints,
-    action_space::{ActionFamily, Availability},
     engine::{AttackTarget, Command},
     hex::{Board, Hex, visit_plot_rings},
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -626,54 +625,31 @@ fn nearby_attacks(rules: &Ruleset, game: &Game, attacker: UnitId) -> Vec<(i32, C
     let Ok(view) = PlayerView::new(rules, game) else {
         return Vec::new();
     };
-    let facts = view.npc_policy_facts();
     let mut commands = Vec::new();
-    for family in view.npc_attack_options(attacker) {
-        if matches!(family.availability, Availability::Unconfirmed { .. }) {
-            continue;
+    view.visit_npc_confirmed_attacks(attacker, |mode, target, defender| {
+        if defender.city || !view.npc_disclosed_owner(defender.owner) {
+            return;
         }
-        let ActionFamily::Attack(attack) = family.choices else {
-            continue;
+        let plot = match target {
+            AttackTarget::Plot(plot) => Some(plot),
+            AttackTarget::Unit(id) => game.units.get(id).map(|unit| unit.plot),
+            AttackTarget::District(id) => game.districts.get(id).map(|district| district.plot),
+            AttackTarget::City(_) => return,
         };
-        let mode = attack.mode;
-        for target in attack.targets {
-            if !view.npc_attack_owner_disclosed(Some((attacker, mode)), target)
-                || facts.attacks_city(attacker, mode, target)
-            {
-                continue;
-            }
-            let (plot, hp) = match target {
-                AttackTarget::Plot(plot) => (
-                    Some(plot),
-                    facts
-                        .plot_defender(attacker, mode, plot)
-                        .and_then(|target| target.hp),
-                ),
-                AttackTarget::Unit(id) => (
-                    game.units.get(id).map(|unit| unit.plot),
-                    facts.attack_target_hp(target),
-                ),
-                AttackTarget::District(id) => (
-                    game.districts.get(id).map(|district| district.plot),
-                    facts.attack_target_hp(target),
-                ),
-                AttackTarget::City(_) => continue,
-            };
-            if plot
-                .and_then(|plot| game.board.distance(unit.plot, plot))
-                .is_some_and(|distance| distance <= radius)
-            {
-                commands.push((
-                    hp.unwrap_or(200),
-                    Command::Attack {
-                        attacker,
-                        mode,
-                        target,
-                    },
-                ));
-            }
+        if plot
+            .and_then(|plot| game.board.distance(unit.plot, plot))
+            .is_some_and(|distance| distance <= radius)
+        {
+            commands.push((
+                defender.hp.unwrap_or(200),
+                Command::Attack {
+                    attacker,
+                    mode,
+                    target,
+                },
+            ));
         }
-    }
+    });
     commands.sort_by_key(|(hp, _)| *hp);
     commands
 }

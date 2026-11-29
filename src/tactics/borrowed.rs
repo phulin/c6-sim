@@ -8,12 +8,24 @@ use crate::{
     visibility::{self, intelligence::PlayerEntityKnowledge},
 };
 
+use std::cell::OnceCell;
+
 pub(crate) struct Orders<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
     player: &'a Player,
     sightings: Option<&'a PlayerEntityKnowledge>,
+    roster: Option<&'a [(UnitId, &'a Unit)]>,
+    land_formation: OnceCell<FormationCivics>,
+    naval_formation: OnceCell<FormationCivics>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct UnitOptionGroups {
+    pub(crate) known: bool,
+    pub(crate) paradrop: bool,
+    pub(crate) conditional: bool,
 }
 
 #[derive(Default)]
@@ -79,7 +91,16 @@ impl<'a> Orders<'a> {
             sightings: published
                 .then(|| game.systems.entity_knowledge.for_player(actor))
                 .flatten(),
+            roster: None,
+            land_formation: OnceCell::new(),
+            naval_formation: OnceCell::new(),
         }
+    }
+
+    /// The NPC already has the complete owned roster in unit ID order.
+    pub(crate) fn with_roster(mut self, roster: &'a [(UnitId, &'a Unit)]) -> Self {
+        self.roster = Some(roster);
+        self
     }
 
     /// Owned scopes which may have a tactical order at this decision.
@@ -102,7 +123,11 @@ impl<'a> Orders<'a> {
         let Some(def) = self.rules.units.get(unit.kind) else {
             return false;
         };
-        if is_escorted(self.game, id) || self.owned_peers_at(unit.plot, id).next().is_some() {
+        if is_escorted(self.game, id)
+            || self
+                .owned_occupants_at(unit.plot, id)
+                .any(|(peer, _)| self.peer_count(peer) > 0)
+        {
             return true;
         }
         if unit.movement.is_empty() {
@@ -133,6 +158,17 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn options(&self, id: UnitId) -> UnitOptions {
+        self.options_for(
+            id,
+            UnitOptionGroups {
+                known: true,
+                paradrop: true,
+                conditional: true,
+            },
+        )
+    }
+
+    pub(crate) fn options_for(&self, id: UnitId, groups: UnitOptionGroups) -> UnitOptions {
         let mut options = UnitOptions::default();
         let Some(unit) = self.owned(id) else {
             return options;
@@ -140,40 +176,48 @@ impl<'a> Orders<'a> {
         if !self.rules.units.contains_key(unit.kind) {
             return options;
         }
-        self.escort_options(id, unit, &mut options.known);
-        options.escort_count = options.known.len();
-        if unit.movement.is_empty() {
-            self.stock_coastal(id, unit.plot, &mut options);
-            return options;
+        if groups.known {
+            self.escort_options(id, unit, &mut options.known);
+            options.escort_count = options.known.len();
         }
-        options.paradrop = paradrop::borrowed_options(
-            self.rules,
-            self.game,
-            self.actor,
-            self.player,
-            self.sightings,
-            id,
-            unit,
-        );
-        self.infrastructure(id, unit, &mut options);
-        options.before_capture.extend(
-            self.engineer_orders(id, unit)
-                .into_iter()
-                .map(|work| Command::Engineer { unit: id, work }),
-        );
-        self.formation_options(id, unit, &mut options.known);
-        {
-            self.stock_coastal(id, unit.plot, &mut options);
+        if !unit.movement.is_empty() {
+            if groups.paradrop {
+                options.paradrop = paradrop::borrowed_options(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    self.player,
+                    self.sightings,
+                    id,
+                    unit,
+                );
+            }
+            if groups.known {
+                self.infrastructure(id, unit, &mut options.known);
+                self.formation_options(id, unit, &mut options.known);
+            }
+            if groups.conditional {
+                options.before_capture.extend(
+                    self.engineer_orders(id, unit)
+                        .into_iter()
+                        .map(|work| Command::Engineer { unit: id, work }),
+                );
+            }
         }
-        options.after_capture.extend(
-            self.jump_targets(id, unit)
-                .into_iter()
-                .map(|to| Command::Jump { unit: id, to }),
-        );
-        if let Some(route) = self.plunder_contacts(unit).next() {
-            options
-                .after_capture
-                .push(Command::PlunderTradeRoute { unit: id, route });
+        if groups.known || groups.conditional {
+            self.stock_coastal(id, unit.plot, groups, &mut options);
+        }
+        if groups.conditional && !unit.movement.is_empty() {
+            options.after_capture.extend(
+                self.jump_targets(id, unit)
+                    .into_iter()
+                    .map(|to| Command::Jump { unit: id, to }),
+            );
+            if let Some(route) = self.plunder_contacts(unit).next() {
+                options
+                    .after_capture
+                    .push(Command::PlunderTradeRoute { unit: id, route });
+            }
         }
         options
     }
@@ -255,25 +299,34 @@ impl<'a> Orders<'a> {
         if is_escorted(self.game, id) {
             out.push(Command::UnlinkEscort { unit: id });
         }
-        out.extend(
-            self.owned_peers_at(unit.plot, id)
-                .filter_map(|peer| self.escort_link(id, peer)),
-        );
+        for (peer, _) in self.owned_occupants_at(unit.plot, id) {
+            if let Some(order) = self.escort_link(id, peer) {
+                out.extend(std::iter::repeat_n(order, self.peer_count(peer)));
+            }
+        }
     }
 
-    fn owned_peers_at(&self, plot: PlotId, id: UnitId) -> impl Iterator<Item = UnitId> + '_ {
+    fn owned_occupants_at(
+        &self,
+        plot: PlotId,
+        id: UnitId,
+    ) -> impl Iterator<Item = (UnitId, &Unit)> {
         self.game
             .units
             .units_at(plot)
             .filter(move |&(peer, unit)| peer != id && unit.owner == self.actor && unit.hp > 0)
-            .flat_map(move |(peer, _)| {
-                // The plot index orders IDs. Authored rosters can omit or repeat them.
-                self.player
-                    .units
-                    .iter()
-                    .copied()
-                    .filter(move |&listed| listed == peer)
-            })
+    }
+
+    fn peer_count(&self, peer: UnitId) -> usize {
+        // Authoring can omit roster members or list them more than once.
+        if let Some(roster) = self.roster {
+            let first = roster.partition_point(|&(id, _)| id < peer);
+            return roster[first..]
+                .iter()
+                .take_while(|&&(id, _)| id == peer)
+                .count();
+        }
+        self.player.units.iter().filter(|&&id| id == peer).count()
     }
 
     fn escort_link(&self, id: UnitId, peer: UnitId) -> Option<Command> {
@@ -311,13 +364,30 @@ impl<'a> Orders<'a> {
     }
 
     fn formation_peers(&self, id: UnitId, unit: &Unit) -> impl Iterator<Item = UnitId> + '_ {
-        let plot = unit.plot;
-        (self.player.kind != PlayerKind::CityState)
-            .then(|| self.game.board.neighbors(plot))
-            .into_iter()
-            .flatten()
-            .flat_map(move |plot| self.owned_peers_at(plot, id))
-            .filter(move |&peer| self.can_form(id, peer))
+        let source =
+            FormationSource::prepare(self.rules, self.game, self.player, id, unit, |domain| {
+                let cache = if domain == Domain::Sea {
+                    &self.naval_formation
+                } else {
+                    &self.land_formation
+                };
+                *cache.get_or_init(|| FormationCivics::new(self.rules, self.player, domain))
+            });
+        let from = unit.plot;
+        source.into_iter().flat_map(move |source| {
+            self.game
+                .board
+                .neighbors(from)
+                .into_iter()
+                .flat_map(move |plot| {
+                    self.owned_occupants_at(plot, id)
+                        .filter(move |&(peer, other)| {
+                            source.rank(self.game, peer, other).is_some()
+                                && self.game.board.distance(from, other.plot) == Some(1)
+                        })
+                        .flat_map(move |(peer, _)| std::iter::repeat_n(peer, self.peer_count(peer)))
+                })
+        })
     }
 
     fn can_form(&self, id: UnitId, peer: UnitId) -> bool {
@@ -565,16 +635,16 @@ impl<'a> Orders<'a> {
         route.into_iter().chain(ordinary)
     }
 
-    fn infrastructure(&self, id: UnitId, unit: &Unit, options: &mut UnitOptions) {
+    fn infrastructure(&self, id: UnitId, unit: &Unit, out: &mut Vec<Command>) {
         let Some(tile) = self.tile(unit.plot) else {
             return;
         };
         for target in [PillageTarget::Improvement, PillageTarget::Route] {
             if self.repair_allowed(unit, tile, &target) {
-                options.known.push(Command::Repair { unit: id, target });
+                out.push(Command::Repair { unit: id, target });
             }
         }
-        options.known.extend(
+        out.extend(
             self.direct_targets(id, unit, tile)
                 .map(|target| Command::Pillage { unit: id, target }),
         );
@@ -615,7 +685,13 @@ impl<'a> Orders<'a> {
         })
     }
 
-    fn stock_coastal(&self, unit: UnitId, source: PlotId, options: &mut UnitOptions) {
+    fn stock_coastal(
+        &self,
+        unit: UnitId,
+        source: PlotId,
+        groups: UnitOptionGroups,
+        options: &mut UnitOptions,
+    ) {
         let Some(raid) = self.stock_raid(unit) else {
             return;
         };
@@ -624,8 +700,14 @@ impl<'a> Orders<'a> {
                 continue;
             };
             let orders = if matches!(target, PillageTarget::District | PillageTarget::Building(_)) {
+                if !groups.known {
+                    continue;
+                }
                 &mut options.known
             } else {
+                if !groups.conditional {
+                    continue;
+                }
                 &mut options.after_capture
             };
             orders.push(Command::CoastalRaid { unit, plot, target });
@@ -772,38 +854,103 @@ mod tests {
     use super::*;
 
     #[test]
-    fn indexed_peers_preserve_roster_membership_and_id_order() {
+    fn indexed_formation_peers_preserve_roster_membership_and_id_order() {
+        use crate::{research::membership::CivicId, rules::LeaderKind};
+
         let rules = Ruleset::stock();
         let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
         game.units = Default::default();
         let actor = PlayerId(0);
         let plot = PlotId(0);
-        let mut place = |owner, hp| {
+        let neighbors = game.board.neighbors(plot);
+        let peer_plot = neighbors[0];
+        let other_peer_plot = neighbors[1];
+        let mut place = |owner, kind, plot, hp| {
             game.units.insert(Unit {
                 owner,
+                kind,
                 plot,
                 hp,
+                movement: crate::MovementPoints::ONE,
                 ..Default::default()
             })
         };
-        let active = place(actor, 100);
-        let first = place(actor, 100);
-        let second = place(actor, 100);
-        let _omitted = place(actor, 100);
-        let dead = place(actor, 0);
-        let foreign = place(PlayerId(1), 100);
+        let active = place(actor, UnitKind::Warrior, plot, 100);
+        let first = place(actor, UnitKind::Warrior, other_peer_plot, 100);
+        let second = place(actor, UnitKind::Warrior, peer_plot, 100);
+        let _omitted = place(actor, UnitKind::Warrior, peer_plot, 100);
+        let dead = place(actor, UnitKind::Warrior, peer_plot, 0);
+        let foreign = place(PlayerId(1), UnitKind::Warrior, peer_plot, 100);
+        let archer = place(actor, UnitKind::Archer, peer_plot, 100);
+
         let player = game.players.get_mut(actor).unwrap();
-        player.units = vec![second, dead, active, foreign, first, second];
-        let orders = Orders::new(
-            &rules,
-            &game,
-            actor,
-            game.players.get(actor).unwrap(),
-            false,
-        );
+        player.units = vec![second, dead, active, foreign, first, second, archer];
+        player.leader = Some(LeaderKind::Shaka);
+
+        let formation_orders = |game: &Game| {
+            let player = game.players.get(actor).unwrap();
+            let mut roster = player
+                .units
+                .iter()
+                .filter_map(|&id| {
+                    game.units
+                        .get(id)
+                        .filter(|u| u.owner == actor)
+                        .map(|u| (id, u))
+                })
+                .collect::<Vec<_>>();
+            roster.sort_unstable_by_key(|&(id, _)| id);
+            let orders = Orders::new(&rules, game, actor, player, false);
+            let all = orders
+                .options(active)
+                .known
+                .into_iter()
+                .filter(|order| matches!(order, Command::FormFormation { .. }))
+                .collect::<Vec<_>>();
+            let groups = UnitOptionGroups {
+                known: true,
+                paradrop: false,
+                conditional: false,
+            };
+            let indexed = orders
+                .with_roster(&roster)
+                .options_for(active, groups)
+                .known
+                .into_iter()
+                .filter(|order| matches!(order, Command::FormFormation { .. }))
+                .collect::<Vec<_>>();
+            assert_eq!(all, indexed);
+            indexed
+        };
+
+        assert!(formation_orders(&game).is_empty());
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert(CivicId::Mercenaries);
+        let form = |other| Command::FormFormation {
+            unit: active,
+            other,
+        };
         assert_eq!(
-            orders.owned_peers_at(plot, active).collect::<Vec<_>>(),
-            [first, second, second],
+            formation_orders(&game),
+            [form(first), form(second), form(second)]
         );
+        assert!(prepare_formation(&rules, &game, actor, active, first).is_ok());
+
+        set_formation(&rules, &mut game, second, 2);
+        assert_eq!(formation_orders(&game), [form(first)]);
+        assert!(prepare_formation(&rules, &game, actor, active, second).is_err());
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert(CivicId::Nationalism);
+        assert_eq!(
+            formation_orders(&game),
+            [form(first), form(second), form(second)]
+        );
+        assert!(prepare_formation(&rules, &game, actor, active, second).is_ok());
     }
 }

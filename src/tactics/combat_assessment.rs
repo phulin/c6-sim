@@ -26,6 +26,7 @@ pub(super) struct Disclosed<'a> {
     player: &'a Player,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum CurrentTarget<'a> {
     Unit(&'a PublicUnit),
     City(&'a PublicCity),
@@ -1377,19 +1378,32 @@ pub(crate) fn disclosed_plot_defender(
         .ok()?
         .borrowed_attack(AttackTarget::Plot(plot))
         .ok()?;
-    let (owner, hp, city) = match target {
-        ResolvedAttackTarget::Physical(target) => match disclosed.current(target)? {
+    disclosed.resolved_defender(target)
+}
+
+impl Disclosed<'_> {
+    pub(super) fn current_defender(self, target: CurrentTarget<'_>) -> DisclosedPlotDefender {
+        let (owner, hp, city) = match target {
             CurrentTarget::Unit(unit) => (unit.owner, Some(unit.hp), false),
             CurrentTarget::City(city) => (city.owner, Some(city.hp), true),
-            CurrentTarget::District(id, site) => {
-                (site.owner, disclosed.district_hp(id, site), false)
+            CurrentTarget::District(id, site) => (site.owner, self.district_hp(id, site), false),
+        };
+        DisclosedPlotDefender { owner, hp, city }
+    }
+
+    pub(super) fn resolved_defender(
+        self,
+        target: ResolvedAttackTarget,
+    ) -> Option<DisclosedPlotDefender> {
+        match target {
+            ResolvedAttackTarget::Physical(target) => {
+                Some(self.current_defender(self.current(target)?))
             }
-        },
-        ResolvedAttackTarget::GreatPerson(index, _) => (
-            visible_melee_person_owner(game, actor, index, plot)?,
-            None,
-            false,
-        ),
-    };
-    Some(DisclosedPlotDefender { owner, hp, city })
+            ResolvedAttackTarget::GreatPerson(index, plot) => Some(DisclosedPlotDefender {
+                owner: visible_melee_person_owner(self.game, self.actor, index, plot)?,
+                hp: None,
+                city: false,
+            }),
+        }
+    }
 }

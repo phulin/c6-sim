@@ -468,14 +468,23 @@ impl PlayerView<'_> {
         )
     }
 
-    pub(crate) fn npc_attack_options(&self, attacker: UnitId) -> Vec<Family> {
-        crate::tactics::attack_options_with_entities(
+    pub(crate) fn visit_npc_confirmed_attacks(
+        &self,
+        attacker: UnitId,
+        visit: impl FnMut(
+            AttackMode,
+            AttackTarget,
+            crate::tactics::combat_assessment::DisclosedPlotDefender,
+        ),
+    ) {
+        crate::tactics::visit_confirmed_attacks(
             self.rules,
             self.game,
             self.actor,
             attacker,
             self.npc_sightings(),
-        )
+            visit,
+        );
     }
 
     pub(crate) fn npc_strike_options(&self, site: FortifiedSiteId) -> Vec<TacticalTarget> {
@@ -511,25 +520,11 @@ impl PlayerView<'_> {
             })
     }
 
-    pub(crate) fn npc_attack_owner_disclosed(
-        &self,
-        attack: Option<(UnitId, AttackMode)>,
-        target: AttackTarget,
-    ) -> bool {
-        let known = self.npc_sightings();
-        let owner = match target {
-            AttackTarget::Unit(id) => known.units.current(id).map(|unit| unit.owner),
-            AttackTarget::City(id) => known.cities.current(id).map(|city| city.owner),
-            AttackTarget::District(id) => {
-                known.districts.current(id).map(|district| district.owner)
-            }
-            AttackTarget::Plot(plot) => attack.and_then(|(attacker, mode)| {
-                self.npc_policy_facts()
-                    .plot_defender(attacker, mode, plot)
-                    .map(|defender| defender.owner)
-            }),
-        };
-        owner.is_some_and(|owner| self.npc_disclosed_owner(owner))
+    pub(crate) fn npc_attack_unit_owner_disclosed(&self, unit: UnitId) -> bool {
+        self.npc_sightings()
+            .units
+            .current(unit)
+            .is_some_and(|unit| self.npc_disclosed_owner(unit.owner))
     }
 
     // Tactical choices disclose access through visible borders and
