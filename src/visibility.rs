@@ -11,7 +11,7 @@ use crate::{
     geography::{self, GroundSight, river_names, terrain_territories},
     ids::*,
     model::{bookkeeping::PlotBitmap, *},
-    rules::compiled_resources::{HiddenResources, ResourceRevealRequirements},
+    rules::compiled_resources::ResourceRevealRequirements,
     space_race::SpaceRacePhase,
     tactics::PromotionId,
 };
@@ -143,7 +143,6 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     }
 
     let requirements = ResourceRevealRequirements::new(rules);
-    let mut hidden_resources = HiddenResources::default();
     for actor in observers {
         let player = game.players.get(actor).unwrap();
         let newly_discovered: Vec<_> = observed.difference(&player.discovered).copied().collect();
@@ -156,7 +155,8 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
             .get(&actor);
         let player = game.players.get_mut(actor).unwrap();
         player.discovered.extend(newly_discovered);
-        requirements.collect_hidden(player, revealed_resources, &mut hidden_resources);
+        let grants = revealed_resources.into_iter().flatten().copied().collect();
+        let hidden_resources = requirements.hidden(&player.technologies, grants);
         publish_observed_plots(
             &game.board,
             &observed,
@@ -1482,20 +1482,21 @@ fn refresh(
             && !newly_discovered.is_empty()
             && observed != &*observer.visible
             && completes_circumnavigation(game, id, &newly_discovered);
-        let mut hidden = HiddenResources::default();
-        let hidden_resources =
-            if let Some(hidden) = world_changes.and_then(|_| observer_history.resources.get(&id)) {
-                hidden
-            } else {
+        let hidden_resources = world_changes
+            .and_then(|_| observer_history.hidden_resources(id))
+            .unwrap_or_else(|| {
                 let grants = game
                     .systems
                     .culture
                     .people_effects
                     .revealed_resources
-                    .get(&id);
-                requirements.collect_hidden(observer, grants, &mut hidden);
-                &hidden
-            };
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+                requirements.hidden(&observer.technologies, grants)
+            });
         let reveal_changed = observer_work.resources_changed;
         if targeted && let Some(changes) = plot_changes {
             visible_observers
@@ -3180,6 +3181,8 @@ mod tests {
 
     #[test]
     fn targeted_publication_visits_only_observers_with_work() {
+        use crate::research::membership::TechnologyId;
+
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         let (actor, rival, third) = (PlayerId(0), PlayerId(1), PlayerId(2));
@@ -3204,6 +3207,31 @@ mod tests {
         check(&mut game, &[]);
         game.board.get_mut(rival_plot).unwrap().road = crate::RouteTier::Ancient;
         check(&mut game, &[rival]);
+        let requirement = rules.resources[ResourceKind::Iron]
+            .reveal_technology
+            .unwrap();
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert(TechnologyId::Writing);
+        check(&mut game, &[]);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert(requirement);
+        check(&mut game, &[actor]);
+        assert_eq!(
+            game.players.get(actor).unwrap().known_plots[&mine].resource,
+            Some(ResourceKind::Iron)
+        );
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .remove(&requirement);
+        check(&mut game, &[actor]);
         // Disclosure can change with unchanged tiles, visibility, and ownership.
         game.systems
             .culture

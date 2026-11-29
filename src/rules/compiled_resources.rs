@@ -3,11 +3,7 @@ use super::{
     ResourceClass, ResourceDef, Ruleset,
     stock_kinds::{KindMap, stock_kind},
 };
-use crate::{
-    model::Player,
-    research::membership::{ResearchMembership, TechnologyId},
-};
-use std::collections::BTreeSet;
+use crate::research::membership::{ResearchMembership, TechnologyId};
 
 stock_kind!(
     /// A stock map deposit or resource balance.
@@ -122,22 +118,33 @@ impl CompiledResources {
 }
 
 /// Resource reveal requirements for the immutable rules of a publication session.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct ResourceRevealRequirements {
     requirements: Vec<(ResourceKind, TechnologyId)>,
 }
 
-#[derive(PartialEq, Eq)]
-pub(crate) struct HiddenResources([bool; ResourceKind::ALL.len()]);
+/// A set of typed resources used to decide what a plot can disclose.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ResourceMask(u64);
 
-impl Default for HiddenResources {
-    fn default() -> Self {
-        Self([false; ResourceKind::ALL.len()])
+impl ResourceMask {
+    fn bit(kind: ResourceKind) -> u64 {
+        const { assert!(ResourceKind::ALL.len() <= u64::BITS as usize) };
+        1 << kind.index()
+    }
+
+    pub(crate) fn contains(self, kind: ResourceKind) -> bool {
+        self.0 & Self::bit(kind) != 0
     }
 }
 
-impl HiddenResources {
-    pub(crate) fn contains(&self, kind: ResourceKind) -> bool {
-        self.0[kind.index()]
+impl FromIterator<ResourceKind> for ResourceMask {
+    fn from_iter<T: IntoIterator<Item = ResourceKind>>(resources: T) -> Self {
+        let mut mask = Self::default();
+        for kind in resources {
+            mask.0 |= Self::bit(kind);
+        }
+        mask
     }
 }
 
@@ -151,17 +158,18 @@ impl ResourceRevealRequirements {
         Self { requirements }
     }
 
-    pub(crate) fn collect_hidden(
+    pub(crate) fn hidden(
         &self,
-        player: &Player,
-        grants: Option<&BTreeSet<ResourceKind>>,
-        hidden: &mut HiddenResources,
-    ) {
-        hidden.0.fill(false);
-        for &(kind, requirement) in &self.requirements {
-            hidden.0[kind.index()] = !player.technologies.contains(&requirement)
-                && !grants.is_some_and(|grants| grants.contains(&kind));
-        }
+        technologies: &ResearchMembership<TechnologyId>,
+        grants: ResourceMask,
+    ) -> ResourceMask {
+        self.requirements
+            .iter()
+            .filter(|(kind, requirement)| {
+                !technologies.contains(requirement) && !grants.contains(*kind)
+            })
+            .map(|&(kind, _)| kind)
+            .collect()
     }
 }
 
@@ -216,15 +224,14 @@ mod tests {
         );
         let requirements = ResourceRevealRequirements::new(&edited);
         let check = |game: &Game| {
-            let mut hidden = HiddenResources::default();
             let player = game.players.get(actor).unwrap();
-            requirements.collect_hidden(player, None, &mut hidden);
+            let hidden = requirements.hidden(&player.technologies, ResourceMask::default());
             assert!(hidden.contains(ResourceKind::Iron));
             assert!(!hidden.contains(ResourceKind::Wheat));
             assert!(!hidden.contains(ResourceKind::Coal));
 
-            let grants = BTreeSet::from([ResourceKind::Iron]);
-            requirements.collect_hidden(player, Some(&grants), &mut hidden);
+            let grants = [ResourceKind::Iron].into_iter().collect();
+            let hidden = requirements.hidden(&player.technologies, grants);
             assert!(!hidden.contains(ResourceKind::Iron));
         };
         check(&game);
