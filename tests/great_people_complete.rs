@@ -1618,6 +1618,113 @@ fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
 }
 
 #[test]
+fn reconciliation_tracks_mausoleum_ownership_and_cleans_up_spent_engineers() {
+    use c6_sim::culture::{ChargeGrantSource::Mausoleum, ChargeGrantState, PersonLocation};
+
+    let (rules, mut game, city) = fixture();
+    let wonder = WonderKind::MausoleumAtHalicarnassus;
+    let recipient = PlayerId(1);
+    let plot = PlotId(65);
+    let new_owner = person(&mut game, "filippo_brunelleschi", plot);
+    let old_owner = person(&mut game, "isidore_of_miletus", plot);
+    let held = person(&mut game, "james_of_st_george", plot);
+    let scientist = person(&mut game, "euclid", plot);
+    game.systems.culture.people[new_owner as usize].owner = recipient;
+    game.systems.culture.people[held as usize].location = PersonLocation::Unplaced;
+    let movement = c6_sim::MovementPoints::from_whole(4);
+    culture::move_person_to(&mut game, old_owner, plot, movement);
+    let effects = &mut game.systems.culture.people_effects;
+    effects.person_movement_start.insert(old_owner, movement);
+    effects.person_damage.insert(old_owner, 25);
+    effects
+        .person_waiting
+        .insert(old_owner, culture::PersonWaiting::Hold);
+
+    let person_state = |game: &Game, id: u32| {
+        let person = &game.systems.culture.people[id as usize];
+        (
+            person.charges,
+            person.charge_grants.get(&Mausoleum).copied(),
+        )
+    };
+    let original = [new_owner, old_owner, held, scientist].map(|id| person_state(&game, id).0);
+    game.world.wonders.insert(wonder, city);
+    culture::reconcile_people(&rules, &mut game);
+    assert_eq!(person_state(&game, new_owner), (original[0], None));
+    assert_eq!(
+        person_state(&game, old_owner),
+        (original[1] + 1, Some(ChargeGrantState::Active))
+    );
+    assert_eq!(
+        person_state(&game, held),
+        (original[2] + 1, Some(ChargeGrantState::Active))
+    );
+    assert_eq!(person_state(&game, scientist), (original[3], None));
+
+    game.systems.culture.people[old_owner as usize].charges = 1;
+    c6_sim::engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
+    let mut game: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+    let rng = game.rng.clone();
+    culture::reconcile_people(&rules, &mut game);
+    assert_eq!(
+        person_state(&game, old_owner),
+        (0, Some(ChargeGrantState::Revoked))
+    );
+    assert_eq!(
+        game.systems.culture.people[old_owner as usize].location,
+        PersonLocation::Retired
+    );
+    assert_eq!(
+        person_state(&game, held),
+        (original[2], Some(ChargeGrantState::Revoked))
+    );
+    assert_eq!(
+        game.systems.culture.people[held as usize].location,
+        PersonLocation::Unplaced
+    );
+    assert_eq!(
+        person_state(&game, new_owner),
+        (original[0] + 1, Some(ChargeGrantState::Active))
+    );
+    let effects = &game.systems.culture.people_effects;
+    assert!(!effects.person_movement_start.contains_key(&old_owner));
+    assert!(!effects.person_damage.contains_key(&old_owner));
+    assert!(!effects.person_recovery_blocked.contains(&old_owner));
+    assert!(!effects.person_waiting.contains_key(&old_owner));
+    assert!(serde_json::to_value(&game.units).unwrap()["person_plot_entries"].is_null());
+    assert_eq!(game.rng, rng);
+
+    game.world.pillaged_wonders.insert(wonder);
+    culture::reconcile_people(&rules, &mut game);
+    assert_eq!(
+        person_state(&game, new_owner),
+        (original[0], Some(ChargeGrantState::Revoked))
+    );
+    game.world.pillaged_wonders.remove(&wonder);
+    culture::reconcile_people(&rules, &mut game);
+    assert_eq!(
+        person_state(&game, new_owner),
+        (original[0] + 1, Some(ChargeGrantState::Active))
+    );
+
+    game.world.wonders.remove(&wonder);
+    game.players.get_mut(recipient).unwrap().alive = false;
+    culture::reconcile_people(&rules, &mut game);
+    assert_eq!(
+        person_state(&game, new_owner),
+        (0, Some(ChargeGrantState::Revoked))
+    );
+    assert_eq!(
+        game.systems.culture.people[new_owner as usize].location,
+        PersonLocation::Retired
+    );
+    assert_eq!(person_state(&game, scientist), (original[3], None));
+    let saved = serde_json::to_vec(&game).unwrap();
+    culture::reconcile_people(&rules, &mut game);
+    assert_eq!(serde_json::to_vec(&game).unwrap(), saved);
+}
+
+#[test]
 fn culture_options_use_observed_local_targets_and_work_locks() {
     use c6_sim::{action_space::Availability, engine};
     let (rules, mut game, city) = fixture();

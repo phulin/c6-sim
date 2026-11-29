@@ -4271,9 +4271,20 @@ fn move_person_on_surface(
     }
 }
 pub fn reconcile_people(rules: &Ruleset, game: &mut Game) {
-    let actors: Vec<_> = game.players.ids().collect();
-    for actor in actors {
-        refresh_people_charge_grants(rules, game, actor);
+    let mut engineer_owners: Vec<_> = game
+        .systems
+        .culture
+        .people
+        .iter()
+        .filter(|person| person.definition().class == Class::Engineer)
+        .map(|person| person.owner)
+        .collect();
+    engineer_owners.sort_unstable();
+    engineer_owners.dedup();
+    for owner in engineer_owners {
+        if game.players.contains(owner) {
+            refresh_people_charge_grants(rules, game, owner);
+        }
     }
     let eliminated: Vec<_> = game
         .systems
