@@ -423,13 +423,18 @@ fn isolationism_blocks_settler_recruitment_and_founding_until_removed() {
     assert!(sim.game.units.contains(settler));
 
     slot(&mut sim, &[]);
+    let mut resumed = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    resumed.game.cities.get_mut(city).unwrap().production = None;
+    for command in [&select, &enqueue, &purchase, &found] {
+        resumed.validate(actor, command).unwrap();
+    }
     assert!(c6_sim::engine::complete_city_production(
         &sim.rules,
         &mut sim.game,
         city,
         &mut Vec::new()
     ));
-    for command in [&select, &enqueue, &purchase, &found] {
-        sim.validate(actor, command).unwrap();
-    }
 }

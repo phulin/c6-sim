@@ -197,7 +197,6 @@ fn border_purchase_discount_checks_the_buying_city() {
         .unwrap()
         .civics
         .insert(CivicId::EarlyEmpire);
-    let regular_cost = economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot);
     sim.game
         .players
         .get_mut(actor)
@@ -205,9 +204,16 @@ fn border_purchase_discount_checks_the_buying_city() {
         .policies
         .insert(PolicyKind::LandSurveyors);
     configuration_fixture::repair(&mut sim, actor);
+    let mut control_rules = (*sim.rules).clone();
+    control_rules
+        .policies
+        .get_mut(PolicyKind::LandSurveyors)
+        .unwrap()
+        .modifiers
+        .clear();
     assert_eq!(
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
-        regular_cost
+        economy::tile_purchase_cost(&control_rules, &sim.game, city, plot)
     );
     sim.game.cities.get_mut(city).unwrap().population = 3;
     assert_quick_purchase(&mut sim, actor, city, plot, 20);
