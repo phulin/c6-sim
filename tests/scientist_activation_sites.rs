@@ -95,18 +95,6 @@ fn fixture(key: &str, foreign: bool) -> (Simulator, CityId, DistrictId) {
         .districts
         .push(district);
     sim.game.board.get_mut(plot).unwrap().district = Some(district);
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .visible
-        .insert(plot);
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .visible
-        .insert(center);
     sim.game.players.get_mut(ACTOR).unwrap().met.insert(HOST);
     sim.game.systems.culture.people.push(Person {
         definition: c6_sim::culture::PersonDefId::from_key(key).unwrap(),
@@ -120,7 +108,7 @@ fn fixture(key: &str, foreign: bool) -> (Simulator, CityId, DistrictId) {
             embarked: false,
         },
     });
-    // Settle callbacks/knowledge for the explicitly installed fixture infrastructure.
+    // Publish the Great Person’s sight so visible plots also have remembered facts.
     sim.execute(
         ACTOR,
         Command::ChooseResearch {
