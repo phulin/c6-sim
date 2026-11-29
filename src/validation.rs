@@ -1029,8 +1029,6 @@ fn validate_city_or_plot_condition(
         | RecipientCondition::UnitDomain(_)
         | RecipientCondition::UnitClass(_)
         | RecipientCondition::UnitKind(_)
-        | RecipientCondition::UnitInFriendlyTerritory
-        | RecipientCondition::UnitInEnemyTerritory
         | RecipientCondition::LandTraining(_)
         | RecipientCondition::UnitCanImprove
         | RecipientCondition::Fact(Condition::UnitClass(_)) => {
@@ -1873,8 +1871,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_requirements(rules, &policy.requirements)?;
         for (index, modifier) in policy.modifiers.iter().enumerate() {
             use crate::modifier::recipient::{
-                BuildingModifier, CityModifier, DistrictModifier, Modifier as RecipientModifier,
-                PlayerModifier, UnitCondition, UnitDefinitionCondition, UnitModifier,
+                ActivationMovementCondition, BuildingModifier, CityModifier, DistrictModifier,
+                Modifier as RecipientModifier, PlayerModifier, UnitCondition,
+                UnitDefinitionCondition, UnitModifier,
             };
             let valid = match modifier {
                 RecipientModifier::City(CityModifier::ProductionOrderPercent(modifier)) => {
@@ -1906,6 +1905,20 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                         UnitCondition::OtherThanSourceUnit
                         | UnitCondition::WithinSourceRadius(_) => false,
                         _ => true,
+                    }),
+                RecipientModifier::Unit(UnitModifier::Movement(adjustment)) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| condition.valid_for_policy_movement(rules)),
+                RecipientModifier::Unit(UnitModifier::ActivationMovement(adjustment)) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| match condition {
+                        ActivationMovementCondition::Unit(condition) => {
+                            condition.valid_for_policy_movement(rules)
+                        }
+                        ActivationMovementCondition::FriendlyTerritory
+                        | ActivationMovementCondition::EnemyTerritory => true,
                     }),
                 _ => false,
             };

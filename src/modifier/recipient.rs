@@ -375,6 +375,16 @@ pub enum UnitDefinitionCondition {
     Kind(UnitKind),
 }
 
+impl UnitDefinitionCondition {
+    pub(crate) fn matches(self, kind: UnitKind, definition: &crate::rules::UnitDef) -> bool {
+        match self {
+            Self::Domain(domain) => definition.domain == domain,
+            Self::Class(class) => definition.class == class,
+            Self::Kind(key) => kind == key,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitCondition {
     Owner(PlayerCondition),
@@ -383,6 +393,17 @@ pub enum UnitCondition {
     InOwnedOrAlliedTerritory,
     OtherThanSourceUnit,
     WithinSourceRadius(u32),
+}
+
+impl UnitCondition {
+    pub(crate) fn valid_for_policy_movement(self, rules: &Ruleset) -> bool {
+        match self {
+            Self::Owner(condition) => condition.references_valid(rules),
+            Self::Definition(UnitDefinitionCondition::Kind(kind)) => rules.units.contains_key(kind),
+            Self::Definition(_) => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,7 +415,9 @@ pub enum UnitCombatCondition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActivationMovementCondition {
     Unit(UnitCondition),
+    /// The owner, an active ally, or a City-State of which the owner is Suzerain.
     FriendlyTerritory,
+    /// Foreign territory that is hostile or rival.
     EnemyTerritory,
 }
 
@@ -422,7 +445,9 @@ pub enum UnitMaintenanceCondition {
 pub enum UnitModifier {
     CombatStrength(Adjustment<UnitCombatCondition, i32>),
     ReligiousStrength(Adjustment<UnitCondition, i32>),
+    /// Whole Movement points applied to normal movement allowance.
     Movement(Adjustment<UnitCondition, i32>),
+    /// Whole Movement points sampled at readiness or deployment.
     ActivationMovement(Adjustment<ActivationMovementCondition, i32>),
     StartMovement(Adjustment<UnitCondition, u8>),
     Healing(Adjustment<UnitCondition, i32>),

@@ -1,7 +1,7 @@
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::PolicyKind;
-use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::model::UnitKind;
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/upgrade_replacement.rs"]
@@ -271,18 +271,184 @@ fn slot_territory_policy(s: &mut Simulator, policy: PolicyKind) {
 
 #[test]
 fn conditional_readiness_stacks_with_friendly_and_enemy_policy_bonuses() {
-    for (kind, policy, owner, expected) in [
-        (UnitKind::MaryannuChariotArcher, PolicyKind::Logistics, A, 5),
-        (UnitKind::Berserker, PolicyKind::FutureVictoryDomination, B, 5),
+    for (kind, policy, owner, war, expected) in [
+        (
+            UnitKind::MaryannuChariotArcher,
+            PolicyKind::Logistics,
+            A,
+            true,
+            5,
+        ),
+        (
+            UnitKind::Berserker,
+            PolicyKind::FutureVictoryDomination,
+            B,
+            true,
+            5,
+        ),
+        (
+            UnitKind::Berserker,
+            PolicyKind::FutureVictoryDomination,
+            B,
+            false,
+            3,
+        ),
     ] {
         let mut s = fixture();
         let id = add(&mut s, kind);
         slot_territory_policy(&mut s, policy);
         s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(owner);
-        s.game.diplomacy.relation_mut(A, B).at_war = true;
+        s.game.diplomacy.relation_mut(A, B).at_war = war;
         activate(&mut s);
         assert_eq!(budget(&s, id), Mp::from_whole(expected));
     }
+}
+
+#[test]
+fn typed_policy_movement_separates_normal_allowance_from_activation() {
+    use c6_sim::{
+        culture::{self, Person, PersonDefId, PersonLocation},
+        modifier::recipient::{
+            ActivationMovementCondition, Adjustment, Modifier, PlayerCondition, UnitCondition,
+            UnitDefinitionCondition, UnitModifier,
+        },
+        ordinary_content,
+    };
+
+    let mut s = fixture();
+    let warrior = add(&mut s, UnitKind::Warrior);
+    let builder = add_at(&mut s, A, UnitKind::Builder, PlotId(1));
+    let definition = PersonDefId::from_key("boudica").unwrap().definition();
+    s.game.systems.culture.people.push(Person {
+        definition: definition.id,
+        owner: A,
+        charges: culture::definition_charges(definition),
+        location: PersonLocation::OnMap {
+            embarked: false,
+            plot: PlotId(0),
+            movement: Mp::ZERO,
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    for plot in [PlotId(0), PlotId(1)] {
+        s.game.board.get_mut(plot).unwrap().owner = Some(A);
+    }
+    let policy = PolicyKind::Logistics;
+    let logistics = Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut(policy)
+        .unwrap();
+    assert_eq!(
+        logistics.modifiers,
+        [Modifier::Unit(UnitModifier::ActivationMovement(
+            Adjustment {
+                conditions: vec![ActivationMovementCondition::FriendlyTerritory],
+                value: 1,
+            }
+        ))]
+    );
+    let warrior_condition =
+        UnitCondition::Definition(UnitDefinitionCondition::Kind(UnitKind::Warrior));
+    logistics.modifiers.extend([
+        Modifier::Unit(UnitModifier::Movement(Adjustment {
+            conditions: vec![
+                warrior_condition,
+                UnitCondition::Owner(PlayerCondition::HasTechnology(TechnologyId::Mining)),
+            ],
+            value: 2,
+        })),
+        Modifier::Unit(UnitModifier::ActivationMovement(Adjustment {
+            conditions: vec![
+                ActivationMovementCondition::Unit(warrior_condition),
+                ActivationMovementCondition::FriendlyTerritory,
+            ],
+            value: 3,
+        })),
+    ]);
+
+    slot_territory_policy(&mut s, policy);
+    assert_eq!(
+        ordinary_content::unit_movement_bonus(&s.rules, &s.game, warrior),
+        0
+    );
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .technologies
+        .insert(TechnologyId::Mining);
+    assert_eq!(
+        ordinary_content::unit_movement_bonus(&s.rules, &s.game, warrior),
+        2
+    );
+    assert_eq!(
+        ordinary_content::unit_movement_bonus(&s.rules, &s.game, builder),
+        0
+    );
+    assert_eq!(
+        c6_sim::query::unit_stats(&s.rules, &s.game, warrior)
+            .unwrap()
+            .movement,
+        Mp::from_whole(4)
+    );
+    assert_eq!(budget(&s, warrior), Mp::ZERO);
+    activate(&mut s);
+    assert_eq!(budget(&s, warrior), Mp::from_whole(8));
+    assert_eq!(budget(&s, builder), Mp::from_whole(3));
+    assert!(matches!(
+        s.game.systems.culture.people[0].location,
+        PersonLocation::OnMap { movement, .. } if movement == Mp::from_whole(5)
+    ));
+}
+
+#[test]
+fn retired_policy_movement_formats_are_rejected() {
+    use c6_sim::rules::PolicyDef;
+    use serde_json::json;
+
+    let logistics = &fixture().rules.policies[PolicyKind::Logistics];
+    let encoded = serde_json::to_value(logistics).unwrap();
+    let decoded: PolicyDef = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(decoded.modifiers, logistics.modifiers);
+
+    for effect in [
+        json!({"MovementFriendly": 1}),
+        json!({"MovementEnemy": 1}),
+        json!({"MovementClass": ["Religious", 2]}),
+        json!({"MovementUnit": [UnitKind::Builder, 2]}),
+        json!({"UnitMovementModifier": {
+            "recipient": "Unit",
+            "conditions": ["SameOwner", {"UnitClass": "Religious"}],
+            "operations": [{"Add": {"Movement": 2}}],
+        }}),
+    ] {
+        let mut policy = encoded.clone();
+        policy["effects"] = json!([effect]);
+        assert!(serde_json::from_value::<PolicyDef>(policy).is_err());
+    }
+}
+
+#[test]
+fn normal_policy_movement_rejects_conditions_that_need_a_plot() {
+    use c6_sim::modifier::recipient::{Adjustment, Modifier, UnitCondition, UnitModifier};
+
+    let mut s = fixture();
+    let logistics = Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut(PolicyKind::Logistics)
+        .unwrap();
+    logistics
+        .modifiers
+        .push(Modifier::Unit(UnitModifier::Movement(Adjustment {
+            conditions: vec![UnitCondition::Terrain(Terrain::Grassland)],
+            value: 1,
+        })));
+    let reason = c6_sim::validation::validate_game(&s.rules, &s.game).unwrap_err();
+    assert!(
+        reason.contains("invalid or unsupported recipient modifier"),
+        "{reason}"
+    );
 }
 
 #[test]

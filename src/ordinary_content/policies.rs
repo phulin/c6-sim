@@ -172,14 +172,6 @@ fn combat_modifier(conditions: Vec<CombatRecipientCondition>, strength: i32) -> 
     })
 }
 
-fn movement_modifier(condition: RecipientCondition, value: Value) -> PolicyEffect {
-    UnitMovementModifier(Rule {
-        recipient: RecipientKind::Unit,
-        conditions: vec![RecipientCondition::SameOwner, condition],
-        operations: vec![Add(value)],
-    })
-}
-
 struct PolicyRule {
     key: PolicyKind,
     name: &'static str,
@@ -859,10 +851,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: true,
             obsolete_by: &[],
             effects: vec![
-                movement_modifier(
-                    RecipientCondition::UnitClass(UnitClass::Religious),
-                    Value::Movement(2),
-                ),
                 ReligiousCharges(2),
                 great_person_points(Class::Prophet, 400, None),
             ],
@@ -1140,10 +1128,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![movement_modifier(
-                RecipientCondition::UnitInEnemyTerritory,
-                Value::ActivationMovement(1),
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryScience,
@@ -1784,10 +1769,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![movement_modifier(
-                RecipientCondition::UnitInFriendlyTerritory,
-                Value::ActivationMovement(1),
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Machiavellianism,
@@ -2102,18 +2084,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                movement_modifier(
-                    RecipientCondition::UnitKind(UnitKind::Builder),
-                    Value::Movement(2),
-                ),
-                movement_modifier(
-                    RecipientCondition::UnitKind(UnitKind::Settler),
-                    Value::Movement(2),
-                ),
-                FaithCivilianPurchase,
-                BuilderPurchaseDiscount(30),
-            ],
+            effects: vec![FaithCivilianPurchase, BuilderPurchaseDiscount(30)],
         },
         PolicyRule {
             key: PolicyKind::MusicCensorship,
@@ -3305,10 +3276,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         dramatic_age_only: false,
         obsolete_by: &[],
         effects: vec![
-            movement_modifier(
-                RecipientCondition::UnitClass(UnitClass::NavalRaider),
-                Value::Movement(2),
-            ),
             TradePlunderYieldPercent(100),
             TradeYieldPercent {
                 scope: TradeScope::All,
@@ -3507,7 +3474,10 @@ fn stock_adjacency_modifiers(key: PolicyKind) -> impl Iterator<Item = recipient:
 
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, YieldChannel};
-    use recipient::{BuildingModifier, Modifier, PlayerModifier, UnitCondition, UnitModifier};
+    use recipient::{
+        ActivationMovementCondition, BuildingModifier, Modifier, PlayerModifier, UnitCondition,
+        UnitDefinitionCondition, UnitModifier,
+    };
 
     let mut modifiers: Vec<_> = stock_production_modifier(key)
         .into_iter()
@@ -3560,6 +3530,46 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         modifiers.push(Modifier::Unit(UnitModifier::ReligiousStrength(
             Adjustment { conditions, value },
         )));
+    }
+
+    let movement = |condition, value| {
+        Modifier::Unit(UnitModifier::Movement(Adjustment {
+            conditions: vec![UnitCondition::Definition(condition)],
+            value,
+        }))
+    };
+    let activation_movement = |condition, value| {
+        Modifier::Unit(UnitModifier::ActivationMovement(Adjustment {
+            conditions: vec![condition],
+            value,
+        }))
+    };
+    match key {
+        PolicyKind::ExodusOfTheEvangelists => {
+            modifiers.push(movement(
+                UnitDefinitionCondition::Class(UnitClass::Religious),
+                2,
+            ));
+        }
+        PolicyKind::LettersOfMarque => {
+            modifiers.push(movement(
+                UnitDefinitionCondition::Class(UnitClass::NavalRaider),
+                2,
+            ));
+        }
+        PolicyKind::Monumentality => modifiers.extend([
+            movement(UnitDefinitionCondition::Kind(UnitKind::Builder), 2),
+            movement(UnitDefinitionCondition::Kind(UnitKind::Settler), 2),
+        ]),
+        PolicyKind::Logistics => modifiers.push(activation_movement(
+            ActivationMovementCondition::FriendlyTerritory,
+            1,
+        )),
+        PolicyKind::FutureVictoryDomination => modifiers.push(activation_movement(
+            ActivationMovementCondition::EnemyTerritory,
+            1,
+        )),
+        _ => {}
     }
     modifiers
 }

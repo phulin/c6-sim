@@ -85,7 +85,6 @@ pub(crate) fn validate_policy_definition(
                     .all(|operation| matches!(operation, Operation::Add(Value::Gold(_))))
         }
         PolicyEffect::CombatModifier(modifier) => modifier.is_valid(),
-        PolicyEffect::UnitMovementModifier(rule) => rule.is_unit_movement_policy_rule(rules),
         PolicyEffect::UnitGoldMaintenanceModifier(rule) => {
             rule.is_unit_gold_maintenance_rule(rules)
         }

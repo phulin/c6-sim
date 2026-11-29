@@ -151,12 +151,6 @@ pub enum PolicyEffect {
     },
     InjuryPenaltyReduction(i32),
     NaturalWonderDiscoveryExperiencePercent(i32),
-    /// Legacy serialized activation Movement in territory of the unit's owner.
-    MovementFriendly(i32),
-    /// Legacy serialized activation Movement in territory of a wartime opponent.
-    MovementEnemy(i32),
-    MovementClass(UnitClass, i32),
-    MovementUnit(UnitKind, i32),
     /// Movement allowance for standalone Great People of this class.
     MovementGreatPerson(crate::culture::Class, i32),
     Healing(i32),
@@ -230,8 +224,6 @@ pub enum PolicyEffect {
     CityModifier(crate::modifier::Rule),
     /// An ordinary combat strength adjustment for the owner's units.
     CombatModifier(crate::modifier::CombatModifier),
-    /// A continuous or activation Movement adjustment for the owner's units.
-    UnitMovementModifier(crate::modifier::Rule),
     /// Conditional additive plot yields for an operating improvement.
     PlotModifier(crate::modifier::Rule),
     /// A regional city modifier applied once if an operating building is in range.

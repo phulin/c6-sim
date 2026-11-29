@@ -157,11 +157,6 @@ pub enum RecipientCondition {
     UnitKind(crate::model::UnitKind),
     /// A military-class unit with positive melee, ranged, or bombard strength.
     MilitaryCombatUnit,
-    /// The plot belongs to the unit's owner, an active ally, or a City-State
-    /// whose Suzerain is the unit's owner.
-    UnitInFriendlyTerritory,
-    /// The unit's current plot belongs to a player at war with its owner.
-    UnitInEnemyTerritory,
     /// Land military units eligible for a category of training instruction.
     LandTraining(LandTraining),
     /// Matches units whose installed definition can build improvements.
@@ -292,8 +287,6 @@ pub enum Value {
     SiegeStrength(i32),
     /// Whole Movement points.
     Movement(i32),
-    /// Whole Movement points for the policy owner's units at readiness or deployment.
-    ActivationMovement(i32),
     /// Whole Movement points granted to nearby same-owner surface units at activation.
     StartMovement(u8),
     /// Percentage points added to experience earned by the trained unit.
@@ -886,7 +879,6 @@ impl Values {
             | Value::SiegeRange(_)
             | Value::SiegeStrength(_)
             | Value::Movement(_)
-            | Value::ActivationMovement(_)
             | Value::StartMovement(_)
             | Value::GreatPersonPoints { .. }
             | Value::TradeCapacity(_)
