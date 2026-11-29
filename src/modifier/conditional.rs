@@ -3112,39 +3112,41 @@ impl<'a> PoweredBuildingAmenities<'a> {
         let mut buildings = BTreeMap::new();
         let mut families = BTreeMap::<_, Vec<_>>::new();
         let mut non_sources = 0;
-        for (_, district) in self.game.districts.iter() {
-            let candidates = intact_amenity_buildings(district, non_sources);
-            let owned = LazyCell::new(|| {
-                self.game
-                    .cities
-                    .get(district.city)
-                    .is_some_and(|city| city.owner == self.owner)
-            });
-            for key in BuildingKind::in_membership_mask(candidates) {
-                let building = match buildings.entry(key) {
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        let Some(building) = powered_amenity_building(self.rules, key) else {
-                            non_sources |= key.membership_bit();
-                            continue;
-                        };
-                        entry.insert(building)
+        self.game
+            .bookkeeping
+            .for_each_intact_building_site(self.game, |site| {
+                let candidates = site.buildings & !non_sources;
+                let owned = LazyCell::new(|| {
+                    self.game
+                        .cities
+                        .get(site.city)
+                        .is_some_and(|city| city.owner == self.owner)
+                });
+                for key in BuildingKind::in_membership_mask(candidates) {
+                    let building = match buildings.entry(key) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            let Some(building) = powered_amenity_building(self.rules, key) else {
+                                non_sources |= key.membership_bit();
+                                continue;
+                            };
+                            entry.insert(building)
+                        }
+                    };
+                    if !*owned {
+                        break;
                     }
-                };
-                if !*owned {
-                    break;
+                    let grants = families.entry(building.family).or_default();
+                    for &(radius, amount) in &building.grants {
+                        grants.push(PoweredAmenityGrant {
+                            source: site.city,
+                            plot: site.plot,
+                            radius,
+                            amount,
+                        });
+                    }
                 }
-                let grants = families.entry(building.family).or_default();
-                for &(radius, amount) in &building.grants {
-                    grants.push(PoweredAmenityGrant {
-                        source: district.city,
-                        plot: district.plot,
-                        radius,
-                        amount,
-                    });
-                }
-            }
-        }
+            });
         for grants in families.values_mut() {
             grants.sort_unstable_by_key(|grant| Reverse(grant.amount));
         }
@@ -3373,10 +3375,89 @@ pub(crate) fn plot_modifiers(
 mod tests {
     use super::*;
     use crate::{
+        environment::CityPower,
         hex::Board,
+        production::ConstructionStatus,
         rules::WonderDef,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn powered_amenities_follow_live_intact_buildings_and_source_owners() {
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(8, 1, false, Plot::default());
+        let owner = game.active_player;
+        let rival = game.players.ids().find(|&id| id != owner).unwrap();
+        let source = game.cities.insert(City {
+            owner,
+            plot: PlotId(0),
+            power: CityPower {
+                required: 2,
+                temporary: 2,
+                ..CityPower::default()
+            },
+            ..City::default()
+        });
+        let recipient = game.cities.insert(City {
+            owner,
+            plot: PlotId(4),
+            power: CityPower {
+                required: 2,
+                ..CityPower::default()
+            },
+            ..City::default()
+        });
+        let stadium = game.districts.insert(District {
+            city: source,
+            plot: PlotId(1),
+            kind: DistrictKind::EntertainmentComplex,
+            buildings: [BuildingKind::Stadium].into(),
+            construction: ConstructionStatus::Placed,
+            pillaged: true,
+            ..District::default()
+        });
+        let market = game.districts.insert(District {
+            city: source,
+            plot: PlotId(2),
+            kind: DistrictKind::CommercialHub,
+            buildings: [BuildingKind::Market].into(),
+            ..District::default()
+        });
+        let amenities =
+            |rules: &Ruleset, game: &Game| powered_building_amenities(rules, game, recipient);
+
+        assert_eq!(amenities(&rules, &game), 0);
+        game.districts.get_mut(stadium).unwrap().construction = ConstructionStatus::Complete;
+        assert_eq!(amenities(&rules, &game), 2);
+        rules
+            .buildings
+            .get_mut(BuildingKind::Market)
+            .unwrap()
+            .modifier_rules
+            .push(Rule::powered_building_amenities(Some(2), 5));
+        assert_eq!(amenities(&rules, &game), 7);
+
+        game.districts
+            .get_mut(stadium)
+            .unwrap()
+            .buildings
+            .set_pillaged(BuildingKind::Stadium, true);
+        assert_eq!(amenities(&rules, &game), 5);
+        game.cities.get_mut(source).unwrap().power.temporary = 0;
+        assert_eq!(amenities(&rules, &game), 0);
+        game.cities.get_mut(source).unwrap().power.temporary = 2;
+        assert_eq!(amenities(&rules, &game), 5);
+
+        game.cities.get_mut(source).unwrap().owner = rival;
+        assert_eq!(amenities(&rules, &game), 0);
+        game.districts.get_mut(market).unwrap().city = recipient;
+        assert_eq!(amenities(&rules, &game), 0);
+        game.cities.get_mut(recipient).unwrap().power.temporary = 2;
+        assert_eq!(amenities(&rules, &game), 5);
+        game.districts.remove(market);
+        assert_eq!(amenities(&rules, &game), 0);
+    }
 
     #[test]
     fn owner_and_wrapped_radius_use_the_same_facts_for_city_and_plot() {

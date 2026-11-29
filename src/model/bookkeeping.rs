@@ -564,11 +564,20 @@ impl DistrictPlots {
 type DistrictsByKind = BTreeMap<DistrictKind, DistrictPlots>;
 
 #[derive(Debug)]
+pub(crate) struct IntactBuildingSite {
+    pub(crate) city: CityId,
+    pub(crate) plot: PlotId,
+    pub(crate) buildings: u128,
+}
+
+#[derive(Debug)]
 struct DistrictIndex {
     // Kind membership uses the DistrictStore. Plot::district provides the
     // direct occupancy lookup, and City::districts keeps city append order.
     by_kind: DistrictsByKind,
     by_owner: BTreeMap<PlayerId, DistrictsByKind>,
+    // Keep physical DistrictId order and resolve the source city's owner at use.
+    intact_building_sites: Vec<IntactBuildingSite>,
     regional_yield_sources: BTreeMap<PlayerId, Shared<Vec<RegionalYieldSource>>>,
     city_owners: BTreeMap<CityId, Option<PlayerId>>,
 }
@@ -577,11 +586,20 @@ impl DistrictIndex {
     fn new(game: &Game) -> Self {
         let mut by_kind = DistrictsByKind::new();
         let mut by_owner = BTreeMap::<_, DistrictsByKind>::new();
+        let mut intact_building_sites = Vec::new();
         let mut regional_yield_sources = BTreeMap::<_, Vec<_>>::new();
         let mut city_owners = BTreeMap::new();
         for (_, district) in game.districts.iter() {
             let completed = district_completed(district);
             let operating = district_operational(district);
+            let buildings = district.buildings.membership_mask(false);
+            if completed && buildings != 0 {
+                intact_building_sites.push(IntactBuildingSite {
+                    city: district.city,
+                    plot: district.plot,
+                    buildings,
+                });
+            }
             by_kind
                 .entry(district.kind)
                 .or_default()
@@ -613,6 +631,7 @@ impl DistrictIndex {
         Self {
             by_kind,
             by_owner,
+            intact_building_sites,
             regional_yield_sources: regional_yield_sources
                 .into_iter()
                 .map(|(owner, sources)| (owner, sources.into()))
@@ -939,6 +958,16 @@ impl GameBookkeeping {
         self.with_districts(game, Some(owner), |index| {
             index.regional_yield_sources.get(&owner).cloned()
         })
+    }
+
+    pub(crate) fn for_each_intact_building_site(
+        &self,
+        game: &Game,
+        visit: impl FnMut(&IntactBuildingSite),
+    ) {
+        self.with_districts(game, None, |index| {
+            index.intact_building_sites.iter().for_each(visit);
+        });
     }
 }
 
