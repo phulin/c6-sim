@@ -1,7 +1,7 @@
-use crate::model::UnitKind;
 use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::UnitKind;
 use crate::research::{ResearchKey, membership::TechnologyId};
 use crate::{
     Command, Simulator,
@@ -12,6 +12,7 @@ use crate::{
     rules::ResearchDef,
     setup::{GameConfig, GameDifficulty, StartEra, new_game},
 };
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 const OWNER: PlayerId = PlayerId(2);
@@ -62,6 +63,71 @@ fn advance(sim: &mut Simulator) {
         sim.execute(owner, command).unwrap();
     }
     sim.execute(owner, Command::EndTurn).unwrap();
+}
+
+#[test]
+fn forecast_matches_uncached_prerequisites_and_serialized_order() {
+    fn reachable(
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        technology: TechnologyId,
+        layers: usize,
+    ) -> bool {
+        player.technologies.contains(&technology)
+            || (layers > 0
+                && layout::resolve(rules, game, ResearchKind::Technology, &technology.into())
+                    .is_some_and(|node| {
+                        node.prerequisites.iter().all(|key| {
+                            key.technology().is_some_and(|technology| {
+                                reachable(rules, game, player, technology, layers - 1)
+                            })
+                        })
+                    }))
+    }
+
+    let mut rules = Ruleset::stock();
+    rules
+        .units
+        .get_mut(UnitKind::Swordsman)
+        .unwrap()
+        .requirements
+        .technology = Some(TechnologyId::FutureTech);
+    let mut game = game(&rules);
+    for technology in TechnologyId::ALL {
+        sample_research(&rules, &mut game, OWNER);
+        let player = game.players.get(OWNER).unwrap();
+        let content = ContentAccess::new(&rules, player);
+        let expected: BTreeSet<_> = rules
+            .units
+            .iter()
+            .filter(|(kind, unit)| {
+                unit.resource_cost.is_some()
+                    && unit.acquisition == UnitAcquisition::Trainable
+                    && content.available(ContentKind::Unit, *kind)
+            })
+            .filter_map(|(_, unit)| unit.requirements.technology)
+            .filter(|tech| !player.technologies.contains(tech))
+            .filter(|&tech| reachable(&rules, &game, player, tech, FORECAST_LAYERS))
+            .collect();
+        let snapshots = &game.systems.npc.city_state_assault_strategics;
+        let actual = snapshots
+            .0
+            .get(&OWNER)
+            .map(|snapshot| &snapshot.pending_research);
+        assert_eq!(
+            actual.into_iter().flatten().copied().collect::<Vec<_>>(),
+            expected.iter().copied().collect::<Vec<_>>()
+        );
+        let json = serde_json::to_string(&expected).unwrap();
+        let loaded: Technologies = serde_json::from_str(&json).unwrap();
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), json);
+        game.players
+            .get_mut(OWNER)
+            .unwrap()
+            .technologies
+            .insert(*technology);
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Buyer-side Strategic Resource value for a remembered City Assault target.
 use crate::model::ResourceKind;
-use crate::research::membership::TechnologyId;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::research::membership::{ResearchMembership, TechnologyId};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,9 @@ use crate::{
 };
 
 const ONE: i64 = 256;
-const FORECAST_LAYERS: u8 = 3;
+const FORECAST_LAYERS: usize = 3;
+type Technologies = ResearchMembership<TechnologyId>;
+type ResearchForecast = [[Option<bool>; TechnologyId::ALL.len()]; FORECAST_LAYERS + 1];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -27,10 +29,10 @@ struct OwnerSnapshot {
     accumulation_q8: BTreeMap<ResourceKind, i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     demand: BTreeMap<ResourceKind, i64>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    prior_research: BTreeSet<TechnologyId>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pending_research: BTreeSet<TechnologyId>,
+    #[serde(default, skip_serializing_if = "Technologies::is_empty")]
+    prior_research: Technologies,
+    #[serde(default, skip_serializing_if = "Technologies::is_empty")]
+    pending_research: Technologies,
 }
 
 impl StrategicSnapshots {
@@ -70,18 +72,25 @@ fn in_research_forecast(
     game: &Game,
     player: &Player,
     technology: TechnologyId,
-    layers: u8,
+    layers: usize,
+    forecast: &mut ResearchForecast,
 ) -> bool {
-    player.technologies.contains(&technology)
+    let index = technology.index();
+    if let Some(reachable) = forecast[layers][index] {
+        return reachable;
+    }
+    let reachable = player.technologies.contains(&technology)
         || (layers > 0
             && layout::resolve(rules, game, ResearchKind::Technology, &technology.into())
                 .is_some_and(|node| {
                     node.prerequisites.iter().all(|prerequisite| {
                         prerequisite.technology().is_some_and(|id| {
-                            in_research_forecast(rules, game, player, id, layers - 1)
+                            in_research_forecast(rules, game, player, id, layers - 1, forecast)
                         })
                     })
-                }))
+                }));
+    forecast[layers][index] = Some(reachable);
+    reachable
 }
 
 /// Sample the Research analysis after this activation's technology and civic settlement.
@@ -91,21 +100,30 @@ pub(crate) fn sample_research(rules: &Ruleset, game: &mut Game, owner: PlayerId)
         return;
     };
     let content = ContentAccess::new(rules, player);
-    let research = rules
-        .units
-        .iter()
-        .filter(|(kind, unit)| {
-            unit.resource_cost.is_some()
-                && unit.acquisition == UnitAcquisition::Trainable
-                && content.available(ContentKind::Unit, *kind)
-        })
-        .filter_map(|(_, unit)| unit.requirements.technology.as_ref())
-        .filter(|&key| !player.technologies.contains(key))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter(|key| in_research_forecast(rules, game, player, **key, FORECAST_LAYERS))
-        .copied()
-        .collect();
+    let mut forecast = [[None; TechnologyId::ALL.len()]; FORECAST_LAYERS + 1];
+    let mut research = Technologies::new();
+    for (kind, unit) in rules.units.iter() {
+        if unit.resource_cost.is_none() || unit.acquisition != UnitAcquisition::Trainable {
+            continue;
+        }
+        let Some(technology) = unit.requirements.technology else {
+            continue;
+        };
+        if !research.contains(&technology)
+            && !player.technologies.contains(&technology)
+            && in_research_forecast(
+                rules,
+                game,
+                player,
+                technology,
+                FORECAST_LAYERS,
+                &mut forecast,
+            )
+            && content.available(ContentKind::Unit, kind)
+        {
+            research.insert(technology);
+        }
+    }
     game.systems
         .npc
         .city_state_assault_strategics
