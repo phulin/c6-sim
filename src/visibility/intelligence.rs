@@ -171,7 +171,12 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
         found: Vec<(I, (T, bool))>,
         position: impl Fn(&T) -> PlotId,
         mut could_remain_undetected: impl FnMut(&T) -> bool,
-    ) {
+        track_current: bool,
+    ) -> bool
+    where
+        T: PartialEq,
+    {
+        let mut changed = false;
         if observer.sight_changed {
             let fallback;
             let lost = if let Some(lost) = observer.lost {
@@ -187,6 +192,7 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
             };
             for plot in lost {
                 if let Some(ids) = self.current_by_plot.remove(plot) {
+                    changed |= track_current;
                     for id in ids {
                         self.current.remove(&id);
                     }
@@ -202,6 +208,7 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
             );
         });
         for (plot, id) in absent {
+            changed |= track_current && self.current.contains(&id);
             if self
                 .records
                 .get(&id)
@@ -214,7 +221,13 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
         }
         for (id, (record, current)) in found {
             let plot = position(&record);
-            let old_plot = self.records.insert(id, record).as_ref().map(&position);
+            let old = self.records.insert(id, record);
+            if track_current {
+                let was_current = self.current.contains(&id);
+                changed |=
+                    was_current != current || current && old.as_ref() != self.records.get(&id);
+            }
+            let old_plot = old.as_ref().map(&position);
             if let Some(old_plot) = old_plot.filter(|&old_plot| old_plot != plot) {
                 remove_from_bucket(&mut self.records_by_plot, old_plot, id);
                 self.clear_current(id, old_plot);
@@ -230,6 +243,7 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
                 self.clear_current(id, plot);
             }
         }
+        changed
     }
 }
 
@@ -1026,6 +1040,17 @@ impl Observer<'_> {
         sites: &Sites,
         known: &mut PlayerEntityKnowledge,
     ) -> Vec<PlayerId> {
+        self.update_tracking(rules, game, sites, known, false).0
+    }
+
+    pub(super) fn update_tracking(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        sites: &Sites,
+        known: &mut PlayerEntityKnowledge,
+        track_current: bool,
+    ) -> (Vec<PlayerId>, bool) {
         let player = game.players.get(self.actor).expect("known observer");
         let detected_at = |plot| {
             let owners = std::iter::once(self.actor).chain(self.detector_partners.iter().copied());
@@ -1148,7 +1173,7 @@ impl Observer<'_> {
                 }
             }
         }
-        known.units.update(
+        let units_changed = known.units.update(
             self,
             units,
             |unit| unit.plot,
@@ -1162,14 +1187,23 @@ impl Observer<'_> {
                     && !detected_at(unit.plot)
                     && !self.passage_detects_at(rules, game, unit.plot)
             },
+            track_current,
         );
-        known
-            .cities
-            .update(self, cities, |city| city.plot, |_| false);
-        known
-            .districts
-            .update(self, districts, |district| district.plot, |_| false);
-        new_contacts
+        let cities_changed =
+            known
+                .cities
+                .update(self, cities, |city| city.plot, |_| false, track_current);
+        let districts_changed = known.districts.update(
+            self,
+            districts,
+            |district| district.plot,
+            |_| false,
+            track_current,
+        );
+        (
+            new_contacts,
+            units_changed || cities_changed || districts_changed,
+        )
     }
 
     fn passage_spots(&self, rules: &Ruleset, game: &Game, target: UnitId) -> bool {

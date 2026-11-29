@@ -9,6 +9,97 @@ pub(crate) struct OpeningProductionChoices {
 }
 
 impl PlayerView<'_> {
+    pub(crate) fn npc_owned_units_at(&self, plot: PlotId) -> impl Iterator<Item = UnitId> + '_ {
+        self.game
+            .units
+            .units_at(plot)
+            .filter_map(|(id, unit)| (unit.owner == self.actor).then_some(id))
+    }
+
+    pub(crate) fn npc_move_can_tie(
+        &self,
+        facts: &crate::npc::PolicyFacts<'_>,
+        id: UnitId,
+        unit: &Unit,
+        score: i64,
+    ) -> bool {
+        if unit.movement.is_empty() {
+            return false;
+        }
+        let (fixed, progress) = facts.movement_score_limits(id, unit.kind);
+        if fixed.max(progress + 100) >= score {
+            return true;
+        }
+        // An ordinary step is one hex. A disclosed tunnel exit can be farther,
+        // so apply the triangle inequality with the maximum offered distance.
+        if progress == 0
+            || crate::unit_orders::route_definition(self.rules, unit)
+                .is_none_or(|definition| definition.domain != crate::rules::Domain::Land)
+        {
+            return false;
+        }
+        let geometry = self.game.board.geometry();
+        crate::movement::portals::known_exits(
+            self.rules,
+            self.game,
+            self.actor,
+            unit.plot,
+            |plot| self.known_plot(plot),
+        )
+        .iter()
+        .any(|&plot| {
+            geometry
+                .distance(unit.plot, plot)
+                .is_some_and(|distance| progress + 100 * i64::from(distance) >= score)
+        })
+    }
+
+    pub(crate) fn npc_has_remote_moves(&self, id: UnitId) -> bool {
+        let Some(unit) = self.owned_unit(id) else {
+            return false;
+        };
+        if crate::unit_orders::route_definition(self.rules, unit)
+            .is_none_or(|definition| definition.domain != crate::rules::Domain::Land)
+        {
+            return false;
+        }
+        if self
+            .game
+            .board
+            .neighbors_into(unit.plot, &mut [PlotId(0); 6])
+            .iter()
+            .any(|&neighbor| {
+                self.known_plot(neighbor)
+                    .is_some_and(crate::movement::portals::legacy_tunnel_plot)
+            })
+        {
+            return true;
+        }
+        let geometry = self.game.board.geometry();
+        crate::movement::portals::known_exits(
+            self.rules,
+            self.game,
+            self.actor,
+            unit.plot,
+            |plot| self.known_plot(plot),
+        )
+        .into_iter()
+        .any(|plot| {
+            geometry
+                .distance(unit.plot, plot)
+                .is_some_and(|distance| distance > 1)
+        })
+    }
+
+    pub(crate) fn npc_special_tactical_range(&self, id: UnitId) -> bool {
+        self.owned_unit(id)
+            .and_then(|unit| self.rules.units.get(unit.kind))
+            .is_some_and(|definition| {
+                definition.can_paradrop
+                    || definition.class == crate::rules::UnitClass::GiantDeathRobot
+            })
+    }
+
     pub(crate) fn npc_wander_near_camp_orders(&self) -> impl Iterator<Item = Command> + '_ {
         (self.kind() == PlayerKind::FreeCities)
             .then(|| self.game.units.ids_for_owner_in_slot_order(self.actor))
@@ -146,15 +237,38 @@ impl PlayerView<'_> {
         cities: Vec<CityId>,
         required: bool,
     ) -> Vec<Command> {
+        let mut commands = Vec::new();
+        self.npc_visit_productions(cities, required, |city, production, append| {
+            if append {
+                commands.push(Command::SetProduction {
+                    city,
+                    production: production.clone(),
+                });
+                commands.push(Command::EditProductionQueue {
+                    city,
+                    edit: crate::production::QueueEdit::Append { item: production },
+                });
+            } else {
+                commands.push(Command::SetProduction { city, production });
+            }
+        });
+        commands
+    }
+
+    pub(crate) fn npc_visit_productions(
+        &self,
+        cities: impl IntoIterator<Item = CityId>,
+        required: bool,
+        mut visit: impl FnMut(CityId, Production, bool),
+    ) {
         use crate::npc::city_state_improvements as improvements;
         use ConstructionCategory::{Buildings, Districts, Projects, Repairs, Units, Wonders};
 
         if self.kind() == PlayerKind::FreeCities {
-            return Vec::new();
+            return;
         }
         let construction = self.construction();
         let founding_capital = self.npc_founding_capital().map(|(id, _)| id);
-        let mut commands = Vec::new();
         for city in cities {
             let Ok(local) = construction.city(city) else {
                 continue;
@@ -180,22 +294,11 @@ impl PlayerView<'_> {
                     {
                         continue;
                     }
-                    if required && local.selected_item_can_start_as_append(&production) {
-                        commands.push(Command::SetProduction {
-                            city,
-                            production: production.clone(),
-                        });
-                        commands.push(Command::EditProductionQueue {
-                            city,
-                            edit: crate::production::QueueEdit::Append { item: production },
-                        });
-                    } else {
-                        commands.push(Command::SetProduction { city, production });
-                    }
+                    let append = required && local.selected_item_can_start_as_append(&production);
+                    visit(city, production, append);
                 }
             }
         }
-        commands
     }
 
     pub(crate) fn npc_city_economy_orders(&self, domain: bool) -> Vec<Command> {
@@ -234,39 +337,46 @@ impl PlayerView<'_> {
         commands
     }
 
+    #[cfg(test)]
     pub(crate) fn npc_construction_orders(&self) -> Vec<Command> {
+        let mut commands = Vec::new();
+        self.npc_visit_purchases(|city, item, currency| {
+            commands.push(Command::Purchase {
+                city,
+                item,
+                currency,
+            });
+        });
+        commands
+    }
+
+    pub(crate) fn npc_visit_purchases(
+        &self,
+        mut visit: impl FnMut(CityId, Production, crate::engine::Currency),
+    ) {
         use ConstructionCategory::{Buildings, Districts, Units};
 
         if self.player.gold.cents() <= 0 && self.player.faith.hundredths() <= 0 {
-            return Vec::new();
+            return;
         }
         let mut cities: Vec<_> = self.owned_cities().map(|(city, _)| city).collect();
         if cities.is_empty() {
-            return Vec::new();
+            return;
         }
         cities.sort_unstable();
         let construction = self.construction();
         let categories = [Units, Buildings, Districts]
             .map(|category| (category, construction.content_for_category(category)));
-        let mut commands = Vec::new();
         for city in cities {
             let Ok(local) = construction.city(city) else {
                 continue;
             };
             for (category, content) in &categories {
-                commands.extend(
-                    local
-                        .purchase_candidates(*category, content)
-                        .into_iter()
-                        .map(|(item, currency)| Command::Purchase {
-                            city,
-                            item,
-                            currency,
-                        }),
-                );
+                for (item, currency) in local.purchase_candidates(*category, content) {
+                    visit(city, item, currency);
+                }
             }
         }
-        commands
     }
 
     pub(crate) fn npc_environment_orders(&self) -> Vec<Command> {
@@ -299,6 +409,15 @@ impl PlayerView<'_> {
             })
             .map(|order| Command::System(SystemCommand::Diplomacy(order)))
             .collect()
+    }
+
+    pub(crate) fn npc_attention_orders<'a>(
+        &'a self,
+        unit: UnitId,
+        include: impl Fn(&Command) -> bool + 'a,
+    ) -> impl Iterator<Item = Command> + 'a {
+        unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
+            .npc_attention_options(unit, self.can_offer_unit_orders(), include)
     }
 
     pub(crate) fn npc_unit_order_options(
@@ -415,7 +534,7 @@ impl PlayerView<'_> {
 
     // Tactical choices disclose access through visible borders and
     // occupants as well as established contacts.
-    fn npc_disclosed_owner(&self, owner: PlayerId) -> bool {
+    pub(crate) fn npc_disclosed_owner(&self, owner: PlayerId) -> bool {
         self.player.met.contains(&owner)
             || self
                 .npc_sightings()

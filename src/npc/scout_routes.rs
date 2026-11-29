@@ -1,6 +1,5 @@
 use super::{PolicyFacts, UnitMission};
 use crate::{
-    engine::Command,
     hex::HexGeometry,
     ids::{Id, PlotId, UnitId},
     query::{MovementCapabilities, is_water, terrain_entry_allowed},
@@ -8,7 +7,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, OnceCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
 };
 
 const MAX_CONTINUATION_STEPS: u8 = 12;
@@ -17,7 +16,7 @@ const UNREACHED: u8 = u8::MAX;
 const UNENTERABLE: u8 = u8::MAX - 1;
 
 #[derive(Default)]
-pub(crate) struct ScoutRoutes(BTreeMap<UnitId, BTreeSet<PlotId>>);
+pub(crate) struct ScoutRoutes(BTreeSet<PlotId>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RememberedSurface {
@@ -77,35 +76,27 @@ impl RouteSearch<'_, '_> {
 }
 
 impl ScoutRoutes {
-    pub(crate) fn for_choices<'a>(
-        facts: &PolicyFacts<'_>,
-        choices: impl Iterator<Item = &'a Command>,
-    ) -> Self {
-        let Some(geometry) = facts.geometry() else {
+    pub(crate) fn for_unit(facts: &PolicyFacts<'_>, unit: UnitId, destinations: &[PlotId]) -> Self {
+        let (Some(UnitMission::Scout { return_to: home }), Some(geometry)) =
+            (facts.mission(unit), facts.geometry())
+        else {
             return Self::default();
         };
-        let charted = facts.scout_has_charted_board(geometry);
-        let mut offered = BTreeMap::<_, BTreeSet<_>>::new();
-        for command in choices {
-            if let Command::MoveUnit { unit, to } = command
-                && let Some(UnitMission::Scout { return_to }) = facts.mission(*unit)
-                && (return_to.is_some() || !charted)
-            {
-                offered.entry((*unit, return_to)).or_default().insert(*to);
-            }
-        }
-        let knows = |plot| facts.known_plot(plot).is_some();
-        offered.retain(|(_, home), destinations| {
-            home.is_some()
-                || destinations.len() > 1
-                    && !destinations
-                        .iter()
-                        .any(|&plot| !knows(plot) || borders_unknown(geometry, plot, knows))
-        });
-        if offered.is_empty() {
+        if destinations.is_empty()
+            || home.is_none()
+                && (facts.scout_has_charted_board(geometry)
+                    || destinations.iter().all(|&to| to == destinations[0])
+                    || destinations.iter().any(|&plot| {
+                        let knows = |plot| facts.known_plot(plot).is_some();
+                        !knows(plot) || borders_unknown(geometry, plot, knows)
+                    }))
+        {
             return Self::default();
         }
-
+        let (Some(caps), Some(origin)) = (facts.scout_capabilities(unit), facts.scout_origin(unit))
+        else {
+            return Self::default();
+        };
         let search = RouteSearch {
             facts,
             geometry,
@@ -113,44 +104,25 @@ impl ScoutRoutes {
             blocked: facts.scout_blocked_plots(),
             surfaces: OnceCell::new(),
         };
-
-        let mut preferred = BTreeMap::new();
-        let mut reached = Vec::new();
-        for ((unit, home), destinations) in offered {
-            let (Some(caps), Some(origin)) =
-                (facts.scout_capabilities(unit), facts.scout_origin(unit))
-            else {
-                continue;
-            };
-            if reached.is_empty() {
-                reached.resize(geometry.plot_count(), UNREACHED);
-            } else {
-                reached.fill(UNREACHED);
-            }
-            let best = match home {
-                Some(home) => {
-                    let include_home = !facts.scout_returns_to_ring(unit, home);
-                    return_steps(
-                        &search,
-                        &caps,
-                        origin,
-                        home,
-                        include_home,
-                        &destinations,
-                        &mut reached,
-                    )
-                }
-                None => exploration_steps(&search, &caps, origin, &destinations, &mut reached),
-            };
-            if !best.is_empty() {
-                preferred.insert(unit, best);
-            }
-        }
+        let offered = destinations.iter().copied().collect();
+        let mut reached = vec![UNREACHED; geometry.plot_count()];
+        let preferred = match home {
+            Some(home) => return_steps(
+                &search,
+                &caps,
+                origin,
+                home,
+                !facts.scout_returns_to_ring(unit, home),
+                &offered,
+                &mut reached,
+            ),
+            None => exploration_steps(&search, &caps, origin, &offered, &mut reached),
+        };
         Self(preferred)
     }
 
-    pub(crate) fn preferred(&self, unit: UnitId, to: PlotId) -> Option<bool> {
-        self.0.get(&unit).map(|plots| plots.contains(&to))
+    pub(crate) fn preferred(&self, to: PlotId) -> Option<bool> {
+        (!self.0.is_empty()).then(|| self.0.contains(&to))
     }
 }
 

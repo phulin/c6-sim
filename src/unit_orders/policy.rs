@@ -74,6 +74,24 @@ impl<'g> Orders<'g> {
             .chain(unplaced_disband)
     }
 
+    pub(crate) fn npc_attention_options(
+        self,
+        id: UnitId,
+        admitted: bool,
+        include: impl Fn(&Command) -> bool + 'g,
+    ) -> impl Iterator<Item = Command> + 'g {
+        let owned = admitted.then(|| self.eligible_unit(id)).flatten();
+        let options = [
+            Command::FortifyUnit { unit: id },
+            Command::FortifyUntilHealed { unit: id },
+            Command::RestAndRepair { unit: id },
+            Command::AlertUnit { unit: id },
+        ];
+        options.into_iter().filter(move |command| {
+            owned.is_some_and(|unit| include(command) && self.allows_owned(id, unit, command))
+        })
+    }
+
     pub(crate) fn allows(&self, id: UnitId, command: &Command) -> bool {
         match self.eligible_unit(id) {
             Some(unit) => self.allows_owned(id, unit, command),

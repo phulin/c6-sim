@@ -1,10 +1,12 @@
 mod borrowed;
 pub(crate) mod production;
+mod tournament;
+pub(super) use tournament::SelectionWork;
 
 use super::{Activation, Policy};
 use crate::model::UnitKind;
 use crate::{
-    engine::{AttackTarget, Command, Error},
+    engine::{AttackTarget, Command, Error, NpcDecisionChanges},
     fortifications::FortifiedSiteId,
     hex::{HexDistancePoint, HexGeometry},
     ids::{PlotId, UnitId},
@@ -93,12 +95,16 @@ impl ObservedEnemyPlots {
 pub struct NpcPolicy {
     pub(super) rng: Rng,
     pub(super) activation: Activation,
+    tournament: Option<tournament::Tournament>,
+    observed_writes: Option<NpcDecisionChanges>,
 }
 impl NpcPolicy {
     pub fn new(seed: u64) -> Self {
         Self {
             rng: Rng::new(seed),
             activation: Activation::new(40),
+            tournament: None,
+            observed_writes: None,
         }
     }
     fn score(
@@ -107,7 +113,9 @@ impl NpcPolicy {
         scout_routes: &ScoutRoutes,
         plots: &MovementScorePlots,
     ) -> i64 {
-        if let Some(score) = facts.score_mission(c, scout_routes) {
+        if !matches!(c, Command::MoveUnit { .. })
+            && let Some(score) = facts.score_mission(c, scout_routes)
+        {
             return score;
         }
         match c {
@@ -154,76 +162,15 @@ impl NpcPolicy {
             )) => 2000,
             Command::PromoteUnit { .. } => 8500,
             Command::RepairTile { .. } | Command::ImproveTile { .. } => 8000,
-            Command::SetProduction { production, .. } => match production {
-                Production::Unit(order) if order.kind == UnitKind::Settler => -10000,
-                Production::Unit(order) if order.kind == UnitKind::Builder => {
-                    if facts.has_builder() { 100 } else { 7100 }
-                }
-                Production::Building(_) | Production::District { .. } => 7000,
-                Production::Unit(_) => 6500,
-                _ => 5000,
-            },
+            Command::SetProduction { production, .. } => {
+                Self::score_production(production, || facts.has_builder())
+            }
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
             | Command::ChooseResearchDestination { .. }
             | Command::AppendResearchDestination { .. } => 7500,
             Command::MoveUnit { unit, to } => {
-                let Some((origin, kind)) = facts.unit_identity(*unit) else {
-                    return -10000;
-                };
-                let scout = kind == UnitKind::Scout;
-                if facts.kind() == PlayerKind::Barbarian
-                    && !scout
-                    && let Some(enemies) = plots.barbarian.get_or_init(|| {
-                        ObservedEnemyPlots::new(facts.geometry(), facts.foreign_plots())
-                    })
-                {
-                    let (before, after) = enemies.separations(origin, *to);
-                    4000 + (before - after) * 100
-                } else if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities)
-                    && !scout
-                {
-                    let geometry = facts.geometry();
-                    let separation = |a, b| {
-                        geometry
-                            .and_then(|geometry| geometry.distance(a, b))
-                            .map(i64::from)
-                            .unwrap_or(UNREACHABLE_PLOT)
-                    };
-                    let local = plots.local.get_or_init(|| LocalMovementPlots {
-                        foreign: facts.foreign_plots().collect(),
-                        home: facts.home_plots().collect(),
-                    });
-                    let home = local
-                        .home
-                        .iter()
-                        .copied()
-                        .min_by_key(|p| separation(*to, *p));
-                    if let Some(home) = home {
-                        let distance = separation(*to, home);
-                        let threats: Vec<_> = local
-                            .foreign
-                            .iter()
-                            .filter(|p| separation(home, **p) <= 4)
-                            .collect();
-                        if !threats.is_empty() {
-                            let before = threats
-                                .iter()
-                                .map(|p| separation(origin, **p))
-                                .min()
-                                .unwrap();
-                            let after = threats.iter().map(|p| separation(*to, **p)).min().unwrap();
-                            3000 + (before - after) * 100 - distance * 10
-                        } else {
-                            500 - distance * 100
-                        }
-                    } else {
-                        1000
-                    }
-                } else {
-                    // Reward expanding explored territory; public geometry is sufficient.
-                    1000 + facts.frontier(*to) * 100
-                }
+                Self::score_move(facts, *unit, *to, scout_routes, plots)
             }
             Command::DisbandUnit { .. }
             | Command::WakeUnit { .. }
@@ -250,6 +197,88 @@ impl NpcPolicy {
                 ..
             } if key.kind == UnitKind::Settler => -10000,
             _ => 0,
+        }
+    }
+
+    fn score_production(production: &Production, has_builder: impl FnOnce() -> bool) -> i64 {
+        match production {
+            Production::Unit(order) if order.kind == UnitKind::Settler => -10000,
+            Production::Unit(order) if order.kind == UnitKind::Builder => {
+                if has_builder() {
+                    100
+                } else {
+                    7100
+                }
+            }
+            Production::Building(_) | Production::District { .. } => 7000,
+            Production::Unit(_) => 6500,
+            _ => 5000,
+        }
+    }
+
+    fn score_move(
+        facts: &PolicyFacts<'_>,
+        unit: UnitId,
+        to: PlotId,
+        routes: &ScoutRoutes,
+        plots: &MovementScorePlots,
+    ) -> i64 {
+        if let Some(score) = facts.movement_mission_score(unit, to, routes) {
+            return score;
+        }
+        let Some((origin, kind)) = facts.unit_identity(unit) else {
+            return -10000;
+        };
+        let scout = kind == UnitKind::Scout;
+        if facts.kind() == PlayerKind::Barbarian
+            && !scout
+            && let Some(enemies) = plots
+                .barbarian
+                .get_or_init(|| ObservedEnemyPlots::new(facts.geometry(), facts.foreign_plots()))
+        {
+            let (before, after) = enemies.separations(origin, to);
+            4000 + (before - after) * 100
+        } else if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities) && !scout {
+            let geometry = facts.geometry();
+            let separation = |a, b| {
+                geometry
+                    .and_then(|geometry| geometry.distance(a, b))
+                    .map(i64::from)
+                    .unwrap_or(UNREACHABLE_PLOT)
+            };
+            let local = plots.local.get_or_init(|| LocalMovementPlots {
+                foreign: facts.foreign_plots().collect(),
+                home: facts.home_plots().collect(),
+            });
+            let home = local
+                .home
+                .iter()
+                .copied()
+                .min_by_key(|p| separation(to, *p));
+            if let Some(home) = home {
+                let distance = separation(to, home);
+                let threats: Vec<_> = local
+                    .foreign
+                    .iter()
+                    .filter(|p| separation(home, **p) <= 4)
+                    .collect();
+                if !threats.is_empty() {
+                    let before = threats
+                        .iter()
+                        .map(|p| separation(origin, **p))
+                        .min()
+                        .unwrap();
+                    let after = threats.iter().map(|p| separation(to, **p)).min().unwrap();
+                    3000 + (before - after) * 100 - distance * 10
+                } else {
+                    500 - distance * 100
+                }
+            } else {
+                1000
+            }
+        } else {
+            // Reward expanding explored territory; public geometry is sufficient.
+            1000 + facts.frontier(to) * 100
         }
     }
 
@@ -300,43 +329,157 @@ impl NpcPolicy {
         Some(selected)
     }
 }
-impl Policy for NpcPolicy {
-    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+impl NpcPolicy {
+    pub(super) fn observe_unit(command: &Command) -> Option<UnitId> {
+        match *command {
+            Command::MoveUnit { unit, .. }
+            | Command::Attack { attacker: unit, .. }
+            | Command::SkipUnit { unit }
+            | Command::FortifyUnit { unit }
+            | Command::FortifyUntilHealed { unit }
+            | Command::RestAndRepair { unit }
+            | Command::SleepUnit { unit }
+            | Command::AlertUnit { unit } => Some(unit),
+            _ => None,
+        }
+    }
+
+    pub(super) fn observed_unit(&self, command: &Command) -> Option<UnitId> {
+        self.tournament.as_ref()?;
+        Self::observe_unit(command)
+    }
+
+    pub(super) fn record_observed_writes(&mut self, writes: Option<NpcDecisionChanges>) {
+        self.observed_writes = writes;
+    }
+
+    pub(super) fn choose_stock_view(
+        &mut self,
+        view: &PlayerView<'_>,
+        verify: bool,
+        actual_stats: Option<&mut SelectionWork>,
+        oracle_stats: Option<&mut SelectionWork>,
+    ) -> Result<Option<Command>, Error> {
+        self.choose(view, verify, true, actual_stats, oracle_stats)
+    }
+
+    fn choose(
+        &mut self,
+        view: &PlayerView<'_>,
+        verify: bool,
+        observed: bool,
+        mut actual_stats: Option<&mut SelectionWork>,
+        oracle_stats: Option<&mut SelectionWork>,
+    ) -> Result<Option<Command>, Error> {
         let current = self.activation.current == Some((view.turn(), view.player()));
         if (!current || self.activation.count < self.activation.budget)
             && let Some(command) = view.npc_improvement_order()
             && (!current || self.activation.unused(&command))
         {
+            self.tournament = None;
             self.activation.begin(view.turn(), view.player());
             self.activation.record(&command);
             return Ok(Some(command));
         }
         if let Some(command) = production::opening_order(self, view) {
+            self.tournament = None;
             self.activation.begin(view.turn(), view.player());
             self.activation.record(&command);
             return Ok(Some(command));
         }
-        let mut choices = self.borrowed_choices(view)?;
+        if let Some(choices) = self.borrowed_required(view)? {
+            self.tournament = None;
+            self.activation.begin(view.turn(), view.player());
+            if let [command @ Command::WanderNearCamp { .. }] = choices.commands.as_slice() {
+                self.activation.record(command);
+                return Ok(Some(command.clone()));
+            }
+            return Ok(self.choose_best(
+                &view.npc_policy_facts(),
+                choices.commands.iter(),
+                &ScoutRoutes::default(),
+            ));
+        }
+        let mut tournament = self.tournament.take();
+        if current
+            && observed
+            && tournament.is_some()
+            && let Some(writes) = self.observed_writes.take()
+        {
+            tournament
+                .as_mut()
+                .unwrap()
+                .apply_writes(view, writes, actual_stats.as_deref_mut());
+        } else {
+            tournament = None;
+        }
+        let choice = self.borrowed_optional(view, &mut tournament, !observed, actual_stats);
+        let count = choice.count(&tournament);
+        let draw = !matches!(choice, borrowed::OptionalChoice::Forced(_, false));
+        let expected = verify.then(|| {
+            let mut eager_tree = None;
+            let eager = self.borrowed_optional(view, &mut eager_tree, true, oracle_stats);
+            assert_eq!(
+                count,
+                eager.count(&eager_tree),
+                "NPC selected a different number of ties at turn {} player {:?}",
+                view.turn(),
+                view.player()
+            );
+            assert_eq!(
+                draw,
+                !matches!(eager, borrowed::OptionalChoice::Forced(_, false))
+            );
+            for index in 0..count {
+                assert_eq!(
+                    choice.command(index, &tournament),
+                    eager.command(index, &eager_tree),
+                    "NPC reordered ties at turn {} player {:?}",
+                    view.turn(),
+                    view.player()
+                );
+            }
+            let mut rng = self.rng.clone();
+            let index = if draw {
+                rng.below(count as u32)
+            } else {
+                Some(0)
+            };
+            (
+                index.map(|index| eager.command(index as usize, &eager_tree)),
+                rng,
+            )
+        });
+        let index = if draw {
+            self.rng.below(count as u32)
+        } else {
+            Some(0)
+        };
+        let selected = index.map(|index| choice.command(index as usize, &tournament));
+        if let Some((command, rng)) = expected {
+            assert_eq!(selected, command);
+            assert_eq!(self.rng, rng);
+        }
         self.activation.begin(view.turn(), view.player());
-        if choices.commands.is_empty() {
-            return Ok(None);
-        }
-        if let [command @ Command::WanderNearCamp { .. }] = choices.commands.as_slice() {
+        if let Some(command) = &selected {
             self.activation.record(command);
-            return Ok(Some(command.clone()));
         }
-        if choices.ranked {
-            return Ok(self.rng.below(choices.commands.len() as u32).map(|index| {
-                let selected = choices.commands.swap_remove(index as usize);
-                self.activation.record(&selected);
-                selected
-            }));
+        self.tournament = tournament.filter(|tree| {
+            observed
+                && !tree.units.is_empty()
+                && self.activation.count < self.activation.budget
+                && selected.as_ref().and_then(Self::observe_unit).is_some()
+        });
+        if let Some(tree) = &mut self.tournament {
+            tree.observe_baseline(view);
         }
-        Ok(self.choose_best(
-            &view.npc_policy_facts(),
-            choices.commands.iter(),
-            &ScoutRoutes::default(),
-        ))
+        Ok(selected)
+    }
+}
+
+impl Policy for NpcPolicy {
+    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+        self.choose(view, false, false, None, None)
     }
 }
 

@@ -1104,3 +1104,61 @@ fn prepared_enemy_separations_preserve_checked_plot_distances() {
         }
     }
 }
+
+#[test]
+fn local_move_invalidates_neighboring_navigation_and_distant_scout_routes() {
+    use super::{
+        borrowed::{Best, Candidate},
+        tournament::{Family, Tournament},
+    };
+    use crate::{engine::NpcDecisionChanges, visibility::NpcSightChanges};
+
+    let mut sim = fixture();
+    let actor = actor_of(&sim, PlayerKind::Barbarian);
+    sim.game.active_player = actor;
+    let geometry = sim.game.board.geometry();
+    let from = PlotId(3 * sim.game.board.width + 3);
+    let to = geometry.neighbors(from)[0];
+    let neighbor = geometry
+        .neighbors(to)
+        .into_iter()
+        .find(|&plot| plot != from)
+        .unwrap();
+    let distant = PlotId(15 * sim.game.board.width + 10);
+    let scout_plot = PlotId(distant.0 + 1);
+    assert!(geometry.distance(to, distant).unwrap() > 2);
+    let movers = [
+        place_npc_unit(&mut sim, actor, from, UnitKind::Warrior, 100),
+        place_npc_unit(&mut sim, actor, neighbor, UnitKind::Warrior, 100),
+        place_npc_unit(&mut sim, actor, distant, UnitKind::Warrior, 100),
+        place_npc_unit(&mut sim, actor, scout_plot, UnitKind::Scout, 100),
+    ];
+    sim.game.systems.npc.units.insert(
+        movers[3],
+        CampUnit {
+            home: scout_plot,
+            role: Role::Scout { report: None },
+        },
+    );
+    let mut tree = Tournament::new(movers.to_vec());
+    tree.observe_baseline(&sim.player_view().unwrap());
+    for (index, &id) in movers.iter().enumerate() {
+        let mut best = Best::default();
+        best.offer(100, Candidate::Move(id, distant));
+        tree.refresh(Family::Move, index, best);
+    }
+    sim.game.units.relocate(movers[0], to).unwrap();
+    let view = sim.player_view().unwrap();
+    tree.apply_writes(
+        &view,
+        NpcDecisionChanges {
+            units: vec![movers[0]],
+            sight: NpcSightChanges::new(actor),
+        },
+        None,
+    );
+    assert!(tree.needs(Family::Move, 0));
+    assert!(tree.needs(Family::Move, 1));
+    assert!(!tree.needs(Family::Move, 2));
+    assert!(tree.needs(Family::Move, 3));
+}

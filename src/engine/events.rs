@@ -292,6 +292,7 @@ fn reconcile_entities(
     let levies_changed = crate::diplomacy::advance_levies_with_changes(rules, game, trace);
     let air_changed = crate::air::reconcile_with_changes(rules, game, trace);
     if levies_changed || air_changed {
+        changes.policy_local = false;
         changes.require_full();
     }
     crate::resources::reconcile_luxury_amenities(rules, game);
@@ -366,6 +367,8 @@ pub(super) struct PublicationState {
     settled: bool,
     full_count: u64,
     scoped_count: u64,
+    policy_local: bool,
+    policy_sight: Option<crate::visibility::NpcSightChanges>,
     boost_catalog: Option<crate::research_boosts::IndexedTriggers>,
     resource_reveals: Option<ResourceRevealRequirements>,
 }
@@ -373,6 +376,7 @@ pub(super) struct PublicationState {
 #[derive(Default)]
 pub(super) struct PublicationChanges {
     full: bool,
+    policy_local: bool,
     followup_full: bool,
     managed_religion: bool,
     managed_exploration: bool,
@@ -398,8 +402,15 @@ impl PublicationChanges {
         match *event {
             GameEvent::UnitMoved { unit, .. } => self.moved_units.push(unit),
             // Semantic listeners can mutate remote actors and plots.
-            _ => self.require_full(),
+            _ => {
+                self.policy_local = false;
+                self.require_full();
+            }
         }
+    }
+
+    pub(super) fn mark_unit_attack(&mut self, publication: &PublicationState) {
+        self.policy_local = publication.settled;
     }
 }
 
@@ -443,6 +454,20 @@ impl PublicationState {
         (self.scoped_count, self.full_count)
     }
 
+    pub(super) fn begin_policy_observation(&mut self, actor: PlayerId) -> bool {
+        self.policy_local = self.settled;
+        self.policy_sight = self.settled.then(|| crate::visibility::NpcSightChanges::new(actor));
+        self.policy_local
+    }
+
+    pub(super) fn finish_policy_observation(
+        &mut self,
+    ) -> Option<crate::visibility::NpcSightChanges> {
+        self.policy_sight
+            .take()
+            .filter(|sight| self.policy_local && !sight.reset)
+    }
+
     pub(super) fn start(&mut self, game: &mut Game, changes: &PublicationChanges) {
         if self.incremental_sight && !self.sight_initialized {
             // Game is publicly mutable between standalone calls and decision sessions.
@@ -459,6 +484,9 @@ impl PublicationState {
     }
 
     pub(super) fn stop(&mut self, game: &mut Game) {
+        if self.policy_sight.take().is_some() {
+            game.units.stop_policy_changes();
+        }
         if self.managed {
             game.cities.stop_secondary_changes();
             game.bookkeeping.sight_relationship_changes = None;
@@ -495,8 +523,12 @@ impl PublicationState {
             | WakeUnit { .. }
             | FortifyUnit { .. }
             | FortifyUntilHealed { .. }
-            | RestAndRepair { .. }
-            | ChooseResearch { .. }
+            | RestAndRepair { .. } => {
+                changes.policy_local = !matches!(
+                    command, MoveTo { .. } | WanderNearCamp { .. } | AutomateExploration { .. }
+                );
+            }
+            ChooseResearch { .. }
             | ChooseCivic { .. }
             | ChooseResearchDestination { .. }
             | AppendResearchDestination { .. }
@@ -572,9 +604,13 @@ impl PublicationState {
             changes.require_full();
             return changes;
         }
-        if crate::tactics::movement_participants(game, unit)
-            .any(|id| game.systems.npc.units.contains_key(&id))
-            || !game.systems.air.aircraft.is_empty()
+        let camp_mission = crate::tactics::movement_participants(game, unit)
+            .any(|id| game.systems.npc.units.contains_key(&id));
+        if camp_mission && self.policy_sight.is_none() {
+            changes.require_full();
+            return changes;
+        }
+        if !game.systems.air.aircraft.is_empty()
             || segment.iter().any(|plot| {
                 game.world.camps.contains_key(plot)
                     || game.systems.npc.villages.contains(plot)
@@ -590,6 +626,10 @@ impl PublicationState {
         {
             changes.require_full();
             return changes;
+        }
+        changes.policy_local = true;
+        if camp_mission {
+            changes.require_full();
         }
         changes
     }
@@ -632,7 +672,7 @@ impl PublicationState {
             // Public Game edits can add orders between exclusive sessions.
             game.bookkeeping.exploring_units = crate::unit_orders::exploring_units(game);
         }
-        let (full, followup_full) = publish(
+        let (full, followup_full, policy_local) = publish(
             rules,
             game,
             trace,
@@ -642,8 +682,10 @@ impl PublicationState {
             self.managed,
             self.boost_catalog.as_ref(),
             self.resource_reveals.as_ref(),
+            self.policy_sight.as_mut(),
         );
         self.settled = self.managed && !followup_full;
+        self.policy_local &= policy_local;
         if full {
             self.full_count += 1;
         } else {
@@ -675,6 +717,7 @@ pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Ve
         false,
         None,
         None,
+        None,
     );
 }
 
@@ -688,7 +731,8 @@ fn publish(
     managed_relationships: bool,
     boost_catalog: Option<&crate::research_boosts::IndexedTriggers>,
     resource_reveals: Option<&ResourceRevealRequirements>,
-) -> (bool, bool) {
+    mut policy_sight: Option<&mut crate::visibility::NpcSightChanges>,
+) -> (bool, bool, bool) {
     if let Some(plot) = changes.changed_plot {
         crate::research_boosts::plot_changed(game, plot);
     }
@@ -704,7 +748,7 @@ fn publish(
             .filter(|unit| changes.moved_units.contains(unit));
         let moved_units = std::mem::take(&mut changes.moved_units);
         if incremental_sight {
-            crate::visibility::publish_incremental_with_relationship_changes(
+            crate::visibility::publish_incremental_observing_npc(
                 rules,
                 game,
                 passage.take(),
@@ -712,6 +756,7 @@ fn publish(
                 &moved_units,
                 resource_reveals,
                 managed_relationships,
+                policy_sight.as_deref_mut().filter(|_| changes.policy_local),
             );
         } else if changes.full {
             crate::visibility::refresh_visibility_with_passage(
@@ -796,7 +841,11 @@ fn publish(
     crate::npc::opening_combat::scan(rules, game);
     crate::npc::free_cities::refresh_targets(rules, game);
     game.flow.phase = ResolutionPhase::Decisions;
-    (changes.full, changes.followup_full)
+    (
+        changes.full,
+        changes.followup_full,
+        changes.policy_local && !changes.followup_full,
+    )
 }
 
 /// Major extinction keeps the historical actor and ends play before another activation.

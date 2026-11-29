@@ -466,6 +466,7 @@ pub(crate) fn refresh_visibility_with_passage(
         true,
         None,
         None,
+        None,
     );
 }
 
@@ -490,6 +491,7 @@ pub(crate) fn refresh_visibility_with_sites(
         sites,
         refresh_all_cliffs,
         resource_reveals,
+        None,
         None,
     );
 }
@@ -533,6 +535,7 @@ pub(crate) fn refresh_visibility_for_owners(
         true,
         None,
         None,
+        None,
     );
 }
 
@@ -567,6 +570,7 @@ pub(crate) fn refresh_visibility_for_changes(
         sites,
         refresh_all_cliffs,
         resource_reveals,
+        None,
         None,
     );
     true
@@ -863,6 +867,49 @@ pub(crate) fn publish_incremental_with_relationship_changes(
     resource_reveals: Option<&ResourceRevealRequirements>,
     managed_relationships: bool,
 ) {
+    publish_incremental_observing_npc(
+        rules,
+        game,
+        passage,
+        owners,
+        moved_units,
+        resource_reveals,
+        managed_relationships,
+        None,
+    );
+}
+
+/// Changes in the active NPC's disclosed facts during an observed decision.
+pub(crate) struct NpcSightChanges {
+    pub(crate) actor: PlayerId,
+    pub(crate) plots: Vec<PlotId>,
+    pub(crate) charted: bool,
+    pub(crate) contacts: bool,
+    pub(crate) reset: bool,
+}
+
+impl NpcSightChanges {
+    pub(crate) fn new(actor: PlayerId) -> Self {
+        Self {
+            actor,
+            plots: Vec::new(),
+            charted: false,
+            contacts: false,
+            reset: false,
+        }
+    }
+}
+
+pub(crate) fn publish_incremental_observing_npc(
+    rules: &crate::rules::Ruleset,
+    game: &mut Game,
+    passage: Option<&PassageSight>,
+    owners: Option<&BTreeSet<PlayerId>>,
+    moved_units: &[UnitId],
+    resource_reveals: Option<&ResourceRevealRequirements>,
+    managed_relationships: bool,
+    mut npc: Option<&mut NpcSightChanges>,
+) {
     let relationships = std::mem::replace(
         &mut game.bookkeeping.sight_relationship_changes,
         managed_relationships.then(RelationshipChanges::default),
@@ -928,9 +975,13 @@ pub(crate) fn publish_incremental_with_relationship_changes(
                 refresh_all_cliffs,
                 resource_reveals,
                 Some(&mut changes),
+                npc.as_deref_mut(),
             );
         }
     } else {
+        if let Some(npc) = npc {
+            npc.reset = true;
+        }
         sites.post_contact = None;
         sites.reconcile_for_publication(game);
         sites.sharing = None;
@@ -955,6 +1006,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
             refresh_all_cliffs,
             resource_reveals,
             Some(&mut changes),
+            None,
         );
     }
     game.bookkeeping.sight_sites = Some(sites);
@@ -1177,6 +1229,7 @@ fn refresh(
     refresh_all_cliffs: bool,
     resource_reveals: Option<&ResourceRevealRequirements>,
     mut world_changes: Option<&mut WorldChanges>,
+    mut npc: Option<&mut NpcSightChanges>,
 ) {
     let plot_count = game.board.plots.len();
     let mut short_sight = game.bookkeeping.short_sight.take();
@@ -1769,7 +1822,8 @@ fn refresh(
                 dirty
             });
         let dirty_visible = dirty_observed.as_ref().filter(|_| scoped_sightings);
-        let new_contacts = if recalculate
+        let mut npc = npc.as_deref_mut().filter(|changes| changes.actor == id);
+        let (new_contacts, contact_changes) = if recalculate
             || dirty_visible.is_none_or(|dirty| !dirty.is_empty())
             || roster_changes.contains_key(&id)
         {
@@ -1789,9 +1843,15 @@ fn refresh(
                 detects_in_passage,
                 carrier_ranges: &carrier_ranges,
             }
-            .update(rules, game, sites, entity_knowledge.for_player_mut(id))
+            .update_tracking(
+                rules,
+                game,
+                sites,
+                entity_knowledge.for_player_mut(id),
+                npc.is_some(),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), false)
         };
         // A managed refresh reuses cliff knowledge only after publishing
         // sight in this session. Every previously visible plot was already
@@ -1818,6 +1878,25 @@ fn refresh(
                 .filter(|plot| !observer.discovered.contains(plot))
                 .collect()
         };
+        if let Some(npc) = npc.as_deref_mut() {
+            npc.reset |= refresh_all_cliffs
+                || passage_for_player.is_some()
+                || (!sight_reused && plot_changes.is_none())
+                || !new_contacts.is_empty();
+            npc.contacts |= contact_changes;
+            npc.charted |= !newly_discovered.is_empty();
+            if let Some(changes) = &plot_changes {
+                npc.plots.extend(&changes.gained);
+                npc.plots.extend(&changes.lost);
+            }
+            if let Some(changes) = world_changes {
+                for &(a, b) in &changes.cliff_edges {
+                    if visible.contains(&a) && visible.contains(&b) {
+                        npc.plots.extend([a, b]);
+                    }
+                }
+            }
+        }
         let circumnavigated = major_observer
             && !newly_discovered.is_empty()
             && observed != &*observer.visible
@@ -1899,11 +1978,12 @@ fn refresh(
                     intelligence::ObservedPlots::Changed,
                 );
             if !memory_plots.is_empty() {
-                publish_observed_plots(
+                publish_observed_plots_tracking(
                     &game.board,
                     memory_plots,
                     &mut player.known_plots,
                     |resource| hidden_resources.contains(*resource),
+                    npc.as_deref_mut(),
                 );
             }
             if let Some(visible) = new_visible {
@@ -2106,6 +2186,16 @@ fn publish_observed_plots(
     known_plots: &mut KnownPlots,
     is_hidden: impl Fn(&ResourceKind) -> bool,
 ) {
+    publish_observed_plots_tracking(board, observed, known_plots, is_hidden, None);
+}
+
+fn publish_observed_plots_tracking(
+    board: &crate::hex::Board,
+    observed: intelligence::ObservedPlots<'_>,
+    known_plots: &mut KnownPlots,
+    is_hidden: impl Fn(&ResourceKind) -> bool,
+    changes: Option<&mut NpcSightChanges>,
+) {
     let Some((first, last)) = observed.bounds() else {
         return;
     };
@@ -2158,6 +2248,10 @@ fn publish_observed_plots(
                 next.filter(|&(&id, _)| id == plot).map(|(_, tile)| tile),
             );
         }
+    }
+    if let Some(changes) = changes {
+        changes.charted |= updates.iter().any(|(plot, _)| !known_plots.contains_key(plot));
+        changes.plots.extend(updates.iter().map(|&(plot, _)| plot));
     }
     if !updates.is_empty() {
         known_plots.extend(updates);

@@ -161,10 +161,39 @@ impl StockPolicy {
         }
     }
 
+    #[cfg(test)]
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
         match self {
             Self::Random(policy) => policy.choose_view(view),
             Self::Npc(policy) => policy.choose_view(view),
+        }
+    }
+
+    fn choose_stock_view(
+        &mut self,
+        view: &PlayerView<'_>,
+        verify_npc: bool,
+        actual_stats: Option<&mut npc::SelectionWork>,
+        oracle_stats: Option<&mut npc::SelectionWork>,
+    ) -> Result<Option<Command>, Error> {
+        match self {
+            Self::Random(policy) => policy.choose_view(view),
+            Self::Npc(policy) => {
+                policy.choose_stock_view(view, verify_npc, actual_stats, oracle_stats)
+            }
+        }
+    }
+
+    fn observed_unit(&self, command: &Command) -> Option<crate::ids::UnitId> {
+        match self {
+            Self::Npc(policy) => policy.observed_unit(command),
+            Self::Random(_) => None,
+        }
+    }
+
+    fn record_observed_writes(&mut self, writes: Option<crate::engine::NpcDecisionChanges>) {
+        if let Self::Npc(policy) = self {
+            policy.record_observed_writes(writes);
         }
     }
 
@@ -271,6 +300,10 @@ fn run_self_play_inner(
             .saturating_mul(sim.game.players.len() as u64)
             .saturating_mul(512)
     });
+    let verify_npc = std::env::var_os("C6_VERIFY_NPC_SELECTION").is_some_and(|value| value == "1");
+    let record_npc = std::env::var_os("C6_NPC_SELECTION_STATS").is_some_and(|value| value == "1");
+    let mut actual_stats = record_npc.then(npc::SelectionWork::default);
+    let mut oracle_stats = (record_npc && verify_npc).then(npc::SelectionWork::default);
     let mut policies = BTreeMap::new();
     let mut activation = None;
     let mut actions = 0u64;
@@ -290,7 +323,12 @@ fn run_self_play_inner(
         }
         let policy = policies.get_mut(&player).unwrap();
         let command = policy
-            .choose_view(&view)
+            .choose_stock_view(
+                &view,
+                verify_npc,
+                actual_stats.as_mut(),
+                oracle_stats.as_mut(),
+            )
             .map_err(|error| error.to_string())?;
         if starts_activation {
             session.next_policy_seed();
@@ -299,9 +337,17 @@ fn run_self_play_inner(
         let command = command.ok_or_else(|| {
             format!("policy has no legal action at turn {turn} player {player:?}")
         })?;
-        if !execute_policy_decision(&mut session, player, command, policy.activation_mut())
-            .map_err(|e| e.to_string())?
-        {
+        let observed_unit = policy
+            .observed_unit(&command)
+            .filter(|_| session.begin_npc_policy_action(player));
+        let executed =
+            execute_policy_decision(&mut session, player, command, policy.activation_mut());
+        let writes = observed_unit.and_then(|unit| session.npc_policy_action_changes(unit));
+        policy.record_observed_writes(writes.filter(|_| {
+            matches!(executed, Ok(true))
+                && (turn, player) == (session.game().turn, session.game().active_player)
+        }));
+        if !executed.map_err(|e| e.to_string())? {
             // Selection uses the activation budget and the next choice excludes the failed order.
             continue;
         }
@@ -311,6 +357,12 @@ fn run_self_play_inner(
         }
     }
     let game = session.game();
+    if let Some(stats) = actual_stats {
+        eprintln!("Incremental NPC selection: {stats:?}");
+    }
+    if let Some(stats) = oracle_stats {
+        eprintln!("Rebuilt NPC selection: {stats:?}");
+    }
     if std::env::var_os("C6_PUBLICATION_STATS").is_some_and(|value| value == "1") {
         let (scoped, full) = session.publication_counts();
         eprintln!("Published {scoped} scoped and {full} full decision passes");

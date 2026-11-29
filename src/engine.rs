@@ -39,6 +39,7 @@ use crate::{
     modifier::UnitAcquisitionSource,
     research::planning::Compiled,
     rules::{DecisionRules, Ruleset, compiled_construction::ConstructionCatalog},
+    tactics::combat_assessment::ResolvedAttackTarget,
 };
 pub use commands::*;
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,11 @@ pub struct DecisionSession<'a> {
     verify: bool,
     research: Compiled,
     terms_budget: OnceLock<crate::action_space::TermsBudget>,
+}
+
+pub(crate) struct NpcDecisionChanges {
+    pub(crate) units: Vec<UnitId>,
+    pub(crate) sight: crate::visibility::NpcSightChanges,
 }
 
 impl DecisionSession<'_> {
@@ -130,6 +136,28 @@ impl DecisionSession<'_> {
         );
         assert_publication_equivalent(self.game, &oracle, &command_description);
         actual
+    }
+
+    pub(crate) fn begin_npc_policy_action(&mut self, actor: PlayerId) -> bool {
+        if self.publication.begin_policy_observation(actor) {
+            self.game.units.take_policy_changes();
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn npc_policy_action_changes(
+        &mut self,
+        selected: UnitId,
+    ) -> Option<NpcDecisionChanges> {
+        let writes = self.game.units.take_policy_changes();
+        self.game.units.stop_policy_changes();
+        let sight = self.publication.finish_policy_observation()?;
+        let mut units = writes?;
+        // Rejected or stopped movement can still use up this particular order
+        // in the policy even when it did not edit the unit store.
+        units.push(selected);
+        Some(NpcDecisionChanges { units, sight })
     }
 
     pub(crate) fn publication_counts(&self) -> (u64, u64) {
@@ -859,9 +887,18 @@ impl Simulator {
     ) -> Result<Report, Error> {
         Self::validate_actor(game, actor)?;
         let opening_turn = game.turn;
-        let changes = publication.command(rules, game, actor, &command);
+        let mut changes = publication.command(rules, game, actor, &command);
         let action =
             actions::prepare(rules, game, actor, command, compiled).map_err(Error::Invalid)?;
+        if matches!(
+            &action,
+            actions::PreparedAction::Attack {
+                target: ResolvedAttackTarget::Physical(AttackTarget::Unit(_)),
+                ..
+            }
+        ) {
+            changes.mark_unit_attack(publication);
+        }
         let (routed_unit, wanderer) = match &action {
             actions::PreparedAction::UnitOrder(plan) => (plan.routed_unit(), None),
             actions::PreparedAction::WanderNearCamp { unit, .. } => (Some(*unit), Some(*unit)),

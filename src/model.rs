@@ -2213,6 +2213,14 @@ impl UnitStore {
         self.store.take_changes()
     }
 
+    pub(crate) fn take_policy_changes(&mut self) -> Option<Vec<UnitId>> {
+        self.store.take_secondary_changes()
+    }
+
+    pub(crate) fn stop_policy_changes(&mut self) {
+        self.store.stop_secondary_changes();
+    }
+
     /// Move between plots, leaving placement order intact when already at the destination.
     pub(crate) fn relocate(&mut self, id: UnitId, plot: PlotId) -> Option<&mut Unit> {
         if self.get(id)?.plot == plot {

@@ -1,18 +1,21 @@
 use super::{
     MovementScorePlots, NpcPolicy, PolicyFacts, ScoutRoutes, npc_unit_ready,
-    selectable_defensive_strikes, unit_ready,
+    selectable_defensive_strikes,
+    tournament::{Family, Rank, SelectionWork, Tournament},
+    unit_ready,
 };
 use crate::{
-    action_space::{ActionFamily, Availability, Family},
-    engine::{AttackTarget, Command, Error, Obligation},
-    ids::{CityId, UnitId},
-    model::{PlayerKind, Unit},
+    action_space::{ActionFamily, Availability, Family as ActionOptions},
+    engine::{AttackMode, AttackTarget, Command, Currency, Error, Obligation},
+    ids::{CityId, PlotId, UnitId},
+    model::{PlayerKind, Production, Unit},
     player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
     rng::Rng,
     systems::SystemCommand,
     tactics::Command as Tactical,
 };
+use std::cell::OnceCell;
 
 #[derive(Default)]
 pub(super) struct BorrowedChoices {
@@ -20,18 +23,61 @@ pub(super) struct BorrowedChoices {
     pub(super) ranked: bool,
 }
 
+pub(super) enum OptionalChoice {
+    Tournament,
+    Ordered(Best),
+    Forced(Command, bool),
+}
+
+impl OptionalChoice {
+    pub(super) fn count(&self, tournament: &Option<Tournament>) -> usize {
+        match self {
+            Self::Tournament => tournament.as_ref().unwrap().rank().count,
+            Self::Ordered(best) => best.winners.len(),
+            Self::Forced(_, _) => 1,
+        }
+    }
+
+    pub(super) fn command(&self, index: usize, tournament: &Option<Tournament>) -> Command {
+        match self {
+            Self::Tournament => tournament.as_ref().unwrap().command(index),
+            Self::Ordered(best) => best.winners[index].command(),
+            Self::Forced(command, _) => command.clone(),
+        }
+    }
+}
+
 impl NpcPolicy {
+    #[cfg(test)]
     pub(super) fn borrowed_choices(&self, view: &PlayerView<'_>) -> Result<BorrowedChoices, Error> {
+        if let Some(required) = self.borrowed_required(view)? {
+            return Ok(required);
+        }
+        let mut tree = None;
+        let choice = self.borrowed_optional(view, &mut tree, true, None);
+        let commands = (0..choice.count(&tree))
+            .map(|index| choice.command(index, &tree))
+            .collect();
+        Ok(BorrowedChoices {
+            commands,
+            ranked: true,
+        })
+    }
+
+    pub(super) fn borrowed_required(
+        &self,
+        view: &PlayerView<'_>,
+    ) -> Result<Option<BorrowedChoices>, Error> {
         let fixed = |commands| BorrowedChoices {
             commands,
             ..Default::default()
         };
         if !view.is_alive() {
-            return Ok(BorrowedChoices::default());
+            return Ok(Some(BorrowedChoices::default()));
         }
         let obligations = view.obligations();
         if let Some(commands) = view.captured_city_options() {
-            return Ok(fixed(commands));
+            return Ok(Some(fixed(commands)));
         }
         if obligations.contains(&Obligation::PolicyLoadout) {
             let loadout = view.policy_loadout_options()?;
@@ -41,7 +87,7 @@ impl NpcPolicy {
                     ActionFamily::PolicyLoadout(options).sample(&mut Rng::new(0))
                 }),
             );
-            return Ok(fixed(commands));
+            return Ok(Some(fixed(commands)));
         }
         if !obligations.is_empty() {
             let mut commands = required_orders(view);
@@ -49,7 +95,7 @@ impl NpcPolicy {
                 commands.retain(|command| self.activation.can_attempt_production(command));
             }
             if !commands.is_empty() {
-                return Ok(fixed(commands));
+                return Ok(Some(fixed(commands)));
             }
         }
         if self.activation.current == Some((view.turn(), view.player()))
@@ -59,7 +105,7 @@ impl NpcPolicy {
                 .npc_wander_near_camp_orders()
                 .find(|order| self.activation.unused(order))
             {
-                return Ok(fixed(vec![wander]));
+                return Ok(Some(fixed(vec![wander])));
             }
             if view.kind() == PlayerKind::FreeCities
                 && let Some(skip) =
@@ -67,19 +113,42 @@ impl NpcPolicy {
                         self.activation.unused(command)
                     })
             {
-                return Ok(fixed(vec![skip]));
+                return Ok(Some(fixed(vec![skip])));
             }
-            return Ok(fixed(view.end_turn_option().into_iter().collect()));
+            return Ok(Some(fixed(view.end_turn_option().into_iter().collect())));
         }
-        Ok(self.borrowed_optional(view))
+        Ok(None)
     }
 
-    fn borrowed_optional(&self, view: &PlayerView<'_>) -> BorrowedChoices {
+    pub(super) fn borrowed_optional(
+        &self,
+        view: &PlayerView<'_>,
+        tournament: &mut Option<Tournament>,
+        eager: bool,
+        mut stats: Option<&mut SelectionWork>,
+    ) -> OptionalChoice {
         let facts = view.npc_policy_facts();
         let current = self.activation.current == Some((view.turn(), view.player()));
-        let mut units: Vec<_> = view
-            .owned_units()
-            .filter(|&(id, unit)| {
+        let mut units: Vec<_> = view.owned_units().collect();
+        units.sort_unstable_by_key(|(id, _)| *id);
+        let rebuilding = tournament.as_ref().is_none_or(|tree| {
+            !tree
+                .units
+                .iter()
+                .copied()
+                .eq(units.iter().map(|&(id, _)| id))
+        });
+        if let Some(stats) = stats.as_deref_mut() {
+            stats.rebuilds += usize::from(rebuilding);
+            stats.roster_units += units.len();
+        }
+        if rebuilding {
+            *tournament = Some(Tournament::new(units.iter().map(|&(id, _)| id).collect()));
+        }
+        let tree = tournament.as_mut().unwrap();
+        let eligible: Vec<_> = units
+            .iter()
+            .map(|&(id, unit)| {
                 unit.hp > 0
                     && unit.needs_orders()
                     && unit_ready(&facts, id)
@@ -89,155 +158,277 @@ impl NpcPolicy {
                     && !view.npc_free_city_worker(unit)
             })
             .collect();
-        units.sort_unstable_by_key(|(id, _)| *id);
-        let ready = |id| {
-            units.binary_search_by_key(&id, |&(unit, _)| unit).is_ok() || unit_ready(&facts, id)
-        };
         let allowed = |command: &Command| {
             Self::optional_useful(&facts, command)
-                && npc_unit_ready(command, &ready)
+                && npc_unit_ready(command, |id| unit_ready(&facts, id))
                 && (!current || self.activation.unused(command))
         };
-        let eligible_orders = |orders: Vec<_>| orders.into_iter().filter(&allowed);
-
-        // Follow the representative order across Base, Navigation, Attack and
-        // Tactics families. Screen each group as it is added so both route
-        // planning and ranking can reuse the eligible commands.
-        let work = worker_orders(view, &units);
-        let mut commands = positive_base_orders(view, &facts, &units, &work);
-        commands.retain(&allowed);
-        let base_len = commands.len();
-        let founders = view.eligible_founders();
-        let mut used_moves = Vec::new();
-        if current {
-            used_moves.extend(
-                self.activation
-                    .used
-                    .iter()
-                    .filter_map(|command| match command {
-                        Command::MoveUnit { unit, to } => Some((*unit, *to)),
-                        _ => None,
-                    }),
-            );
-            used_moves.sort_unstable();
-        }
-        for &(unit, _) in &units {
-            // The roster filter already checked NPC readiness for this unit.
-            view.visit_move_unit_destinations(
-                unit,
-                |to| used_moves.binary_search(&(unit, to)).is_err(),
-                |to| commands.push(Command::MoveUnit { unit, to }),
-            );
-            if founders.binary_search(&unit).is_ok() {
-                let found = Command::FoundCity {
-                    settler: unit,
-                    name: view.founding_option(unit).suggested_name,
-                };
-                if allowed(&found) {
-                    commands.push(found);
-                }
-            }
-        }
-        let navigation_len = commands.len();
-        commands.extend(
-            units
-                .iter()
-                .flat_map(|&(unit, state)| attack_orders(view, unit, state))
-                .filter(&allowed),
-        );
-        let mut paradrops = Vec::new();
-        let mut conditional = Vec::new();
-        let Some(tactics) = view.tactical_orders() else {
-            return BorrowedChoices::default();
-        };
-        let has_captures = view.npc_has_civilian_capture_contacts();
-        for &(unit, state) in &units {
-            commands.extend(promotions(view, unit, state).filter(&allowed));
-            let options = tactics.options(unit);
-            commands.extend(options.known.into_iter().map(tactical).filter(&allowed));
-            paradrops.extend(options.paradrop.into_iter().map(tactical));
-            conditional.extend(options.before_capture.into_iter().map(tactical));
-            if has_captures {
-                conditional.extend(captures(view, unit, state));
-            }
-            conditional.extend(options.after_capture.into_iter().map(tactical));
-        }
-        commands.extend(eligible_orders(paradrops));
-        commands.extend(eligible_orders(conditional));
-        if view.npc_has_defensive_strike_contacts() {
-            commands.extend(
-                selectable_defensive_strikes(view)
-                    .filter(|command| match command {
-                        Command::System(SystemCommand::Tactics(
-                            Tactical::DistrictRangedAttack { target, .. }
-                            | Tactical::CityRangedAttack { target, .. },
-                        )) => view.npc_attack_owner_disclosed(None, AttackTarget::Unit(*target)),
-                        _ => false,
-                    })
-                    .filter(&allowed),
-            );
-        }
-        let routes = ScoutRoutes::for_choices(&facts, commands.iter());
         let movement_plots = MovementScorePlots::default();
-        let score = |command: &Command| Self::score(&facts, command, &routes, &movement_plots);
-        let mut highest = max_score(&commands, &score);
-
-        // Production cannot change the result above the best possible Builder.
-        let mut production = if highest <= 7100 {
-            view.npc_production_orders(city_ids(view, |id| facts.needs_production(id)), false)
-        } else {
-            Vec::new()
+        let no_routes = ScoutRoutes::default();
+        let score = |command: &Command| Self::score(&facts, command, &no_routes, &movement_plots);
+        let rank = |orders: Vec<_>| Best::from_orders(orders, &allowed, &score);
+        let Some(tactics) = view.tactical_orders() else {
+            return OptionalChoice::Ordered(Best::default());
         };
-        production.retain(|command| {
-            allowed(command) && (!current || self.activation.can_attempt_production(command))
+
+        let research = ResearchKind::ALL.map(|kind| {
+            if facts.needs_research(kind) {
+                view.research_options(kind)
+            } else {
+                Vec::new()
+            }
         });
-        highest = highest.max(max_score(&production, &score));
-        if highest <= 2000 && view.kind() == crate::model::PlayerKind::CityState {
-            let mut quests = view.npc_quest_orders();
-            quests.retain(&allowed);
-            highest = highest.max(max_score(&quests, &score));
-            if highest > 0 {
-                commands.extend(quests);
+        let [mut direct, mut destinations] = [Best::default(), Best::default()];
+        direct.extend(
+            research
+                .iter()
+                .flatten()
+                .filter(|c| is_direct_research(c))
+                .cloned(),
+            &allowed,
+            &score,
+        );
+        destinations.extend(
+            research
+                .into_iter()
+                .flatten()
+                .filter(|c| matches!(c, Command::ChooseResearchDestination { .. })),
+            &allowed,
+            &score,
+        );
+        tree.replace(Tournament::DIRECT, direct);
+        tree.replace(Tournament::DESTINATION, destinations);
+        tree.replace(Tournament::QUESTS, Best::default());
+        tree.replace(Tournament::PRODUCTION, Best::default());
+        let has_captures = view.npc_has_civilian_capture_contacts();
+        let strike_orders = view.npc_has_defensive_strike_contacts().then(|| {
+            selectable_defensive_strikes(view).filter(|command| match command {
+                Command::System(SystemCommand::Tactics(
+                    Tactical::DistrictRangedAttack { target, .. }
+                    | Tactical::CityRangedAttack { target, .. },
+                )) => view.npc_attack_owner_disclosed(None, AttackTarget::Unit(*target)),
+                _ => false,
+            })
+        });
+        tree.replace(
+            Tournament::STRIKES,
+            Best::from_orders(strike_orders.into_iter().flatten(), &allowed, &score),
+        );
+
+        for (index, &(id, state)) in units.iter().enumerate() {
+            if !eligible[index] {
+                tree.invalidate_unit(index, u8::MAX);
+                continue;
+            }
+            if tree.needs(Family::Hold, index) {
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.holds += 1;
+                }
+                tree.refresh(
+                    Family::Hold,
+                    index,
+                    Best::from_orders(view.npc_attention_orders(id, &allowed), |_| true, &score),
+                );
+            }
+            if tree.needs(Family::Work, index) {
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.work += 1;
+                }
+                let work = view
+                    .may_offer_worker_options(id, state)
+                    .then(|| view.worker_options(id));
+                tree.refresh(
+                    Family::Work,
+                    index,
+                    Best::from_orders(
+                        work.into_iter().flatten().filter(|order| {
+                            matches!(
+                                order,
+                                Command::ImproveTile { .. } | Command::RepairTile { .. }
+                            )
+                        }),
+                        &allowed,
+                        &score,
+                    ),
+                );
+            }
+            if tree.needs(Family::Attack, index) {
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.attacks += 1;
+                }
+                tree.refresh(
+                    Family::Attack,
+                    index,
+                    self.rank_attacks(view, &facts, id, state, current),
+                );
+            }
+            if tree.needs(Family::Known, index)
+                || tree.needs(Family::Paradrop, index)
+                || tree.needs(Family::Conditional, index)
+            {
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.tactics += 1;
+                }
+                let options = tactics.options(id);
+                let mut known = Best::from_orders(promotions(view, id, state), &allowed, &score);
+                known.extend(options.known.into_iter().map(tactical), &allowed, &score);
+                tree.refresh(Family::Known, index, known);
+                tree.refresh(
+                    Family::Paradrop,
+                    index,
+                    Best::from_orders(options.paradrop.into_iter().map(tactical), &allowed, &score),
+                );
+                let mut conditional = Best::from_orders(
+                    options.before_capture.into_iter().map(tactical),
+                    &allowed,
+                    &score,
+                );
+                if has_captures {
+                    conditional.extend(captures(view, id, state), &allowed, &score);
+                }
+                conditional.extend(
+                    options.after_capture.into_iter().map(tactical),
+                    &allowed,
+                    &score,
+                );
+                tree.refresh(Family::Conditional, index, conditional);
             }
         }
+
+        let used_moves = OnceCell::new();
+        let founders = OnceCell::new();
+        let mut movement_floor = tree.rank().score;
+        for (index, &(id, state)) in units.iter().enumerate() {
+            if !eligible[index] || !tree.needs(Family::Move, index) {
+                continue;
+            }
+            let mut best = Best::default();
+            let can_found = founders
+                .get_or_init(|| view.eligible_founders())
+                .binary_search(&id)
+                .is_ok();
+            if eager || can_found || view.npc_move_can_tie(&facts, id, state, movement_floor) {
+                let mut destinations = Vec::new();
+                let used_moves = used_moves.get_or_init(|| {
+                    UsedMoves::new(current.then_some(self.activation.used.as_slice()))
+                });
+                view.visit_move_unit_destinations(
+                    id,
+                    |to| !used_moves.contains(id, to),
+                    |to| destinations.push(to),
+                );
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.navigation += 1;
+                    stats.movement_scores += destinations.len();
+                }
+                let routes = ScoutRoutes::for_unit(&facts, id, &destinations);
+                for to in destinations {
+                    best.offer(
+                        Self::score_move(&facts, id, to, &routes, &movement_plots),
+                        Candidate::Move(id, to),
+                    );
+                }
+            } else {
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.bounded_navigation += 1;
+                }
+                continue;
+            }
+            if can_found {
+                best.extend(
+                    [Command::FoundCity {
+                        settler: id,
+                        name: view.founding_option(id).suggested_name,
+                    }],
+                    &allowed,
+                    &score,
+                );
+            }
+            movement_floor = movement_floor.max(best.rank().score);
+            tree.refresh(Family::Move, index, best);
+        }
+
+        if tree.rank().score <= 7100 {
+            let mut production = Best::default();
+            let cities = city_ids(view, |id| facts.needs_production(id));
+            if let Some(stats) = stats.as_deref_mut() {
+                stats.production_cities += cities.len();
+            }
+            let has_builder = !cities.is_empty() && facts.has_builder();
+            view.npc_visit_productions(cities, false, |city, item, _| {
+                if let Some(stats) = stats.as_deref_mut() {
+                    stats.production_items += 1;
+                }
+                if !current
+                    || !self.activation.production_rejected(city, &item)
+                        && !self.activation.used.iter().any(|command| {
+                            matches!(command, Command::SetProduction { city: used_city, production }
+                            if *used_city == city && production == &item)
+                        })
+                {
+                    production.offer(
+                        Self::score_production(&item, || has_builder),
+                        Candidate::Production(city, item),
+                    );
+                }
+            });
+            tree.replace(Tournament::PRODUCTION, production);
+        }
+        if tree.rank().score <= 2000 && view.kind() == PlayerKind::CityState {
+            tree.replace(Tournament::QUESTS, rank(view.npc_quest_orders()));
+        }
+        let highest = tree.rank().score;
         if highest <= 600
             && let Some(wander) = view.npc_wander_near_camp_orders().find(&allowed)
         {
-            return BorrowedChoices {
-                commands: vec![wander],
-                ranked: true,
-            };
+            return OptionalChoice::Forced(wander, false);
         }
-        if highest <= 0 {
-            if view.kind() == PlayerKind::FreeCities
-                && let Some(skip) = free_city_worker_skip(view, &facts, &allowed)
-            {
-                return BorrowedChoices {
-                    commands: vec![skip],
-                    ranked: true,
-                };
+        if highest > 0 {
+            return OptionalChoice::Tournament;
+        }
+        if view.kind() == PlayerKind::FreeCities
+            && let Some(skip) = free_city_worker_skip(view, &facts, &allowed)
+        {
+            return OptionalChoice::Forced(skip, true);
+        }
+
+        let units: Vec<_> = units
+            .into_iter()
+            .zip(eligible)
+            .filter_map(|(unit, eligible)| eligible.then_some(unit))
+            .collect();
+        let work = units
+            .iter()
+            .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))
+            .flat_map(|&(id, _)| view.worker_options(id))
+            .collect();
+        let mut best = rank(residual_base_orders(view, &units, work));
+        tree.merge_families(Family::Move, Family::Move, &mut best);
+        best.merge(rank(view.npc_environment_orders()));
+        best.merge(rank(view.npc_city_economy_orders(true)));
+        tree.merge_families(Family::Attack, Family::Conditional, &mut best);
+        best.merge_ref(tree.leaf(Tournament::STRIKES));
+        best.merge(rank(residual_domain_orders(view)));
+        best.merge_ref(tree.leaf(Tournament::PRODUCTION));
+        let mut last_city = None;
+        view.npc_visit_purchases(|city, item, currency| {
+            if let Some(stats) = stats.as_deref_mut() {
+                stats.purchase_cities += usize::from(last_city != Some(city));
+                stats.purchase_items += 1;
+                last_city = Some(city);
             }
-            // Primitive and domain choices at zero can tie even when all
-            // positive orders have already been used during this activation.
-            let mut ordered = residual_base_orders(view, &units, work);
-            ordered.retain(&allowed);
-            ordered.extend(commands.drain(base_len..navigation_len));
-            ordered.extend(eligible_orders(view.npc_environment_orders()));
-            ordered.extend(eligible_orders(view.npc_city_economy_orders(true)));
-            ordered.extend(commands.drain(base_len..));
-            ordered.extend(eligible_orders(residual_domain_orders(view)));
-            ordered.extend(production);
-            ordered.extend(eligible_orders(view.npc_construction_orders()));
-            commands = ordered;
-            highest = max_score(&commands, &score);
-        } else {
-            commands.extend(production);
-        }
-        commands.retain(|command| score(command) == highest);
-        BorrowedChoices {
-            commands,
-            ranked: true,
-        }
+            if !current || !self.activation.used.iter().any(|command| {
+                matches!(command, Command::Purchase { city: used_city, item: used_item, currency: used_currency }
+                    if *used_city == city && used_item == &item && *used_currency == currency)
+            }) {
+                let score = match &item {
+                    Production::Unit(order) if order.kind == crate::model::UnitKind::Settler => -10000,
+                    _ => 0,
+                };
+                best.offer(score, Candidate::Purchase(city, item, currency));
+            }
+        });
+        OptionalChoice::Ordered(best)
     }
 }
 
@@ -277,97 +468,198 @@ fn is_direct_research(command: &Command) -> bool {
     )
 }
 
-fn positive_base_orders(
-    view: &PlayerView<'_>,
-    facts: &PolicyFacts<'_>,
-    units: &[(UnitId, &Unit)],
-    work: &[Command],
-) -> Vec<Command> {
-    let tracks = ResearchKind::ALL.map(|kind| {
-        if facts.needs_research(kind) {
-            view.research_options(kind)
-        } else {
-            Vec::new()
-        }
-    });
-    let mut commands: Vec<_> = tracks
-        .iter()
-        .flatten()
-        .filter(|c| is_direct_research(c))
-        .cloned()
-        .collect();
-    commands.extend(units.iter().flat_map(|&(unit, _)| {
-        view.unit_order_options(unit).filter(|command| {
-            matches!(
-                command,
-                Command::FortifyUnit { .. }
-                    | Command::FortifyUntilHealed { .. }
-                    | Command::RestAndRepair { .. }
-                    | Command::AlertUnit { .. }
-            )
-        })
-    }));
-    commands.extend(
-        tracks
+#[derive(Default)]
+struct UsedMoves(Vec<(UnitId, PlotId)>);
+
+impl UsedMoves {
+    fn new(used: Option<&[Command]>) -> Self {
+        let mut moves: Vec<_> = used
             .into_iter()
             .flatten()
-            .filter(|c| matches!(c, Command::ChooseResearchDestination { .. })),
-    );
-    commands.extend(
-        work.iter()
-            .filter(|command| {
-                matches!(
-                    command,
-                    Command::ImproveTile { .. } | Command::RepairTile { .. }
-                )
+            .filter_map(|command| match command {
+                Command::MoveUnit { unit, to } => Some((*unit, *to)),
+                _ => None,
             })
-            .cloned(),
-    );
-    commands
+            .collect();
+        moves.sort_unstable();
+        Self(moves)
+    }
+
+    fn contains(&self, unit: UnitId, to: PlotId) -> bool {
+        self.0.binary_search(&(unit, to)).is_ok()
+    }
 }
 
-fn worker_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec<Command> {
-    units
-        .iter()
-        .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))
-        .flat_map(|&(id, _)| view.worker_options(id))
-        .collect()
+#[derive(Clone)]
+pub(super) enum Candidate {
+    Move(UnitId, PlotId),
+    Attack(UnitId, AttackMode, AttackTarget),
+    Production(CityId, Production),
+    Purchase(CityId, Production, Currency),
+    Order(Command),
 }
 
-fn attack_orders(
-    view: &PlayerView<'_>,
-    attacker: UnitId,
-    unit: &Unit,
-) -> impl Iterator<Item = Command> {
-    let families = if unit.attacks_remaining > 0 && view.has_ordinary_attack_modes(unit) {
-        view.npc_attack_options(attacker)
-    } else {
-        Vec::new()
-    };
-    families
-        .into_iter()
-        .filter_map(|family| {
-            if !matches!(family.availability, Availability::Unconfirmed { .. })
-                && let ActionFamily::Attack(attack) = family.choices
-            {
-                Some(attack)
-            } else {
-                None
+impl From<Command> for Candidate {
+    fn from(command: Command) -> Self {
+        Self::Order(command)
+    }
+}
+
+impl Candidate {
+    pub(super) fn command(&self) -> Command {
+        match self {
+            Self::Move(unit, to) => Command::MoveUnit {
+                unit: *unit,
+                to: *to,
+            },
+            Self::Attack(attacker, mode, target) => Command::Attack {
+                attacker: *attacker,
+                mode: *mode,
+                target: *target,
+            },
+            Self::Production(city, item) => Command::SetProduction {
+                city: *city,
+                production: item.clone(),
+            },
+            Self::Purchase(city, item, currency) => Command::Purchase {
+                city: *city,
+                item: item.clone(),
+                currency: *currency,
+            },
+            Self::Order(command) => command.clone(),
+        }
+    }
+}
+
+pub(super) struct Best {
+    score: i64,
+    pub(super) winners: Vec<Candidate>,
+}
+
+impl Default for Best {
+    fn default() -> Self {
+        Self {
+            score: i64::MIN,
+            winners: Vec::new(),
+        }
+    }
+}
+
+impl Best {
+    fn from_orders(
+        orders: impl IntoIterator<Item = Command>,
+        allowed: impl Fn(&Command) -> bool,
+        score: impl Fn(&Command) -> i64,
+    ) -> Self {
+        let mut best = Self::default();
+        best.extend(orders, allowed, score);
+        best
+    }
+
+    fn extend(
+        &mut self,
+        orders: impl IntoIterator<Item = Command>,
+        allowed: impl Fn(&Command) -> bool,
+        score: impl Fn(&Command) -> i64,
+    ) {
+        for command in orders.into_iter().filter(allowed) {
+            self.offer(score(&command), command.into());
+        }
+    }
+
+    pub(super) fn offer(&mut self, score: i64, candidate: Candidate) {
+        if score > self.score {
+            self.score = score;
+            self.winners.clear();
+        }
+        if score == self.score {
+            self.winners.push(candidate);
+        }
+    }
+
+    pub(super) fn rank(&self) -> Rank {
+        Rank {
+            score: self.score,
+            count: self.winners.len(),
+        }
+    }
+
+    pub(super) fn merge_ref(&mut self, other: &Self) {
+        if other.score > self.score {
+            self.score = other.score;
+            self.winners.clear();
+        }
+        if other.score == self.score {
+            self.winners.extend(other.winners.iter().cloned());
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        if other.score > self.score {
+            *self = other;
+        } else if other.score == self.score {
+            self.winners.extend(other.winners);
+        }
+    }
+}
+
+impl NpcPolicy {
+    fn rank_attacks(
+        &self,
+        view: &PlayerView<'_>,
+        facts: &PolicyFacts<'_>,
+        attacker: UnitId,
+        unit: &Unit,
+        current: bool,
+    ) -> Best {
+        let mut best = Best::default();
+        if unit.attacks_remaining == 0 || !view.has_ordinary_attack_modes(unit) {
+            return best;
+        }
+        let defends = matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities);
+        for family in view.npc_attack_options(attacker) {
+            let ActionFamily::Attack(attack) = family.choices else {
+                continue;
+            };
+            if matches!(family.availability, Availability::Unconfirmed { .. }) {
+                continue;
             }
-        })
-        .flat_map(move |attack| {
-            attack
-                .targets
-                .into_iter()
-                .filter(move |&target| {
-                    view.npc_attack_owner_disclosed(Some((attacker, attack.mode)), target)
-                })
-                .map(move |target| Command::Attack {
-                    attacker,
-                    mode: attack.mode,
-                    target,
-                })
-        })
+            let mode = attack.mode;
+            for target in attack.targets {
+                if current && self.activation.used.iter().any(|command| {
+                    matches!(command, Command::Attack { attacker: id, mode: used_mode, target: used_target }
+                        if *id == attacker && *used_mode == mode && *used_target == target)
+                }) {
+                    continue;
+                }
+                let (city, hp) = if let AttackTarget::Plot(plot) = target {
+                    let Some(defender) = facts.plot_defender(attacker, mode, plot) else {
+                        continue;
+                    };
+                    if !view.npc_disclosed_owner(defender.owner) {
+                        continue;
+                    }
+                    (defender.city, defender.hp)
+                } else {
+                    if !view.npc_attack_owner_disclosed(None, target) {
+                        continue;
+                    }
+                    (
+                        matches!(target, AttackTarget::City(_)),
+                        facts.attack_target_hp(target),
+                    )
+                };
+                if defends && city {
+                    continue;
+                }
+                let score = facts
+                    .attack_mission_score(attacker, || city)
+                    .unwrap_or_else(|| 9000 - i64::from(hp.unwrap_or(200)));
+                best.offer(score, Candidate::Attack(attacker, mode, target));
+            }
+        }
+        best
+    }
 }
 
 fn promotions<'a>(
@@ -400,10 +692,6 @@ fn captures(view: &PlayerView<'_>, unit: UnitId, state: &Unit) -> impl Iterator<
 
 fn tactical(command: Tactical) -> Command {
     Command::System(SystemCommand::Tactics(command))
-}
-
-fn max_score(commands: &[Command], score: impl FnMut(&Command) -> i64) -> i64 {
-    commands.iter().map(score).max().unwrap_or(i64::MIN)
 }
 
 fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
@@ -654,7 +942,7 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
 }
 
 fn representatives(
-    families: impl IntoIterator<Item = Family>,
+    families: impl IntoIterator<Item = ActionOptions>,
     mut sample: impl FnMut(&ActionFamily) -> Option<Command>,
 ) -> Vec<Command> {
     families

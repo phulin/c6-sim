@@ -389,52 +389,65 @@ impl PolicyFacts<'_> {
 
 impl PolicyFacts<'_> {
     pub(crate) fn score_mission(&self, command: &Command, routes: &ScoutRoutes) -> Option<i64> {
-        self.operation_score(command)
-            .or_else(|| self.mission_score(command, routes, |id| self.mission(id)))
+        match command {
+            Command::MoveUnit { unit, to } => self.movement_mission_score(*unit, *to, routes),
+            Command::Attack {
+                attacker,
+                mode,
+                target,
+            } => self
+                .attack_mission_score(*attacker, || self.attacks_city(*attacker, *mode, *target)),
+            _ => self.operation_score(command),
+        }
     }
 
     fn operation_score(&self, command: &Command) -> Option<i64> {
         use crate::{systems::SystemCommand, tactics::Command as Tactical};
-        let unit = match command {
-            Command::MoveUnit { unit, .. }
-            | Command::Attack { attacker: unit, .. }
-            | Command::System(SystemCommand::Tactics(
-                Tactical::Pillage { unit, .. } | Tactical::CoastalRaid { unit, .. },
-            )) => *unit,
-            _ => return None,
-        };
-        let (home, operation) = operations::unit_operation(self.game, unit)?;
-        if matches!(operation.stage, StockOperationStage::Harassing { .. }) {
-            match command {
-                Command::System(SystemCommand::Tactics(_)) => return Some(9500),
-                Command::Attack {
-                    attacker,
-                    mode,
-                    target,
-                } if self.attacks_city(*attacker, *mode, *target) => return Some(0),
-                Command::MoveUnit { to, .. }
-                    if self.known_plot(*to).is_some_and(|tile| {
-                        tile.owner
-                            .is_some_and(|owner| crate::query::at_war(self.game, self.actor, owner))
-                            && tile
-                                .improvement
-                                .as_ref()
-                                .is_some_and(|improvement| !improvement.pillaged)
-                    }) =>
-                {
-                    return Some(5500);
-                }
-                _ => {}
-            }
-        }
-        let Command::MoveUnit { to, .. } = command else {
+        let Command::System(SystemCommand::Tactics(
+            Tactical::Pillage { unit, .. } | Tactical::CoastalRaid { unit, .. },
+        )) = command
+        else {
             return None;
         };
+        let (_, operation) = operations::unit_operation(self.game, *unit)?;
+        matches!(operation.stage, StockOperationStage::Harassing { .. }).then_some(9500)
+    }
+
+    pub(crate) fn attack_mission_score(
+        &self,
+        unit: UnitId,
+        attacks_city: impl FnOnce() -> bool,
+    ) -> Option<i64> {
+        if operations::unit_operation(self.game, unit).is_some_and(|(_, operation)| {
+            matches!(operation.stage, StockOperationStage::Harassing { .. })
+        }) && attacks_city()
+            || matches!(self.mission(unit), Some(UnitMission::Scout { .. }))
+        {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    fn operation_movement_score(&self, unit: UnitId, to: PlotId) -> Option<i64> {
+        let (home, operation) = operations::unit_operation(self.game, unit)?;
+        if matches!(operation.stage, StockOperationStage::Harassing { .. })
+            && self.known_plot(to).is_some_and(|tile| {
+                tile.owner
+                    .is_some_and(|owner| crate::query::at_war(self.game, self.actor, owner))
+                    && tile
+                        .improvement
+                        .as_ref()
+                        .is_some_and(|improvement| !improvement.pillaged)
+            })
+        {
+            return Some(5500);
+        }
         let (target, radius) = operation.movement_goal(home)?;
         let (origin, _) = self.unit_identity(unit)?;
         let geometry = self.geometry()?;
         let before = geometry.distance(origin, target)?.saturating_sub(radius);
-        let after = geometry.distance(*to, target)?.saturating_sub(radius);
+        let after = geometry.distance(to, target)?.saturating_sub(radius);
         Some(if after < before {
             let priority = if operation.stage == StockOperationStage::Returning {
                 9000
@@ -451,26 +464,58 @@ impl PolicyFacts<'_> {
         })
     }
 
-    fn mission_score(
-        &self,
-        command: &Command,
-        routes: &ScoutRoutes,
-        mission: impl Fn(UnitId) -> Option<UnitMission>,
-    ) -> Option<i64> {
-        let (unit, to) = match command {
-            Command::MoveUnit { unit, to } => (*unit, *to),
-            Command::Attack { attacker, .. } => {
-                return matches!(mission(*attacker), Some(UnitMission::Scout { .. })).then_some(0);
+    /// Maximum fixed bonus and maximum base for a score that increases
+    /// by 100 per hex of progress towards a disclosed goal.
+    pub(crate) fn movement_score_limits(&self, unit: UnitId, kind: UnitKind) -> (i64, i64) {
+        let (mut fixed, mut progress) = match self.kind() {
+            PlayerKind::Barbarian if kind != UnitKind::Scout => (1600, 4000),
+            PlayerKind::CityState | PlayerKind::FreeCities if kind != UnitKind::Scout => {
+                (1000, 3000)
             }
-            _ => return None,
+            _ => (1600, 0),
         };
-        let (target, priority) = match mission(unit)? {
+        match self.mission(unit) {
+            Some(UnitMission::Scout { return_to: None }) => fixed = fixed.max(2150),
+            Some(UnitMission::Scout { return_to: Some(_) }) => {
+                fixed = fixed.max(7600);
+                progress = progress.max(7500);
+            }
+            Some(
+                UnitMission::Raid {
+                    destination: Some(_),
+                }
+                | UnitMission::CityAttack { .. },
+            ) => {
+                progress = progress.max(4500);
+            }
+            _ => {}
+        }
+        if let Some((_, operation)) = operations::unit_operation(self.game, unit) {
+            match operation.stage {
+                StockOperationStage::Returning => progress = progress.max(9000),
+                StockOperationStage::Harassing { .. } => fixed = fixed.max(5500),
+                _ => {}
+            }
+        }
+        (fixed, progress)
+    }
+
+    pub(crate) fn movement_mission_score(
+        &self,
+        unit: UnitId,
+        to: PlotId,
+        routes: &ScoutRoutes,
+    ) -> Option<i64> {
+        if let Some(score) = self.operation_movement_score(unit, to) {
+            return Some(score);
+        }
+        let (target, priority) = match self.mission(unit)? {
             UnitMission::Guard | UnitMission::Captive { .. } => return Some(-9000),
             UnitMission::Scout {
                 return_to: Some(home),
             } => {
                 const RETURN_PRIORITY: i64 = 7500;
-                if let Some(preferred) = routes.preferred(unit, to) {
+                if let Some(preferred) = routes.preferred(to) {
                     return Some(if preferred {
                         RETURN_PRIORITY + 100
                     } else {
@@ -481,7 +526,7 @@ impl PolicyFacts<'_> {
             }
             UnitMission::Scout { return_to: None } => {
                 let frontier = self.frontier(to);
-                let route_bonus = if routes.preferred(unit, to) == Some(true) {
+                let route_bonus = if routes.preferred(to) == Some(true) {
                     50
                 } else {
                     0
