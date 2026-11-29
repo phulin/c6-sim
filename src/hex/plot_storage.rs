@@ -17,6 +17,8 @@ pub struct PlotStorage {
     plots: Vec<Plot>,
     #[serde(skip)]
     resources: Mutex<Option<OwnedResourcePlots>>,
+    #[serde(skip)]
+    city_sites: Mutex<Option<CitySitePlots>>,
 }
 
 impl Clone for PlotStorage {
@@ -36,6 +38,7 @@ impl From<Vec<Plot>> for PlotStorage {
         Self {
             plots,
             resources: Mutex::default(),
+            city_sites: Mutex::default(),
         }
     }
 }
@@ -58,6 +61,7 @@ impl DerefMut for PlotStorage {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // An arbitrary mutable slice or Vec edit may rewrite or reorder every plot.
         *self.resources.get_mut().unwrap() = None;
+        *self.city_sites.get_mut().unwrap() = None;
         &mut self.plots
     }
 }
@@ -95,6 +99,9 @@ impl PlotStorage {
         if let Some(resources) = self.resources.get_mut().unwrap() {
             resources.previous_owners.push((id, resource_owner(plot)));
         }
+        if let Some(sites) = self.city_sites.get_mut().unwrap() {
+            sites.edited.push((id, has_city_site(plot)));
+        }
         Some(plot)
     }
 
@@ -106,6 +113,56 @@ impl PlotStorage {
         resources.refresh(&self.plots);
         resources.by_owner.get(&owner).cloned()
     }
+
+    /// Plots with a district or a completed wonder recorded on the tile.
+    pub(crate) fn city_site_plots(&self) -> Arc<Vec<PlotId>> {
+        let mut sites = self.city_sites.lock().unwrap();
+        let sites = sites.get_or_insert_with(|| CitySitePlots::new(&self.plots));
+        sites.refresh(&self.plots);
+        Arc::clone(&sites.plots)
+    }
+}
+
+#[derive(Debug)]
+struct CitySitePlots {
+    plots: Arc<Vec<PlotId>>,
+    edited: Vec<(PlotId, bool)>,
+}
+
+impl CitySitePlots {
+    fn new(plots: &[Plot]) -> Self {
+        let plots = plots
+            .iter()
+            .enumerate()
+            .filter(|(_, plot)| has_city_site(plot))
+            .map(|(index, _)| PlotId(index as u32))
+            .collect();
+        Self {
+            plots: Arc::new(plots),
+            edited: Vec::new(),
+        }
+    }
+
+    fn refresh(&mut self, plots: &[Plot]) {
+        for (id, previous) in self.edited.drain(..) {
+            let current = has_city_site(&plots[id.0 as usize]);
+            if previous == current {
+                continue;
+            }
+            match (self.plots.binary_search(&id), current) {
+                (Ok(index), false) => {
+                    Arc::make_mut(&mut self.plots).remove(index);
+                }
+                (Err(index), true) => Arc::make_mut(&mut self.plots).insert(index, id),
+                // A plot can be edited several times before the index is read.
+                _ => {}
+            }
+        }
+    }
+}
+
+fn has_city_site(plot: &Plot) -> bool {
+    plot.district.is_some() || plot.wonder.is_some()
 }
 
 #[derive(Debug, Default)]
@@ -158,7 +215,38 @@ fn resource_owner(plot: &Plot) -> Option<PlayerId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ResourceKind;
+    use crate::{
+        ids::DistrictId,
+        model::{ResourceKind, WonderKind},
+    };
+
+    #[test]
+    fn city_sites_follow_scoped_bulk_and_loaded_plot_edits() {
+        let mut plots: PlotStorage = vec![Plot::default(); 32].into();
+        let empty = plots.city_site_plots();
+        let district = PlotId(5);
+        let wonder = PlotId(2);
+        plots.get_plot_mut(district).unwrap().district = Some(DistrictId(0));
+        plots.get_plot_mut(wonder).unwrap().wonder = Some(WonderKind::Oracle);
+        plots.get_plot_mut(district).unwrap().district = None;
+        plots.get_plot_mut(district).unwrap().district = Some(DistrictId(1));
+        let sites = plots.city_site_plots();
+        assert_eq!(*sites, [wonder, district]);
+        assert!(empty.is_empty());
+
+        plots.get_plot_mut(district).unwrap().owner = Some(PlayerId(0));
+        assert!(Arc::ptr_eq(&sites, &plots.city_site_plots()));
+        plots.get_plot_mut(wonder).unwrap().wonder = None;
+        assert_eq!(*plots.city_site_plots(), [district]);
+
+        plots.swap(district.0 as usize, 0);
+        let wire = serde_json::to_string(&plots).unwrap();
+        let loaded: PlotStorage = serde_json::from_str(&wire).unwrap();
+        for current in [&plots, &loaded] {
+            assert_eq!(*current.city_site_plots(), [PlotId(0)]);
+            assert_eq!(serde_json::to_string(current).unwrap(), wire);
+        }
+    }
 
     #[test]
     fn owned_resource_plots_reuses_candidates_and_applies_each_edited_plot() {

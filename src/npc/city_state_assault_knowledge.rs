@@ -1,7 +1,6 @@
 //! Trusted city observations used by stock City-State City Assault.
 #[cfg(test)]
-use crate::model::UnitKind;
-use crate::model::BuildingKind;
+use crate::model::{BuildingKind, UnitKind};
 use crate::{
     capital,
     ids::{CityId, DistrictId, PlayerId, PlotId},
@@ -197,59 +196,39 @@ impl CityStateAssaultKnowledge {
 }
 
 impl ObserverKnowledge {
-    fn observe_plot(
+    fn observe_district(
         &mut self,
         rules: &Ruleset,
         game: &Game,
         plot: PlotId,
-        check_wonder: bool,
+        id: DistrictId,
         sampled_assets: Option<&mut BTreeSet<CityId>>,
     ) {
-        let Some(tile) = game.board.get(plot) else {
+        let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
             return;
         };
-        if let Some(id) = tile.district {
-            let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
+        if let Some(known) = self.observe_city(rules, game, district.city) {
+            if sampled_assets.is_none_or(|sampled| sampled.insert(district.city)) {
+                known.capture_assets = KnownCaptureAssets::read(rules, game, district.city);
+            }
+            let Some(defense) = sample_district_defense(rules, game, id) else {
                 return;
             };
-            if let Some(known) = self.observe_city(rules, game, district.city) {
-                if sampled_assets.is_none_or(|sampled| sampled.insert(district.city)) {
-                    known.capture_assets = KnownCaptureAssets::read(rules, game, district.city);
-                }
-                let Some(defense) = sample_district_defense(rules, game, id) else {
-                    return;
-                };
-                let observation = KnownDefensiveDistrict {
-                    district: id,
-                    plot,
-                    defense_q8: defense.defense.raw_q8(),
-                    walled_defense_q8: defense.walled_defense.raw_q8(),
-                    strike: defense.strike,
-                };
-                if let Some(site) = known
-                    .defensive_districts
-                    .iter_mut()
-                    .find(|site| site.district == id)
-                {
-                    *site = observation;
-                } else {
-                    known.defensive_districts.push(observation);
-                }
-            }
-        } else if check_wonder {
-            let wonder = game
-                .world
-                .wonder_sites
-                .get(&plot)
-                .map(|site| (site.city, &site.kind))
-                .or_else(|| {
-                    let kind = tile.wonder.as_ref()?;
-                    Some((*game.world.wonders.get(kind)?, kind))
-                });
-            if let Some((city, kind)) = wonder
-                && let Some(known) = self.observe_city(rules, game, city)
+            let observation = KnownDefensiveDistrict {
+                district: id,
+                plot,
+                defense_q8: defense.defense.raw_q8(),
+                walled_defense_q8: defense.walled_defense.raw_q8(),
+                strike: defense.strike,
+            };
+            if let Some(site) = known
+                .defensive_districts
+                .iter_mut()
+                .find(|site| site.district == id)
             {
-                known.wonders.insert(*kind);
+                *site = observation;
+            } else {
+                known.defensive_districts.push(observation);
             }
         }
     }
@@ -312,8 +291,11 @@ pub(crate) fn on_plot_revealed(rules: &Ruleset, game: &mut Game, actor: PlayerId
     if !visible && !player.discovered.contains(&plot) {
         return;
     }
+    let Some(district) = game.board.get(plot).and_then(|tile| tile.district) else {
+        return;
+    };
     let mut knowledge = take_knowledge(game, actor);
-    knowledge.observe_plot(rules, game, plot, false, None);
+    knowledge.observe_district(rules, game, plot, district, None);
     store_knowledge(game, actor, knowledge);
 }
 
@@ -338,14 +320,39 @@ fn sweep_revealed(rules: &Ruleset, game: &mut Game, actor: PlayerId, new_activat
     }
     let player = game.players.get(actor).expect("City-State observer");
     let mut sampled_assets = BTreeSet::new();
-    for &plot in player.discovered.union(&player.visible) {
-        knowledge.observe_plot(
-            rules,
-            game,
-            plot,
-            player.visible.contains(&plot),
-            Some(&mut sampled_assets),
-        );
+    let sites = game.board.plots.city_site_plots();
+    let mut sites = sites.iter().copied().peekable();
+    let mut wonders = game.world.wonder_sites.iter().peekable();
+    loop {
+        // Merge tile and registered sites in PlotId order. A district on a
+        // plot takes precedence over either form of wonder registration.
+        let plot = match (sites.peek(), wonders.peek()) {
+            (Some(&tile), Some(&(&registered, _))) => tile.min(registered),
+            (Some(&plot), None) | (None, Some(&(&plot, _))) => plot,
+            (None, None) => break,
+        };
+        sites.next_if_eq(&plot);
+        let registered = wonders.next_if(|&(&id, _)| id == plot);
+        let Some(tile) = game.board.get(plot) else {
+            continue;
+        };
+        if let Some(id) = tile.district {
+            if player.discovered.contains(&plot) || player.visible.contains(&plot) {
+                knowledge.observe_district(rules, game, plot, id, Some(&mut sampled_assets));
+            }
+        } else if player.visible.contains(&plot) {
+            let wonder = registered
+                .map(|(_, site)| (site.city, site.kind))
+                .or_else(|| {
+                    let kind = tile.wonder?;
+                    Some((*game.world.wonders.get(&kind)?, kind))
+                });
+            if let Some((city, kind)) = wonder
+                && let Some(known) = knowledge.observe_city(rules, game, city)
+            {
+                known.wonders.insert(kind);
+            }
+        }
     }
     store_knowledge(game, actor, knowledge);
 }
@@ -917,6 +924,66 @@ mod tests {
         assert_eq!(
             f.records()[0].wonders,
             BTreeSet::from([WonderKind::Pyramids, WonderKind::Stonehenge]),
+        );
+    }
+
+    #[test]
+    fn sweep_merges_scoped_and_raw_tile_edits_with_registered_wonders() {
+        let mut f = Fixture::new();
+        let hidden = f.city(MAJOR, 11);
+        let legacy = f.city(OTHER_MAJOR, 9);
+        let district = f.city(MAJOR, 7);
+        let registered = f.city(OTHER_MAJOR, 5);
+        let contested = f.city(OTHER_MAJOR, 3);
+        f.sweep();
+        assert!(f.records().is_empty());
+
+        f.game.world.wonder_sites.insert(
+            PlotId(0),
+            WonderSite {
+                city: registered,
+                kind: WonderKind::Oracle,
+                layout: WonderLayout::default(),
+                status: ConstructionStatus::Placed,
+                admitted_feature: None,
+            },
+        );
+        f.game.world.wonders.insert(WonderKind::Pyramids, legacy);
+        f.game.world.wonders.insert(WonderKind::Stonehenge, hidden);
+        f.game.board.get_mut(PlotId(1)).unwrap().wonder = Some(WonderKind::Pyramids);
+        f.game.board.get_mut(PlotId(2)).unwrap().wonder = Some(WonderKind::Stonehenge);
+        f.game.board.get_mut(PlotId(3)).unwrap().wonder = Some(WonderKind::Stonehenge);
+        let player = f.game.players.get_mut(f.observer).unwrap();
+        player.discovered.extend([PlotId(2), PlotId(7)]);
+        player
+            .visible
+            .extend([PlotId(0), PlotId(1), PlotId(3), PlotId(4)]);
+        f.sweep();
+        assert_eq!(f.ids(), [registered, legacy, contested, district]);
+        assert_eq!(f.records()[0].wonders, [WonderKind::Oracle].into());
+        assert_eq!(f.records()[1].wonders, [WonderKind::Pyramids].into());
+        assert!(f.records()[2].wonders.is_empty());
+        assert_eq!(f.records()[2].defensive_districts[0].plot, PlotId(3));
+        assert_eq!(f.records()[3].defensive_districts[0].plot, PlotId(7));
+
+        // A mismatched district does not fall through to the wonder beneath
+        // it. Removing that district through raw plot access exposes the wonder.
+        f.game.board.plots[4].wonder = Some(WonderKind::Stonehenge);
+        f.game.board.plots[4].district = f.game.board.plots[3].district;
+        f.sweep();
+        assert_eq!(f.ids(), [registered, legacy, contested, district]);
+        f.game.board.plots[4].district = None;
+        let mut loaded = serde_json::from_str(&serde_json::to_string(&f.game).unwrap()).unwrap();
+        sweep_activation(&f.rules, &mut loaded, f.observer);
+        f.sweep();
+        assert_eq!(f.ids(), [registered, legacy, contested, district, hidden]);
+        assert_eq!(
+            f.records(),
+            loaded
+                .systems
+                .npc
+                .city_state_assault_knowledge
+                .known_cities(f.observer)
         );
     }
 
