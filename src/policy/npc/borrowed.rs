@@ -99,11 +99,13 @@ impl NpcPolicy {
         let base_len = commands.len();
         let founders = view.eligible_founders();
         for &(unit, _) in &units {
+            // The roster filter already checked NPC readiness for this unit.
             commands.extend(
-                view.move_unit_destinations(unit)
-                    .into_iter()
-                    .map(|to| Command::MoveUnit { unit, to })
-                    .filter(&allowed),
+                view.move_unit_destinations_where(unit, |to| {
+                    !current || self.activation.unused(&Command::MoveUnit { unit, to })
+                })
+                .into_iter()
+                .map(|to| Command::MoveUnit { unit, to }),
             );
             if founders.binary_search(&unit).is_ok() {
                 let found = Command::FoundCity {

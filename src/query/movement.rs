@@ -2840,20 +2840,9 @@ impl<'a> StepQuery<'a, '_> {
         quote_remaining: bool,
         cost_profile: &OnceCell<Option<StepCostProfile>>,
     ) -> StepAssessment {
-        if !self.has_movement()
-            || self.geometry.hex(to).is_none()
-            || self.unit.plot == to
-            || !self.co_located(&own_unit)
-        {
-            return StepAssessment::Blocked;
-        }
         let adjacent = self.geometry.distance(self.unit.plot, to) == Some(1);
         let tunnel = tunnels.contains(&to);
         if !adjacent && !tunnel {
-            return StepAssessment::Blocked;
-        }
-        let complete = self.group.is_none() || self.members().all(|peer| own_unit(peer).is_some());
-        if complete && !self.escort_compatible(&own_unit, |unit| Some(unit.embarked)) {
             return StepAssessment::Blocked;
         }
         if self.members().any(|member| {
@@ -2885,6 +2874,7 @@ impl<'a> StepQuery<'a, '_> {
         }) {
             return StepAssessment::Blocked;
         }
+        // Navigation construction has already found every escort member at the origin.
         self.step_affordability(
             RouteEdge {
                 to,
@@ -2893,7 +2883,7 @@ impl<'a> StepQuery<'a, '_> {
             },
             &own_unit,
             quote_remaining,
-            complete,
+            true,
             Some(cost_profile),
         )
     }

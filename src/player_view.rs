@@ -684,6 +684,16 @@ impl<'g> PlayerView<'g> {
             .map_or_else(Vec::new, |navigation| navigation.destinations())
     }
 
+    pub(crate) fn move_unit_destinations_where(
+        &self,
+        unit: UnitId,
+        include: impl FnMut(PlotId) -> bool,
+    ) -> Vec<PlotId> {
+        self.navigation(unit).map_or_else(Vec::new, |navigation| {
+            navigation.destinations_where(include)
+        })
+    }
+
     /// Whether the disclosed terrain cost fits the unit's remaining movement.
     /// An unseen step or unavailable cost may leave affordability unresolved.
     pub fn move_unit_affordability(&self, unit: UnitId, to: PlotId) -> Affordability {

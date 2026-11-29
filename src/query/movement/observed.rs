@@ -602,17 +602,25 @@ impl<'a> Navigation<'a> {
     }
 
     pub(crate) fn destinations(&self) -> Vec<PlotId> {
-        let query = self.query;
-        if !query.has_movement() {
-            return vec![];
+        self.destinations_where(|_| true)
+    }
+
+    pub(crate) fn destinations_where(
+        &self,
+        mut include: impl FnMut(PlotId) -> bool,
+    ) -> Vec<PlotId> {
+        if !self.can_step() {
+            return Vec::new();
         }
+        let query = self.query;
         let adjacent = query.geometry.neighbors(query.unit.plot);
         let tunnels = self.tunnels();
         adjacent
             .iter()
             .copied()
             .chain(tunnels.iter().copied().filter(|to| !adjacent.contains(to)))
-            .filter(|&to| self.assess(to, false) != StepAssessment::Blocked)
+            .filter(|&to| include(to))
+            .filter(|&to| self.assess_destination(to, false) != StepAssessment::Blocked)
             .collect()
     }
 
@@ -624,9 +632,22 @@ impl<'a> Navigation<'a> {
         self.assess(to, true)
     }
 
-    fn assess(&self, to: PlotId, quote_remaining: bool) -> StepAssessment {
+    fn can_step(&self) -> bool {
         let query = self.query;
-        if !query.has_movement() || query.geometry.hex(to).is_none() || query.unit.plot == to {
+        query.has_movement()
+            && query.escort_compatible(|id| query.facts.owned_unit(id), |unit| Some(unit.embarked))
+    }
+
+    fn assess(&self, to: PlotId, quote_remaining: bool) -> StepAssessment {
+        if !self.can_step() {
+            return StepAssessment::Blocked;
+        }
+        self.assess_destination(to, quote_remaining)
+    }
+
+    fn assess_destination(&self, to: PlotId, quote_remaining: bool) -> StepAssessment {
+        let query = self.query;
+        if query.geometry.hex(to).is_none() || query.unit.plot == to {
             return StepAssessment::Blocked;
         }
         query.assess(
@@ -831,6 +852,22 @@ mod tests {
         game.units.get_mut(enemy).unwrap().plot = source;
         assert!(!controlled(&game, true));
         assert!(controlled(&game, false));
+    }
+
+    #[test]
+    fn destination_filter_preserves_remaining_neighbor_order() {
+        let (rules, mut game, from, to) = fixture();
+        let id = unit(&mut game, ACTOR, UnitKind::Warrior, from);
+        refresh_visibility(&rules, &mut game);
+        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
+        let destinations = navigation.destinations();
+        assert!(destinations.contains(&to));
+        assert!(destinations.len() > 1);
+        let expected: Vec<_> = destinations
+            .into_iter()
+            .filter(|&plot| plot != to)
+            .collect();
+        assert_eq!(navigation.destinations_where(|plot| plot != to), expected);
     }
 
     #[test]
