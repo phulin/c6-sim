@@ -30,13 +30,27 @@ pub(crate) fn effects_for(
     plot: PlotId,
     def: &ImprovementDef,
 ) -> (Yields, i32) {
+    effects_with_neighbors(rules, game, plot, def, None)
+}
+
+pub(crate) fn effects_with_neighbors(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    def: &ImprovementDef,
+    neighbors: Option<&[PlotId]>,
+) -> (Yields, i32) {
     if def.adjacency_effects.is_empty() {
         return (Yields::ZERO, 0);
     }
     let mut yields = Yields::ZERO;
     let mut tourism: i32 = 0;
-    let mut neighbors = [PlotId(0); 6];
-    for &neighbor in game.board.geometry().neighbors_into(plot, &mut neighbors) {
+    let mut buffer = [PlotId(0); 6];
+    let neighbors = match neighbors {
+        Some(neighbors) => neighbors,
+        None => game.board.geometry().neighbors_into(plot, &mut buffer),
+    };
+    for &neighbor in neighbors {
         let Some(source) = game.board.get(neighbor) else {
             continue;
         };

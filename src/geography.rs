@@ -318,24 +318,58 @@ pub(crate) struct CityPlotWonders<'a> {
 
 impl<'a> CityPlotWonders<'a> {
     pub(crate) fn new(game: &'a Game, city: &City) -> Self {
-        let sources = city
-            .territory
+        city.territory
             .first()
             .zip(city.territory.last())
-            .map_or_else(Vec::new, |(first, last)| {
-                // Odd-row offsets admit a change of one row and at most one wrapped row's
-                // worth of columns. The interval includes every territory plot and neighbor.
-                let neighbor_offset = game.board.width.saturating_mul(2).saturating_sub(1);
-                let range = PlotId(first.0.saturating_sub(neighbor_offset))
-                    ..=PlotId(last.0.saturating_add(neighbor_offset));
-                game.systems
-                    .geography
-                    .wonders
-                    .iter()
-                    .filter(|(_, wonder)| wonder.tiles.range(range.clone()).next().is_some())
-                    .map(|(&id, wonder)| (id, wonder))
-                    .collect()
-            });
+            .map_or_else(
+                || Self {
+                    sources: Vec::new(),
+                },
+                |(first, last)| {
+                    // Odd-row offsets admit a change of one row and at most one wrapped
+                    // row's worth of columns.
+                    let offset = game.board.width.saturating_mul(2).saturating_sub(1);
+                    let range = PlotId(first.0.saturating_sub(offset))
+                        ..=PlotId(last.0.saturating_add(offset));
+                    Self::matching(game, |wonder| {
+                        wonder.tiles.range(range.clone()).next().is_some()
+                    })
+                },
+            )
+    }
+
+    pub(crate) fn within_radius(
+        game: &'a Game,
+        geometry: HexGeometry,
+        center: PlotId,
+        radius: u32,
+    ) -> Self {
+        // The row span is a cheap bound even when the radius crosses the seam.
+        let width = game.board.width;
+        let row = center.0 / width;
+        let end = row
+            .saturating_add(radius)
+            .saturating_add(1)
+            .min(game.board.height);
+        let range = PlotId(row.saturating_sub(radius) * width)..=PlotId(end * width - 1);
+        Self::matching(game, |wonder| {
+            wonder.tiles.range(range.clone()).any(|&plot| {
+                geometry
+                    .distance(center, plot)
+                    .is_some_and(|distance| distance <= radius)
+            })
+        })
+    }
+
+    fn matching(game: &'a Game, includes: impl Fn(&WonderInstance) -> bool) -> Self {
+        let sources = game
+            .systems
+            .geography
+            .wonders
+            .iter()
+            .filter(|(_, wonder)| includes(wonder))
+            .map(|(&id, wonder)| (id, wonder))
+            .collect();
         Self { sources }
     }
 
@@ -355,6 +389,26 @@ impl<'a> CityPlotWonders<'a> {
             return Yields::ZERO;
         }
         let adjacent = adjacent_instances_from(&game.board, plot, self.sources.iter().copied());
+        tile_yields_from_wonders(game, plot, on_plot, adjacent)
+    }
+
+    /// An empty slice skips adjacency when no neighbor contains a Natural Wonder.
+    pub(crate) fn tile_yields_with_neighbors(
+        &self,
+        game: &Game,
+        plot: PlotId,
+        on_plot: Option<NaturalWonder>,
+        neighbors: &[PlotId],
+    ) -> Yields {
+        let sources = if neighbors.is_empty() {
+            &[][..]
+        } else {
+            &self.sources[..]
+        };
+        let adjacent = sources
+            .iter()
+            .copied()
+            .filter_map(|source| adjacent_instance(neighbors, source));
         tile_yields_from_wonders(game, plot, on_plot, adjacent)
     }
 }
@@ -746,13 +800,18 @@ fn adjacent_instances_from<'a>(
 ) -> impl Iterator<Item = (WonderId, &'a WonderInstance, usize)> + 'a {
     let mut neighbors = [PlotId(0); 6];
     let count = board.neighbors_into(plot, &mut neighbors).len();
-    wonders.filter_map(move |(id, wonder)| {
-        let n = neighbors[..count]
-            .iter()
-            .filter(|p| wonder.tiles.contains(p))
-            .count();
-        (n > 0).then_some((id, wonder, n))
-    })
+    wonders.filter_map(move |source| adjacent_instance(&neighbors[..count], source))
+}
+
+fn adjacent_instance<'a>(
+    neighbors: &[PlotId],
+    (id, wonder): (WonderId, &'a WonderInstance),
+) -> Option<(WonderId, &'a WonderInstance, usize)> {
+    let n = neighbors
+        .iter()
+        .filter(|p| wonder.tiles.contains(p))
+        .count();
+    (n > 0).then_some((id, wonder, n))
 }
 
 pub fn tile_yields(_rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {

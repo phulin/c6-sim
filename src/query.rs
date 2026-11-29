@@ -31,6 +31,7 @@ use crate::formation_production::pricing::{
     research_scaled_unit_production, stock_unit_production, uses_stock_formations,
     uses_stock_nihang_basis,
 };
+use crate::geography::{CityPlotWonders, NaturalWonder};
 use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
     Target, WonderChannel, city_modifiers, city_state_production,
@@ -397,16 +398,19 @@ pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
 
 /// Tile output from the authoritative board, including undiscovered deposits.
 pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
-    tile_yields_inner(rules, game, plot, None, false, None)
+    tile_yields_inner(rules, game, plot, |p| p.resource)
 }
 
+#[cfg(test)]
 pub(crate) fn tile_yields_for_actor(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     plot: PlotId,
 ) -> Yields {
-    tile_yields_inner(rules, game, plot, Some(actor), false, None)
+    tile_yields_inner(rules, game, plot, |p| {
+        revealed_tile_resource(rules, game, actor, p)
+    })
 }
 
 pub(crate) fn revealed_tile_resource(
@@ -476,7 +480,49 @@ struct PlotYieldOwner<'a> {
 struct PlotYieldContext<'a, 'g> {
     improvements: Option<&'a CompiledImprovements>,
     owner: Option<&'a PlotYieldOwner<'g>>,
-    wonders: Option<&'a crate::geography::CityPlotWonders<'g>>,
+    scope: PlotYieldScope<'a, 'g>,
+}
+
+#[derive(Default)]
+enum PlotYieldScope<'a, 'g> {
+    #[default]
+    Board,
+    City(&'a CityPlotWonders<'g>),
+    Border(BorderPlotFacts<'a, 'g>),
+}
+
+pub(crate) struct BorderPlotFacts<'a, 'g> {
+    pub(crate) sources: &'a CityPlotWonders<'g>,
+    pub(crate) kind: Option<NaturalWonder>,
+    pub(crate) neighbors: &'a [PlotId],
+    pub(crate) has_wonder_neighbor: bool,
+}
+
+/// The nominating player determines resource visibility. The plot's actual owner
+/// determines civilization, policy and religion yields.
+pub(crate) fn border_plot_yields(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+    revealed_resource: Option<ResourceKind>,
+    facts: BorderPlotFacts<'_, '_>,
+) -> Yields {
+    if plot_yields_blocked_by_hazards(game, plot) {
+        return Yields::ZERO;
+    }
+    tile_yields_after_hazards(
+        rules,
+        game,
+        plot,
+        tile,
+        || revealed_resource,
+        false,
+        PlotYieldContext {
+            scope: PlotYieldScope::Border(facts),
+            ..PlotYieldContext::default()
+        },
+    )
 }
 
 fn plot_yields_blocked_by_hazards(game: &Game, plot: PlotId) -> bool {
@@ -487,9 +533,7 @@ fn tile_yields_inner(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
-    actor: Option<PlayerId>,
-    flight: bool,
-    improvements: Option<&CompiledImprovements>,
+    resource: impl FnOnce(&Plot) -> Option<ResourceKind>,
 ) -> Yields {
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
@@ -502,13 +546,9 @@ fn tile_yields_inner(
         game,
         plot,
         p,
-        actor,
-        flight,
-        PlotYieldContext {
-            improvements,
-            owner: None,
-            wonders: None,
-        },
+        || resource(p),
+        false,
+        PlotYieldContext::default(),
     )
 }
 
@@ -518,16 +558,19 @@ fn tile_yields_after_hazards(
     game: &Game,
     plot: PlotId,
     p: &Plot,
-    actor: Option<PlayerId>,
+    resource: impl FnOnce() -> Option<ResourceKind>,
     flight: bool,
     context: PlotYieldContext<'_, '_>,
 ) -> Yields {
     if p.feature == Some(Feature::Ice) {
         return Yields::ZERO;
     }
-    let wonder = match context.wonders {
-        Some(wonders) => wonders.kind_at(plot),
-        None => crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind),
+    let wonder = match &context.scope {
+        PlotYieldScope::Board => {
+            crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind)
+        }
+        PlotYieldScope::City(wonders) => wonders.kind_at(plot),
+        PlotYieldScope::Border(wonders) => wonders.kind,
     };
     let contextual = || match context.owner {
         Some(owner) => civilization::traits::contextual_plot_yields_for(
@@ -545,9 +588,19 @@ fn tile_yields_after_hazards(
             })
         }
     };
-    let wonder_yields = |wonder| match context.wonders {
-        Some(wonders) => wonders.tile_yields(game, plot, wonder),
-        None => crate::geography::tile_yields_with_wonder(game, plot, wonder),
+    let wonder_yields = |wonder| match &context.scope {
+        PlotYieldScope::Board => crate::geography::tile_yields_with_wonder(game, plot, wonder),
+        PlotYieldScope::City(wonders) => wonders.tile_yields(game, plot, wonder),
+        PlotYieldScope::Border(facts) => {
+            let neighbors = if facts.has_wonder_neighbor {
+                facts.neighbors
+            } else {
+                &[]
+            };
+            facts
+                .sources
+                .tile_yields_with_neighbors(game, plot, wonder, neighbors)
+        }
     };
     if let Some(wonder) = wonder {
         if flight {
@@ -561,11 +614,7 @@ fn tile_yields_after_hazards(
     let mut y = Yields::ZERO;
     if !flight {
         y = terrain_feature_yields(p);
-        let key = match actor {
-            Some(actor) => revealed_tile_resource(rules, game, actor, p),
-            None => p.resource,
-        };
-        if let Some(resource) = key.and_then(|key| rules.resources.get(key)) {
+        if let Some(resource) = resource().and_then(|key| rules.resources.get(key)) {
             y += resource.yields;
         }
     }
@@ -577,7 +626,11 @@ fn tile_yields_after_hazards(
             .get(i.kind)
     {
         y += def.yields;
-        y += improvement_adjacency::effects_for(rules, game, plot, def).0;
+        let neighbors = match &context.scope {
+            PlotYieldScope::Border(facts) => Some(facts.neighbors),
+            _ => None,
+        };
+        y += improvement_adjacency::effects_with_neighbors(rules, game, plot, def, neighbors).0;
         y += improvement_adjacency::context_yields_for(game, plot, p, def);
     }
     if p.city.is_some() {
@@ -3996,7 +4049,7 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
             traits,
         })
     });
-    let wonders = LazyCell::new(|| crate::geography::CityPlotWonders::new(game, city));
+    let wonders = LazyCell::new(|| CityPlotWonders::new(game, city));
     move |plot| {
         composed_plot_yields_in_city(
             rules,
@@ -4008,7 +4061,7 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
             PlotYieldContext {
                 improvements,
                 owner: owner.as_ref(),
-                wonders: Some(&wonders),
+                scope: PlotYieldScope::City(&wonders),
             },
         )
     }
@@ -4057,8 +4110,15 @@ fn composed_plot_yields_in_city(
     if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
-    let base = tile_yields_after_hazards(rules, game, plot, tile, Some(c.owner), flight, context)
-        + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
+    let base = tile_yields_after_hazards(
+        rules,
+        game,
+        plot,
+        tile,
+        || revealed_tile_resource(rules, game, c.owner, tile),
+        flight,
+        context,
+    ) + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
     crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base)
 }

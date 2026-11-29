@@ -3,15 +3,19 @@
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 mod assignments;
+#[cfg(test)]
+mod border_tests;
 pub(crate) mod policy;
 mod reconciliation;
 pub(crate) mod specialists;
 
 use crate::{
     diplomacy::border_expulsion::{AccessLoss, relocate},
+    geography::{self, CityPlotWonders},
     hex::{Hex, HexGeometry},
     ids::*,
     model::{improvement_ownership, *},
+    query::{self, BorderPlotFacts},
     rules::Ruleset,
     yields::Yields,
 };
@@ -1296,6 +1300,7 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
     let frontier = (!board.wrap_x || board.width > 2 * (RADIUS + 1) as u32)
         .then(|| stock_border_frontier(board, geometry, city, origin));
     let mut neighbors = [PlotId(0); 6];
+    let mut scoring = None;
     let mut best_score = i64::MAX;
     let mut choices = Vec::new();
     for dq in -RADIUS..=RADIUS {
@@ -1335,7 +1340,9 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
             if !(1..=RADIUS as u32).contains(&distance) {
                 continue;
             }
-            let score = border_tile_score(rules, game, city, plot, tile, distance, adjacent);
+            let scoring =
+                scoring.get_or_insert_with(|| BorderScoring::new(rules, game, city, geometry));
+            let score = scoring.tile_score(plot, tile, distance, adjacent);
             if score < best_score {
                 best_score = score;
                 choices.clear();
@@ -1348,64 +1355,115 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
     choices
 }
 
-fn border_tile_score(
-    rules: &Ruleset,
-    game: &Game,
-    city: &City,
-    plot: PlotId,
-    tile: &Plot,
-    distance: u32,
-    neighbors: &[PlotId],
-) -> i64 {
-    let resource_visible =
-        |tile| crate::query::revealed_tile_resource(rules, game, city.owner, tile).is_some();
-    let natural_wonder = |plot| crate::geography::natural_wonder_at(game, plot).is_some();
-    let mut score = 200 * i64::from(distance);
-    if resource_visible(tile) {
-        score -= 105 * i64::from(distance <= 3);
-    } else {
-        score += 25 * i64::from(crate::query::is_water(tile));
-        score += 100 * i64::from(distance > 3);
-    }
-    let camp = game.world.camps.contains_key(&plot);
-    let improvement = tile.improvement.is_some() || (game.systems.npc.villages.contains(&plot));
-    score -= 5 * i64::from(improvement && !(camp));
-    score += 100 * i64::from(camp);
-    score -= 105 * i64::from(natural_wonder(plot));
-    let mut nearby_wonder = false;
-    for &neighbor in neighbors {
-        let adjacent = game.board.get(neighbor).unwrap();
-        let wonder = natural_wonder(neighbor);
-        if adjacent.owner.is_none() {
-            score -= i64::from(resource_visible(adjacent));
-            score -= i64::from(wonder);
-        }
-        nearby_wonder |= wonder
-            && (adjacent.owner.is_none())
-            && game
-                .board
-                .distance(city.plot, neighbor)
-                .is_some_and(|d| d <= { 3 });
-    }
-    score -= i64::from(nearby_wonder);
-    let yields = if tile.terrain == Terrain::Mountain || !crate::geography::passable(game, plot) {
-        Yields::ZERO
-    } else {
-        crate::query::tile_yields_for_actor(rules, game, city.owner, plot)
-    };
-    let yield_total: i64 = [
-        yields.food,
-        yields.production,
-        yields.gold,
-        yields.science,
-        yields.culture,
-        yields.faith,
-    ]
-    .into_iter()
-    .map(|amount| i64::from(amount / 100))
-    .sum();
-    ({ score }) - yield_total
+struct BorderScoring<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: &'a City,
+    wonders: CityPlotWonders<'a>,
+    resource_visibility: [Option<bool>; ResourceKind::ALL.len()],
 }
+
+impl<'a> BorderScoring<'a> {
+    fn new(rules: &'a Ruleset, game: &'a Game, city: &'a City, geometry: HexGeometry) -> Self {
+        Self {
+            rules,
+            game,
+            city,
+            // A radius-five candidate can have a Natural Wonder neighbor on the fringe.
+            wonders: CityPlotWonders::within_radius(
+                game,
+                geometry,
+                city.plot,
+                STOCK_BORDER_RADIUS as u32 + 1,
+            ),
+            resource_visibility: [None; ResourceKind::ALL.len()],
+        }
+    }
+
+    fn revealed_resource(&mut self, tile: &Plot) -> Option<ResourceKind> {
+        tile.resource.filter(|key| {
+            *self.resource_visibility[key.index()].get_or_insert_with(|| {
+                crate::resources::resource_revealed(self.rules, self.game, self.city.owner, *key)
+            })
+        })
+    }
+
+    fn tile_score(
+        &mut self,
+        plot: PlotId,
+        tile: &Plot,
+        distance: u32,
+        neighbors: &[PlotId],
+    ) -> i64 {
+        let resource = self.revealed_resource(tile);
+        let wonder = self.wonders.kind_at(plot);
+        let mut score = 200 * i64::from(distance);
+        if resource.is_some() {
+            score -= 105 * i64::from(distance <= 3);
+        } else {
+            score += 25 * i64::from(query::is_water(tile));
+            score += 100 * i64::from(distance > 3);
+        }
+        let camp = self.game.world.camps.contains_key(&plot);
+        let improvement =
+            tile.improvement.is_some() || self.game.systems.npc.villages.contains(&plot);
+        score -= 5 * i64::from(improvement && !camp);
+        score += 100 * i64::from(camp);
+        score -= 105 * i64::from(wonder.is_some());
+        let mut has_wonder_neighbor = false;
+        let mut nearby_wonder = false;
+        for &neighbor in neighbors {
+            let adjacent = self.game.board.get(neighbor).unwrap();
+            if adjacent.owner.is_none() {
+                score -= i64::from(self.revealed_resource(adjacent).is_some());
+            }
+            if self.wonders.kind_at(neighbor).is_some() {
+                has_wonder_neighbor = true;
+                if adjacent.owner.is_none() {
+                    score -= 1;
+                    nearby_wonder |= self
+                        .game
+                        .board
+                        .distance(self.city.plot, neighbor)
+                        .is_some_and(|distance| distance <= 3);
+                }
+            }
+        }
+        score -= i64::from(nearby_wonder);
+        let yields = if tile.terrain == Terrain::Mountain
+            || wonder.is_some_and(|kind| !geography::definition(kind).passable)
+        {
+            Yields::ZERO
+        } else {
+            query::border_plot_yields(
+                self.rules,
+                self.game,
+                plot,
+                tile,
+                resource,
+                BorderPlotFacts {
+                    sources: &self.wonders,
+                    kind: wonder,
+                    neighbors,
+                    has_wonder_neighbor,
+                },
+            )
+        };
+        let yield_total: i64 = [
+            yields.food,
+            yields.production,
+            yields.gold,
+            yields.science,
+            yields.culture,
+            yields.faith,
+        ]
+        .into_iter()
+        .map(|amount| i64::from(amount / 100))
+        .sum();
+        score - yield_total
+    }
+}
+
 /// Free expansion shares ordinary culture-border placement and ownership hooks.
 /// It consumes no culture or purchase investment and does not advance their costs.
 pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count: u32) {
