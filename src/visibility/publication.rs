@@ -1,9 +1,5 @@
 //! Route changed plots to the observers that can currently see them.
 use super::*;
-use crate::{
-    research::membership::{ResearchMembership, TechnologyId},
-    rules::compiled_resources::ResourceMask,
-};
 
 #[derive(Default)]
 pub(super) struct VisibleObservers {
@@ -107,8 +103,7 @@ pub(super) fn route_plots(
 
 #[derive(Default)]
 pub(super) struct ObserverHistory {
-    requirements: ResourceRevealRequirements,
-    resources: Vec<Option<ResourceReveals>>,
+    resources: Vec<Option<ResourceMask>>,
     pub(super) visible: Option<VisibleObservers>,
     #[cfg(test)]
     pub(super) processed: Vec<PlayerId>,
@@ -116,17 +111,47 @@ pub(super) struct ObserverHistory {
 
 impl ObserverHistory {
     pub(super) fn hidden_resources(&self, actor: PlayerId) -> Option<ResourceMask> {
-        self.resources
-            .get(actor.index())?
-            .as_ref()
-            .map(|row| row.hidden)
+        self.resources.get(actor.index()).copied().flatten()
     }
-}
 
-struct ResourceReveals {
-    technologies: ResearchMembership<TechnologyId>,
-    grants: ResourceMask,
-    hidden: ResourceMask,
+    fn reconcile_resources(
+        &mut self,
+        game: &Game,
+        requirements: &ResourceRevealRequirements,
+        tracked_changes: Option<&[(PlayerId, ResourceDisclosure)]>,
+        work: &mut BTreeMap<PlayerId, ObserverWork>,
+    ) {
+        if let Some(changes) = tracked_changes {
+            for &(actor, ref change) in changes {
+                let Some(Some(hidden)) = self.resources.get_mut(actor.index()) else {
+                    continue;
+                };
+                let revealed = match *change {
+                    ResourceDisclosure::Technology(technology) => {
+                        requirements.unlocked_by(technology)
+                    }
+                    ResourceDisclosure::Resource(resource) => std::iter::once(resource).collect(),
+                };
+                if hidden.release(revealed) {
+                    work.entry(actor).or_default().resources_changed = true;
+                }
+            }
+            return;
+        }
+
+        // The first publication of a session, a roster rebuild and raw Game
+        // edits may replace either membership, including removing old unlocks.
+        let players = game.players.slots();
+        self.resources.resize(players.len(), None);
+        for (index, (player, recorded)) in players.zip(&mut self.resources).enumerate() {
+            let actor = PlayerId::from_index(index);
+            let current = player.map(|player| hidden_resources(requirements, game, actor, player));
+            if recorded.is_some_and(|old| current.is_some_and(|mask| mask != old)) {
+                work.entry(actor).or_default().resources_changed = true;
+            }
+            *recorded = current;
+        }
+    }
 }
 
 pub(super) struct ObserverInputs<'a> {
@@ -211,20 +236,12 @@ impl ObserverPlan {
             for &owner in moved_owners {
                 touch(owner, &[]);
             }
+            let tracked_resources = world_changes
+                .filter(|changes| changes.relationships.is_some() && !sharing_changes.roster)
+                .map(|changes| changes.sight_support.resource_disclosures.as_slice());
+            history.reconcile_resources(game, requirements, tracked_resources, &mut work);
             let mut rebuild_observers = sharing_changes.roster;
-            let rules_changed = history.requirements != *requirements;
-            if rules_changed {
-                history.requirements.clone_from(requirements);
-            }
-            let grants = &game.systems.culture.people_effects.revealed_resources;
-            let players = game.players.slots();
-            history.resources.resize_with(players.len(), || None);
-            for (index, (player, recorded)) in players.zip(&mut history.resources).enumerate() {
-                let Some(player) = player else {
-                    *recorded = None;
-                    continue;
-                };
-                let id = PlayerId::from_index(index);
+            for (id, player) in game.players.iter() {
                 // Cold publication rebuilds the roster and base sight. An observer
                 // that lost all sources can still have its previous coverage cached.
                 let invalid = sharing_changes.roster || !coverage.uses_visible(id, &player.visible);
@@ -232,23 +249,6 @@ impl ObserverPlan {
                     work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
                 }
                 rebuild_observers |= invalid;
-                let grants = grants.get(&id).into_iter().flatten().copied().collect();
-                let technologies = &player.technologies;
-                if rules_changed
-                    || recorded
-                        .as_ref()
-                        .is_none_or(|row| row.technologies != *technologies || row.grants != grants)
-                {
-                    let hidden = requirements.hidden(technologies, grants);
-                    if recorded.as_ref().is_some_and(|row| row.hidden != hidden) {
-                        work.entry(id).or_default().resources_changed = true;
-                    }
-                    *recorded = Some(ResourceReveals {
-                        technologies: technologies.clone(),
-                        grants,
-                        hidden,
-                    });
-                }
                 if !targeted || game.systems.entity_knowledge.for_player(id).is_none() {
                     work.entry(id).or_default();
                 }

@@ -4,6 +4,7 @@ use super::{
     stock_kinds::{KindMap, stock_kind},
 };
 use crate::research::membership::{ResearchMembership, TechnologyId};
+use std::collections::BTreeMap;
 
 stock_kind!(
     /// A stock map deposit or resource balance.
@@ -121,6 +122,7 @@ impl CompiledResources {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct ResourceRevealRequirements {
     requirements: Vec<(ResourceKind, TechnologyId)>,
+    by_technology: BTreeMap<TechnologyId, ResourceMask>,
 }
 
 /// A set of typed resources used to decide what a plot can disclose.
@@ -136,6 +138,13 @@ impl ResourceMask {
     pub(crate) fn contains(self, kind: ResourceKind) -> bool {
         self.0 & Self::bit(kind) != 0
     }
+
+    pub(crate) fn release(&mut self, resources: Self) -> bool {
+        let remained = self.0 & !resources.0;
+        let changed = remained != self.0;
+        self.0 = remained;
+        changed
+    }
 }
 
 impl FromIterator<ResourceKind> for ResourceMask {
@@ -150,12 +159,25 @@ impl FromIterator<ResourceKind> for ResourceMask {
 
 impl ResourceRevealRequirements {
     pub(crate) fn new(rules: &Ruleset) -> Self {
-        let requirements = rules
-            .resources
-            .iter()
-            .filter_map(|(kind, definition)| Some((kind, definition.reveal_technology?)))
-            .collect();
-        Self { requirements }
+        let mut requirements = Vec::new();
+        let mut by_technology = BTreeMap::<_, ResourceMask>::new();
+        for (kind, definition) in rules.resources.iter() {
+            if let Some(technology) = definition.reveal_technology {
+                requirements.push((kind, technology));
+                by_technology.entry(technology).or_default().0 |= ResourceMask::bit(kind);
+            }
+        }
+        Self {
+            requirements,
+            by_technology,
+        }
+    }
+
+    pub(crate) fn unlocked_by(&self, technology: TechnologyId) -> ResourceMask {
+        self.by_technology
+            .get(&technology)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(crate) fn hidden(

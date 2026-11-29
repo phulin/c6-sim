@@ -112,8 +112,11 @@ impl ResearchKind {
         key: &ResearchKey,
     ) -> Option<bool> {
         let changed = self.insert_completion(game.players.get_mut(actor)?, key);
-        if changed && *key == ResearchKey::Technology(TechnologyId::Steel) {
-            crate::visibility::urban_defenses_changed(game, actor);
+        if changed && let ResearchKey::Technology(technology) = *key {
+            crate::visibility::technology_disclosure_changed(game, actor, technology);
+            if technology == TechnologyId::Steel {
+                crate::visibility::urban_defenses_changed(game, actor);
+            }
         }
         Some(changed)
     }

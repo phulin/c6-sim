@@ -554,14 +554,15 @@ impl Sites {
         game: &Game,
         changes: &mut super::WorldChanges,
     ) {
-        let support = std::mem::take(&mut changes.sight_support);
+        let cities = std::mem::take(&mut changes.sight_support.cities);
+        let naval_sight_owners = std::mem::take(&mut changes.sight_support.naval_sight_owners);
         #[cfg(test)]
         {
-            self.player_support_work.0 += support.cities.len();
-            self.player_support_work.1 += support.naval_sight_owners.len();
+            self.player_support_work.0 += cities.len();
+            self.player_support_work.1 += naval_sight_owners.len();
         }
-        changes.cities.extend(support.cities);
-        for owner in support.naval_sight_owners {
+        changes.cities.extend(cities);
+        for owner in naval_sight_owners {
             // The previous index covers unchanged ships. New and transferred
             // ships already arrive through the unit store's mutation log.
             changes

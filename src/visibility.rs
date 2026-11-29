@@ -11,7 +11,8 @@ use crate::{
     geography::{self, GroundSight, river_names, terrain_territories},
     ids::*,
     model::{bookkeeping::PlotBitmap, *},
-    rules::compiled_resources::ResourceRevealRequirements,
+    research::membership::TechnologyId,
+    rules::compiled_resources::{ResourceMask, ResourceRevealRequirements},
     space_race::SpaceRacePhase,
     tactics::PromotionId,
 };
@@ -148,17 +149,10 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
         let player = game.players.get(actor).unwrap();
         let newly_discovered: Vec<_> = observed.difference(&player.discovered).collect();
         let circumnavigated = completes_circumnavigation(game, actor, &newly_discovered);
-        let revealed_resources = game
-            .systems
-            .culture
-            .people_effects
-            .revealed_resources
-            .get(&actor);
+        let hidden_resources = hidden_resources(&requirements, game, actor, player);
         let player = game.players.get_mut(actor).unwrap();
         player.discovered.bind(game.board.plots.len());
         player.discovered.extend(newly_discovered);
-        let grants = revealed_resources.into_iter().flatten().copied().collect();
-        let hidden_resources = requirements.hidden(&player.technologies, grants);
         publish_observed_plots(
             &game.board,
             intelligence::ObservedPlots::Sight(&observed),
@@ -175,6 +169,25 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
             historic_moment(game, actor, HistoricMoment::Circumnavigated);
         }
     }
+}
+
+fn hidden_resources(
+    requirements: &ResourceRevealRequirements,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+) -> ResourceMask {
+    let grants = game
+        .systems
+        .culture
+        .people_effects
+        .revealed_resources
+        .get(&actor)
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect();
+    requirements.hidden(&player.technologies, grants)
 }
 
 fn completes_circumnavigation(game: &Game, actor: PlayerId, newly_discovered: &[PlotId]) -> bool {
@@ -606,6 +619,9 @@ impl WorldChanges {
         self.sight_support
             .naval_sight_owners
             .append(&mut other.sight_support.naval_sight_owners);
+        self.sight_support
+            .resource_disclosures
+            .append(&mut other.sight_support.resource_disclosures);
         self.districts.append(&mut other.districts);
         self.plots.append(&mut other.plots);
         self.wonder_plots.append(&mut other.wonder_plots);
@@ -637,6 +653,34 @@ impl WorldChanges {
 pub(crate) struct SightSupportChanges {
     cities: BTreeSet<CityId>,
     naval_sight_owners: BTreeSet<PlayerId>,
+    resource_disclosures: Vec<(PlayerId, ResourceDisclosure)>,
+}
+
+#[derive(Debug)]
+enum ResourceDisclosure {
+    Technology(TechnologyId),
+    Resource(ResourceKind),
+}
+
+pub(crate) fn technology_disclosure_changed(game: &mut Game, actor: PlayerId, tech: TechnologyId) {
+    record_resource_disclosure(game, actor, ResourceDisclosure::Technology(tech));
+}
+
+pub(crate) fn resource_disclosure_granted(
+    game: &mut Game,
+    actor: PlayerId,
+    resource: ResourceKind,
+) {
+    record_resource_disclosure(game, actor, ResourceDisclosure::Resource(resource));
+}
+
+fn record_resource_disclosure(game: &mut Game, actor: PlayerId, change: ResourceDisclosure) {
+    if game.bookkeeping.sight_relationship_changes.is_some() {
+        game.bookkeeping
+            .sight_support_changes
+            .resource_disclosures
+            .push((actor, change));
+    }
 }
 
 pub(crate) fn capital_sight_changed(game: &mut Game, cities: impl IntoIterator<Item = CityId>) {
@@ -1615,19 +1659,7 @@ fn refresh(
             && completes_circumnavigation(game, id, &newly_discovered);
         let hidden_resources = world_changes
             .and_then(|_| observer_history.hidden_resources(id))
-            .unwrap_or_else(|| {
-                let grants = game
-                    .systems
-                    .culture
-                    .people_effects
-                    .revealed_resources
-                    .get(&id)
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .collect();
-                requirements.hidden(&observer.technologies, grants)
-            });
+            .unwrap_or_else(|| hidden_resources(requirements, game, id, observer));
         let reveal_changed = observer_work.resources_changed;
         if targeted && let Some(changes) = &plot_changes {
             visible_observers
@@ -3613,6 +3645,74 @@ mod tests {
         check(&mut game, &[actor]);
         assert_eq!(
             game.players.get(actor).unwrap().known_plots[&mine].resource,
+            None
+        );
+    }
+
+    #[test]
+    fn tracked_resource_unlocks_publish_only_for_the_observer_whose_mask_changes() {
+        use crate::research::{ResearchKey, ResearchKind};
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, rival) = (PlayerId(0), PlayerId(1));
+        let (fogged, visible) = (PlotId(1), PlotId(8));
+        let unit = add_sight_unit(&mut game, actor, fogged, UnitKind::Warrior);
+        add_sight_unit(&mut game, rival, visible, UnitKind::Warrior);
+        let ore = ResourceKind::Iron;
+        for plot in [fogged, visible] {
+            game.board.get_mut(plot).unwrap().resource = Some(ore);
+        }
+        let requirements = ResourceRevealRequirements::new(&rules);
+        let publish = |game: &mut Game| {
+            publish_incremental_with_relationship_changes(
+                &rules,
+                game,
+                None,
+                None,
+                &[],
+                Some(&requirements),
+                true,
+            );
+        };
+        publish(&mut game);
+        game.units.relocate(unit, visible).unwrap();
+        publish(&mut game);
+        let complete = |game: &mut Game, technology| {
+            ResearchKind::Technology
+                .insert_game_completion(game, actor, &ResearchKey::Technology(technology))
+                .unwrap()
+        };
+        let check = |game: &mut Game, processed: &[PlayerId]| {
+            let mut full = game.clone();
+            refresh_visibility(&rules, &mut full);
+            publish(game);
+            let history = &game
+                .bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .observer_history;
+            assert_eq!(history.processed, processed);
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&full).unwrap()
+            );
+        };
+
+        assert!(complete(&mut game, TechnologyId::Writing));
+        check(&mut game, &[]);
+        let reveal = rules.resources[ore].reveal_technology.unwrap();
+        assert!(complete(&mut game, reveal));
+        check(&mut game, &[actor]);
+        assert!(!complete(&mut game, reveal));
+        check(&mut game, &[]);
+
+        let player = game.players.get(actor).unwrap();
+        assert_eq!(player.known_plots[&visible].resource, Some(ore));
+        assert_eq!(player.known_plots[&fogged].resource, None);
+        assert_eq!(
+            game.players.get(rival).unwrap().known_plots[&visible].resource,
             None
         );
     }

@@ -2079,6 +2079,7 @@ impl EffectActivation {
                         .or_default()
                         .insert(key.clone());
                     if granted {
+                        crate::visibility::resource_disclosure_granted(game, actor, key);
                         crate::resources::resolve_resource_revelation(rules, game, actor, key);
                     }
                 }
