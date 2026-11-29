@@ -1,6 +1,7 @@
 //! Local candidate selection before combat admission.
 use super::super::combat_assessment::{
-    Assessment, CurrentTarget, Disclosed, visible_melee_person_owner,
+    Assessment, CurrentTarget, Disclosed, DisclosedPlotDefender, ModeAssessment,
+    ResolvedAttackTarget, visible_melee_person_owner,
 };
 use crate::{
     action_space::{ActionFamily, AttackOptions, Availability, Family},
@@ -38,98 +39,153 @@ pub(crate) fn attack_options(
     actor: PlayerId,
     attacker: UnitId,
 ) -> Vec<Family> {
-    let Some(entities) = game.systems.entity_knowledge.for_player(actor) else {
+    let Some(disclosed) = Disclosed::new(game, actor) else {
         return Vec::new();
     };
-    attack_options_with_entities(rules, game, actor, attacker, entities)
+    let mut out = Vec::new();
+    visit_attack_modes(rules, disclosed, attacker, |mode, assessment, from| {
+        let mut targets = AttackTargets::default();
+        visit_targets(
+            game,
+            actor,
+            disclosed,
+            assessment,
+            from,
+            |target, sight, _| {
+                targets.record(target, Ok(sight));
+            },
+        );
+        targets.sort();
+        out.extend(targets.families(attacker, mode));
+    });
+    out
 }
 
-pub(crate) fn attack_options_with_entities(
+pub(crate) fn visit_confirmed_attacks(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     attacker: UnitId,
     entities: &PlayerEntityKnowledge,
-) -> Vec<Family> {
+    mut visit: impl FnMut(AttackMode, AttackTarget, DisclosedPlotDefender),
+) {
     let Some(disclosed) = Disclosed::with_entities(game, actor, entities) else {
-        return Vec::new();
+        return;
     };
-    let Ok(assessment) = Assessment::borrowed(rules, disclosed, attacker) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for &mode in assessment.supported_modes() {
-        let Ok(mode_assessment) = assessment.mode(mode) else {
-            continue;
-        };
-        let board = &game.board;
-        let mut targets = AttackTargets::default();
-        if mode_assessment.stock_plot_melee() {
-            for plot in board.neighbors(assessment.plot()) {
-                if !has_melee_contacts(disclosed, game, actor, plot) {
-                    continue;
+    let mut confirmed = Vec::new();
+    visit_attack_modes(rules, disclosed, attacker, |mode, assessment, from| {
+        visit_targets(
+            game,
+            actor,
+            disclosed,
+            assessment,
+            from,
+            |target, sight, defender| {
+                if sight == Sight::Clear {
+                    confirmed.push((target, defender));
                 }
-                let target = AttackTarget::Plot(plot);
-                targets.record(
-                    target,
-                    mode_assessment
-                        .borrowed_attack(target)
-                        .map(|(sight, _)| sight),
-                );
-            }
-        } else {
-            let stock_plot_ranged = mode_assessment.stock_plot_ranged();
-            let mut plots = BTreeSet::new();
-            visit_plot_ranges(
-                board.width,
-                board.height,
-                board.wrap_x,
-                assessment.plot(),
-                mode_assessment.max_target_distance(),
-                |start, end| {
-                    let units = disclosed
-                        .entities
-                        .units
-                        .current_in_plots(start, end)
-                        .map(|(id, unit)| (AttackTarget::Unit(id), CurrentTarget::Unit(unit)));
-                    let cities = disclosed
-                        .entities
-                        .cities
-                        .current_in_plots(start, end)
-                        .map(|(id, city)| (AttackTarget::City(id), CurrentTarget::City(city)));
-                    let districts = disclosed
-                        .entities
-                        .districts
-                        .current_in_plots(start, end)
-                        .map(|(id, site)| {
-                            (
-                                AttackTarget::District(id),
-                                CurrentTarget::District(id, site),
-                            )
-                        });
-                    for (id, target) in units.chain(cities).chain(districts) {
-                        if stock_plot_ranged {
-                            plots.insert(target.plot());
-                        } else {
-                            targets.record(id, mode_assessment.borrowed_target(target));
-                        }
-                    }
-                },
-            );
-            for plot in plots {
-                let target = AttackTarget::Plot(plot);
-                targets.record(
-                    target,
-                    mode_assessment
-                        .borrowed_attack(target)
-                        .map(|(sight, _)| sight),
-                );
+            },
+        );
+        confirmed.sort_unstable_by_key(|(target, _)| target_order(target));
+        confirmed.dedup_by_key(|(target, _)| *target);
+        for (target, defender) in confirmed.drain(..) {
+            let defender = match defender {
+                DiscoveredDefender::Plot(resolved) => disclosed.resolved_defender(resolved),
+                DiscoveredDefender::Direct(current) => Some(disclosed.current_defender(current)),
+            };
+            if let Some(defender) = defender {
+                visit(mode, target, defender);
             }
         }
-        targets.sort();
-        out.extend(targets.families(attacker, mode));
+    });
+}
+
+fn visit_attack_modes<'a>(
+    rules: &'a Ruleset,
+    disclosed: Disclosed<'a>,
+    attacker: UnitId,
+    mut visit: impl FnMut(AttackMode, &ModeAssessment<'_, 'a>, PlotId),
+) {
+    let Ok(assessment) = Assessment::borrowed(rules, disclosed, attacker) else {
+        return;
+    };
+    for &mode in assessment.supported_modes() {
+        if let Ok(mode_assessment) = assessment.mode(mode) {
+            visit(mode, &mode_assessment, assessment.plot());
+        }
     }
-    out
+}
+
+enum DiscoveredDefender<'a> {
+    Plot(ResolvedAttackTarget),
+    Direct(CurrentTarget<'a>),
+}
+
+fn visit_targets<'a>(
+    game: &Game,
+    actor: PlayerId,
+    disclosed: Disclosed<'a>,
+    assessment: &ModeAssessment<'_, 'a>,
+    from: PlotId,
+    mut visit: impl FnMut(AttackTarget, Sight, DiscoveredDefender<'a>),
+) {
+    let board = &game.board;
+    if assessment.stock_plot_melee() {
+        for plot in board.neighbors(from) {
+            if has_melee_contacts(disclosed, game, actor, plot) {
+                let target = AttackTarget::Plot(plot);
+                if let Ok((sight, defender)) = assessment.borrowed_attack(target) {
+                    visit(target, sight, DiscoveredDefender::Plot(defender));
+                }
+            }
+        }
+        return;
+    }
+
+    let stock_plot_ranged = assessment.stock_plot_ranged();
+    let mut plots = BTreeSet::new();
+    visit_plot_ranges(
+        board.width,
+        board.height,
+        board.wrap_x,
+        from,
+        assessment.max_target_distance(),
+        |start, end| {
+            let units = disclosed
+                .entities
+                .units
+                .current_in_plots(start, end)
+                .map(|(id, unit)| (AttackTarget::Unit(id), CurrentTarget::Unit(unit)));
+            let cities = disclosed
+                .entities
+                .cities
+                .current_in_plots(start, end)
+                .map(|(id, city)| (AttackTarget::City(id), CurrentTarget::City(city)));
+            let districts = disclosed
+                .entities
+                .districts
+                .current_in_plots(start, end)
+                .map(|(id, site)| {
+                    (
+                        AttackTarget::District(id),
+                        CurrentTarget::District(id, site),
+                    )
+                });
+            for (id, target) in units.chain(cities).chain(districts) {
+                if stock_plot_ranged {
+                    plots.insert(target.plot());
+                } else if let Ok(sight) = assessment.borrowed_target(target) {
+                    visit(id, sight, DiscoveredDefender::Direct(target));
+                }
+            }
+        },
+    );
+    for plot in plots {
+        let target = AttackTarget::Plot(plot);
+        if let Ok((sight, defender)) = assessment.borrowed_attack(target) {
+            visit(target, sight, DiscoveredDefender::Plot(defender));
+        }
+    }
 }
 
 fn has_melee_contacts(
@@ -190,17 +246,9 @@ impl AttackTargets {
     }
 
     fn sort(&mut self) {
-        fn order(target: &AttackTarget) -> (u8, u32) {
-            match target {
-                AttackTarget::Unit(id) => (0, id.0),
-                AttackTarget::City(id) => (1, id.0),
-                AttackTarget::District(id) => (2, id.0),
-                AttackTarget::Plot(id) => (3, id.0),
-            }
-        }
-        self.confirmed.sort_unstable_by_key(order);
+        self.confirmed.sort_unstable_by_key(target_order);
         self.confirmed.dedup();
-        self.unconfirmed.sort_unstable_by_key(order);
+        self.unconfirmed.sort_unstable_by_key(target_order);
     }
 
     pub(super) fn families(
@@ -225,6 +273,15 @@ impl AttackTargets {
                 }),
             })
         })
+    }
+}
+
+fn target_order(target: &AttackTarget) -> (u8, u32) {
+    match target {
+        AttackTarget::Unit(id) => (0, id.0),
+        AttackTarget::City(id) => (1, id.0),
+        AttackTarget::District(id) => (2, id.0),
+        AttackTarget::Plot(id) => (3, id.0),
     }
 }
 

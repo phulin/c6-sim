@@ -13,7 +13,7 @@ use crate::{
     research::ResearchKind,
     rng::Rng,
     systems::SystemCommand,
-    tactics::Command as Tactical,
+    tactics::{Command as Tactical, borrowed::UnitOptionGroups},
 };
 use std::cell::OnceCell;
 
@@ -186,7 +186,7 @@ impl NpcPolicy {
                 Command::System(SystemCommand::Tactics(
                     Tactical::DistrictRangedAttack { target, .. }
                     | Tactical::CityRangedAttack { target, .. },
-                )) => view.npc_attack_owner_disclosed(None, AttackTarget::Unit(*target)),
+                )) => view.npc_attack_unit_owner_disclosed(*target),
                 _ => false,
             })
         });
@@ -253,36 +253,50 @@ impl NpcPolicy {
                     self.rank_attacks(view, &facts, id, state, current),
                 );
             }
-            if tree.needs(Family::Known, index)
-                || tree.needs(Family::Paradrop, index)
-                || tree.needs(Family::Conditional, index)
-            {
+            let groups = UnitOptionGroups {
+                known: tree.needs(Family::Known, index),
+                paradrop: tree.needs(Family::Paradrop, index),
+                conditional: tree.needs(Family::Conditional, index),
+            };
+            if groups.known || groups.paradrop || groups.conditional {
                 if let Some(stats) = stats.as_deref_mut() {
                     stats.tactics += 1;
                 }
-                let options = tactics.options(id);
-                let mut known = Best::from_orders(promotions(view, id, state), &allowed, &score);
-                known.extend(options.known.into_iter().map(tactical), &allowed, &score);
-                tree.refresh(Family::Known, index, known);
-                tree.refresh(
-                    Family::Paradrop,
-                    index,
-                    Best::from_orders(options.paradrop.into_iter().map(tactical), &allowed, &score),
-                );
-                let mut conditional = Best::from_orders(
-                    options.before_capture.into_iter().map(tactical),
-                    &allowed,
-                    &score,
-                );
-                if has_captures {
-                    conditional.extend(captures(view, id, state), &allowed, &score);
+                let options = tactics.options_for(id, groups, Some(&tree.units));
+                let allowed = |command: &Command| allowed_from(Some(id), command);
+                if groups.known {
+                    let mut known =
+                        Best::from_orders(promotions(view, id, state), &allowed, &score);
+                    known.extend(options.known.into_iter().map(tactical), &allowed, &score);
+                    tree.refresh(Family::Known, index, known);
                 }
-                conditional.extend(
-                    options.after_capture.into_iter().map(tactical),
-                    &allowed,
-                    &score,
-                );
-                tree.refresh(Family::Conditional, index, conditional);
+                if groups.paradrop {
+                    tree.refresh(
+                        Family::Paradrop,
+                        index,
+                        Best::from_orders(
+                            options.paradrop.into_iter().map(tactical),
+                            &allowed,
+                            &score,
+                        ),
+                    );
+                }
+                if groups.conditional {
+                    let mut conditional = Best::from_orders(
+                        options.before_capture.into_iter().map(tactical),
+                        &allowed,
+                        &score,
+                    );
+                    if has_captures {
+                        conditional.extend(captures(view, id, state), &allowed, &score);
+                    }
+                    conditional.extend(
+                        options.after_capture.into_iter().map(tactical),
+                        &allowed,
+                        &score,
+                    );
+                    tree.refresh(Family::Conditional, index, conditional);
+                }
             }
         }
 
@@ -617,47 +631,24 @@ impl NpcPolicy {
             return best;
         }
         let defends = matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities);
-        for family in view.npc_attack_options(attacker) {
-            let ActionFamily::Attack(attack) = family.choices else {
-                continue;
-            };
-            if matches!(family.availability, Availability::Unconfirmed { .. }) {
-                continue;
+        view.visit_npc_confirmed_attacks(attacker, |mode, target, defender| {
+            if defends && defender.city {
+                return;
             }
-            let mode = attack.mode;
-            for target in attack.targets {
-                if current && self.activation.used.iter().any(|command| {
-                    matches!(command, Command::Attack { attacker: id, mode: used_mode, target: used_target }
-                        if *id == attacker && *used_mode == mode && *used_target == target)
-                }) {
-                    continue;
-                }
-                let (city, hp) = if let AttackTarget::Plot(plot) = target {
-                    let Some(defender) = facts.plot_defender(attacker, mode, plot) else {
-                        continue;
-                    };
-                    if !view.npc_disclosed_owner(defender.owner) {
-                        continue;
-                    }
-                    (defender.city, defender.hp)
-                } else {
-                    if !view.npc_attack_owner_disclosed(None, target) {
-                        continue;
-                    }
-                    (
-                        matches!(target, AttackTarget::City(_)),
-                        facts.attack_target_hp(target),
-                    )
-                };
-                if defends && city {
-                    continue;
-                }
-                let score = facts
-                    .attack_mission_score(attacker, || city)
-                    .unwrap_or_else(|| 9000 - i64::from(hp.unwrap_or(200)));
-                best.offer(score, Candidate::Attack(attacker, mode, target));
+            if current && self.activation.used.iter().any(|command| {
+                matches!(command, Command::Attack { attacker: id, mode: used_mode, target: used_target }
+                    if *id == attacker && *used_mode == mode && *used_target == target)
+            }) {
+                return;
             }
-        }
+            if !view.npc_disclosed_owner(defender.owner) {
+                return;
+            }
+            let score = facts
+                .attack_mission_score(attacker, || defender.city)
+                .unwrap_or_else(|| 9000 - i64::from(defender.hp.unwrap_or(200)));
+            best.offer(score, Candidate::Attack(attacker, mode, target));
+        });
         best
     }
 }
@@ -682,7 +673,7 @@ fn captures(view: &PlayerView<'_>, unit: UnitId, state: &Unit) -> impl Iterator<
     };
     targets.into_iter().filter_map(move |target| {
         (target.availability == TacticalAvailability::Conditional
-            && view.npc_attack_owner_disclosed(None, AttackTarget::Unit(target.target)))
+            && view.npc_attack_unit_owner_disclosed(target.target))
         .then_some(tactical(Tactical::CaptureCivilian {
             unit,
             target: target.target,
