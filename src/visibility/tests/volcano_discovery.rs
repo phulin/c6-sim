@@ -154,3 +154,49 @@ fn shared_recipient_sight_credits_the_major_unit_owner() {
     assert_eq!(site.name_ordinal, Some(10));
     assert_eq!(game.rng.gameplay, expected);
 }
+
+#[test]
+fn pending_volcanoes_follow_hazard_edits_and_live_terrain_after_reload() {
+    use crate::geography::{NaturalWonder, WonderId, WonderInstance};
+
+    let rules = crate::rules::Ruleset::stock();
+    let mut game = sight_scenario(&rules, 0);
+    game.systems.environment.hazards.clear();
+    game.systems.environment.volcano_sites = None;
+    let [below_sea, lost_flag, flattened, wonder, ordinary] =
+        [PlotId(3), PlotId(5), PlotId(7), PlotId(9), PlotId(11)];
+    for plot in [below_sea, lost_flag, flattened, wonder, ordinary] {
+        place_volcano(&mut game, plot);
+    }
+    assert_eq!(
+        crate::environment::pending_volcanoes(&rules, &mut game),
+        BTreeSet::from([below_sea, lost_flag, flattened, wonder, ordinary])
+    );
+
+    let hazards = &mut game.systems.environment.hazards;
+    hazards.get_mut(&below_sea).unwrap().submerged = true;
+    hazards.entry(lost_flag).or_default().volcano = false;
+    game.board.get_mut(flattened).unwrap().terrain = Terrain::Grassland;
+    game.systems.geography.wonders.insert(
+        WonderId(0),
+        WonderInstance {
+            kind: NaturalWonder::MountEverest,
+            tiles: BTreeSet::from([wonder]),
+        },
+    );
+    let mut reloaded: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+
+    for current in [&mut game, &mut reloaded] {
+        assert_eq!(
+            crate::environment::pending_volcanoes(&rules, current),
+            BTreeSet::from([ordinary])
+        );
+        let hazards = &mut current.systems.environment.hazards;
+        hazards.get_mut(&below_sea).unwrap().submerged = false;
+        hazards.entry(lost_flag).or_default().volcano = true;
+        assert_eq!(
+            crate::environment::pending_volcanoes(&rules, current),
+            BTreeSet::from([below_sea, lost_flag, ordinary])
+        );
+    }
+}

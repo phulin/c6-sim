@@ -44,10 +44,13 @@ pub(super) fn ordinary_volcano(game: &Game, plot: PlotId) -> bool {
         .hazards
         .get(&plot)
         .is_some_and(|h| h.volcano && !h.submerged)
-        && game
-            .board
-            .get(plot)
-            .is_some_and(|tile| tile.terrain == Terrain::Mountain)
+        && ordinary_volcano_terrain(game, plot)
+}
+
+fn ordinary_volcano_terrain(game: &Game, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .is_some_and(|tile| tile.terrain == Terrain::Mountain)
         && geography::natural_wonder_at(game, plot).is_none()
 }
 
@@ -127,14 +130,18 @@ pub(crate) fn pending_volcanoes(_rules: &Ruleset, game: &mut Game) -> BTreeSet<P
     if game.systems.environment.volcano_sites.is_none() {
         register_authored_sites(game);
     }
-    game.systems
-        .environment
+    let environment = &mut game.systems.environment;
+    // The sparse index carries the volcano and submergence flags.
+    let volcanic_hazards = environment.hazards.volcanoes();
+    let mut pending: BTreeSet<_> = environment
         .volcano_sites
         .iter()
         .flatten()
-        .filter(|site| site.discoverer.is_none() && ordinary_volcano(game, site.plot))
+        .filter(|site| site.discoverer.is_none() && volcanic_hazards.contains(&site.plot))
         .map(|site| site.plot)
-        .collect()
+        .collect();
+    pending.retain(|&plot| ordinary_volcano_terrain(game, plot));
+    pending
 }
 
 pub(crate) fn discover_volcano(game: &mut Game, actor: PlayerId, plot: PlotId) {
