@@ -67,6 +67,24 @@ impl<I> MutationLog<I> {
     }
 }
 
+/// An optional second reader retains changes until both readers have seen them.
+#[derive(Clone, Debug)]
+struct MutationReaders {
+    primary: Option<usize>,
+    secondary: usize,
+}
+
+impl MutationReaders {
+    fn compact<I>(&mut self, ids: &mut Vec<I>) {
+        let consumed = self.primary.unwrap_or(ids.len()).min(self.secondary);
+        if consumed != 0 {
+            ids.drain(..consumed);
+            self.primary = self.primary.map(|offset| offset - consumed);
+            self.secondary -= consumed;
+        }
+    }
+}
+
 /// Stable monotonic IDs, with tombstones retained across serialization.
 #[derive(Clone, Debug, Serialize)]
 pub struct Store<I, T> {
@@ -79,6 +97,8 @@ pub struct Store<I, T> {
     revision: StoreRevisionState,
     #[serde(skip)]
     mutations: MutationLog<I>,
+    #[serde(skip)]
+    mutation_readers: Option<Box<MutationReaders>>,
 }
 impl<I, T> Default for Store<I, T> {
     fn default() -> Self {
@@ -88,6 +108,7 @@ impl<I, T> Default for Store<I, T> {
             marker: PhantomData,
             revision: StoreRevisionState::default(),
             mutations: MutationLog::default(),
+            mutation_readers: None,
         }
     }
 }
@@ -108,6 +129,7 @@ impl<'de, I, T: Deserialize<'de>> Deserialize<'de> for Store<I, T> {
             marker: PhantomData,
             revision: StoreRevisionState::default(),
             mutations: MutationLog::default(),
+            mutation_readers: None,
         })
     }
 }
@@ -182,7 +204,50 @@ impl<I: Id, T> Store<I, T> {
     }
 
     pub(crate) fn take_changes(&mut self) -> Option<Vec<I>> {
-        self.mutations.take()
+        let Some(readers) = &mut self.mutation_readers else {
+            return self.mutations.take();
+        };
+        let ids = self.mutations.0.as_mut().unwrap();
+        let changes = readers.primary.replace(ids.len()).map(|start| {
+            if start == 0 && readers.secondary == ids.len() {
+                readers.primary = Some(0);
+                readers.secondary = 0;
+                std::mem::take(ids)
+            } else {
+                ids[start..].to_vec()
+            }
+        });
+        readers.compact(ids);
+        changes
+    }
+
+    /// Read the same writes independently from `take_changes`. The first call
+    /// starts tracking and asks the caller to establish its baseline.
+    pub(crate) fn take_secondary_changes(&mut self) -> Option<Vec<I>> {
+        if let Some(readers) = &mut self.mutation_readers {
+            let ids = self.mutations.0.as_mut().unwrap();
+            let start = std::mem::replace(&mut readers.secondary, ids.len());
+            let changes = ids[start..].to_vec();
+            readers.compact(ids);
+            return Some(changes);
+        }
+        let primary = self.mutations.0.as_ref().map(|_| 0);
+        let ids = self.mutations.0.get_or_insert_with(Vec::new);
+        self.mutation_readers = Some(Box::new(MutationReaders {
+            primary,
+            secondary: ids.len(),
+        }));
+        None
+    }
+
+    pub(crate) fn stop_secondary_changes(&mut self) {
+        if let Some(readers) = self.mutation_readers.take() {
+            if let Some(start) = readers.primary {
+                self.mutations.0.as_mut().unwrap().drain(..start);
+            } else {
+                self.mutations.0 = None;
+            }
+        }
     }
     pub fn ids(&self) -> impl Iterator<Item = I> + '_ {
         self.iter().map(|(id, _)| id)
@@ -226,5 +291,29 @@ mod tests {
         assert_eq!(s.remove(b), Some(2));
         assert_eq!(s.remove(UnitId(2)), Some(3));
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn mutation_readers_preserve_each_others_pending_changes() {
+        let mut store = Store::<UnitId, u32>::new();
+        assert_eq!(store.take_secondary_changes(), None);
+        let first = store.insert(1);
+        assert_eq!(store.take_changes(), None);
+        let second = store.insert(2);
+        assert_eq!(store.take_changes(), Some(vec![second]));
+        assert_eq!(store.take_secondary_changes(), Some(vec![first, second]));
+
+        store.get_mut(first);
+        assert_eq!(store.take_secondary_changes(), Some(vec![first]));
+        store.remove(second);
+        assert_eq!(store.take_secondary_changes(), Some(vec![second]));
+        assert_eq!(store.take_changes(), Some(vec![first, second]));
+
+        store.get_mut(first);
+        assert_eq!(store.take_changes(), Some(vec![first]));
+        store.get_mut(first);
+        store.stop_secondary_changes();
+        assert_eq!(store.take_changes(), Some(vec![first]));
+        assert_eq!(store.take_secondary_changes(), None);
     }
 }

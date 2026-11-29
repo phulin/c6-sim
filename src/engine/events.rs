@@ -317,15 +317,11 @@ fn reconcile_entities(
         crate::npc::CampMissionValidation::Scoped
     };
     crate::npc::reconcile_with_mission_validation(game, mission_validation);
-    let follower_counts_change = !game.world.religions.is_empty()
-        && game.cities.iter().any(|(id, city)| {
-            game.systems
-                .religion
-                .population
-                .get(&id)
-                .is_some_and(|&population| population != city.population)
-        });
-    crate::religion::reconcile(game);
+    let follower_counts_change = if changes.managed_religion {
+        crate::religion::reconcile_session(game)
+    } else {
+        crate::religion::reconcile_full(game)
+    };
     crate::civilization::complete::reconcile(game);
     crate::culture::reconcile_people(rules, game);
     crate::culture::reconcile_archaeologists(rules, game);
@@ -380,6 +376,7 @@ pub(super) struct PublicationState {
 pub(super) struct PublicationChanges {
     full: bool,
     followup_full: bool,
+    managed_religion: bool,
     moved_units: Vec<UnitId>,
     ordinary_move: Option<UnitId>,
     changed_plot: Option<PlotId>,
@@ -474,6 +471,9 @@ impl PublicationState {
     }
 
     pub(super) fn stop(&mut self, game: &mut Game) {
+        if self.managed {
+            game.cities.stop_secondary_changes();
+        }
         if self.tracking {
             crate::research_boosts::untrack(game);
         }
@@ -644,6 +644,11 @@ impl PublicationState {
     ) {
         if !self.settled {
             changes.require_full();
+        }
+        changes.managed_religion = self.managed;
+        if self.managed && self.full_count == 0 {
+            // A Game cloned out of another session may carry its derived cursor.
+            game.cities.stop_secondary_changes();
         }
         let (full, followup_full) = publish(
             rules,
@@ -875,6 +880,24 @@ mod publication_tests {
         }
         assert!(state.settled);
         state
+    }
+
+    #[test]
+    fn fresh_publication_validates_religion_state_cloned_from_a_managed_session() {
+        let rules = stock_ruleset();
+        let mut original = reconciliation_game(&rules, 0);
+        let _session = managed_baseline(&rules, &mut original);
+        let mut branch = original.clone();
+        let missing = UnitId(u32::MAX);
+        branch.systems.religion.initialized_units.insert(missing);
+
+        let mut publication = PublicationState::managed(true);
+        let changes = PublicationChanges::full();
+        publication.start(&mut branch, &changes);
+        publication.publish(&rules, &mut branch, &mut Vec::new(), None, changes);
+        assert!(!branch.systems.religion.initialized_units.contains(&missing));
+        publication.stop(&mut branch);
+        assert_eq!(branch.cities.take_secondary_changes(), None);
     }
 
     fn execute_with_full_oracle(

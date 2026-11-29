@@ -5,6 +5,9 @@ use crate::model::ImprovementKind;
 use crate::model::LeaderKind;
 use crate::ordinary_content::{WonderEffect, WonderGrant};
 
+#[cfg(test)]
+mod tests;
+
 pub fn has_belief(game: &Game, religion: ReligionId, belief: BeliefId) -> bool {
     has(game, religion, belief)
 }
@@ -809,6 +812,10 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
 
 /// Prune sidecars after razing cities or removing units through another domain.
 pub fn reconcile(game: &mut Game) {
+    reconcile_full(game);
+}
+
+pub(crate) fn reconcile_full(game: &mut Game) -> bool {
     let cities = &game.cities;
     let units = &game.units;
     for (_, r) in game.world.religions.iter_mut() {
@@ -828,24 +835,64 @@ pub fn reconcile(game: &mut Game) {
     r.initialized_units.retain(|&u| units.contains(u));
     r.indulgence_cities
         .retain(|&(u, c)| units.contains(u) && cities.contains(c));
-    let changes: Vec<_> = cities
-        .iter()
-        .filter_map(|(id, c)| {
-            game.systems
-                .religion
-                .population
-                .get(&id)
-                .copied()
-                .filter(|old| *old != c.population)
-                .map(|old| (id, old))
-        })
-        .collect();
-    let city_ids: Vec<_> = cities.ids().collect();
-    for (id, old) in changes {
-        on_population_changed(game, id, old);
+    let mut updates = PopulationUpdates::default();
+    for (id, city) in cities.iter() {
+        updates.check(r, id, city);
     }
-    for id in city_ids {
-        initialize_population(game, id);
+    updates.apply(game)
+}
+
+/// The caller owns an exclusive decision session and clears tracking on exit.
+/// The first pass validates raw and loaded state. Subsequent unit removals
+/// clear their sidecars at `unit_removed`, including delayed owner-slot removal.
+pub(crate) fn reconcile_session(game: &mut Game) -> bool {
+    let Some(mut touched) = game.cities.take_secondary_changes() else {
+        return reconcile_full(game);
+    };
+    if touched.is_empty() {
+        return false;
+    }
+    touched.sort_unstable();
+    touched.dedup();
+    let mut updates = PopulationUpdates::default();
+    for id in touched {
+        let Some(city) = game.cities.get(id) else {
+            // City removal can invalidate pressure remainders and holy-city references.
+            return reconcile_full(game);
+        };
+        updates.check(&game.systems.religion, id, city);
+    }
+    updates.apply(game)
+}
+
+/// Sample every dirty population before firing the first transition, then
+/// finish legacy initialization in a separate pass.
+#[derive(Default)]
+struct PopulationUpdates {
+    changed: Vec<(CityId, u32)>,
+    uninitialized: Vec<CityId>,
+}
+
+impl PopulationUpdates {
+    fn check(&mut self, religion: &State, id: CityId, city: &City) {
+        match religion.population.get(&id).copied() {
+            Some(old) if old != city.population => self.changed.push((id, old)),
+            Some(_)
+                if city.religion_status.is_some()
+                    && religion.secular_pressure.contains_key(&id) => {}
+            _ => self.uninitialized.push(id),
+        }
+    }
+
+    fn apply(self, game: &mut Game) -> bool {
+        let follower_counts_change = !self.changed.is_empty() && !game.world.religions.is_empty();
+        for (id, old) in self.changed {
+            on_population_changed(game, id, old);
+        }
+        for id in self.uninitialized {
+            initialize_population(game, id);
+        }
+        follower_counts_change
     }
 }
 pub(super) fn friendly_religious(
