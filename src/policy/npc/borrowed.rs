@@ -1,4 +1,7 @@
-use super::{NpcPolicy, PolicyFacts, ScoutRoutes, selectable_defensive_strikes, unit_ready};
+use super::{
+    MovementScorePlots, NpcPolicy, PolicyFacts, ScoutRoutes, npc_unit_ready,
+    selectable_defensive_strikes, unit_ready,
+};
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     engine::{AttackTarget, Command, Error, Obligation},
@@ -14,7 +17,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct BorrowedChoices {
     pub(super) commands: Vec<Command>,
-    pub(super) routes: ScoutRoutes,
+    pub(super) ranked: bool,
 }
 
 impl NpcPolicy {
@@ -74,10 +77,6 @@ impl NpcPolicy {
     fn borrowed_optional(&self, view: &PlayerView<'_>) -> BorrowedChoices {
         let facts = view.npc_policy_facts();
         let current = self.activation.current == Some((view.turn(), view.player()));
-        let allowed = |command: &Command| {
-            self.optional_useful(&facts, command) && (!current || self.activation.unused(command))
-        };
-        let eligible_orders = |orders: Vec<_>| orders.into_iter().filter(&allowed);
         let mut units: Vec<_> = view
             .owned_units()
             .filter(|&(id, unit)| {
@@ -90,19 +89,42 @@ impl NpcPolicy {
             .collect();
         units.sort_unstable_by_key(|(id, _)| *id);
         units.retain(|&(_, unit)| !view.npc_free_city_worker(unit));
+        let ready = |id| {
+            units.binary_search_by_key(&id, |&(unit, _)| unit).is_ok() || unit_ready(&facts, id)
+        };
+        let allowed = |command: &Command| {
+            Self::optional_useful(&facts, command)
+                && npc_unit_ready(command, &ready)
+                && (!current || self.activation.unused(command))
+        };
+        let eligible_orders = |orders: Vec<_>| orders.into_iter().filter(&allowed);
 
         // Follow the representative order across Base, Navigation, Attack and
         // Tactics families. Screen each group as it is added so both route
         // planning and ranking can reuse the eligible commands.
-        let mut commands = positive_base_orders(view, &facts, &units);
+        let work = worker_orders(view, &units);
+        let mut commands = positive_base_orders(view, &facts, &units, &work);
         commands.retain(&allowed);
         let base_len = commands.len();
         let founders = view.eligible_founders();
+        let mut used_moves = Vec::new();
+        if current {
+            used_moves.extend(
+                self.activation
+                    .used
+                    .iter()
+                    .filter_map(|command| match command {
+                        Command::MoveUnit { unit, to } => Some((*unit, *to)),
+                        _ => None,
+                    }),
+            );
+            used_moves.sort_unstable();
+        }
         for &(unit, _) in &units {
             // The roster filter already checked NPC readiness for this unit.
             commands.extend(
                 view.move_unit_destinations_where(unit, |to| {
-                    !current || self.activation.unused(&Command::MoveUnit { unit, to })
+                    used_moves.binary_search(&(unit, to)).is_err()
                 })
                 .into_iter()
                 .map(|to| Command::MoveUnit { unit, to }),
@@ -157,7 +179,9 @@ impl NpcPolicy {
             );
         }
         let routes = ScoutRoutes::for_choices(&facts, commands.iter());
-        let mut highest = max_score(&facts, &routes, &commands);
+        let movement_plots = MovementScorePlots::default();
+        let score = |command: &Command| Self::score(&facts, command, &routes, &movement_plots);
+        let mut highest = max_score(&commands, &score);
 
         // Production cannot change the result above the best possible Builder.
         let mut production = if highest <= 7100 {
@@ -168,11 +192,11 @@ impl NpcPolicy {
         production.retain(|command| {
             allowed(command) && (!current || self.activation.can_attempt_production(command))
         });
-        highest = highest.max(max_score(&facts, &routes, &production));
+        highest = highest.max(max_score(&production, &score));
         if highest <= 2000 && view.kind() == crate::model::PlayerKind::CityState {
             let mut quests = view.npc_quest_orders();
             quests.retain(&allowed);
-            highest = highest.max(max_score(&facts, &routes, &quests));
+            highest = highest.max(max_score(&quests, &score));
             if highest > 0 {
                 commands.extend(quests);
             }
@@ -182,7 +206,7 @@ impl NpcPolicy {
         {
             return BorrowedChoices {
                 commands: vec![wander],
-                routes,
+                ranked: true,
             };
         }
         if highest <= 0 {
@@ -191,12 +215,12 @@ impl NpcPolicy {
             {
                 return BorrowedChoices {
                     commands: vec![skip],
-                    routes,
+                    ranked: true,
                 };
             }
             // Primitive and domain choices at zero can tie even when all
             // positive orders have already been used during this activation.
-            let mut ordered = residual_base_orders(view, &units);
+            let mut ordered = residual_base_orders(view, &units, work);
             ordered.retain(&allowed);
             ordered.extend(commands.drain(base_len..navigation_len));
             ordered.extend(eligible_orders(view.npc_environment_orders()));
@@ -206,12 +230,15 @@ impl NpcPolicy {
             ordered.extend(production);
             ordered.extend(eligible_orders(view.npc_construction_orders()));
             commands = ordered;
-            highest = max_score(&facts, &routes, &commands);
+            highest = max_score(&commands, &score);
         } else {
             commands.extend(production);
         }
-        commands.retain(|command| Self::score(&facts, command, &routes) == highest);
-        BorrowedChoices { commands, routes }
+        commands.retain(|command| score(command) == highest);
+        BorrowedChoices {
+            commands,
+            ranked: true,
+        }
     }
 }
 
@@ -255,6 +282,7 @@ fn positive_base_orders(
     view: &PlayerView<'_>,
     facts: &PolicyFacts<'_>,
     units: &[(UnitId, &Unit)],
+    work: &[Command],
 ) -> Vec<Command> {
     let tracks = ResearchKind::ALL.map(|kind| {
         if facts.needs_research(kind) {
@@ -287,18 +315,24 @@ fn positive_base_orders(
             .filter(|c| matches!(c, Command::ChooseResearchDestination { .. })),
     );
     commands.extend(
-        units
-            .iter()
-            .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))
-            .flat_map(|&(id, _)| view.worker_options(id))
+        work.iter()
             .filter(|command| {
                 matches!(
                     command,
                     Command::ImproveTile { .. } | Command::RepairTile { .. }
                 )
-            }),
+            })
+            .cloned(),
     );
     commands
+}
+
+fn worker_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec<Command> {
+    units
+        .iter()
+        .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))
+        .flat_map(|&(id, _)| view.worker_options(id))
+        .collect()
 }
 
 fn attack_orders(
@@ -369,16 +403,8 @@ fn tactical(command: Tactical) -> Command {
     Command::System(SystemCommand::Tactics(command))
 }
 
-fn max_score<'a>(
-    facts: &PolicyFacts<'_>,
-    routes: &ScoutRoutes,
-    commands: impl IntoIterator<Item = &'a Command>,
-) -> i64 {
-    commands
-        .into_iter()
-        .map(|command| NpcPolicy::score(facts, command, routes))
-        .max()
-        .unwrap_or(i64::MIN)
+fn max_score(commands: &[Command], score: impl FnMut(&Command) -> i64) -> i64 {
+    commands.iter().map(score).max().unwrap_or(i64::MIN)
 }
 
 fn required_orders(view: &PlayerView<'_>) -> Vec<Command> {
@@ -468,7 +494,11 @@ fn representative_rng(view: &PlayerView<'_>) -> Rng {
     rng
 }
 
-fn residual_base_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec<Command> {
+fn residual_base_orders(
+    view: &PlayerView<'_>,
+    units: &[(UnitId, &Unit)],
+    work: Vec<Command>,
+) -> Vec<Command> {
     // Direct choices and destinations already competed at 7,500 in the positive pass.
     // An eligible research choice would have skipped this fallback.
     let mut commands: Vec<_> = view.government_orders().collect();
@@ -479,16 +509,12 @@ fn residual_base_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec
     );
     commands.extend(view.npc_city_economy_orders(false));
     commands.extend(view.end_turn_option());
-    let (work, harvest): (Vec<_>, Vec<_>) = units
-        .iter()
-        .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))
-        .flat_map(|&(id, _)| view.worker_options(id))
-        .partition(|command| {
-            !matches!(
-                command,
-                Command::HarvestResource { .. } | Command::RemoveImprovement { .. }
-            )
-        });
+    let (work, harvest): (Vec<_>, Vec<_>) = work.into_iter().partition(|command| {
+        !matches!(
+            command,
+            Command::HarvestResource { .. } | Command::RemoveImprovement { .. }
+        )
+    });
     commands.extend(work);
     commands.extend(
         units

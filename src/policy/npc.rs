@@ -6,13 +6,20 @@ use crate::model::UnitKind;
 use crate::{
     engine::{AttackTarget, Command, Error},
     fortifications::FortifiedSiteId,
-    ids::UnitId,
+    ids::{PlotId, UnitId},
     model::{PlayerKind, Production},
     npc::{PolicyFacts, ScoutRoutes, UnitMission},
     player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
     rng::Rng,
 };
+use std::cell::OnceCell;
+
+#[derive(Default)]
+struct MovementScorePlots {
+    foreign: OnceCell<Vec<PlotId>>,
+    home: OnceCell<Vec<PlotId>>,
+}
 
 /// Barbarian raiders and local development/defense for city states and free cities.
 /// Camps and reinforcement spawning are gameplay rules, not policy side effects.
@@ -27,7 +34,12 @@ impl NpcPolicy {
             activation: Activation::new(40),
         }
     }
-    fn score(facts: &PolicyFacts<'_>, c: &Command, scout_routes: &ScoutRoutes) -> i64 {
+    fn score(
+        facts: &PolicyFacts<'_>,
+        c: &Command,
+        scout_routes: &ScoutRoutes,
+        plots: &MovementScorePlots,
+    ) -> i64 {
         if let Some(score) = facts.score_mission(c, scout_routes) {
             return score;
         }
@@ -78,11 +90,7 @@ impl NpcPolicy {
             Command::SetProduction { production, .. } => match production {
                 Production::Unit(order) if order.kind == UnitKind::Settler => -10000,
                 Production::Unit(order) if order.kind == UnitKind::Builder => {
-                    if facts.has_builder() {
-                        100
-                    } else {
-                        7100
-                    }
+                    if facts.has_builder() { 100 } else { 7100 }
                 }
                 Production::Building(_) | Production::District { .. } => 7000,
                 Production::Unit(_) => 6500,
@@ -103,8 +111,15 @@ impl NpcPolicy {
                         .map(i64::from)
                         .unwrap_or(i64::MAX / 1024)
                 };
-                let enemies: Vec<_> = facts.foreign_plots().collect();
                 let scout = kind == UnitKind::Scout;
+                let enemies = if !scout && facts.kind() != PlayerKind::Major {
+                    plots
+                        .foreign
+                        .get_or_init(|| facts.foreign_plots().collect())
+                        .as_slice()
+                } else {
+                    &[]
+                };
                 if facts.kind() == PlayerKind::Barbarian && !scout && !enemies.is_empty() {
                     let before = enemies
                         .iter()
@@ -116,7 +131,12 @@ impl NpcPolicy {
                 } else if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities)
                     && !scout
                 {
-                    let home = facts.home_plots().min_by_key(|p| separation(*to, *p));
+                    let home = plots
+                        .home
+                        .get_or_init(|| facts.home_plots().collect())
+                        .iter()
+                        .copied()
+                        .min_by_key(|p| separation(*to, *p));
                     if let Some(home) = home {
                         let distance = separation(*to, home);
                         let threats: Vec<_> = enemies
@@ -170,8 +190,8 @@ impl NpcPolicy {
         }
     }
 
-    fn optional_useful(&self, facts: &PolicyFacts<'_>, command: &Command) -> bool {
-        let useful = match command {
+    fn optional_useful(facts: &PolicyFacts<'_>, command: &Command) -> bool {
+        match command {
             Command::SetProduction { city, .. } => facts.needs_production(*city),
             Command::EditProductionQueue { .. }
             | Command::AppendResearchDestination { .. }
@@ -190,8 +210,7 @@ impl NpcPolicy {
                 false
             }
             _ => true,
-        };
-        useful && npc_unit_ready(facts, command)
+        }
     }
 
     fn choose_best<'a>(
@@ -202,8 +221,9 @@ impl NpcPolicy {
     ) -> Option<Command> {
         let mut best_score = i64::MIN;
         let mut best = Vec::new();
+        let movement_plots = MovementScorePlots::default();
         for command in choices {
-            let score = Self::score(facts, command, routes);
+            let score = Self::score(facts, command, routes, &movement_plots);
             if score > best_score {
                 best_score = score;
                 best.clear();
@@ -233,7 +253,7 @@ impl Policy for NpcPolicy {
             self.activation.record(&command);
             return Ok(Some(command));
         }
-        let choices = self.borrowed_choices(view)?;
+        let mut choices = self.borrowed_choices(view)?;
         self.activation.begin(view.turn(), view.player());
         if choices.commands.is_empty() {
             return Ok(None);
@@ -242,10 +262,17 @@ impl Policy for NpcPolicy {
             self.activation.record(command);
             return Ok(Some(command.clone()));
         }
+        if choices.ranked {
+            return Ok(self.rng.below(choices.commands.len() as u32).map(|index| {
+                let selected = choices.commands.swap_remove(index as usize);
+                self.activation.record(&selected);
+                selected
+            }));
+        }
         Ok(self.choose_best(
             &view.npc_policy_facts(),
             choices.commands.iter(),
-            &choices.routes,
+            &ScoutRoutes::default(),
         ))
     }
 }
@@ -307,9 +334,8 @@ fn unit_ready(facts: &PolicyFacts<'_>, id: UnitId) -> bool {
         )
 }
 
-fn npc_unit_ready(facts: &PolicyFacts<'_>, command: &Command) -> bool {
+fn npc_unit_ready(command: &Command, ready: impl Fn(UnitId) -> bool) -> bool {
     use crate::tactics::Command as T;
-    let ready = |id| unit_ready(facts, id);
     match command {
         Command::DisbandUnit { .. }
         | Command::System(crate::systems::SystemCommand::Culture(

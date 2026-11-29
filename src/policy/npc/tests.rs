@@ -328,16 +328,21 @@ fn place_npc_unit(
 fn assert_ranked_choices(sim: &Simulator, expected: &[Command]) {
     let view = sim.player_view().unwrap().with_published_sightings(true);
     let choices = NpcPolicy::new(0).borrowed_choices(&view).unwrap();
-    let facts = view.npc_policy_facts();
-    let score = |command| NpcPolicy::score(&facts, command, &choices.routes);
-    let highest = choices.commands.iter().map(score).max();
-    let winners: Vec<_> = choices
-        .commands
-        .iter()
-        .filter(|command| Some(score(command)) == highest)
-        .cloned()
-        .collect();
-    assert_eq!(winners, expected);
+    if choices.ranked {
+        assert_eq!(choices.commands, expected);
+    } else {
+        let facts = view.npc_policy_facts();
+        let routes = ScoutRoutes::default();
+        let movement_plots = MovementScorePlots::default();
+        let score = |command: &Command| NpcPolicy::score(&facts, command, &routes, &movement_plots);
+        let highest = choices.commands.iter().map(score).max();
+        let winners: Vec<_> = choices
+            .commands
+            .into_iter()
+            .filter(|command| Some(score(command)) == highest)
+            .collect();
+        assert_eq!(winners, expected);
+    }
     for seed in 0..16 {
         assert_choice(&mut NpcPolicy::new(seed), &view, expected);
     }
@@ -940,4 +945,34 @@ fn first_npc_session_navigation_uses_current_redacted_occupants() {
         })
         .collect();
     assert_eq!(destinations, expected);
+}
+
+#[test]
+fn used_move_is_excluded_without_reordering_remaining_tied_destinations() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Barbarian);
+    let from = PlotId(4 * sim.game.board.width + 5);
+    let unit = place_npc_unit(&mut sim, actor, from, UnitKind::Warrior, 100);
+    let all_plots: Vec<_> = sim.game.board.ids().collect();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .discovered
+        .extend(all_plots);
+    let view = sim.player_view().unwrap();
+    let mut moves: Vec<_> = view
+        .move_unit_destinations(unit)
+        .into_iter()
+        .map(|to| Command::MoveUnit { unit, to })
+        .collect();
+    assert!(moves.len() > 2);
+    let used = moves.remove(1);
+
+    for seed in 0..16 {
+        let mut policy = NpcPolicy::new(seed);
+        policy.activation.begin(view.turn(), view.player());
+        policy.activation.record(&used);
+        assert_eq!(policy.borrowed_choices(&view).unwrap().commands, moves);
+        assert_choice(&mut policy, &view, &moves);
+    }
 }
