@@ -69,10 +69,6 @@ pub enum PolicyEffect {
     UnitProductionCostPercent(i32),
     /// Legacy Trade Route-only percentage, also used by Letters of Marque.
     TradePlunderYieldPercent(i32),
-    TradeYieldPercent {
-        scope: TradeScope,
-        percent: i32,
-    },
     /// Legacy serialized tile pillage percentage, optionally also applied to Trade Routes.
     PillageYieldPercent {
         percent: i32,
@@ -80,16 +76,6 @@ pub enum PolicyEffect {
     },
     NuclearMaintenanceDiscount(i32),
     KillEarlierEraGoldPercent(i32),
-    TradeYields {
-        scope: TradeScope,
-        origin: Yields,
-        destination: Yields,
-    },
-    /// Legacy serialized international Gold per connected Luxury or Strategic deposit.
-    TradeResourceGold(i32),
-    /// Additive Gold paid to the origin per matching resource deposit.
-    TradeResourceModifier(crate::modifier::Rule),
-    TradeDestinationDistrictGold(i32),
     AlliancePoints(i32),
     TraderImmune,
     /// Legacy serialized discount on the Gold fee for a border tile purchase.
@@ -361,6 +347,20 @@ pub(crate) fn active_unit_policy_modifiers<'a>(
         .flat_map(|(_, policy)| &policy.modifiers)
         .filter_map(|modifier| match modifier {
             Modifier::Unit(modifier) => Some(modifier),
+            _ => None,
+        })
+}
+
+pub(crate) fn active_trade_route_policy_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = &'a crate::modifier::recipient::TradeRouteModifier> + 'a {
+    use crate::modifier::recipient::Modifier;
+    active_policy_definitions(rules, game, actor)
+        .flat_map(|(_, policy)| &policy.modifiers)
+        .filter_map(|modifier| match modifier {
+            Modifier::TradeRoute(modifier) => Some(modifier),
             _ => None,
         })
 }

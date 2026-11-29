@@ -16,7 +16,6 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
-    ordinary_content::PolicyEffect,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -972,6 +971,146 @@ fn district_gold_alone_receives_transport_multiplier() {
     );
 }
 
+#[test]
+fn market_economy_pays_the_origin_for_connected_destination_deposits() {
+    use c6_sim::production::ConstructionStatus::Placed;
+
+    let (mut rules, mut game, _, domestic, trader) = fixture(12);
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let destination_plot = PlotId(8);
+    let destination = city(&mut game, neighbor, destination_plot);
+    let snapshot = game.board.get(destination_plot).unwrap().clone();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(destination_plot, snapshot);
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 1, 0, 0]);
+    let quote = |game: &Game, destination| {
+        trade::preview(&rules, game, actor, trader, destination)
+            .unwrap()
+            .yields
+    };
+
+    let (diamonds, iron, bonus, unrelated) = (PlotId(5), PlotId(6), PlotId(7), PlotId(9));
+    for (plot, resource, improvement) in [
+        (
+            diamonds,
+            ResourceKind::Diamonds,
+            Some(ImprovementKind::Mine),
+        ),
+        (iron, ResourceKind::Iron, None),
+        (bonus, ResourceKind::Wheat, Some(ImprovementKind::Farm)),
+        (
+            unrelated,
+            ResourceKind::Diamonds,
+            Some(ImprovementKind::Mine),
+        ),
+    ] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(neighbor);
+        tile.resource = Some(resource);
+        tile.improvement = improvement.map(|kind| Improvement {
+            kind,
+            pillaged: false,
+        });
+        if plot != unrelated {
+            game.cities
+                .get_mut(destination)
+                .unwrap()
+                .territory
+                .insert(plot);
+        }
+    }
+    game.world.wonder_sites.insert(
+        iron,
+        WonderSite {
+            city: destination,
+            kind: WonderKind::Pyramids,
+            layout: WonderLayout::SinglePlot,
+            status: Placed,
+            admitted_feature: None,
+        },
+    );
+    let base_foreign = quote(&game, destination);
+    let base_domestic = quote(&game, domestic);
+    let player = game.players.get_mut(actor).unwrap();
+    player.policies = [PolicyKind::MarketEconomy].into();
+    player.civics.insert(CivicId::Capitalism);
+
+    let bonus_yields = Yields {
+        gold: 100,
+        science: 200,
+        culture: 200,
+        ..Yields::ZERO
+    };
+    assert_eq!(quote(&game, domestic), base_domestic);
+    assert_eq!(quote(&game, destination), base_foreign + bonus_yields);
+
+    let reveal = rules.resources[ResourceKind::Iron]
+        .reveal_technology
+        .unwrap();
+    game.players
+        .get_mut(neighbor)
+        .unwrap()
+        .technologies
+        .insert(reveal);
+    let connected = base_foreign
+        + bonus_yields
+        + Yields {
+            gold: 100,
+            ..Yields::ZERO
+        };
+    assert_eq!(quote(&game, destination), connected);
+
+    let id = start(&rules, &mut game, trader, destination);
+    let yields =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(id).unwrap());
+    assert_eq!(yields(&game), connected);
+    game.board
+        .get_mut(diamonds)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(yields(&game), base_foreign + bonus_yields);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .remove(&CivicId::Capitalism);
+    assert_eq!(yields(&game), base_foreign);
+}
+
+#[test]
+fn trade_route_policy_definitions_round_trip_and_reject_city_source_conditions() {
+    use c6_sim::modifier::TradeRouteCondition;
+    use c6_sim::modifier::recipient::{Modifier, TradeRouteModifier};
+
+    let mut rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let card = rules.policies.get_mut(PolicyKind::MarketEconomy).unwrap();
+    let serialized = serde_json::to_value(&card.modifiers).unwrap();
+    assert_eq!(
+        serde_json::from_value::<Vec<Modifier>>(serialized).unwrap(),
+        card.modifiers,
+    );
+    let Some(Modifier::TradeRoute(TradeRouteModifier::OriginGoldPerResource {
+        conditions, ..
+    })) = card.modifiers.last_mut()
+    else {
+        panic!("Market Economy must declare its per-resource Gold as a Trade Route modifier");
+    };
+    *conditions = vec![TradeRouteCondition::DestinationIsSourceCity];
+    let error = c6_sim::validation::validate_game(&rules, &game).unwrap_err();
+    assert!(
+        error.contains("policy \"market_economy\" modifier")
+            && error.contains("invalid or unsupported recipient modifier"),
+        "{error}"
+    );
+}
+
 fn suzerain(g: &mut Game, identity: CityStateIdentity) -> PlayerId {
     let id = g.players.insert(Player {
         kind: PlayerKind::CityState,
@@ -1375,6 +1514,7 @@ fn stock_city_gold_projection(unscaled_gold: i32) -> i32 {
 #[test]
 fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
     use c6_sim::environment::{Age, Dedication, PlayerEra};
+    use c6_sim::modifier::recipient::{Modifier, TradeRouteInfrastructure, TradeRouteModifier};
     use c6_sim::production::ConstructionStatus::{Complete, Placed};
 
     let (rules, mut game, origin, domestic, trader) = fixture(12);
@@ -1483,30 +1623,36 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
         assert_eq!(quote(&rules, &game, foreign), foreign_yields);
     }
 
-    let mut legacy_rules = rules.clone();
-    let mut legacy_game = game.clone();
+    let mut policy_rules = rules.clone();
+    let mut policy_game = game.clone();
     configuration_fixture::neutral_government(
-        &mut legacy_rules,
-        &mut legacy_game,
+        &mut policy_rules,
+        &mut policy_game,
         actor,
         [0, 1, 0, 0],
     );
-    legacy_game.players.get_mut(actor).unwrap().policies = [PolicyKind::Caravansaries].into();
-    let legacy_domestic = quote(&legacy_rules, &legacy_game, domestic).gold;
-    let legacy_foreign = quote(&legacy_rules, &legacy_game, foreign).gold;
-    legacy_rules
+    policy_game.players.get_mut(actor).unwrap().policies = [PolicyKind::Caravansaries].into();
+    let policy_domestic = quote(&policy_rules, &policy_game, domestic).gold;
+    let policy_foreign = quote(&policy_rules, &policy_game, foreign).gold;
+    policy_rules
         .policies
         .get_mut(PolicyKind::Caravansaries)
         .unwrap()
-        .effects
-        .push(PolicyEffect::TradeDestinationDistrictGold(125));
+        .modifiers
+        .push(Modifier::TradeRoute(
+            TradeRouteModifier::OriginGoldPerInfrastructure {
+                conditions: vec![],
+                infrastructure: TradeRouteInfrastructure::DestinationOperatingSpecialtyDistricts,
+                gold: 125,
+            },
+        ));
     assert_eq!(
-        quote(&legacy_rules, &legacy_game, domestic).gold,
-        legacy_domestic + 125
+        quote(&policy_rules, &policy_game, domestic).gold,
+        policy_domestic + 125
     );
     assert_eq!(
-        quote(&legacy_rules, &legacy_game, foreign).gold,
-        legacy_foreign + 250
+        quote(&policy_rules, &policy_game, foreign).gold,
+        policy_foreign + 250
     );
 
     let city_gold = |game: &Game| c6_sim::query::city_yields(&rules, game, origin).gold;

@@ -246,7 +246,8 @@ fn pillaged_building_district_and_unfinished_district_suspend_live_bonus() {
 
 #[test]
 fn building_bonus_stacks_before_shared_route_percent_modifiers() {
-    use c6_sim::ordinary_content::{PolicyEffect, TradeScope};
+    use c6_sim::modifier::recipient::{Modifier, TradeRouteModifier};
+    use c6_sim::ordinary_content::TradeScope;
     let (mut r, mut g, a, b, u) = fixture(5);
     install(&mut g, a);
     g.players
@@ -259,11 +260,11 @@ fn building_bonus_stacks_before_shared_route_percent_modifiers() {
     r.policies
         .get_mut(PolicyKind::Caravansaries)
         .unwrap()
-        .effects
-        .push(PolicyEffect::TradeYieldPercent {
+        .modifiers
+        .push(Modifier::TradeRoute(TradeRouteModifier::YieldPercent {
             scope: TradeScope::Domestic,
             percent: 25,
-        });
+        }));
     let id = start(&r, &mut g, u, b);
     assert_eq!(delta(&r, &g, id).gold, 500);
 }

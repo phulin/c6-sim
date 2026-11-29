@@ -46,25 +46,6 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
         PolicyEffect::NationalYieldModifier(modifier) => modifier.is_valid(),
-        PolicyEffect::TradeResourceModifier(rule) => {
-            use crate::modifier::{
-                Operation, RecipientCondition, RecipientKind, TradeRouteCondition, Value,
-            };
-
-            matches!(
-                rule.recipient,
-                RecipientKind::TradeRouteOriginPerResource(_)
-            ) && matches!(
-                rule.conditions.as_slice(),
-                [] | [RecipientCondition::TradeRoute(
-                    TradeRouteCondition::Domestic | TradeRouteCondition::International
-                )]
-            ) && !rule.operations.is_empty()
-                && rule
-                    .operations
-                    .iter()
-                    .all(|operation| matches!(operation, Operation::Add(Value::Gold(_))))
-        }
         PolicyEffect::GreatPersonPointModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::GreatPeople {
             building: Some(key),

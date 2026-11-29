@@ -991,10 +991,26 @@ impl TradeRouteContext {
 
     fn matches_relationship(international: bool, condition: &RecipientCondition) -> bool {
         match condition {
-            RecipientCondition::TradeRoute(TradeRouteCondition::Domestic) => !international,
-            RecipientCondition::TradeRoute(TradeRouteCondition::International) => international,
+            RecipientCondition::TradeRoute(condition) => {
+                Self::matches_policy_condition(international, *condition)
+            }
             _ => false,
         }
+    }
+
+    fn matches_policy_condition(international: bool, condition: TradeRouteCondition) -> bool {
+        match condition {
+            TradeRouteCondition::Domestic => !international,
+            TradeRouteCondition::International => international,
+            TradeRouteCondition::OriginIsSourceCity
+            | TradeRouteCondition::DestinationIsSourceCity => false,
+        }
+    }
+
+    pub(crate) fn matches_policy_conditions(self, conditions: &[TradeRouteCondition]) -> bool {
+        conditions
+            .iter()
+            .all(|&condition| Self::matches_policy_condition(self.foreign, condition))
     }
 
     fn matches(self, source_city: CityId, condition: &RecipientCondition) -> bool {
@@ -1100,29 +1116,44 @@ impl TradeRouteContext {
         }
     }
 
-    pub(crate) fn add_legacy_policy_resource_gold(
+    pub(crate) fn add_policy_counted_gold(
         self,
         rules: &Ruleset,
         game: &Game,
-        amount: i32,
+        modifier: &super::recipient::TradeRouteModifier,
         out: &mut Yields,
     ) {
-        if self.foreign {
-            let count = TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS
-                .count(rules, game, self);
-            Self::add_counted_gold(count, [amount], out);
-        }
-    }
+        use super::recipient::{TradeRouteInfrastructure::*, TradeRouteModifier::*};
 
-    pub(crate) fn add_legacy_policy_destination_district_gold(
-        self,
-        rules: &Ruleset,
-        game: &Game,
-        amount: i32,
-        out: &mut Yields,
-    ) {
-        let count = Self::count_destination_specialty_districts(rules, game, self.destination);
-        Self::add_counted_gold(count, [amount], out);
+        let (count, gold) = match modifier {
+            OriginGoldPerResource {
+                conditions,
+                resource,
+                gold,
+            } if self.matches_policy_conditions(conditions) => {
+                (resource.count(rules, game, self), *gold)
+            }
+            OriginGoldPerInfrastructure {
+                conditions,
+                infrastructure,
+                gold,
+            } if self.matches_policy_conditions(conditions) => {
+                let count = match *infrastructure {
+                    OriginOperatingDistricts(kind) => {
+                        self.count_origin_infrastructure(rules, game, kind, false)
+                    }
+                    OriginOperatingBuildingsInDistrict(kind) => {
+                        self.count_origin_infrastructure(rules, game, kind, true)
+                    }
+                    DestinationOperatingSpecialtyDistricts => {
+                        Self::count_destination_specialty_districts(rules, game, self.destination)
+                    }
+                };
+                (count, *gold)
+            }
+            _ => return,
+        };
+        Self::add_counted_gold(count, [gold], out);
     }
 
     pub(crate) fn add_destination_specialty_district_gold_rule(

@@ -10,12 +10,13 @@ use crate::{
     modifier::{
         CityStateCount, CombatRecipientCondition, GreatPersonPointRecipient,
         ItemProductionSelector, NationalYieldModifier, Operation, PillageRewardChannel,
-        RecipientCondition, RecipientKind, Rule, StrategicResourceSource,
-        TilePurchaseCostRecipient, TourismPolicyModifier, TourismPolicyScope, TradeRouteCondition,
-        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel, Value,
+        RecipientKind, StrategicResourceSource, TilePurchaseCostRecipient, TourismPolicyModifier,
+        TourismPolicyScope, TradeRouteCondition, TradeRouteEndpoint, TradeRouteResourceSelector,
+        UnitAcquisitionSource, UpgradeCostChannel, Value,
         recipient::{
             self, Adjustment, CityModifier, DistrictCondition, DistrictModifier,
             OrderProductionRate, ProductionOrderModifier, ProductionOrderSelector,
+            TradeRouteInfrastructure, TradeRouteModifier,
         },
     },
     production_rules::UnitSelector,
@@ -207,11 +208,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::TriangularTrade],
-            effects: vec![TradeYields {
-                scope: TradeScope::All,
-                origin: y(0, 0, 200, 0, 0, 0),
-                destination: Yields::ZERO,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CharismaticLeader,
@@ -310,11 +307,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![TradeYields {
-                scope: TradeScope::Domestic,
-                origin: y(400, 200, 0, 0, 0, 0),
-                destination: Yields::ZERO,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ColonialOffices,
@@ -621,11 +614,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![TradeYields {
-                scope: TradeScope::All,
-                origin: y(0, 200, 500, 0, 0, 0),
-                destination: Yields::ZERO,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::EconomicUnion,
@@ -1066,14 +1055,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                TradeYields {
-                    scope: TradeScope::AllyOrSuzerain,
-                    origin: y(400, 400, 0, 0, 0, 0),
-                    destination: y(400, 400, 0, 0, 0, 0),
-                },
-                AlliancePoints(25),
-            ],
+            effects: vec![AlliancePoints(25)],
         },
         PolicyRule {
             key: PolicyKind::GovFascism,
@@ -1400,14 +1382,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                TradeYields {
-                    scope: TradeScope::Domestic,
-                    origin: y(300, 300, 300, 0, 0, 0),
-                    destination: Yields::ZERO,
-                },
-                NoSettlers,
-            ],
+            effects: vec![NoSettlers],
         },
         PolicyRule {
             key: PolicyKind::LaissezFaire,
@@ -1639,23 +1614,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                TradeYields {
-                    scope: TradeScope::International,
-                    origin: y(0, 0, 0, 200, 200, 0),
-                    destination: Yields::ZERO,
-                },
-                // Use the simulator's connected-site rules for improved deposits.
-                TradeResourceModifier(Rule {
-                    recipient: RecipientKind::TradeRouteOriginPerResource(
-                        TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS,
-                    ),
-                    conditions: vec![RecipientCondition::TradeRoute(
-                        TradeRouteCondition::International,
-                    )],
-                    operations: vec![Add(Value::Gold(100))],
-                }),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MartialLaw,
@@ -2014,14 +1973,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                FavorFromAlliancesAndSuzerainty(100),
-                TradeYields {
-                    scope: TradeScope::CityState,
-                    origin: y(400, 400, 400, 400, 400, 400),
-                    destination: Yields::ZERO,
-                },
-            ],
+            effects: vec![FavorFromAlliancesAndSuzerainty(100)],
         },
         PolicyRule {
             key: PolicyKind::PraetorianGuard,
@@ -2168,22 +2120,15 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                national_yield_modifier(
-                    CityStateCount::Suzerainties,
-                    vec![
-                        Add(Value::Gold(200)),
-                        Add(Value::Science(200)),
-                        Add(Value::Culture(200)),
-                        Add(Value::Faith(200)),
-                    ],
-                ),
-                TradeYields {
-                    scope: TradeScope::CityState,
-                    origin: y(0, 0, 200, 0, 0, 0),
-                    destination: Yields::ZERO,
-                },
-            ],
+            effects: vec![national_yield_modifier(
+                CityStateCount::Suzerainties,
+                vec![
+                    Add(Value::Gold(200)),
+                    Add(Value::Science(200)),
+                    Add(Value::Culture(200)),
+                    Add(Value::Faith(200)),
+                ],
+            )],
         },
         PolicyRule {
             key: PolicyKind::Rationalism,
@@ -2215,7 +2160,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![TraderImmune, TradeDestinationDistrictGold(300)],
+            effects: vec![TraderImmune],
         },
         PolicyRule {
             key: PolicyKind::ReligiousOrders,
@@ -2681,11 +2626,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MarketEconomy],
-            effects: vec![TradeYields {
-                scope: TradeScope::International,
-                origin: y(0, 0, 0, 100, 100, 0),
-                destination: Yields::ZERO,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TravelingMerchants,
@@ -2717,11 +2658,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Ecommerce],
-            effects: vec![TradeYields {
-                scope: TradeScope::All,
-                origin: y(0, 0, 400, 0, 0, 100),
-                destination: Yields::ZERO,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::UrbanPlanning,
@@ -2804,14 +2741,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                TradeYields {
-                    scope: TradeScope::AllyOrSuzerain,
-                    origin: y(200, 200, 0, 0, 0, 0),
-                    destination: y(200, 200, 0, 0, 0, 0),
-                },
-                AlliancePoints(25),
-            ],
+            effects: vec![AlliancePoints(25)],
         },
     ];
     for card in &mut rules {
@@ -2823,22 +2753,9 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     | PolicyKind::Samoderzhaviye
                     | PolicyKind::SoftTargets
             );
-        match card.key {
-            PolicyKind::Isolationism => {
-                card.effects = vec![
-                    TradeYields {
-                        scope: TradeScope::Domestic,
-                        origin: y(200, 200, 0, 0, 0, 0),
-                        destination: Yields::ZERO,
-                    },
-                    NoSettlers,
-                ]
-            }
-            PolicyKind::EliteForces => {
-                card.min_era = Era::Industrial;
-                card.max_era = Era::Future;
-            }
-            _ => {}
+        if card.key == PolicyKind::EliteForces {
+            card.min_era = Era::Industrial;
+            card.max_era = Era::Future;
         }
     }
     rules.push(PolicyRule {
@@ -2871,13 +2788,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         unsupported_reason: None,
         dramatic_age_only: false,
         obsolete_by: &[],
-        effects: vec![
-            TradePlunderYieldPercent(100),
-            TradeYieldPercent {
-                scope: TradeScope::All,
-                percent: -50,
-            },
-        ],
+        effects: vec![TradePlunderYieldPercent(100)],
     });
     rules
 }
@@ -3562,6 +3473,60 @@ fn stock_espionage_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     }
 }
 
+fn stock_trade_route_modifiers(key: PolicyKind) -> impl Iterator<Item = recipient::Modifier> {
+    use TradeRouteEndpoint::{Destination, Origin};
+    use TradeRouteModifier::*;
+    use TradeScope::{All, AllyOrSuzerain, CityState, Domestic, International};
+
+    let flat = |endpoint, scope, value| FlatYields {
+        endpoint,
+        scope,
+        adjustment: Adjustment {
+            conditions: Vec::new(),
+            value,
+        },
+    };
+    let origin = |scope, value| flat(Origin, scope, value);
+    let friendly = |value| {
+        vec![
+            flat(Origin, AllyOrSuzerain, value),
+            flat(Destination, AllyOrSuzerain, value),
+        ]
+    };
+    let modifiers = match key {
+        PolicyKind::Caravansaries => vec![origin(All, y(0, 0, 200, 0, 0, 0))],
+        PolicyKind::Collectivization => vec![origin(Domestic, y(400, 200, 0, 0, 0, 0))],
+        PolicyKind::Ecommerce => vec![origin(All, y(0, 200, 500, 0, 0, 0))],
+        PolicyKind::GovDemocracy => friendly(y(400, 400, 0, 0, 0, 0)),
+        PolicyKind::Isolationism => vec![origin(Domestic, y(200, 200, 0, 0, 0, 0))],
+        PolicyKind::MarketEconomy => vec![
+            origin(International, y(0, 0, 0, 200, 200, 0)),
+            // Connected deposits include valid Wonder site reservations.
+            OriginGoldPerResource {
+                conditions: vec![TradeRouteCondition::International],
+                resource: TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS,
+                gold: 100,
+            },
+        ],
+        PolicyKind::PopularFront => vec![origin(CityState, y(400, 400, 400, 400, 400, 400))],
+        PolicyKind::Raj => vec![origin(CityState, y(0, 0, 200, 0, 0, 0))],
+        PolicyKind::ReformTheCoinage => vec![OriginGoldPerInfrastructure {
+            conditions: Vec::new(),
+            infrastructure: TradeRouteInfrastructure::DestinationOperatingSpecialtyDistricts,
+            gold: 300,
+        }],
+        PolicyKind::TradeConfederation => vec![origin(International, y(0, 0, 0, 100, 100, 0))],
+        PolicyKind::TriangularTrade => vec![origin(All, y(0, 0, 400, 0, 0, 100))],
+        PolicyKind::Wisselbanken => friendly(y(200, 200, 0, 0, 0, 0)),
+        PolicyKind::LettersOfMarque => vec![YieldPercent {
+            scope: All,
+            percent: -50,
+        }],
+        _ => Vec::new(),
+    };
+    modifiers.into_iter().map(recipient::Modifier::TradeRoute)
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3577,6 +3542,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_unit_economy_modifiers(key))
         .chain(stock_unit_activity_modifiers(key))
         .chain(stock_espionage_modifiers(key))
+        .chain(stock_trade_route_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

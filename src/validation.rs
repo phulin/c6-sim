@@ -1944,6 +1944,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                         ActivationMovementCondition::FriendlyTerritory
                         | ActivationMovementCondition::EnemyTerritory => true,
                     }),
+                RecipientModifier::TradeRoute(modifier) => modifier.is_valid_for_policy(rules),
                 _ => false,
             };
             require(

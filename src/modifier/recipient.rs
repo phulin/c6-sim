@@ -640,16 +640,13 @@ pub enum TradeRouteInfrastructure {
 #[serde(deny_unknown_fields)]
 pub enum TradeRouteModifier {
     FlatYields {
+        /// Destination payouts apply to international routes.
         endpoint: TradeRouteEndpoint,
         scope: TradeScope,
         adjustment: Adjustment<TradeRouteCondition, Yields>,
     },
-    YieldPercent {
-        scope: TradeScope,
-        percent: i32,
-    },
-    /// Adjusts outgoing Tourism sent to a civilization with an active route.
-    OutgoingTourismPercent(i32),
+    /// Scales the origin's route yields after flat bonuses.
+    YieldPercent { scope: TradeScope, percent: i32 },
     OriginGoldPerResource {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         conditions: Vec<TradeRouteCondition>,
@@ -664,6 +661,35 @@ pub enum TradeRouteModifier {
         /// Gold in hundredths.
         gold: i32,
     },
+}
+
+impl TradeRouteModifier {
+    pub(crate) fn is_valid_for_policy(&self, rules: &Ruleset) -> bool {
+        use TradeRouteCondition::{Domestic, International};
+
+        let valid_conditions = |conditions: &[TradeRouteCondition]| {
+            matches!(conditions, [] | [Domestic | International])
+        };
+        match self {
+            Self::FlatYields { adjustment, .. } => valid_conditions(&adjustment.conditions),
+            Self::YieldPercent { .. } => true,
+            Self::OriginGoldPerResource { conditions, .. } => valid_conditions(conditions),
+            Self::OriginGoldPerInfrastructure {
+                conditions,
+                infrastructure,
+                ..
+            } => {
+                valid_conditions(conditions)
+                    && match infrastructure {
+                        TradeRouteInfrastructure::OriginOperatingDistricts(kind)
+                        | TradeRouteInfrastructure::OriginOperatingBuildingsInDistrict(kind) => {
+                            rules.districts.contains_key(*kind)
+                        }
+                        TradeRouteInfrastructure::DestinationOperatingSpecialtyDistricts => true,
+                    }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
