@@ -359,6 +359,45 @@ fn population_loyalty_units(own: i64, foreign: i64) -> i32 {
 const DISTANCE_PRESSURE: [i64; 11] = [256, 230, 204, 179, 153, 128, 102, 76, 51, 25, 0];
 const PRESSURE_SCALE: i64 = LOYALTY_SCALE as i64;
 const PRESSURE_RADIUS: i32 = DISTANCE_PRESSURE.len() as i32 - 1;
+// The radius-ten disk contains 331 plots. Below this many allocated city slots,
+// visiting city centers is cheaper than walking the disk.
+const SPARSE_PRESSURE_CITY_SLOTS: usize = 64;
+
+fn visit_population_pressure_cities(
+    game: &Game,
+    target: PlotId,
+    kind: PlayerKind,
+    mut visit: impl FnMut(CityId, &City, u32),
+) {
+    let board = &game.board;
+    // The Free City ledger applies signed contributions in ring order. Narrow
+    // wrapped maps can visit the same plot more than once or omit a wrapped plot.
+    if kind == PlayerKind::FreeCities
+        || board.wrap_x && board.width <= 2 * PRESSURE_RADIUS as u32
+        || game.cities.slots().len() > SPARSE_PRESSURE_CITY_SLOTS
+    {
+        visit_pressure_cities(game, target, visit);
+        return;
+    }
+
+    let geometry = board.geometry();
+    let Some(center) = geometry.hex(target) else {
+        return;
+    };
+    let first = (center.r - PRESSURE_RADIUS).max(0) as u32 * board.width;
+    let end = ((center.r as u32 + PRESSURE_RADIUS as u32 + 1).min(board.height)) * board.width;
+    for (id, city) in game.cities.iter() {
+        if (first..end).contains(&city.plot.0)
+            && let Some(distance) = geometry.distance(target, city.plot)
+            && distance <= PRESSURE_RADIUS as u32
+            && board
+                .get(city.plot)
+                .is_some_and(|plot| plot.city == Some(id))
+        {
+            visit(id, city, distance);
+        }
+    }
+}
 
 fn visit_pressure_cities(game: &Game, target: PlotId, mut visit: impl FnMut(CityId, &City, u32)) {
     let geometry = game.board.geometry();
@@ -384,9 +423,9 @@ fn visit_pressure_cities(game: &Game, target: PlotId, mut visit: impl FnMut(City
     });
 }
 
-fn per_citizen_pressure_bonuses(rules: &Ruleset, game: &Game, id: CityId, player: &Player) -> i64 {
+fn per_citizen_pressure_bonuses(rules: &Ruleset, id: CityId, city: &City, player: &Player) -> i64 {
     let capital = PRESSURE_SCALE * i64::from(player.capital == Some(id));
-    let project = crate::production::district_projects::loyalty_pressure_units(rules, game, id);
+    let project = crate::production::district_projects::loyalty_pressure_units(rules, city);
     capital + project
 }
 
@@ -522,7 +561,7 @@ pub(crate) fn hypothetical_capture_loyalty_q8(
             let per_citizen = if player.capital.is_some() {
                 let age = crate::environment::loyalty_pressure_multiplier(game, source.owner);
                 i64::from(age) * PRESSURE_SCALE / 100
-                    + per_citizen_pressure_bonuses(rules, game, id, player)
+                    + per_citizen_pressure_bonuses(rules, id, source, player)
             } else {
                 PRESSURE_SCALE
             };
@@ -556,7 +595,6 @@ struct CitizenPressure<'a> {
     game: &'a Game,
     dominance: crate::culture::DominanceFacts<'a>,
     owner_factors: BTreeMap<PlayerId, (i64, i64)>,
-    source_factors: BTreeMap<CityId, (i64, i64)>,
 }
 
 impl<'a> CitizenPressure<'a> {
@@ -566,28 +604,24 @@ impl<'a> CitizenPressure<'a> {
             game,
             dominance: crate::culture::DominanceFacts::new(game),
             owner_factors: BTreeMap::new(),
-            source_factors: BTreeMap::new(),
         }
     }
 
     fn source_pressure(&mut self, id: CityId, source: &City, player: &Player) -> (i64, i64) {
-        // Single-city queries fill these entries only for eligible nearby sources.
-        *self.source_factors.entry(id).or_insert_with(|| {
-            let (age, emergency) = *self.owner_factors.entry(source.owner).or_insert_with(|| {
-                let age = crate::environment::loyalty_pressure_multiplier(self.game, source.owner);
-                let emergency =
-                    crate::congress::emergency_loyalty_pressure_delta(self.game, source.owner);
-                (
-                    i64::from(age) * PRESSURE_SCALE / 100,
-                    i64::from(emergency) * PRESSURE_SCALE,
-                )
-            });
+        let (age, emergency) = *self.owner_factors.entry(source.owner).or_insert_with(|| {
+            let age = crate::environment::loyalty_pressure_multiplier(self.game, source.owner);
+            let emergency =
+                crate::congress::emergency_loyalty_pressure_delta(self.game, source.owner);
             (
-                (age + per_citizen_pressure_bonuses(self.rules, self.game, id, player))
-                    * i64::from(source.population),
-                emergency,
+                i64::from(age) * PRESSURE_SCALE / 100,
+                i64::from(emergency) * PRESSURE_SCALE,
             )
-        })
+        });
+        (
+            (age + per_citizen_pressure_bonuses(self.rules, id, source, player))
+                * i64::from(source.population),
+            emergency,
+        )
     }
 
     fn for_city(
@@ -603,7 +637,7 @@ impl<'a> CitizenPressure<'a> {
             return BTreeMap::new();
         };
         let mut pressure = BTreeMap::new();
-        visit_pressure_cities(game, c.plot, |source_id, source, distance| {
+        let apply_source = |source_id, source: &City, distance: u32| {
             let Some(player) = game.players.get(source.owner).filter(|p| p.alive) else {
                 return;
             };
@@ -628,7 +662,8 @@ impl<'a> CitizenPressure<'a> {
                 *pressure.entry(source.owner).or_default() += value;
                 record_source(source.owner, value);
             }
-        });
+        };
+        visit_population_pressure_cities(game, c.plot, owner.kind, apply_source);
         pressure
     }
 }
@@ -1053,6 +1088,50 @@ mod tests {
 
     fn capture_result(rules: &Ruleset, game: &Game, target: CityId) -> i32 {
         hypothetical_capture_loyalty_q8(rules, game, ATTACKER, target).unwrap()
+    }
+
+    #[test]
+    fn sparse_population_pressure_matches_rings_at_map_edges_and_radius_boundary() {
+        let (_, mut game) = capture_fixture();
+        let target = PlotId(250);
+        let center = city(&mut game, DEFENDER, target, 1);
+        let east_boundary = city(&mut game, DEFENDER, PlotId(260), 1);
+        city(&mut game, RIVAL, PlotId(261), 1);
+        city(&mut game, RIVAL, PlotId(264), 1);
+        let west_boundary = city(&mut game, RIVAL, PlotId(265), 1);
+        let west_neighbor = city(&mut game, RIVAL, PlotId(274), 1);
+        let north_boundary = city(&mut game, RIVAL, PlotId(0), 1);
+        city(&mut game, RIVAL, PlotId(26), 1);
+        let detached = city(&mut game, DEFENDER, PlotId(251), 1);
+        game.board.get_mut(PlotId(251)).unwrap().city = None;
+
+        for wrap_x in [false, true] {
+            game.board.wrap_x = wrap_x;
+            for target in [target, PlotId(0), PlotId(26), PlotId(500), PlotId(524)] {
+                let mut expected = Vec::new();
+                visit_pressure_cities(&game, target, |id, _, distance| {
+                    expected.push((id, distance));
+                });
+                let mut actual = Vec::new();
+                visit_population_pressure_cities(
+                    &game,
+                    target,
+                    PlayerKind::Major,
+                    |id, _, distance| actual.push((id, distance)),
+                );
+                expected.sort_unstable();
+                actual.sort_unstable();
+                assert_eq!(actual, expected, "target {target:?}, wrapping {wrap_x}");
+                assert!(!actual.iter().any(|&(id, _)| id == detached));
+                if target == PlotId(250) {
+                    assert!(actual.contains(&(center, 0)));
+                    assert!(actual.contains(&(east_boundary, 10)));
+                    assert!(actual.contains(&(north_boundary, 10)));
+                    assert_eq!(actual.contains(&(west_boundary, 10)), wrap_x);
+                    assert_eq!(actual.contains(&(west_neighbor, 1)), wrap_x);
+                }
+            }
+        }
     }
 
     #[test]

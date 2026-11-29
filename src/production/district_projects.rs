@@ -3,7 +3,7 @@ use super::{ProductionBank, ProductionWork, mul_q8, percent_q8};
 use crate::{
     civilization::{self},
     ids::{CityId, PlayerId},
-    model::{Game, Player, Production, ProjectKind},
+    model::{City, Game, Player, Production},
     rules::{DistrictProjectEconomy, DistrictProjectYield, ProjectDef, Ruleset},
     yields::Yields,
 };
@@ -114,20 +114,17 @@ pub(super) fn can_continue(
         })
 }
 
-pub(crate) fn loyalty_pressure_units(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
-    selected(game, city)
-        .and_then(|key| rules.projects.get(key))
+pub(crate) fn loyalty_pressure_units(rules: &Ruleset, city: &City) -> i64 {
+    let Some(Production::Project(key)) = city.production.as_ref() else {
+        return 0;
+    };
+    rules
+        .projects
+        .get(*key)
         .and_then(|project| project.loyalty)
         .map_or(0, |loyalty| {
             i64::from(loyalty.half_pressure_per_citizen) * 128
         })
-}
-
-fn selected(game: &Game, city: CityId) -> Option<ProjectKind> {
-    match game.cities.get(city)?.production.as_ref()? {
-        Production::Project(key) => Some(*key),
-        _ => None,
-    }
 }
 
 pub(crate) fn cost_basis(rules: &Ruleset, player: &Player, base: i32) -> i32 {
