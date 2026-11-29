@@ -11,11 +11,7 @@ use crate::{
     rules::Ruleset,
     yields::Yields,
 };
-use std::{
-    cell::OnceCell,
-    cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::{cell::OnceCell, cmp::Ordering, collections::BTreeMap};
 
 // Authored tie breaks use PlotId for terrain and DistrictId for districts.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -267,7 +263,7 @@ fn assess(
     city: CityId,
     workable: &[PlotId],
     inputs: Option<&CityYieldInputs<'_>>,
-    retained: Option<(CityJobs, u32)>,
+    retained: Option<(StoredJobs<'_>, u32)>,
     plot_yields: &impl Fn(PlotId) -> Yields,
 ) -> CityJobs {
     let Some(c) = game.cities.get(city) else {
@@ -275,39 +271,43 @@ fn assess(
     };
 
     let state = city_state(game, city);
-    let (mut jobs, remaining) = retained.unwrap_or_else(|| {
-        let mut remaining = c.population;
-        let mut jobs = CityJobs::default();
-        if let Some(state) = state {
-            for &plot in &state.locked_tiles {
-                if plot != c.plot && workable.contains(&plot) {
-                    jobs.jobs.push((Job::Tile(plot), 1));
-                    remaining = remaining.saturating_sub(1);
+    let (mut jobs, remaining, taken) = match retained {
+        Some((stored, openings)) => (stored.snapshot(), openings, Some(&stored.city.worked_plots)),
+        None => {
+            let mut remaining = c.population;
+            let mut jobs = CityJobs::default();
+            if let Some(state) = state {
+                for &plot in &state.locked_tiles {
+                    if plot != c.plot && workable.contains(&plot) {
+                        jobs.jobs.push((Job::Tile(plot), 1));
+                        remaining = remaining.saturating_sub(1);
+                    }
                 }
-            }
-            for (&id, &requested) in &state.specialists {
-                if let Some(district) = game.districts.get(id).filter(|d| d.city == city) {
-                    let slots = specialist_slots_for_district(rules, district);
-                    let limit = { slots };
-                    let count = requested.min(limit);
-                    if count > 0 {
-                        jobs.jobs.push((Job::District { id, slots }, count));
-                        remaining = remaining.saturating_sub(count);
+                for (&id, &requested) in &state.specialists {
+                    if let Some(district) = game.districts.get(id).filter(|d| d.city == city) {
+                        let slots = specialist_slots_for_district(rules, district);
+                        let limit = { slots };
+                        let count = requested.min(limit);
+                        if count > 0 {
+                            jobs.jobs.push((Job::District { id, slots }, count));
+                            remaining = remaining.saturating_sub(count);
+                        }
                     }
                 }
             }
+            (jobs, remaining, state.map(|state| &state.locked_tiles))
         }
-        (jobs, remaining)
-    });
+    };
     let mut ranked = Vec::with_capacity(if remaining > 0 { workable.len() } else { 0 });
     if remaining > 0 {
         let plot_order = stock_plot_order(&game.board, c.plot);
-        let taken: BTreeSet<_> = jobs.plots().collect();
+        // Within the workable, non-center candidates, fixed tiles are the
+        // stored worked plots on growth and the locked tiles on fresh assignment.
         ranked.extend(
             workable
                 .iter()
                 .copied()
-                .filter(|p| *p != c.plot && !taken.contains(p))
+                .filter(|p| *p != c.plot && taken.is_none_or(|taken| !taken.contains(p)))
                 .map(|plot| {
                     let yields = plot_yields(plot);
                     RankedJob {
@@ -626,7 +626,7 @@ pub(crate) fn population_changed(rules: &Ruleset, game: &mut Game, city: CityId,
                 city,
                 &workable,
                 None,
-                Some((jobs.snapshot(), openings)),
+                Some((jobs, openings)),
                 &plot_yields,
             )
         };
@@ -829,6 +829,65 @@ fn specialist_output(yields: Yields, count: u32) -> Yields {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn candidate_tiles_follow_fresh_locks_or_retained_work() {
+        use crate::setup::{GameConfig, new_game};
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                width: 20,
+                height: 14,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let center = PlotId(0);
+        let ordinary = PlotId(1);
+        let lock = PlotId(2);
+        let outside = PlotId(20);
+        let city = game.cities.insert(City {
+            plot: center,
+            population: 2,
+            worked_plots: [ordinary, outside].into(),
+            workforce: Some(Workforce::default()),
+            ..City::default()
+        });
+        game.systems
+            .city_economy
+            .cities
+            .entry(city)
+            .or_default()
+            .locked_tiles = [center, lock, outside].into();
+
+        let workable = [center, ordinary, lock];
+        let plot_yields = |plot| Yields {
+            production: if plot == center { 1000 } else { 100 },
+            ..Yields::ZERO
+        };
+        let fresh = assess(&rules, &game, city, &workable, None, None, &plot_yields);
+        assert_eq!(fresh.plots().collect::<Vec<_>>(), [lock, ordinary]);
+        assert_eq!(fresh.unemployed, 0);
+
+        let stored = StoredJobs::read(&rules, &game, city).unwrap();
+        let grown = assess(
+            &rules,
+            &game,
+            city,
+            &workable,
+            None,
+            Some((stored, 1)),
+            &plot_yields,
+        );
+        assert_eq!(grown.plots().collect::<Vec<_>>(), [outside, ordinary, lock]);
+        assert_eq!(grown.unemployed, 0);
+    }
 
     #[test]
     fn stock_plot_order_matches_ring_walk_at_edges_and_wrapped_aliases() {
