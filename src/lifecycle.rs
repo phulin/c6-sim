@@ -774,6 +774,7 @@ impl CityTransfer {
             normalization,
         } = self;
 
+        crate::visibility::city_sight_transferred(game);
         if old_owner != recipient {
             crate::npc::city_state_assault_knowledge::forget_city(game, city);
         }

@@ -516,12 +516,17 @@ pub(crate) fn refresh_visibility_for_owners(
         );
         return;
     }
+    // Ownership changes can remove both a city's own sight and shared sight.
+    // Without tracked footprints, rebuild before reading live plots through old sight.
+    let changed_owners =
+        (!std::mem::take(&mut game.bookkeeping.sight_support_changes.city_transferred))
+            .then_some(owners);
     let mut sites = intelligence::Sites::new(game);
     refresh(
         rules,
         game,
         passage,
-        Some(owners),
+        changed_owners,
         None,
         moved_units,
         &mut sites,
@@ -653,6 +658,7 @@ impl WorldChanges {
 /// Cross-store dependencies of public city facts and unit sight sources.
 #[derive(Debug, Default)]
 pub(crate) struct SightSupportChanges {
+    city_transferred: bool,
     cities: BTreeSet<CityId>,
     naval_sight_owners: BTreeSet<PlayerId>,
     aircraft: BTreeSet<UnitId>,
@@ -683,6 +689,12 @@ fn record_resource_disclosure(game: &mut Game, actor: PlayerId, change: Resource
             .sight_support_changes
             .resource_disclosures
             .push((actor, change));
+    }
+}
+
+pub(crate) fn city_sight_transferred(game: &mut Game) {
+    if game.bookkeeping.sight_sites.is_none() {
+        game.bookkeeping.sight_support_changes.city_transferred = true;
     }
 }
 
@@ -3961,6 +3973,125 @@ mod tests {
         );
         game.board.get_mut(center).unwrap().road = crate::RouteTier::Ancient;
         check(&mut game, &[recipient]);
+    }
+
+    #[test]
+    fn scoped_publication_settles_transferred_city_sight_before_refreshing_memory() {
+        let rules = crate::rules::Ruleset::stock();
+        let old_suzerain = PlayerId(0);
+        let new_suzerain = PlayerId(1);
+        let activating_player = PlayerId(2);
+        let center = PlotId(2);
+        let reserve = PlotId(12);
+
+        for keeps_city in [false, true] {
+            let mut raw = sight_scenario(&rules, 2);
+            let (old_owner, new_owner) = {
+                let mut city_states = raw
+                    .players
+                    .iter()
+                    .filter_map(|(id, p)| (p.kind == PlayerKind::CityState).then_some(id));
+                (city_states.next().unwrap(), city_states.next().unwrap())
+            };
+            let found_city = |game: &mut Game, owner, plot| {
+                let city = crate::lifecycle::insert_city(
+                    game,
+                    City {
+                        owner,
+                        founder: owner,
+                        plot,
+                        population: 1,
+                        territory: [plot].into(),
+                        ..City::default()
+                    },
+                );
+                let district = game.insert_district(District {
+                    city,
+                    kind: DistrictKind::CityCenter,
+                    plot,
+                    ..District::default()
+                });
+                game.cities.get_mut(city).unwrap().districts.push(district);
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.city = Some(city);
+                tile.district = Some(district);
+                city
+            };
+            let city = found_city(&mut raw, old_owner, center);
+            if keeps_city {
+                found_city(&mut raw, old_owner, reserve);
+            }
+            found_city(&mut raw, new_owner, PlotId(16));
+            for (suzerain, city_state) in [(old_suzerain, old_owner), (new_suzerain, new_owner)] {
+                let player = raw.players.get_mut(suzerain).unwrap();
+                player.met.insert(city_state);
+                player.envoys.insert(city_state, 3);
+                raw.players
+                    .get_mut(city_state)
+                    .unwrap()
+                    .met
+                    .insert(suzerain);
+            }
+            refresh_visibility(&rules, &mut raw);
+            for observer in [old_owner, old_suzerain] {
+                let player = raw.players.get(observer).unwrap();
+                assert!(player.visible.contains(&center));
+                assert_eq!(player.known_plots[&center].owner, Some(old_owner));
+            }
+            let mut managed = raw.clone();
+            publish_incremental_with_relationship_changes(
+                &rules,
+                &mut managed,
+                None,
+                None,
+                &[],
+                None,
+                true,
+            );
+            let mut full = raw.clone();
+            for game in [&mut raw, &mut managed, &mut full] {
+                crate::lifecycle::transfer_city(&rules, game, city, new_owner).unwrap();
+                assert_eq!(game.players.get(old_owner).unwrap().alive, keeps_city);
+                assert_eq!(game.board.get(center).unwrap().owner, Some(new_owner));
+            }
+
+            let scope = BTreeSet::from([activating_player]);
+            refresh_visibility(&rules, &mut full);
+            for game in [&mut raw, &mut managed] {
+                refresh_visibility_for_owners(&rules, game, None, &scope, &[]);
+                for observer in [old_owner, old_suzerain] {
+                    let player = game.players.get(observer).unwrap();
+                    assert!(
+                        !player.visible.contains(&center),
+                        "{observer:?}, kept city: {keeps_city}"
+                    );
+                    assert_eq!(player.known_plots[&center].owner, Some(old_owner));
+                }
+                for observer in [new_owner, new_suzerain] {
+                    let player = game.players.get(observer).unwrap();
+                    assert!(player.visible.contains(&center));
+                    assert_eq!(player.known_plots[&center].owner, Some(new_owner));
+                }
+                assert_eq!(
+                    serde_json::to_vec(game).unwrap(),
+                    serde_json::to_vec(&full).unwrap()
+                );
+            }
+
+            publish_incremental_with_relationship_changes(
+                &rules,
+                &mut raw,
+                None,
+                None,
+                &[],
+                None,
+                true,
+            );
+            assert_eq!(
+                serde_json::to_vec(&raw).unwrap(),
+                serde_json::to_vec(&managed).unwrap()
+            );
+        }
     }
 
     #[test]
