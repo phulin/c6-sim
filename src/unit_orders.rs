@@ -709,17 +709,15 @@ fn spots_hostile(
     spots: impl Fn(UnitId, &Unit) -> bool,
 ) -> bool {
     let occupied = game.units.units_by_plot();
-    let (Some((&first, _)), Some((&last, _))) =
-        (occupied.first_key_value(), occupied.last_key_value())
-    else {
+    let Some((first, last_occupied)) = occupied.bounds() else {
         return false;
     };
     let mut next_occupied = first;
-    sight.any_candidate_span(first..=last, |first, last| {
+    sight.any_candidate_span(first..=last_occupied, |first, last| {
         if next_occupied > last {
             return false;
         }
-        for (&plot, residents) in occupied.range(first.max(next_occupied)..) {
+        for (plot, residents) in occupied.range(first.max(next_occupied), last_occupied) {
             if plot > last {
                 // Empty spans before this plot can skip the occupancy lookup.
                 next_occupied = plot;

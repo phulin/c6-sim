@@ -30,6 +30,8 @@ pub(crate) use plot_entries::MainPlotOccupant;
 mod shared;
 mod sight_membership;
 mod treasury;
+pub(crate) use unit_plot_roster::UnitPlotRoster;
+mod unit_plot_roster;
 pub use improvement_ownership::ImprovementOwnership;
 pub use known_plots::{KnownPlotEntry, KnownPlotIter, KnownPlots, RememberedPlotMap};
 use owner_unit_ids::{StockOwnerUnitId, StockOwnerUnitIds};
@@ -2257,12 +2259,10 @@ impl UnitStore {
     }
 
     pub(crate) fn ids_at_plot(&self, plot: PlotId) -> &[UnitId] {
-        self.units_by_plot()
-            .get(&plot)
-            .map_or(&[], |ids| ids.as_slice())
+        self.units_by_plot().get(plot).unwrap_or_default()
     }
 
-    pub(crate) fn units_by_plot(&self) -> &bookkeeping::UnitsByPlot {
+    pub(crate) fn units_by_plot(&self) -> &UnitPlotRoster {
         self.presence.plots(self)
     }
 

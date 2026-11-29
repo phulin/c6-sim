@@ -2,7 +2,7 @@
 use super::{PassageSight, detects_concealed_at, foreign_unit_detectable};
 use crate::{
     ids::*,
-    model::{City, DistrictKind, Game, Shared, SightMembership, Unit, UnitKind},
+    model::{City, DistrictKind, Game, Shared, SightMembership, Unit, UnitKind, UnitPlotRoster},
     production::ConstructionStatus,
     rules::{Ruleset, UnitClass},
 };
@@ -969,6 +969,29 @@ impl<'a> ObservedPlots<'a> {
             }
         }
     }
+
+    fn visit_units(&self, sites: &UnitPlotRoster, mut visit: impl FnMut(PlotId, &[UnitId])) {
+        if sites.len() < self.len().saturating_mul(8) {
+            let bounds = if sites.len() > 16 {
+                self.bounds()
+            } else {
+                sites.bounds()
+            };
+            if let Some((first, last)) = bounds {
+                for (plot, ids) in sites.range(first, last) {
+                    if self.contains(&plot) {
+                        visit(plot, ids);
+                    }
+                }
+            }
+        } else {
+            for plot in self.iter() {
+                if let Some(ids) = sites.get(plot) {
+                    visit(plot, ids);
+                }
+            }
+        }
+    }
 }
 
 pub(super) struct Observer<'a> {
@@ -1011,7 +1034,7 @@ impl Observer<'_> {
         // An assessment outside a movement passage is confined to current sight.
         let currently_visible = |plot| self.passage.is_none() || self.visible.contains(&plot);
         self.observed
-            .visit(game.units.units_by_plot(), |plot, ids| {
+            .visit_units(game.units.units_by_plot(), |plot, ids| {
                 for &id in ids.iter() {
                     let Some(unit) = game.units.get(id).filter(|u| {
                         u.plot == plot && u.owner != self.actor && u.kind != UnitKind::Spy

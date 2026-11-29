@@ -476,8 +476,8 @@ fn visible_units(
         return Vec::new();
     };
     let mut visible_ids = Vec::new();
-    for (plot, ids) in game.units.units_by_plot().range(first..=last) {
-        if player.visible.contains(plot) && game.board.get(*plot).is_some() {
+    for (plot, ids) in game.units.units_by_plot().range(first, last) {
+        if player.visible.contains(&plot) && game.board.get(plot).is_some() {
             visible_ids.extend_from_slice(ids);
         }
     }

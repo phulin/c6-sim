@@ -1,6 +1,6 @@
 use super::{
-    BuildingKind, CityId, DistrictId, DistrictKind, Game, Id, PlayerId, PlotId, UnitId, UnitStore,
-    shared::Shared,
+    BuildingKind, CityId, DistrictId, DistrictKind, Game, Id, PlayerId, PlotId, UnitId,
+    UnitPlotRoster, UnitStore, shared::Shared,
 };
 use crate::{
     environment::RegionalYieldSource,
@@ -813,8 +813,6 @@ impl GameBookkeeping {
     }
 }
 
-pub(crate) type UnitsByPlot = BTreeMap<PlotId, Shared<Vec<UnitId>>>;
-
 /// A bit for each occupied neighbor in geometry order. Multiple residents of
 /// the same source plot share the bit. Unit eligibility is evaluated by movement.
 #[derive(Clone, Debug)]
@@ -824,13 +822,15 @@ struct NearbyUnitSources {
 }
 
 impl NearbyUnitSources {
-    fn new(geometry: HexGeometry, plots: &UnitsByPlot) -> Self {
+    fn new(geometry: HexGeometry, plots: &UnitPlotRoster) -> Self {
         let mut sources = Self {
             geometry,
             masks: vec![0; geometry.plot_count()].into(),
         };
-        for &source in plots.keys() {
-            sources.set(source, true);
+        if let Some((first, last)) = plots.bounds() {
+            for (source, _) in plots.range(first, last) {
+                sources.set(source, true);
+            }
         }
         sources
     }
@@ -859,35 +859,25 @@ impl NearbyUnitSources {
 
 #[derive(Clone, Debug, Default)]
 struct PresenceIndex {
-    plots: Shared<UnitsByPlot>,
+    plots: Shared<UnitPlotRoster>,
     nearby: Option<NearbyUnitSources>,
     kind_edits: bool,
 }
 
 impl PresenceIndex {
     fn insert(&mut self, id: UnitId, plot: PlotId) {
-        let ids = self.plots.entry(plot).or_default();
-        if let Err(index) = ids.binary_search(&id) {
-            if ids.is_empty()
-                && let Some(nearby) = &mut self.nearby
-            {
-                nearby.set(plot, true);
-            }
-            ids.insert(index, id);
+        if self.plots.insert(plot, id)
+            && let Some(nearby) = &mut self.nearby
+        {
+            nearby.set(plot, true);
         }
     }
 
     fn remove(&mut self, id: UnitId, plot: PlotId) {
-        if let Some(ids) = self.plots.get_mut(&plot)
-            && let Ok(index) = ids.binary_search(&id)
+        if self.plots.remove(plot, id)
+            && let Some(nearby) = &mut self.nearby
         {
-            ids.remove(index);
-            if ids.is_empty() {
-                self.plots.remove(&plot);
-                if let Some(nearby) = &mut self.nearby {
-                    nearby.set(plot, false);
-                }
-            }
+            nearby.set(plot, false);
         }
     }
 }
@@ -965,7 +955,7 @@ impl UnitPresence {
                 .any(|&(id, _)| units.store.get(id).unwrap().plot_and_kind_edit().1)
     }
 
-    pub(super) fn plots(&self, units: &UnitStore) -> &UnitsByPlot {
+    pub(super) fn plots(&self, units: &UnitStore) -> &UnitPlotRoster {
         &self.index(units).plots
     }
 
@@ -1465,7 +1455,7 @@ mod tests {
     #[test]
     fn unit_presence_tracks_public_edits_and_structural_changes_and_survives_load() {
         let mut units = UnitStore::new();
-        let [first, second, third] = [10, 20, 30].map(PlotId);
+        let [first, second, third] = [63, 64, u32::MAX].map(PlotId);
         let a = units.insert(Unit {
             plot: first,
             ..Default::default()
