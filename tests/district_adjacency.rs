@@ -183,6 +183,57 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
 }
 
 #[test]
+fn repeated_adjacency_rows_and_passive_contributions_saturate_in_source_order() {
+    let (mut rules, mut game, city, plot, adjacent) = fixture();
+    for &id in &adjacent[..5] {
+        game.board.get_mut(id).unwrap().feature = Some(Feature::Woods);
+    }
+    for (plot, kind, contribution) in [
+        (adjacent[0], DistrictKind::GovernmentPlaza, i32::MAX),
+        (adjacent[1], DistrictKind::Campus, 100),
+        (adjacent[2], DistrictKind::TheaterSquare, -i32::MAX),
+    ] {
+        add_district(&mut game, city, plot, kind);
+        rules
+            .districts
+            .get_mut(kind)
+            .unwrap()
+            .adjacency_contribution_percent = contribution;
+    }
+    let holy_site = rules.districts.get_mut(DistrictKind::HolySite).unwrap();
+    let per = NonZeroU8::new(2).unwrap();
+    holy_site.adjacency_rules = vec![
+        DistrictAdjacencyRule {
+            source: DistrictAdjacencySource::Feature(Feature::Woods),
+            per,
+            percent: i32::MAX,
+        },
+        DistrictAdjacencyRule {
+            source: DistrictAdjacencySource::Feature(Feature::Woods),
+            per,
+            percent: 100,
+        },
+        DistrictAdjacencyRule {
+            source: DistrictAdjacencySource::Feature(Feature::Woods),
+            per,
+            percent: -i32::MAX,
+        },
+        DistrictAdjacencyRule {
+            source: DistrictAdjacencySource::District,
+            per,
+            percent: 200,
+        },
+    ];
+
+    // The woods rows fold to -1, one district pair contributes 200, and the
+    // passive sources independently fold to zero in the board's neighbor order.
+    assert_eq!(
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::HolySite).faith,
+        199,
+    );
+}
+
+#[test]
 fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     let (mut rules, mut game, city, plot, adjacent) = fixture();
     let player = game.players.get_mut(OWNER).unwrap();
