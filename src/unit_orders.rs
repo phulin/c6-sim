@@ -695,12 +695,15 @@ fn spots_hostile(
     sight: &visibility::UnitSight<'_>,
     spots: impl Fn(UnitId, &Unit) -> bool,
 ) -> bool {
-    let candidate_rows = sight.candidate_rows();
-    game.units.iter().any(|(target, enemy)| {
-        candidate_rows.contains(&enemy.plot)
-            && crate::query::at_war(game, owner, enemy.owner)
-            && spots(target, enemy)
-    })
+    game.units
+        .units_by_plot()
+        .range(sight.candidate_rows())
+        .any(|(_, residents)| {
+            residents.iter().any(|&target| {
+                let enemy = game.units.get(target).unwrap();
+                crate::query::at_war(game, owner, enemy.owner) && spots(target, enemy)
+            })
+        })
 }
 
 fn alert_spots_hostile(
@@ -818,6 +821,98 @@ pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<Strin
 mod tests {
     use super::*;
     use crate::model::UnitStore;
+
+    #[test]
+    fn standing_order_sight_tracks_placed_units_across_the_map_seam() {
+        use crate::{
+            ids::PlotId,
+            model::{HeldUnitFacts, MapSize, UnplacedUnit},
+            setup::{GameConfig, MapProfile, new_game},
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                map_size: MapSize::Duel,
+                map_profile: MapProfile::Pangaea,
+                width: 44,
+                height: 26,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        game.units = UnitStore::new_stock();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+        }
+        let owner = PlayerId(0);
+        let rival = PlayerId(1);
+        let home = PlotId(10 * game.board.width);
+        let across = PlotId(home.0 + game.board.width - 1);
+        let far = PlotId(20 * game.board.width);
+        assert_eq!(game.board.distance(home, across), Some(1));
+        game.diplomacy.relation_mut(owner, rival).at_war = true;
+        game.players.get_mut(owner).unwrap().visible = [across].into();
+
+        let mut place = |owner, kind, plot, hp| {
+            let id = game.units.insert(Unit {
+                kind,
+                owner,
+                plot,
+                hp,
+                ..Default::default()
+            });
+            game.players.get_mut(owner).unwrap().units.push(id);
+            id
+        };
+        let observer = place(owner, UnitKind::Warrior, home, 100);
+        place(rival, UnitKind::Spy, across, 100);
+        let warrior = place(rival, UnitKind::Warrior, far, 0);
+        game.units.insert_unplaced(UnplacedUnit {
+            kind: UnitKind::Fighter,
+            owner: rival,
+            ..Default::default()
+        });
+        let alert = |game: &Game, starting_turn| {
+            alert_spots_hostile(
+                &rules,
+                game,
+                observer,
+                game.units.get(observer).unwrap(),
+                starting_turn,
+            )
+        };
+        let exploration = |game: &Game| {
+            exploration_stop_reason(&rules, game, observer, game.units.get(observer).unwrap())
+        };
+
+        assert!(!alert(&game, false));
+        assert_eq!(exploration(&game), None);
+        game.units.get_mut(warrior).unwrap().plot = across;
+        assert!(!alert(&game, false));
+        assert_eq!(exploration(&game), Some("a hostile unit is in sight"));
+        game.units.get_mut(warrior).unwrap().hp = 100;
+        assert!(alert(&game, false));
+        game.players.get_mut(owner).unwrap().visible.clear();
+        assert!(!alert(&game, false));
+        assert!(alert(&game, true));
+        assert_eq!(exploration(&game), None);
+
+        game.players.get_mut(owner).unwrap().visible.insert(across);
+        game.units
+            .remove_with_delayed_owner_slot(warrior, HeldUnitFacts::default());
+        game.players
+            .get_mut(rival)
+            .unwrap()
+            .units
+            .retain(|id| *id != warrior);
+        assert!(!alert(&game, true));
+        assert_eq!(exploration(&game), None);
+    }
 
     #[test]
     fn routes_use_the_current_ruleset_definition() {
