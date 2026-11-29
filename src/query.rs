@@ -1001,13 +1001,20 @@ fn city_yields_inner<'a>(
 
 // Keep fixed yield sources in application order so that saturating addition has
 // the same result when testing a candidate assignment and when crediting it.
-#[derive(Default)]
-struct CityYieldAdditions(Vec<Yields>);
+struct CityYieldAdditions {
+    values: Vec<Yields>,
+    food_only: bool,
+}
 
 impl std::ops::AddAssign<Yields> for CityYieldAdditions {
     fn add_assign(&mut self, yields: Yields) {
-        if yields != Yields::ZERO {
-            self.0.push(yields);
+        let relevant = if self.food_only {
+            yields.food != 0
+        } else {
+            yields != Yields::ZERO
+        };
+        if relevant {
+            self.values.push(yields);
         }
     }
 }
@@ -1123,7 +1130,7 @@ impl<'a> CityYieldInputs<'a> {
     fn fixed_food(&self, food: i32) -> i32 {
         let food = self
             .additions
-            .0
+            .values
             .iter()
             .fold(food, |total, addition| total.saturating_add(addition.food));
         // Diplomacy and Happiness modify the other yields. Food gets the
@@ -1151,7 +1158,7 @@ impl<'a> CityYieldInputs<'a> {
         mut y: Yields,
         scope: CityYieldScope,
     ) -> (Yields, BuildProduction, StockCityYields) {
-        for &addition in &self.additions.0 {
+        for &addition in &self.additions.values {
             y += addition;
         }
 
@@ -1430,7 +1437,11 @@ fn city_yield_inputs<'a>(
             ..Yields::ZERO
         };
     }
-    let mut additions = CityYieldAdditions::default();
+    let food_only = matches!(scope, CityYieldScope::Food) && !needs_production;
+    let mut additions = CityYieldAdditions {
+        values: Vec::new(),
+        food_only,
+    };
 
     let stock_yields = all_yields;
     let (project_gold_q8, project_faith_q8, mut science_base_q8, mut culture_base_q8) =
@@ -1465,7 +1476,12 @@ fn city_yield_inputs<'a>(
             if let Some(def) = district {
                 additions += def.base_yields;
             }
-            additions += district_adjacency(rules, game, d.plot, d.kind);
+            let mode = if food_only {
+                DistrictAdjacencyMode::CurrentFood
+            } else {
+                DistrictAdjacencyMode::Current
+            };
+            additions += district_adjacency_with_modifiers(rules, game, d.plot, d.kind, mode);
         }
         let family = rules.district_base(d.kind);
         for b in d.intact_buildings() {
@@ -1543,7 +1559,7 @@ fn city_yield_inputs<'a>(
         c,
         yield_amenities.powered.power_lookup(),
     );
-    let context = city_context(game, c);
+    let context = LazyCell::new(|| city_context(game, c));
     let mut percent = owner_traits
         .as_ref()
         .map_or(Yields::ZERO, city_yield_percent_by_type_with_traits)
@@ -1580,7 +1596,11 @@ fn city_yield_inputs<'a>(
     }
     let mut modifier_amenities = 0;
     for m in modifiers(rules, game, c.owner, Some(c)) {
-        if m.target == Target::City && m.condition.matches(&context) {
+        if m.target == Target::City
+            && (!food_only
+                || matches!(m.effect, Effect::FlatYields(y) | Effect::YieldPercent(y) if y.food != 0))
+            && m.condition.matches(&context)
+        {
             match m.effect {
                 Effect::FlatYields(v) => additions += v,
                 Effect::YieldPercent(v) => percent += v,
@@ -1678,10 +1698,11 @@ fn city_yield_inputs<'a>(
         } else {
             0
         },
-        stock_city_state_production: game
-            .players
-            .get(c.owner)
-            .is_some_and(|owner| city_state_production::profile(rules, owner).is_some()),
+        stock_city_state_production: needs_production
+            && game
+                .players
+                .get(c.owner)
+                .is_some_and(|owner| city_state_production::profile(rules, owner).is_some()),
         owner: c.owner,
     }
 }
@@ -3009,6 +3030,7 @@ pub fn starting_district_adjacency(
 
 enum DistrictAdjacencyMode {
     Current,
+    CurrentFood,
     Starting,
     Placed,
 }
@@ -3043,7 +3065,19 @@ fn district_adjacency_with_modifiers(
         .and_then(|id| game.players.get(id).map(|player| (id, player)));
     let pantheon = owned_by.and_then(|(_, player)| player.pantheon);
     let pantheon_modifiers =
-        crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
+        || crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
+    // Food can come from the district's base channel, a pantheon adjacency
+    // grant, or an Industrial Zone adjacency conversion. The rest of the
+    // adjacency rules add other channels or scale channels already present.
+    if matches!(mode, DistrictAdjacencyMode::CurrentFood)
+        && def.adjacency.food == 0
+        && family != DistrictKind::IndustrialZone
+        && !pantheon_modifiers().any(|modifier| {
+            matches!(modifier.operation, crate::modifier::Operation::Add(crate::modifier::Value::Food(n)) if n != 0)
+        })
+    {
+        return Yields::ZERO;
+    }
     let (sources, pantheon_yields) = district_adjacency::ordinary_adjacency(
         rules,
         game,
@@ -3051,7 +3085,7 @@ fn district_adjacency_with_modifiers(
         kind,
         def,
         district.filter(|district| district.kind == kind),
-        pantheon_modifiers,
+        pantheon_modifiers(),
     );
     let mut base = def
         .adjacency
@@ -5805,6 +5839,52 @@ mod tests {
             .buildings
             .set_pillaged(BuildingKind::WaterMill, true);
         assert_eq!(evaluate(&game), [pillaged_farm_food, farm_food]);
+    }
+
+    #[test]
+    fn food_only_district_adjacency_keeps_declared_food_channels() {
+        use crate::modifier::{
+            AdjacentPlotCondition, DistrictAdjacencyRecipient, DistrictAdjacencyYieldModifier,
+            Operation, Value,
+        };
+        use crate::religion::BeliefId;
+
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(4, 3, false, Plot::default());
+        let owner = game.active_player;
+        let plot = PlotId(5);
+        game.board.get_mut(plot).unwrap().owner = Some(owner);
+        game.board.get_mut(PlotId(6)).unwrap().terrain = Terrain::Mountain;
+        let kind = DistrictKind::Campus;
+        let evaluate = |rules: &Ruleset, game: &Game| {
+            let food = district_adjacency_with_modifiers(
+                rules,
+                game,
+                plot,
+                kind,
+                DistrictAdjacencyMode::CurrentFood,
+            )
+            .food;
+            assert_eq!(food, district_adjacency(rules, game, plot, kind).food);
+            food
+        };
+        assert!(district_adjacency(&rules, &game, plot, kind).science > 0);
+        assert_eq!(evaluate(&rules, &game), 0);
+
+        rules.districts.get_mut(kind).unwrap().adjacency.food = 200;
+        assert!(evaluate(&rules, &game) > 0);
+
+        rules.districts.get_mut(kind).unwrap().adjacency.food = 0;
+        let pantheon = BeliefId::DesertFolklore;
+        game.players.get_mut(owner).unwrap().pantheon = Some(pantheon);
+        rules.beliefs.get_mut(pantheon).unwrap().adjacency_modifiers =
+            vec![DistrictAdjacencyYieldModifier {
+                recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(kind),
+                adjacent: AdjacentPlotCondition::Terrain(Terrain::Mountain),
+                operation: Operation::Add(Value::Food(300)),
+            }];
+        assert!(evaluate(&rules, &game) > 0);
     }
 
     #[test]
