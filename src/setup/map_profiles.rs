@@ -6,7 +6,7 @@ use crate::model::LeaderKind;
 #[cfg(test)]
 use crate::model::UnitKind;
 use crate::{
-    geography::{ContinentStamp, NaturalWonder, WonderId, WonderInstance, map_regions::Partition},
+    geography::{ContinentStamp, NaturalWonder, NaturalWonderMap, map_regions::Partition},
     hex::Board,
     ids::PlotId,
     model::MapSize,
@@ -119,7 +119,7 @@ pub(super) struct StockMap {
 
 pub(super) struct StockGeography {
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
-    pub natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
+    pub natural_wonders: Option<NaturalWonderMap>,
     pub coastal_lowlands: Option<BTreeMap<PlotId, u8>>,
     pub map_regions: Option<Partition>,
 }

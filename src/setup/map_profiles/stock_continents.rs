@@ -419,8 +419,8 @@ fn drift_land(land: &mut [bool], width: usize, height: usize, banks: &[RiftBanks
 
 #[cfg(test)]
 mod tests {
-    use crate::model::UnitKind;
     use super::*;
+    use crate::model::UnitKind;
     use crate::{
         geography::{WonderId, WonderInstance, natural_wonder_at},
         hex::{RiverFlow, RiverRegistration},
@@ -745,7 +745,7 @@ mod tests {
             &mut rng,
         );
         assert_eq!(rng.state, 0x32704776);
-        assert!(wonders.as_ref().is_some_and(BTreeMap::is_empty));
+        assert!(wonders.as_ref().is_some_and(|wonders| wonders.is_empty()));
         let cliff_bytes = board
             .cliff_edges
             .iter()
@@ -764,7 +764,7 @@ mod tests {
             stock_geography
                 .natural_wonders
                 .as_ref()
-                .is_some_and(BTreeMap::is_empty)
+                .is_some_and(|wonders| wonders.is_empty())
         );
         let stock_lowlands = stock_geography.coastal_lowlands.unwrap();
         assert!(!stock_lowlands.is_empty());

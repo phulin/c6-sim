@@ -17,7 +17,7 @@ mod sea_luxuries;
 use super::{SeaLevel, StockGeography, StockMap, largest_landmass};
 use crate::{
     geography::{
-        ContinentId, ContinentStamp, NaturalWonder, WonderId, WonderInstance,
+        ContinentId, ContinentStamp, NaturalWonder, NaturalWonderMap, WonderId, WonderInstance,
         chokepoints::RegionAnalysis, lake_from_water_knowledge, map_regions::Partition,
         wonder_allows_generated_resource,
     },
@@ -153,7 +153,7 @@ pub(super) fn place_natural_wonders(
     wonder_pool: Option<&BTreeSet<NaturalWonder>>,
     quota: usize,
     rng: &mut Rng,
-) -> Option<BTreeMap<WonderId, WonderInstance>> {
+) -> Option<NaturalWonderMap> {
     wonder_pool
         .is_none_or(natural_wonders::supports_pool)
         .then(|| {
@@ -169,7 +169,8 @@ pub(super) fn place_natural_wonders(
                         },
                     )
                 })
-                .collect()
+                .collect::<BTreeMap<_, _>>()
+                .into()
         })
 }
 
@@ -177,7 +178,7 @@ pub(super) fn place_resources(
     board: &mut Board,
     config: &GameConfig,
     stamps: &[ContinentStamp],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     rng: &mut Rng,
 ) {
     let starts = BTreeSet::new();
@@ -201,7 +202,7 @@ pub(super) fn place_resources(
 /// Starting deposits use the same resource and feature eligibility as map generation.
 pub(in crate::setup) fn can_place_start_resource(
     board: &Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     plot: PlotId,
     kind: &ResourceKind,
 ) -> bool {
@@ -301,7 +302,7 @@ pub(super) fn finish_geography(
     continent_stamps: &[ContinentStamp],
     volcanoes: &[PlotId],
     shoreline: Shoreline,
-    natural_wonders: Option<BTreeMap<WonderId, WonderInstance>>,
+    natural_wonders: Option<NaturalWonderMap>,
     rng: &mut Rng,
 ) -> StockGeography {
     let Shoreline {

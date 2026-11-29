@@ -110,8 +110,12 @@ impl NaturalWonderMap {
             .get_or_init(|| bookkeeping::NaturalWonderOccupancy::new(&self.instances).into())
     }
 
-    fn at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
+    pub(crate) fn at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
         self.occupancy().at(plot)
+    }
+
+    pub(crate) fn last_at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
+        self.occupancy().last_at(plot)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -757,18 +761,15 @@ pub(crate) fn wonder_passable(wonders: &BTreeMap<WonderId, WonderInstance>, plot
 }
 
 pub(crate) fn wonder_allows_generated_resource(
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     board: &Board,
     plot: PlotId,
 ) -> bool {
-    wonders.values().all(|wonder| {
-        !wonder.tiles.contains(&plot)
-            && (wonder.kind != NaturalWonder::TorresDelPaine
-                || wonder
-                    .tiles
-                    .iter()
-                    .all(|&tile| board.distance(plot, tile) != Some(1)))
-    })
+    let occupancy = wonders.occupancy();
+    occupancy.at(plot).is_none()
+        && occupancy
+            .torres_del_paine_plots()
+            .all(|tile| board.distance(plot, tile) != Some(1))
 }
 pub fn freshwater(game: &Game, plot: PlotId) -> bool {
     game.board
@@ -2682,6 +2683,62 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
 mod tests {
     use super::*;
     use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn setup_wonder_lookups_preserve_overlap_order_and_resource_adjacency() {
+        let board = Board::new(8, 4, true, Plot::default());
+        let shared = PlotId(0);
+        let adjacent_across_seam = PlotId(7);
+        let distant = PlotId(16);
+        let mut wonders: NaturalWonderMap = BTreeMap::from([
+            (
+                WonderId(3),
+                WonderInstance {
+                    kind: NaturalWonder::Yosemite,
+                    tiles: [shared].into(),
+                },
+            ),
+            (
+                WonderId(2),
+                WonderInstance {
+                    kind: NaturalWonder::TorresDelPaine,
+                    tiles: [shared].into(),
+                },
+            ),
+            (
+                WonderId(1),
+                WonderInstance {
+                    kind: NaturalWonder::MountEverest,
+                    tiles: [shared].into(),
+                },
+            ),
+        ])
+        .into();
+
+        assert_eq!(
+            wonders.at(shared),
+            Some((WonderId(1), NaturalWonder::MountEverest))
+        );
+        assert_eq!(
+            wonders.last_at(shared),
+            Some((WonderId(3), NaturalWonder::Yosemite))
+        );
+        assert!(wonders.last_at(adjacent_across_seam).is_none());
+        assert!(!wonder_allows_generated_resource(&wonders, &board, shared));
+        assert!(!wonder_allows_generated_resource(
+            &wonders,
+            &board,
+            adjacent_across_seam,
+        ));
+        assert!(wonder_allows_generated_resource(&wonders, &board, distant));
+
+        wonders.remove(&WonderId(2));
+        assert!(wonder_allows_generated_resource(
+            &wonders,
+            &board,
+            adjacent_across_seam,
+        ));
+    }
 
     #[test]
     fn prepared_city_wonders_match_direct_yields_on_overlapping_wrapped_footprints() {

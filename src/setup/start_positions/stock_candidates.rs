@@ -1,10 +1,7 @@
 use super::{StartPosition, deposit};
 use crate::model::ResourceKind;
 use crate::{
-    geography::{
-        NaturalWonder, WonderId, WonderInstance, definition, lake_from_water_knowledge,
-        wonder_on_plot,
-    },
+    geography::{NaturalWonder, NaturalWonderMap, definition, lake_from_water_knowledge},
     hex::{Board, Hex, HexGeometry},
     ids::PlotId,
     model::{Feature, Plot, Terrain},
@@ -12,7 +9,6 @@ use crate::{
     rules::{ResourceClass, Ruleset},
     yields::Yields,
 };
-use std::collections::BTreeMap;
 
 const MIN_MAJOR_DISTANCE: u32 = 10;
 
@@ -79,7 +75,7 @@ impl RegionBounds {
 pub(super) struct StockMajorStartCandidates<'a> {
     pub(super) board: &'a Board,
     pub(super) rules: &'a Ruleset,
-    pub(super) wonders: &'a BTreeMap<WonderId, WonderInstance>,
+    pub(super) wonders: &'a NaturalWonderMap,
 }
 
 struct StartYields {
@@ -283,7 +279,7 @@ impl StockMajorStartCandidates<'_> {
     }
 
     pub(super) fn wonder(&self, plot: PlotId) -> Option<NaturalWonder> {
-        wonder_on_plot(self.wonders, plot).map(|(_, kind)| kind)
+        self.wonders.at(plot).map(|(_, kind)| kind)
     }
 
     pub(super) fn passable(&self, plot: PlotId, tile: &Plot) -> bool {
@@ -388,8 +384,10 @@ pub(super) fn axial_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geography::{WonderId, WonderInstance};
     use CandidateGrade::{Fallback, Full};
     use FallbackGrade::*;
+    use std::collections::BTreeMap;
 
     fn board() -> Board {
         Board::new(30, 41, true, Plot::default())
@@ -413,7 +411,7 @@ mod tests {
         board.get_mut(plot).unwrap().terrain = terrain;
     }
 
-    fn wonders(kind: NaturalWonder, tiles: &[PlotId]) -> BTreeMap<WonderId, WonderInstance> {
+    fn wonders(kind: NaturalWonder, tiles: &[PlotId]) -> NaturalWonderMap {
         BTreeMap::from([(
             WonderId(0),
             WonderInstance {
@@ -421,6 +419,7 @@ mod tests {
                 tiles: tiles.iter().copied().collect(),
             },
         )])
+        .into()
     }
 
     #[test]
@@ -430,7 +429,7 @@ mod tests {
         let center = at(&board, 0, 12);
         let too_close = at(&board, 20, 12);
         let far_enough = at(&board, 19, 12);
-        let no_wonders = BTreeMap::new();
+        let no_wonders = NaturalWonderMap::default();
         let grade = |board: &Board, wonders, starts: &[PlotId]| {
             StockMajorStartCandidates {
                 board,
@@ -472,7 +471,7 @@ mod tests {
         assert_eq!(board.distance(center, corner), Some(4));
         assert_eq!(corner.0 % board.width, 27);
 
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let wonder = wonders(NaturalWonder::MountEverest, &[corner]);
         let grade = |board: &Board, wonders, require_luxury| {
             StockMajorStartCandidates {
@@ -497,7 +496,7 @@ mod tests {
     fn center_resource_and_oasis_are_separate_final_gates() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let center = at(&board, 10, 12);
         let grade = |board: &Board| {
             StockMajorStartCandidates {
@@ -526,7 +525,7 @@ mod tests {
     fn standard_rows_and_neighbors_follow_inclusive_stock_limits() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let grade = |board: &Board, plot| {
             StockMajorStartCandidates {
                 board,
@@ -577,7 +576,7 @@ mod tests {
     fn balanced_admission_has_stricter_neighbor_limits() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let center = at(&board, 15, 19);
         let ring = board.neighbors(center);
         assert!(board.set_river(center, ring[0], true));
@@ -610,7 +609,7 @@ mod tests {
     fn lakes_and_seas_have_distinct_fertility_but_both_satisfy_water_access() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let center = at(&board, 0, 12);
         let grade_and_score = |board: &Board| {
             let candidates = StockMajorStartCandidates {
@@ -644,7 +643,7 @@ mod tests {
     fn fertility_checks_separate_water_bodies_across_the_wrapped_seam() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let center = at(&board, 0, 12);
         let score = |board: &Board| {
             StockMajorStartCandidates {
@@ -689,7 +688,7 @@ mod tests {
     fn freshwater_checks_true_radius_one_and_requires_passable_land() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let center = at(&board, 0, 12);
         let neighbor = offset(&board, center, -1, 0);
         let distant = offset(&board, center, -2, 0);
@@ -724,7 +723,7 @@ mod tests {
     fn fertility_uses_hidden_yields_and_stock_fixed_bonuses() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let center = at(&board, 15, 19);
         let ring = board.neighbors(center);
         let score = |board: &Board, wonders| {
@@ -771,7 +770,7 @@ mod tests {
     fn fertility_uses_oasis_and_intrinsic_natural_wonder_yields() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let center = at(&board, 15, 19);
         let score = |board: &Board, wonders| {
             StockMajorStartCandidates {
@@ -829,7 +828,7 @@ mod tests {
     fn region_penalties_use_raw_coordinates_and_stock_chopped_edges() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let empty = BTreeMap::new();
+        let empty = NaturalWonderMap::default();
         let center = at(&board, 14, 9);
         let ring = board.neighbors(center);
         assert!(board.set_river(center, ring[0], true));

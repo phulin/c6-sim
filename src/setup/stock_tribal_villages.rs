@@ -1,10 +1,7 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::RangeInclusive,
-};
+use std::{collections::BTreeSet, ops::RangeInclusive};
 
 use crate::{
-    geography::{WonderId, WonderInstance, wonder_on_plot},
+    geography::NaturalWonderMap,
     hex::{Board, Hex, HexGeometry},
     ids::PlotId,
     model::{Feature, Plot},
@@ -17,7 +14,7 @@ const PLOTS_PER_VILLAGE: usize = 128;
 /// Place villages in stock setter order using the map stream after starting plots are registered.
 pub(super) fn place(
     board: &Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     volcanoes: &[PlotId],
     registered_starts: &[PlotId],
     rng: &mut Rng,
@@ -35,7 +32,7 @@ pub(super) fn place(
         }
         if is_eligible_land(board.get(plot).unwrap())
             && !volcanoes.contains(&plot)
-            && wonder_on_plot(wonders, plot).is_none()
+            && wonders.at(plot).is_none()
             && !stencil_contains(geometry, plot, -3..=2, 3, &placed)
             && !stencil_contains(geometry, plot, -3..=3, 4, &starts)
             && rng.native_below(2) == 1
@@ -90,14 +87,16 @@ fn stencil_contains(
 
 #[cfg(test)]
 mod tests {
-    use crate::model::ResourceKind;
     use super::*;
+    use crate::geography::{WonderId, WonderInstance};
     use crate::model::ImprovementKind;
+    use crate::model::ResourceKind;
     use crate::{
         geography::NaturalWonder,
         ids::CityId,
         model::{Improvement, Terrain},
     };
+    use std::collections::BTreeMap;
 
     fn sparse_board(width: u32, height: u32, land: &[PlotId]) -> Board {
         let mut board = Board::new(
@@ -180,9 +179,10 @@ mod tests {
             WonderId(0),
             WonderInstance {
                 kind: NaturalWonder::ChocolateHills,
-                tiles: BTreeSet::from([PlotId(4), PlotId(5)]),
+                tiles: BTreeSet::from([PlotId(4), PlotId(5)]).into(),
             },
-        )]);
+        )])
+        .into();
         let mut rng = Rng::stock_gameplay(0x3039);
         assert_eq!(
             place(&board, &wonders, &[PlotId(6)], &[], &mut rng),
@@ -196,7 +196,7 @@ mod tests {
         let board = sparse_board(2, 2, &[PlotId(0), PlotId(1), PlotId(2)]);
         let mut rng = Rng::stock_gameplay(0);
         assert_eq!(
-            place(&board, &BTreeMap::new(), &[], &[], &mut rng),
+            place(&board, &NaturalWonderMap::default(), &[], &[], &mut rng),
             [PlotId(2)]
         );
         assert_eq!(rng.state, 0xd3dc167e);
@@ -212,7 +212,7 @@ mod tests {
         );
         let mut rng = Rng::stock_gameplay(0x3039);
         assert_eq!(
-            place(&board, &BTreeMap::new(), &[], &[], &mut rng),
+            place(&board, &NaturalWonderMap::default(), &[], &[], &mut rng),
             [PlotId(0), PlotId(88), PlotId(173)]
         );
         assert_eq!(rng.state, 0xd6651c2c);
@@ -254,14 +254,20 @@ mod tests {
         board.wrap_x = true;
         // The new village on the first column blocks the last column after density admits it.
         assert_eq!(
-            place(&board, &BTreeMap::new(), &[], &[], &mut rng),
+            place(&board, &NaturalWonderMap::default(), &[], &[], &mut rng),
             [left, far]
         );
         assert_eq!(rng.state, 0xa70427df);
 
         let mut rng = Rng::stock_gameplay(0x3039);
         assert_eq!(
-            place(&board, &BTreeMap::new(), &[], &[right], &mut rng),
+            place(
+                &board,
+                &NaturalWonderMap::default(),
+                &[],
+                &[right],
+                &mut rng
+            ),
             [far]
         );
         assert_eq!(rng.state, 0xd3dc167e);

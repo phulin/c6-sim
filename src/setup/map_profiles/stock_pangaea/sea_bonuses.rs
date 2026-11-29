@@ -5,19 +5,19 @@ use super::{
     natural_wonders::{Ranked, rank},
 };
 use crate::{
-    geography::{WonderId, WonderInstance},
+    geography::NaturalWonderMap,
     hex::Board,
     ids::PlotId,
     model::{Feature, Plot, ResourceKind, Terrain},
     rng::Rng,
     setup::resource_options::stock_budgets::{ResourcePass, StockResourceBudgets},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Run after Land Bonuses, while every deposit carries one unit.
 pub(super) fn place(
     board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
@@ -44,11 +44,7 @@ pub(super) fn place(
     placed
 }
 
-fn count_candidates(
-    board: &Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
-    starts: &BTreeSet<PlotId>,
-) -> usize {
+fn count_candidates(board: &Board, wonders: &NaturalWonderMap, starts: &BTreeSet<PlotId>) -> usize {
     let kinds: Vec<_> = ResourcePass::SeaBonus
         .catalog()
         .iter()
@@ -64,7 +60,7 @@ fn count_candidates(
 fn rank_candidates(
     board: &Board,
     kind: &ResourceKind,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     rng: &mut Rng,
 ) -> Vec<Ranked<PlotId>> {

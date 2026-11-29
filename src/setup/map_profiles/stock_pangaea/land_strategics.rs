@@ -1,20 +1,20 @@
 use super::natural_wonders::{Ranked, rank};
 use super::{ResourcePlacements, record_resource_placement};
 use crate::{
-    geography::{ContinentStamp, WonderId, WonderInstance, wonder_allows_generated_resource},
+    geography::{ContinentStamp, NaturalWonderMap, wonder_allows_generated_resource},
     hex::Board,
     ids::PlotId,
     model::{Feature, Plot, ResourceKind, Terrain},
     rng::Rng,
     setup::resource_options::stock_budgets::{ResourcePass, ResourceQuota, StockResourceBudgets},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Places Land Strategics after Sea Luxuries in ascending continent ID order.
 pub(super) fn place(
     board: &mut Board,
     stamps: &[ContinentStamp],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
@@ -72,7 +72,7 @@ fn rank_candidates(
     board: &Board,
     plots: &[PlotId],
     resource: &ResourceKind,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     rng: &mut Rng,
 ) -> Vec<Ranked<PlotId>> {
@@ -151,9 +151,7 @@ pub(super) mod tests {
     use crate::{
         geography::ContinentId,
         model::MapSize,
-        setup::{
-            MapProfile, resource_options::stock_budgets::SeaResourceSlots,
-        },
+        setup::{MapProfile, resource_options::stock_budgets::SeaResourceSlots},
     };
 
     const WET_DUEL_QUOTAS: [(ResourceKind, usize); 7] = [
@@ -168,7 +166,7 @@ pub(super) mod tests {
 
     pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelSeaStrategicEntry {
         pub board: Board,
-        pub wonders: BTreeMap<WonderId, WonderInstance>,
+        pub wonders: NaturalWonderMap,
         pub stamps: Vec<ContinentStamp>,
         pub budgets: StockResourceBudgets,
         pub rng: Rng,

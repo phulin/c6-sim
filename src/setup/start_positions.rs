@@ -13,10 +13,7 @@ use crate::model::UnitKind;
 use crate::{
     civilization::{StartBias, StartBiasTier, TieredStartBias},
     diplomacy::CityStateIdentity,
-    geography::{
-        ContinentStamp, WonderId, WonderInstance, wonder_allows_generated_resource, wonder_on_plot,
-        wonder_passable,
-    },
+    geography::{ContinentStamp, NaturalWonderMap, definition, wonder_allows_generated_resource},
     hex::{Board, Hex},
     ids::PlotId,
     model::{Feature, Plot, Terrain},
@@ -26,11 +23,7 @@ use crate::{
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
-    str::FromStr,
-};
+use std::{cmp::Reverse, collections::BTreeSet, str::FromStr};
 
 // Standard has eight default majors. Stock adds ceil(8 × 1.25) and floor(8 × 1.5).
 const STANDARD_MAJOR_LUXURY_SEAT_LIMIT: usize = 10 + 12;
@@ -38,7 +31,7 @@ const STANDARD_MAJOR_LUXURY_SEAT_LIMIT: usize = 10 + 12;
 pub(super) fn choose_stock_duel_land_starts(
     board: &mut Board,
     rules: &Ruleset,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     continent_stamps: &[ContinentStamp],
     preferences: &[StartPreference<'_>],
     start_position: StartPosition,
@@ -109,7 +102,7 @@ pub(super) struct CityStateStartPreference {
 pub(super) fn choose_stock_continents_land_starts(
     board: &mut Board,
     rules: &Ruleset,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     continent_stamps: &[ContinentStamp],
     volcanoes: &[PlotId],
     major_preferences: &[StartPreference<'_>],
@@ -210,13 +203,13 @@ fn usable_stock_starts(
     board: &Board,
     starts: &[PlotId],
     opening_plots: impl Iterator<Item = usize>,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
 ) -> bool {
     let usable = starts.iter().all(|&start| {
         board.get(start).is_some_and(|tile| {
             is_passable_land(tile)
                 && tile.feature != Some(Feature::Oasis)
-                && wonder_on_plot(wonders, start).is_none()
+                && wonders.at(start).is_none()
         })
     });
     let distinct = starts.iter().copied().collect::<BTreeSet<_>>().len() == starts.len();
@@ -257,7 +250,7 @@ impl StartPosition {
         rules: &Ruleset,
         starts: &[PlotId],
         deposit_limit: usize,
-        wonders: &BTreeMap<WonderId, WonderInstance>,
+        wonders: &NaturalWonderMap,
     ) {
         if self.is_standard() {
             return;
@@ -411,11 +404,7 @@ struct StartSite {
 }
 
 // The start buffer visits a box in axial coordinates, including its corners.
-fn wonder_buffer_distance(
-    board: &Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
-    origin: PlotId,
-) -> u32 {
+fn wonder_buffer_distance(board: &Board, wonders: &NaturalWonderMap, origin: PlotId) -> u32 {
     let origin = board.hex(origin).unwrap();
     wonders
         .values()
@@ -440,9 +429,9 @@ pub(super) fn choose_land_starts(
     mainland: Option<&[bool]>,
     offset: u32,
     map_seed: u64,
-    wonder_settings: Option<(&BTreeMap<WonderId, WonderInstance>, StartPosition)>,
+    wonder_settings: Option<(&NaturalWonderMap, StartPosition)>,
 ) -> Result<Vec<PlotId>, String> {
-    let empty_wonders = BTreeMap::new();
+    let empty_wonders = NaturalWonderMap::default();
     let (wonders, position) = wonder_settings.unwrap_or((&empty_wonders, StartPosition::Standard));
     let count = preferences.len();
     let area = board.plots.len() as u32;
@@ -457,7 +446,7 @@ pub(super) fn choose_land_starts(
             let center = board.get(plot)?;
             if !is_passable_land(center)
                 || center.feature == Some(Feature::Oasis)
-                || wonder_on_plot(wonders, plot).is_some()
+                || wonders.at(plot).is_some()
             {
                 return None;
             }
@@ -469,9 +458,12 @@ pub(super) fn choose_land_starts(
             let mut adjacent_ice = false;
             for id in board.neighbors(plot) {
                 let tile = board.get(id)?;
-                adjacent_wonder |= wonder_on_plot(wonders, id).is_some();
+                let wonder = wonders.at(id);
+                adjacent_wonder |= wonder.is_some();
                 adjacent_ice |= tile.feature == Some(Feature::Ice);
-                if is_passable_land(tile) && wonder_passable(wonders, id) {
+                if is_passable_land(tile)
+                    && wonder.is_none_or(|(_, kind)| definition(kind).passable)
+                {
                     let yields = terrain_feature_yields(tile);
                     land += 1;
                     food += u32::from(yields.food >= 200);
@@ -586,7 +578,7 @@ fn workable_ring(
     board: &Board,
     start: PlotId,
     starts: &[PlotId],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
 ) -> Vec<PlotId> {
     let mut ring = board.neighbors(start);
     // Use the seeded start ID to rotate priorities without drawing RNG.
@@ -595,7 +587,7 @@ fn workable_ring(
     ring.retain(|&plot| {
         !starts.contains(&plot)
             && is_passable_land(board.get(plot).unwrap())
-            && wonder_on_plot(wonders, plot).is_none()
+            && wonders.at(plot).is_none()
     });
     ring
 }
@@ -604,7 +596,7 @@ pub(super) fn balance_land_starts(
     board: &mut Board,
     rules: &Ruleset,
     starts: &[PlotId],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
 ) {
     for &start in starts {
         // Preserve the generated ring unless it needs more workable land
@@ -692,7 +684,7 @@ fn add_food(
     ring: &[PlotId],
     target: usize,
     limit: usize,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
 ) {
     let occupied = board
         .neighbors(start)
@@ -746,7 +738,9 @@ fn add_food(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geography::{WonderId, WonderInstance};
     use crate::model::ResourceKind;
+    use std::collections::BTreeMap;
 
     #[test]
     fn standard_continents_composes_the_resource_board_handoff_atomically() {
@@ -996,7 +990,7 @@ mod tests {
             ..Default::default()
         };
         let starts = choose_land_starts(&board, &[preference], 1, None, 48, 0, None).unwrap();
-        balance_land_starts(&mut board, &rules, &starts, &BTreeMap::new());
+        balance_land_starts(&mut board, &rules, &starts, &NaturalWonderMap::default());
         assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Tundra);
         assert!(
             board
@@ -1005,7 +999,7 @@ mod tests {
                 .any(|&id| { board.get(id).unwrap().terrain == Terrain::Tundra })
         );
 
-        balance_land_starts(&mut board, &rules, &starts, &BTreeMap::new());
+        balance_land_starts(&mut board, &rules, &starts, &NaturalWonderMap::default());
         assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Tundra);
     }
 
@@ -1060,7 +1054,7 @@ mod tests {
         let oasis = board.neighbors(start)[0];
         board.get_mut(oasis).unwrap().feature = Some(Feature::Oasis);
         let baseline = board.get(oasis).unwrap().clone();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
 
         balance_land_starts(&mut board, &rules, &[start], &wonders);
         assert_eq!(board.get(oasis).unwrap(), &baseline);
@@ -1075,7 +1069,7 @@ mod tests {
         let start = PlotId(30);
         let fissure = board.neighbors(start)[0];
         let ring = [fissure];
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         board.get_mut(fissure).unwrap().feature = Some(Feature::Geothermal);
 
         add_food(&mut board, &rules, start, &ring, 1, 1, &wonders);
@@ -1122,8 +1116,14 @@ mod tests {
                 StartPosition::Legendary,
             ] {
                 let mut balanced = board.clone();
-                balance_land_starts(&mut balanced, &rules, &starts, &BTreeMap::new());
-                mode.enrich(&mut balanced, &rules, &starts[..1], 2, &BTreeMap::new());
+                balance_land_starts(&mut balanced, &rules, &starts, &NaturalWonderMap::default());
+                mode.enrich(
+                    &mut balanced,
+                    &rules,
+                    &starts[..1],
+                    2,
+                    &NaturalWonderMap::default(),
+                );
                 for start in centers {
                     assert_eq!(balanced.get(start), board.get(start), "{mode:?}");
                 }
@@ -1232,8 +1232,14 @@ mod tests {
 
         let starts = choose_land_starts(&board, &[coastal()], 1, None, 0, 0, None).unwrap();
         assert_eq!(starts, [start]);
-        balance_land_starts(&mut board, &rules, &starts, &BTreeMap::new());
-        StartPosition::Legendary.enrich(&mut board, &rules, &starts, 2, &BTreeMap::new());
+        balance_land_starts(&mut board, &rules, &starts, &NaturalWonderMap::default());
+        StartPosition::Legendary.enrich(
+            &mut board,
+            &rules,
+            &starts,
+            2,
+            &NaturalWonderMap::default(),
+        );
 
         assert!(ring[..2].iter().all(|&id| {
             let plot = board.get(id).unwrap();
@@ -1261,7 +1267,8 @@ mod tests {
                 kind: wonder,
                 tiles: [wonder_plot].into(),
             },
-        )]);
+        )])
+        .into();
         let wonder_hex = board.hex(wonder_plot).unwrap();
         let corner = board
             .id_at(Hex {
@@ -1280,7 +1287,8 @@ mod tests {
                 kind: wonder,
                 tiles: [wonder_plot].into(),
             },
-        )]);
+        )])
+        .into();
         let [start] = choose_land_starts(
             &board,
             &[StartPreference::default()],
@@ -1308,7 +1316,8 @@ mod tests {
                 kind: crate::geography::NaturalWonder::CliffsOfDover,
                 tiles: [wonder_plot].into(),
             },
-        )]);
+        )])
+        .into();
         let choose = |position, major_count| {
             choose_land_starts(
                 &board,

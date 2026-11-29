@@ -1,11 +1,11 @@
-use crate::model::ResourceKind;
 use super::{
     StartPosition, deposit,
     stock_candidates::{CandidateGrade, FallbackGrade, RegionBounds, StockMajorStartCandidates},
     stock_regions::StockStartRegions,
 };
+use crate::model::ResourceKind;
 use crate::{
-    geography::{WonderId, WonderInstance, wonder_allows_generated_resource},
+    geography::{NaturalWonderMap, wonder_allows_generated_resource},
     hex::Board,
     ids::PlotId,
     model::{Feature, Plot, Terrain},
@@ -14,7 +14,6 @@ use crate::{
     rules::{ResourceClass, Ruleset},
     setup::placement_rank::{Ranked, rank},
 };
-use std::collections::BTreeMap;
 
 // Native compass order starts at northeast.
 const DIRECTIONS: [usize; 6] = [5, 0, 1, 2, 3, 4];
@@ -28,7 +27,7 @@ const PRODUCTION_BONUSES: [ResourceKind; 3] = [
 pub(super) fn select_major_sites(
     board: &mut Board,
     rules: &Ruleset,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     regions: &StockStartRegions,
     requested_count: usize,
     require_luxury: bool,
@@ -95,7 +94,7 @@ fn choose_region_site(
 fn adjust_full_site(
     board: &mut Board,
     rules: &Ruleset,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     site: PlotId,
     designated_starts: &[PlotId],
     rng: &mut Rng,
@@ -133,7 +132,7 @@ fn adjust_full_site(
 
 fn add_production_bonus(
     board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     site: PlotId,
     designated_starts: &[PlotId],
     rng: &mut Rng,
@@ -190,6 +189,7 @@ fn accepts(resource: ResourceKind, tile: &Plot) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geography::{WonderId, WonderInstance};
     use crate::{
         geography::{ContinentId, ContinentStamp, NaturalWonder},
         model::MapSize,
@@ -204,6 +204,7 @@ mod tests {
             },
         },
     };
+    use std::collections::BTreeMap;
 
     fn at(board: &Board, x: u32, y: u32) -> PlotId {
         PlotId(y * board.width + x)
@@ -498,7 +499,7 @@ mod tests {
             chopped: Default::default(),
         };
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let select = |board: &Board| {
             choose_region_site(
                 &StockMajorStartCandidates {
@@ -546,7 +547,7 @@ mod tests {
     fn descending_region_visits_pass_fallbacks_to_spacing_without_adjustment() {
         let mut board = Board::new(23, 22, false, Plot::default());
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let western_center = at(&board, 8, 10);
         let eastern_center = at(&board, 12, 10);
         board.get_mut(western_center).unwrap().resource = Some(ResourceKind::Rice);
@@ -608,7 +609,7 @@ mod tests {
     fn a_bonus_placed_in_another_region_changes_its_candidate_ranking() {
         let mut board = Board::new(23, 22, false, Plot::default());
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let eastern_site = at(&board, 12, 10);
         let western_center = at(&board, 8, 10);
         let western_neighbor = at(&board, 11, 10);
@@ -690,7 +691,7 @@ mod tests {
         let mut rng = Rng::stock_gameplay(0);
         let mut expected = rng.clone();
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
 
         // Exactly seven Food, five Production, and the minimum single-plot maxima.
         adjust_full_site(&mut board, &rules, &wonders, site, &[], &mut rng);
@@ -743,7 +744,7 @@ mod tests {
         adjust_full_site(
             &mut board,
             &Ruleset::stock(),
-            &BTreeMap::new(),
+            &NaturalWonderMap::default(),
             site,
             &[],
             &mut rng,
@@ -775,7 +776,8 @@ mod tests {
                 kind: NaturalWonder::TorresDelPaine,
                 tiles: [ne].into_iter().collect(),
             },
-        )]);
+        )])
+        .into();
         assert_eq!(board.distance(ne, east), Some(1));
         let mut rng = Rng::stock_gameplay(11);
         let mut expected = rng.clone();

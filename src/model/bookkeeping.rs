@@ -28,6 +28,7 @@ pub(crate) type PlotBitmap = Bitmap<PlotId>;
 #[derive(Debug)]
 pub(crate) struct NaturalWonderOccupancy {
     plots: Box<[(PlotId, (WonderId, NaturalWonder))]>,
+    has_torres_del_paine: bool,
 }
 
 impl NaturalWonderOccupancy {
@@ -38,8 +39,12 @@ impl NaturalWonderOccupancy {
         }
         // Point lookups use the first WonderId, while adjacency uses every footprint.
         plots.sort_unstable_by_key(|&(plot, (id, _))| (plot, id));
+        let has_torres_del_paine = plots
+            .iter()
+            .any(|&(_, (_, kind))| kind == NaturalWonder::TorresDelPaine);
         Self {
             plots: plots.into_boxed_slice(),
+            has_torres_del_paine,
         }
     }
 
@@ -49,6 +54,24 @@ impl NaturalWonderOccupancy {
             index -= 1;
         }
         Some(self.plots[index].1)
+    }
+
+    // Some generation passes historically replaced earlier kinds on an overlapping plot.
+    pub(crate) fn last_at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
+        let end = self.plots.partition_point(|site| site.0 <= plot);
+        let &(id, wonder) = self.plots.get(end.checked_sub(1)?)?;
+        (id == plot).then_some(wonder)
+    }
+
+    pub(crate) fn torres_del_paine_plots(&self) -> impl Iterator<Item = PlotId> + '_ {
+        let plots = if self.has_torres_del_paine {
+            &self.plots[..]
+        } else {
+            &[]
+        };
+        plots.iter().filter_map(|&(plot, (_, kind))| {
+            (kind == NaturalWonder::TorresDelPaine).then_some(plot)
+        })
     }
 
     pub(crate) fn in_plot_range(

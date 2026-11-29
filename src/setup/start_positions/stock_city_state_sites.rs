@@ -4,7 +4,7 @@ use super::{
     stock_regions::StockStartRegions,
 };
 use crate::{
-    geography::{WonderId, WonderInstance},
+    geography::NaturalWonderMap,
     hex::{Board, HexGeometry},
     ids::PlotId,
     model::{Feature, Terrain},
@@ -12,7 +12,6 @@ use crate::{
     rules::{ResourceClass, Ruleset},
     setup::placement_rank::{Ranked, rank},
 };
-use std::collections::BTreeMap;
 
 const MAJOR_BUFFER: u32 = 6;
 const CITY_STATE_BUFFER: u32 = 5;
@@ -21,7 +20,7 @@ const CITY_STATE_BUFFER: u32 = 5;
 pub(super) fn select_sites(
     board: &mut Board,
     rules: &Ruleset,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     regions: &StockStartRegions,
     selected_major_sites: &[PlotId],
     registered_major_starts: &[PlotId],
@@ -207,6 +206,7 @@ fn valid_ring(candidates: &StockMajorStartCandidates<'_>, plot: PlotId) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geography::{WonderId, WonderInstance};
     use crate::model::ResourceKind;
     use crate::{
         geography::{ContinentId, ContinentStamp, NaturalWonder},
@@ -273,7 +273,7 @@ mod tests {
     fn registered_starts_reorder_regions_without_blocking_candidate_sites() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let rectangle = |west: u32, east: u32, south: u32, north: u32| {
             (south..=north)
                 .flat_map(|y| (west..=east).map(move |x| PlotId(y * 34 + x)))
@@ -345,10 +345,10 @@ mod tests {
     fn gates_use_independent_counts_and_include_axial_wonder_corners() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let mut wonders = BTreeMap::new();
+        let mut wonders = NaturalWonderMap::default();
         let center = at(&board, 13, 3);
         let ring = board.neighbors(center);
-        let grade_on = |board: &Board, wonders: &BTreeMap<WonderId, WonderInstance>, plot| {
+        let grade_on = |board: &Board, wonders: &NaturalWonderMap, plot| {
             grade(
                 &StockMajorStartCandidates {
                     board,
@@ -415,7 +415,7 @@ mod tests {
     fn fallback_improves_gate_rank_and_keeps_sorted_ties() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let [first, middle, last] = [4, 10, 16].map(|x| at(&board, x, 4));
         for plot in [first, middle, last] {
             board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
@@ -464,7 +464,7 @@ mod tests {
     fn empty_regions_do_not_fill_quota_or_trigger_a_map_retry() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let plots: Vec<_> = (4..=8).map(|x| at(&board, x, 4)).collect();
         for &plot in &plots {
             board.get_mut(plot).unwrap().resource = Some(ResourceKind::Diamonds);
@@ -487,7 +487,7 @@ mod tests {
     fn clears_only_full_site_bonus_resources() {
         let mut board = board();
         let rules = Ruleset::stock();
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let full: Vec<_> = (2..12).map(|x| at(&board, x, 7)).collect();
         let fallback: Vec<_> = (2..11).map(|x| at(&board, x, 0)).collect();
         for &plot in full.iter().chain(&fallback) {

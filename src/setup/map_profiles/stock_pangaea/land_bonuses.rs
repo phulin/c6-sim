@@ -4,14 +4,14 @@ use super::{
     natural_wonders::{Ranked, rank},
 };
 use crate::{
-    geography::{WonderId, WonderInstance, wonder_allows_generated_resource},
+    geography::{NaturalWonderMap, wonder_allows_generated_resource},
     hex::Board,
     ids::PlotId,
     model::{Feature, Plot, ResourceKind, Terrain},
     rng::Rng,
     setup::resource_options::stock_budgets::StockResourceBudgets,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LandBonus {
@@ -46,7 +46,7 @@ impl LandBonus {
 /// Place Land Bonuses after Sea Strategics, while all deposits have quantity one.
 pub(super) fn place(
     board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
@@ -82,7 +82,7 @@ fn shuffle_types(rng: &mut Rng) -> Vec<LandBonus> {
 fn count_candidates(
     board: &Board,
     shuffled: &[LandBonus],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
 ) -> (usize, [u32; 10]) {
     let mut union_count = 0;
@@ -121,7 +121,7 @@ fn rank_types(shuffled: Vec<LandBonus>, counts: &[u32; 10]) -> impl Iterator<Ite
 fn rank_candidates(
     board: &Board,
     bonus: LandBonus,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     rng: &mut Rng,
 ) -> Vec<Ranked<PlotId>> {
@@ -156,7 +156,7 @@ pub(super) fn bonus_score(adjacent_quantity: u32, roll: u32) -> u32 {
 pub(super) fn eligible_plot<'a>(
     board: &'a Board,
     plot: PlotId,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
 ) -> Option<&'a Plot> {
     let tile = board.get(plot).unwrap();
@@ -213,14 +213,12 @@ fn accepts(bonus: LandBonus, plot: &Plot) -> bool {
 pub(super) mod tests {
     use super::super::sea_luxuries::tests::{WetDuelLandBonusEntry, wet_duel_at_land_bonus_entry};
     use super::*;
-    use crate::{
-        geography::ContinentStamp,
-        model::ResourceKind,
-    };
+    use crate::{geography::ContinentStamp, model::ResourceKind};
+    use std::collections::BTreeMap;
 
     pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelSeaBonusEntry {
         pub board: Board,
-        pub wonders: BTreeMap<WonderId, WonderInstance>,
+        pub wonders: NaturalWonderMap,
         pub stamps: Vec<ContinentStamp>,
         pub budgets: StockResourceBudgets,
         pub rng: Rng,

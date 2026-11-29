@@ -774,7 +774,7 @@ mod tests {
     fn takes_unpenalized_fertility_from_stock_major_candidates() {
         let board = Board::new(7, 6, true, Plot::default());
         let rules = Ruleset::default();
-        let wonders = BTreeMap::new();
+        let wonders = crate::geography::NaturalWonderMap::default();
         let candidates = StockMajorStartCandidates {
             board: &board,
             rules: &rules,

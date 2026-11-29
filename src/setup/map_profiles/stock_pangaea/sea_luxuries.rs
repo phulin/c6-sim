@@ -1,9 +1,7 @@
 use super::columns;
 use super::{ResourcePlacements, record_resource_placement};
 use crate::{
-    geography::{
-        WonderId, WonderInstance, lake_from_water_knowledge, wonder_allows_generated_resource,
-    },
+    geography::{NaturalWonderMap, lake_from_water_knowledge, wonder_allows_generated_resource},
     hex::Board,
     ids::PlotId,
     model::{Feature, ResourceKind, Terrain},
@@ -13,12 +11,12 @@ use crate::{
         SeaPlacementPass, SeaResourceBand, SeaResourceSlots, StockResourceBudgets,
     },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Run immediately after Land Luxuries, while every existing deposit has quantity one.
 pub(super) fn place(
     board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     slots: SeaResourceSlots,
@@ -38,7 +36,7 @@ pub(super) fn place(
 /// Run immediately after Land Strategics, while every existing deposit has quantity one.
 pub(super) fn place_strategics(
     board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     slots: SeaResourceSlots,
@@ -58,7 +56,7 @@ pub(super) fn place_strategics(
 fn place_banded(
     pass: SeaPlacementPass,
     board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     slots: SeaResourceSlots,
@@ -147,7 +145,7 @@ fn eligible(
     plot: PlotId,
     neighbors: &[PlotId],
     resource: &ResourceKind,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
 ) -> bool {
     let tile = board.get(plot).unwrap();
@@ -199,7 +197,7 @@ pub(super) mod tests {
 
     pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelSeaLuxuryEntry {
         pub board: Board,
-        pub wonders: BTreeMap<WonderId, WonderInstance>,
+        pub wonders: NaturalWonderMap,
         pub stamps: Vec<ContinentStamp>,
         pub budgets: StockResourceBudgets,
         pub rng: Rng,
@@ -295,7 +293,7 @@ pub(super) mod tests {
 
     pub(in crate::setup::map_profiles::stock_pangaea) struct WetDuelLandBonusEntry {
         pub board: Board,
-        pub wonders: BTreeMap<WonderId, WonderInstance>,
+        pub wonders: NaturalWonderMap,
         pub stamps: Vec<ContinentStamp>,
         pub budgets: StockResourceBudgets,
         pub rng: Rng,

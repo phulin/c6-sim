@@ -1,6 +1,6 @@
 use super::natural_wonders::{Ranked, rank};
 use crate::{
-    geography::{self, NaturalWonder, WonderId, WonderInstance},
+    geography::{self, NaturalWonder, NaturalWonderMap},
     hex::Board,
     ids::PlotId,
     model::{Feature, Terrain},
@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn place(
     board: &Board,
     volcanoes: &[PlotId],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
 ) -> BTreeMap<PlotId, u8> {
     let mut candidates = candidates(board, volcanoes, wonders);
     rank(&mut candidates);
@@ -36,25 +36,21 @@ pub(super) fn place(
 fn candidates(
     board: &Board,
     volcanoes: &[PlotId],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
 ) -> Vec<Ranked<PlotId>> {
-    let wonders: BTreeMap<_, _> = wonders
-        .values()
-        .flat_map(|wonder| wonder.tiles.iter().map(|&plot| (plot, wonder.kind)))
-        .collect();
     // A Natural Wonder can replace a tile's Volcano feature while its site stays registered.
     let volcanoes: BTreeSet<_> = volcanoes
         .iter()
         .copied()
-        .filter(|plot| !wonders.contains_key(plot))
+        .filter(|plot| wonders.at(*plot).is_none())
         .collect();
     let geometry = board.geometry();
     let lakes: BTreeSet<_> = board
         .ids()
         .filter(|&plot| {
             matches!(
-                wonders.get(&plot),
-                Some(NaturalWonder::CraterLake | NaturalWonder::DeadSea)
+                wonders.last_at(plot),
+                Some((_, NaturalWonder::CraterLake | NaturalWonder::DeadSea))
             ) || geography::lake_from_water_knowledge(geometry, plot, |id| {
                 Some(is_water(board.get(id).unwrap()))
             }) == Some(true)
@@ -65,15 +61,15 @@ fn candidates(
         .ids()
         .filter_map(|plot| {
             let tile = board.get(plot).unwrap();
-            if !is_passable_land(tile) || tile.hills || wonders.contains_key(&plot) {
+            if !is_passable_land(tile) || tile.hills || wonders.at(plot).is_some() {
                 return None;
             }
             let neighbors = board.neighbors_into(plot, &mut buffer);
             if !neighbors.iter().any(|&neighbor| {
                 is_navigable_water(board.get(neighbor).unwrap())
                     && wonders
-                        .get(&neighbor)
-                        .is_none_or(|&kind| geography::definition(kind).passable)
+                        .last_at(neighbor)
+                        .is_none_or(|(_, kind)| geography::definition(kind).passable)
             }) || neighbors
                 .iter()
                 .any(|neighbor| volcanoes.contains(neighbor) || lakes.contains(neighbor))
@@ -83,7 +79,7 @@ fn candidates(
             let score = match tile.feature {
                 Some(Feature::Marsh) => 1000,
                 Some(Feature::Floodplains) => return None,
-                _ => score_coast(board, plot, neighbors, &wonders)?,
+                _ => score_coast(board, plot, neighbors, wonders)?,
             };
             Some(Ranked { value: plot, score })
         })
@@ -94,7 +90,7 @@ fn score_coast(
     board: &Board,
     plot: PlotId,
     neighbors: &[PlotId],
-    wonders: &BTreeMap<PlotId, NaturalWonder>,
+    wonders: &NaturalWonderMap,
 ) -> Option<u32> {
     let mut score = 500;
     if neighbors
@@ -112,7 +108,7 @@ fn score_coast(
             score -= 50;
         }
         if is_water(tile) {
-            if wonders.contains_key(&neighbor) {
+            if wonders.at(neighbor).is_some() {
                 return None;
             }
             score += 50;
@@ -124,6 +120,7 @@ fn score_coast(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geography::{WonderId, WonderInstance};
     use crate::{
         model::{MapSize, Plot},
         setup::{GameConfig, MapProfile, Rainfall},
@@ -186,7 +183,7 @@ mod tests {
         hill_tile.feature = Some(Feature::Floodplains);
         assert!(board.set_river(plot, river_bank, true));
 
-        let wonders = BTreeMap::new();
+        let wonders = NaturalWonderMap::default();
         let score = |board: &Board| {
             candidates(board, &[], &wonders)
                 .into_iter()
@@ -216,14 +213,15 @@ mod tests {
             .copied()
             .find(|&neighbor| !is_water(board.get(neighbor).unwrap()))
             .unwrap();
-        let wonders = BTreeMap::from([(
+        let wonders: NaturalWonderMap = BTreeMap::from([(
             WonderId(0),
             WonderInstance {
                 kind: NaturalWonder::GalapagosIslands,
                 tiles: BTreeSet::from([water]),
             },
-        )]);
-        let score = |board: &Board, volcanoes: &[PlotId], wonders: &BTreeMap<_, _>| {
+        )])
+        .into();
+        let score = |board: &Board, volcanoes: &[PlotId], wonders: &NaturalWonderMap| {
             candidates(board, volcanoes, wonders)
                 .into_iter()
                 .find(|candidate| candidate.value == plot)
@@ -254,7 +252,7 @@ mod tests {
             .find(|neighbor| neighbor.0 / board.width == 2)
             .unwrap();
         board.get_mut(inland).unwrap().terrain = Terrain::Coast;
-        assert_eq!(score(&board, &[], &BTreeMap::new()), None);
+        assert_eq!(score(&board, &[], &NaturalWonderMap::default()), None);
     }
 
     #[test]

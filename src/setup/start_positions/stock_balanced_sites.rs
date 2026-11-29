@@ -1,14 +1,13 @@
 use super::stock_candidates::{StockMajorStartCandidates, axial_scan};
 use crate::model::ResourceKind;
 use crate::{
-    geography::{ContinentStamp, WonderId, WonderInstance},
+    geography::{ContinentStamp, NaturalWonderMap},
     hex::Board,
     ids::PlotId,
     rng::Rng,
     rules::Ruleset,
     setup::map_profiles::can_place_start_resource,
 };
-use std::collections::BTreeMap;
 
 // Resource table order in the stock Gathering Storm catalog.
 const RESOURCE_ORDER: &[ResourceKind] = &[
@@ -72,7 +71,7 @@ const RESOURCE_TYPE_TAG_ROWS: usize = 89;
 pub(super) fn augment(
     board: &mut Board,
     rules: &Ruleset,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     continent_stamps: &[ContinentStamp],
     sites: &[PlotId],
     rng: &mut Rng,
@@ -135,12 +134,7 @@ fn is_continent_divide(board: &Board, stamps: &[ContinentStamp], site: PlotId) -
     continents.any(|continent| continent != first)
 }
 
-fn place_bonus(
-    board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
-    site: PlotId,
-    rng: &mut Rng,
-) -> bool {
+fn place_bonus(board: &mut Board, wonders: &NaturalWonderMap, site: PlotId, rng: &mut Rng) -> bool {
     let mut remaining: Vec<_> = RESOURCE_ORDER[..STOCK_BONUS_COUNT]
         .iter()
         .copied()
@@ -161,7 +155,7 @@ fn place_bonus(
 
 fn place_resource(
     board: &mut Board,
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     site: PlotId,
     mut plots: impl Iterator<Item = PlotId>,
     kind: ResourceKind,
@@ -196,7 +190,12 @@ mod tests {
             .next()
             .unwrap();
         let mut rng = Rng::stock_gameplay(7);
-        assert!(place_bonus(&mut board, &BTreeMap::new(), site, &mut rng));
+        assert!(place_bonus(
+            &mut board,
+            &NaturalWonderMap::default(),
+            site,
+            &mut rng
+        ));
         assert_eq!(rng, Rng::stock_gameplay(0x80c5d925));
         assert_eq!(
             board.get(first).unwrap().resource,

@@ -1,7 +1,7 @@
 use super::natural_wonders::{Ranked, rank};
 use super::{ResourcePlacements, record_resource_placement};
 use crate::{
-    geography::{ContinentStamp, NaturalWonder, WonderId, WonderInstance},
+    geography::{ContinentStamp, NaturalWonder, NaturalWonderMap},
     hex::Board,
     ids::PlotId,
     model::{Feature, Plot, ResourceKind, Terrain},
@@ -9,22 +9,18 @@ use crate::{
     rng::Rng,
     setup::resource_options::stock_budgets::{ResourcePass, StockResource, StockResourceBudgets},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Mutates the fresh stock board and returns resource deposits in placement order.
 pub(super) fn place(
     board: &mut Board,
     stamps: &[ContinentStamp],
-    wonders: &BTreeMap<WonderId, WonderInstance>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     budgets: &StockResourceBudgets,
     rng: &mut Rng,
 ) -> ResourcePlacements {
     let mut catalog = shuffled_catalog(rng);
-    let wonder_tiles: BTreeMap<_, _> = wonders
-        .values()
-        .flat_map(|wonder| wonder.tiles.iter().map(|&plot| (plot, wonder.kind)))
-        .collect();
     let mut continents: Vec<_> = stamps
         .iter()
         .filter(|stamp| !stamp.plots.is_empty())
@@ -38,8 +34,7 @@ pub(super) fn place(
         let mut plots = continent.plots.clone();
         plots.sort_unstable();
         for quota in quotas {
-            let candidates =
-                rank_candidates(board, &plots, &quota.resource, &wonder_tiles, starts, rng);
+            let candidates = rank_candidates(board, &plots, &quota.resource, wonders, starts, rng);
             for candidate in candidates.into_iter().take(quota.plots) {
                 board.get_mut(candidate.value).unwrap().resource = Some(quota.resource.clone());
                 record_resource_placement(&mut placed, candidate.value, &quota.resource);
@@ -53,7 +48,7 @@ fn rank_candidates(
     board: &Board,
     plots: &[PlotId],
     resource: &ResourceKind,
-    wonder_tiles: &BTreeMap<PlotId, NaturalWonder>,
+    wonders: &NaturalWonderMap,
     starts: &BTreeSet<PlotId>,
     rng: &mut Rng,
 ) -> Vec<Ranked<PlotId>> {
@@ -64,7 +59,7 @@ fn rank_candidates(
         if tile.city.is_some()
             || tile.resource.is_some()
             || starts.contains(&plot)
-            || wonder_tiles.contains_key(&plot)
+            || wonders.at(plot).is_some()
             || !accepts(resource, tile)
         {
             continue;
@@ -72,7 +67,9 @@ fn rank_candidates(
         let neighbors = board.neighbors_into(plot, &mut neighbor_buffer);
         if neighbors.iter().any(|id| {
             board.get(*id).unwrap().feature == Some(Feature::Ice)
-                || wonder_tiles.get(id) == Some(&NaturalWonder::TorresDelPaine)
+                || wonders
+                    .last_at(*id)
+                    .is_some_and(|(_, kind)| kind == NaturalWonder::TorresDelPaine)
         }) || (*resource == ResourceKind::Amber
             && !neighbors
                 .iter()
@@ -194,10 +191,7 @@ fn accepts(kind: &ResourceKind, plot: &Plot) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        geography::ContinentId,
-        setup::MapProfile,
-    };
+    use crate::{geography::ContinentId, setup::MapProfile};
 
     #[test]
     fn wet_duel_matches_stock_land_luxury_pass() {
