@@ -47,6 +47,7 @@ pub(crate) enum Source {
     Parks,
     ThemedBuilding,
     DistrictAppeal(DistrictKind),
+    // Geography records this once, after actual construction on a foreign continent.
     ForeignAirfield,
 }
 
@@ -69,6 +70,7 @@ impl Source {
                 | Self::Government
                 | Self::GreatPeople
                 | Self::Parks
+                | Self::ForeignAirfield
         )
     }
 }
@@ -178,13 +180,10 @@ impl TriggerSet {
         }
     }
 
-    pub(super) fn batch(self, index: usize) -> u128 {
-        self.0[index]
-    }
-
-    pub(super) fn contains(self, index: usize) -> bool {
+    #[cfg(test)]
+    fn contains(self, index: usize) -> bool {
         let bits = u128::BITS as usize;
-        self.batch(index / bits) & (1 << (index % bits)) != 0
+        self.0[index / bits] & (1 << (index % bits)) != 0
     }
 
     fn without(self, other: Self) -> Self {
@@ -645,6 +644,20 @@ pub(super) fn take_standing_selection(
     Some(selected)
 }
 
+pub(super) fn standing_entries(
+    game: &Game,
+    selected: TriggerSet,
+) -> impl Iterator<Item = catalog::Automatic> + '_ {
+    let listeners = game
+        .systems
+        .research_boosts
+        .tracking
+        .as_ref()
+        .and_then(|tracking| tracking.listeners.as_ref())
+        .expect("standing selection has listeners");
+    selected.indices().map(|index| listeners.entries[index])
+}
+
 /// Some completion paths write membership without dispatching semantic effects.
 pub(crate) fn research_completed(game: &mut Game, actor: PlayerId, key: ResearchKey) {
     mark(game, actor, Source::Research(key));
@@ -745,7 +758,17 @@ mod tests {
             .map(|index| listeners.entries[index].key)
             .collect();
         assert_eq!(listeners.entries.len(), 62);
-        assert_eq!(standing_keys.len(), 5, "{standing_keys:?}");
+        assert_eq!(
+            standing_keys,
+            [
+                TechnologyId::Astronomy.into(),
+                CivicId::ReformedChurch.into(),
+                CivicId::Conservation.into(),
+                CivicId::CulturalHeritage.into(),
+            ]
+            .into_iter()
+            .collect()
+        );
         assert!(listeners.entries.iter().enumerate().all(|(index, entry)| {
             !matches!(entry.condition, Condition::AtLeast(Metric::Buildings(_), _))
                 || !listeners.standing.contains(index)
@@ -785,8 +808,6 @@ mod tests {
             assert_eq!(selected, keys);
             assert!(selected.iter().all(|key| !standing_keys.contains(key)));
         }
-        assert!(standing_keys.contains(&CivicId::ReformedChurch.into()));
-        assert!(standing_keys.contains(&TechnologyId::Astronomy.into()));
         for key in [
             CivicId::EarlyEmpire,
             CivicId::CivilService,
@@ -818,6 +839,72 @@ mod tests {
         assert_eq!(
             serde_json::to_vec(game).unwrap(),
             serde_json::to_vec(&oracle).unwrap()
+        );
+    }
+
+    #[test]
+    fn rapid_deployment_follows_foreign_construction_and_rebuilds_from_saved_history() {
+        use crate::geography::{ContinentId, on_event};
+
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let capital_plot = PlotId(0);
+        let foreign_plot = PlotId(1);
+        let capital = game.cities.insert(City {
+            owner: actor,
+            founder: actor,
+            plot: capital_plot,
+            ..City::default()
+        });
+        let player = game.players.get_mut(actor).unwrap();
+        player.capital = Some(capital);
+        player.cities.push(capital);
+        for (plot, continent) in [
+            (capital_plot, ContinentId(0)),
+            (foreign_plot, ContinentId(1)),
+        ] {
+            game.systems.geography.continents.insert(plot, continent);
+            game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                kind: ImprovementKind::Airstrip,
+                pillaged: false,
+            });
+        }
+        let built = |plot| GameEvent::ImprovementBuilt {
+            actor,
+            plot,
+            kind: ImprovementKind::Airstrip,
+        };
+
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        on_event(&rules, &mut game, &built(capital_plot));
+        assert_eq!(next_dirty_actor(&game, None), None);
+        on_event(&rules, &mut game, &built(foreign_plot));
+        assert_eq!(next_dirty_actor(&game, None), Some(actor));
+        on_event(&rules, &mut game, &built(foreign_plot));
+        game.board.get_mut(foreign_plot).unwrap().improvement = None;
+
+        let key = CivicId::RapidDeployment.into();
+        let mut loaded = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        assert_dirty_matches_oracle(&rules, &mut game, actor, &[key]);
+        assert_eq!(next_dirty_actor(&game, None), None);
+
+        track(&mut loaded);
+        let anchor = begin_standing_pass(&rules, &mut loaded);
+        assert!(anchor);
+        let indexed = IndexedTriggers::new(&rules);
+        let boosts =
+            TriggerPass::indexed(&rules, &indexed).apply_standing(&mut loaded, actor, anchor);
+        assert_eq!(
+            boosts
+                .into_iter()
+                .map(|boost| boost.key)
+                .collect::<Vec<_>>(),
+            [key]
+        );
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&loaded).unwrap()
         );
     }
 

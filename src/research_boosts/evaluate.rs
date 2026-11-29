@@ -242,7 +242,6 @@ pub(super) struct Evaluation<'a> {
     standing_counts: Option<&'a StandingCounts>,
     building_inputs: Option<(&'a OperatingBuildingDistricts, &'a BuildingFamilies)>,
     government_slots: OnceCell<u32>,
-    cities: OnceCell<Vec<(CityId, &'a City)>>,
     district_slots: OnceCell<usize>,
     districts: OnceCell<Vec<&'a District>>,
     buildings: OnceCell<OperatingBuildings>,
@@ -271,7 +270,6 @@ impl<'a> Evaluation<'a> {
             standing_counts: None,
             building_inputs: None,
             government_slots: OnceCell::new(),
-            cities: OnceCell::new(),
             district_slots: OnceCell::new(),
             districts: OnceCell::new(),
             buildings: OnceCell::new(),
@@ -315,12 +313,10 @@ impl<'a> Evaluation<'a> {
             }
             Cities => !self.player.cities.is_empty(),
             DistrictSlots(count) => {
-                *self.district_slots.get_or_init(|| {
-                    self.cities()
-                        .iter()
-                        .map(|(_, city)| city.districts.len())
-                        .sum()
-                }) >= count as usize
+                *self
+                    .district_slots
+                    .get_or_init(|| self.cities().map(|(_, city)| city.districts.len()).sum())
+                    >= count as usize
             }
             Contacts(count) => self.player.met.len() >= count as usize,
             TradeRoutes(count) => self.game.trade_routes.len() >= count as usize,
@@ -409,13 +405,12 @@ impl<'a> Evaluation<'a> {
             })
         };
         if let Some((buildings, families)) = self.building_inputs {
-            return buildings
-                .districts(
-                    self.actor,
-                    &families.by_base[BuildingKind::University.index()],
-                )
-                .filter_map(|id| self.game.districts.get(id))
-                .any(|district| by_mountain(district.plot));
+            let university_kinds = &families.by_base[BuildingKind::University.index()];
+            return buildings.count(self.actor, university_kinds) != 0
+                && buildings
+                    .districts(self.actor, university_kinds)
+                    .filter_map(|id| self.game.districts.get(id))
+                    .any(|district| by_mountain(district.plot));
         }
         if let Some(buildings) = self.buildings.get() {
             return buildings.university_plots.iter().copied().any(by_mountain);
@@ -430,19 +425,13 @@ impl<'a> Evaluation<'a> {
         })
     }
 
-    fn cities(&self) -> &[(CityId, &'a City)] {
-        self.cities.get_or_init(|| {
-            self.player
+    fn cities(&self) -> impl Iterator<Item = (CityId, &'a City)> + '_ {
+        self.player.cities.iter().filter_map(|&id| {
+            self.game
                 .cities
-                .iter()
-                .filter_map(|&id| {
-                    self.game
-                        .cities
-                        .get(id)
-                        .filter(|city| city.owner == self.actor)
-                        .map(|city| (id, city))
-                })
-                .collect()
+                .get(id)
+                .filter(|city| city.owner == self.actor)
+                .map(|city| (id, city))
         })
     }
 
@@ -455,7 +444,7 @@ impl<'a> Evaluation<'a> {
     }
 
     fn owned_districts(&self) -> impl Iterator<Item = &'a District> + '_ {
-        self.cities().iter().flat_map(move |&(city_id, city)| {
+        self.cities().flat_map(move |(city_id, city)| {
             city.districts.iter().filter_map(move |&id| {
                 self.game
                     .districts
@@ -697,10 +686,9 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             })
             .count() as u32,
 
-        CityPopulation => evaluation.cities().iter().map(|(_, c)| c.population).sum(),
+        CityPopulation => evaluation.cities().map(|(_, c)| c.population).sum(),
         MaximumPopulation => evaluation
             .cities()
-            .iter()
             .map(|(_, c)| c.population)
             .max()
             .unwrap_or(0),
@@ -899,15 +887,19 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
             .geography
             .foreign_airfields_built
             .contains(&actor),
-        Condition::BreathtakingNeighborhood => evaluation.districts().iter().any(|d| {
+        Condition::BreathtakingNeighborhood => evaluation.owned_districts().any(|d| {
             evaluation.district_base(d.kind) == DistrictKind::Neighborhood
+                && crate::production::district_operational(d)
                 && crate::geography::appeal_value(game, d.plot) >= 4
         }),
-        Condition::ThemedBuilding => evaluation.cities().iter().any(|(id, _)| {
-            [BuildingKind::ArtMuseum, BuildingKind::ArchaeologicalMuseum]
-                .into_iter()
-                .any(|kind| crate::culture::themed(game, *id, kind.into()))
-        }),
+        Condition::ThemedBuilding => {
+            evaluation.has_required_input(RequiredInput::ThemedWorkCount)
+                && evaluation.cities().any(|(id, _)| {
+                    [BuildingKind::ArtMuseum, BuildingKind::ArchaeologicalMuseum]
+                        .into_iter()
+                        .any(|kind| crate::culture::themed(game, id, kind.into()))
+                })
+        }
         Condition::All(items) => items.iter().all(|c| matches(evaluation, c)),
         Condition::ResourceImprovementEvent { .. }
         | Condition::ExternalOnly(_)

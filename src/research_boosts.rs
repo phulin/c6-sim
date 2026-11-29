@@ -603,16 +603,10 @@ impl IndexedTriggers {
         }
     }
 
-    fn eligible(
-        &self,
-        player: &Player,
-        evaluation: &Evaluation<'_>,
-        selection: Option<TriggerSet>,
-    ) -> Vec<Boost> {
+    fn eligible(&self, player: &Player, evaluation: &Evaluation<'_>) -> Vec<Boost> {
         let mut boosts = Vec::new();
-        for (index, batch) in self.batches.iter().enumerate() {
-            let selected = selection.map_or(u128::MAX, |set| set.batch(index));
-            for trigger in batch.candidates(player, evaluation, selected) {
+        for batch in &self.batches {
+            for trigger in batch.candidates(player, evaluation, u128::MAX) {
                 let key = trigger.key;
                 if !key.kind().can_receive_boost(player, &key) {
                     continue;
@@ -693,23 +687,28 @@ impl<'a> TriggerPass<'a> {
         actor: PlayerId,
         selection: Option<TriggerSet>,
     ) -> Vec<Boost> {
-        let counts = selection.and_then(|_| standing_counts(game));
         let sources = PlotSources::FullPass(&self.improvements);
+        // The standing and pending bits already identify the rows to examine.
+        // Only a full baseline needs the catalog-wide input masks.
+        if let Some(selected) = selection {
+            let boosts = eligible_with_sources(
+                self.rules,
+                game,
+                actor,
+                standing_entries(game, selected),
+                sources,
+                standing_counts(game),
+            );
+            return grant_eligible(self.rules, game, actor, boosts);
+        }
         let boosts = match &self.automatic {
             TriggerEntries::Named(entries) => eligible_with_sources(
                 self.rules,
                 game,
                 actor,
-                entries
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .filter_map(|(index, entry)| {
-                        let selected = selection.is_none_or(|set| set.contains(index));
-                        selected.then_some(entry)
-                    }),
+                entries.iter().copied(),
                 sources,
-                counts,
+                None,
             ),
             TriggerEntries::Indexed {
                 triggers,
@@ -725,9 +724,8 @@ impl<'a> TriggerPass<'a> {
                     player,
                     sources,
                     Some(replacement_bases),
-                )
-                .with_standing_counts(counts);
-                triggers.eligible(player, &evaluation, selection)
+                );
+                triggers.eligible(player, &evaluation)
             }
         };
         grant_eligible(self.rules, game, actor, boosts)
