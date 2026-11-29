@@ -1382,10 +1382,14 @@ fn refresh(
             && passage_for_player.is_none()
             && entity_knowledge.for_player(id).is_some();
         let visible_counts = world_changes.and_then(|_| coverage.membership(id, visible));
+        let own_counts = world_changes.and_then(|_| cached_bases.as_ref()?.membership(id, visible));
         let sees = |plot: &PlotId| {
             visible_counts
-                .and_then(|counts| counts.get(plot.index()))
-                .map_or_else(|| visible.contains(plot), |&count| count != 0)
+                .and_then(|counts| counts.get(plot.index()).map(|&count| count != 0))
+                .or_else(|| {
+                    own_counts.and_then(|counts| counts.get(plot.index()).map(|&count| count != 0))
+                })
+                .unwrap_or_else(|| visible.contains(plot))
                 || passage_for_player.is_some() && journey_sight.contains(plot)
         };
         let dirty_observed = changed_entities

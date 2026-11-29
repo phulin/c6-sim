@@ -200,6 +200,15 @@ impl Bases {
             .map_or_else(Plots::default, |coverage| coverage.plots.clone())
     }
 
+    pub(super) fn membership(
+        &self,
+        owner: PlayerId,
+        visible: &BTreeSet<PlotId>,
+    ) -> Option<&[usize]> {
+        let coverage = self.owners.get(&owner)?;
+        std::ptr::eq(&*coverage.plots, visible).then_some(&coverage.counts)
+    }
+
     pub(super) fn stationary(
         &self,
         owners: &BTreeSet<PlayerId>,

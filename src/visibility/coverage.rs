@@ -21,8 +21,32 @@ pub(super) struct PlotChanges {
     pub(super) lost: BTreeSet<PlotId>,
 }
 
+impl PlotChanges {
+    fn between(previous: &Plots, next: &Plots) -> Self {
+        Self {
+            gained: next.difference(previous).copied().collect(),
+            lost: previous.difference(next).copied().collect(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
-pub(crate) struct SightCoverage(BTreeMap<PlayerId, ObserverCoverage>);
+pub(crate) struct SightCoverage(BTreeMap<PlayerId, Coverage>);
+
+#[derive(Debug)]
+enum Coverage {
+    Own(Plots),
+    Shared(Box<ObserverCoverage>),
+}
+
+impl Coverage {
+    fn visible(&self) -> &Plots {
+        match self {
+            Self::Own(plots) => plots,
+            Self::Shared(coverage) => &coverage.visible,
+        }
+    }
+}
 
 impl SightCoverage {
     pub(super) fn retain(&mut self, mut live: impl FnMut(PlayerId) -> bool) {
@@ -36,19 +60,21 @@ impl SightCoverage {
         previous: &Plots,
         sources: impl Iterator<Item = (Contributor, Plots)>,
     ) -> Plots {
-        self.publish_changes(actor, plot_count, previous, sources, |_, _| None)
+        self.publish_shared(actor, plot_count, previous, sources.collect(), |_, _| None)
             .0
     }
 
     pub(super) fn membership(&self, actor: PlayerId, visible: &BTreeSet<PlotId>) -> Option<&[u32]> {
-        let coverage = self.0.get(&actor)?;
+        let Coverage::Shared(coverage) = self.0.get(&actor)? else {
+            return None;
+        };
         std::ptr::eq(&*coverage.visible, visible).then_some(&coverage.counts)
     }
 
     pub(super) fn uses_visible(&self, actor: PlayerId, visible: &Plots) -> bool {
         self.0
             .get(&actor)
-            .is_some_and(|coverage| std::ptr::eq(&*coverage.visible, &**visible))
+            .is_some_and(|coverage| std::ptr::eq(&**coverage.visible(), &**visible))
     }
 
     pub(super) fn matches(
@@ -58,14 +84,18 @@ impl SightCoverage {
         sources: &[(Contributor, Plots)],
     ) -> bool {
         self.0.get(&actor).is_some_and(|coverage| {
-            std::ptr::eq(&*coverage.visible, &**previous)
-                && coverage.sources.len() == sources.len()
-                && sources.iter().all(|(source, plots)| {
-                    coverage
-                        .sources
-                        .get(source)
-                        .is_some_and(|old| std::ptr::eq(&**old, &**plots))
-                })
+            if !std::ptr::eq(&**coverage.visible(), &**previous) {
+                return false;
+            }
+            match coverage {
+                Coverage::Own(own) => matches!(sources, [(Contributor::Player(owner), plots)] if *owner == actor && std::ptr::eq(&**own, &**plots)),
+                Coverage::Shared(coverage) => {
+                    coverage.sources.len() == sources.len()
+                        && sources.iter().all(|(source, plots)| {
+                            coverage.sources.get(source).is_some_and(|old| std::ptr::eq(&**old, &**plots))
+                        })
+                }
+            }
         })
     }
 
@@ -75,20 +105,62 @@ impl SightCoverage {
         plot_count: usize,
         previous: &Plots,
         sources: impl Iterator<Item = (Contributor, Plots)>,
+        mut touched: impl FnMut(Contributor, &Plots) -> Option<&'a BTreeSet<PlotId>>,
+    ) -> (Plots, PlotChanges) {
+        let mut sources = sources.peekable();
+        let first = sources.next();
+        if let Some((Contributor::Player(owner), own)) = &first
+            && *owner == actor
+            && sources.peek().is_none()
+        {
+            let mut changes = PlotChanges::default();
+            if !std::ptr::eq(&**own, &**previous) {
+                if let Some(changed) = touched(Contributor::Player(actor), previous) {
+                    for &plot in changed {
+                        if own.contains(&plot) {
+                            changes.gained.insert(plot);
+                        } else {
+                            changes.lost.insert(plot);
+                        }
+                    }
+                } else {
+                    changes = PlotChanges::between(previous, own);
+                }
+            }
+            // Publish the owner's existing set so only its base coverage copies
+            // on the next movement. Shared coverage needs its own membership.
+            self.0.insert(actor, Coverage::Own(own.clone()));
+            return (own.clone(), changes);
+        }
+        self.publish_shared(
+            actor,
+            plot_count,
+            previous,
+            first.into_iter().chain(sources).collect(),
+            touched,
+        )
+    }
+
+    fn publish_shared<'a>(
+        &mut self,
+        actor: PlayerId,
+        plot_count: usize,
+        previous: &Plots,
+        next: Sources,
         touched: impl FnMut(Contributor, &Plots) -> Option<&'a BTreeSet<PlotId>>,
     ) -> (Plots, PlotChanges) {
-        let coverage = self
-            .0
-            .entry(actor)
-            .or_insert_with(|| ObserverCoverage::new(plot_count));
-        if coverage.counts.len() != plot_count {
-            *coverage = ObserverCoverage::new(plot_count);
+        let shared = || Coverage::Shared(Box::new(ObserverCoverage::new(plot_count)));
+        let entry = self.0.entry(actor).or_insert_with(shared);
+        if !matches!(entry, Coverage::Shared(coverage) if coverage.counts.len() == plot_count) {
+            *entry = shared();
         }
+        let Coverage::Shared(coverage) = entry else {
+            unreachable!("shared sight has its own coverage");
+        };
         let prior_matches = std::ptr::eq(&*coverage.visible, &**previous);
-        let mut changes = coverage.replace_sources(sources.collect(), touched);
+        let mut changes = coverage.replace_sources(next, touched);
         if !prior_matches {
-            changes.gained = coverage.visible.difference(previous).copied().collect();
-            changes.lost = previous.difference(&coverage.visible).copied().collect();
+            changes = PlotChanges::between(previous, &coverage.visible);
         }
         if changes.gained.is_empty() && changes.lost.is_empty() {
             coverage.visible = previous.clone();
@@ -201,6 +273,69 @@ impl ObserverCoverage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lone_owner_reuses_base_sight_and_its_delta_through_sharing_transitions() {
+        let mut coverage = SightCoverage::default();
+        let actor = PlayerId(0);
+        let owner = Contributor::Player(actor);
+        let partner = Contributor::Player(PlayerId(1));
+        let [lost, kept, gained, foreign] = [1, 2, 100, 101].map(PlotId);
+        let first: Plots = [lost, kept].into();
+        let second: Plots = [kept, gained].into();
+        let base_delta = BTreeSet::from([lost, gained]);
+        let other: Plots = [kept, foreign].into();
+        let (initial, _) = coverage.publish_changes(
+            actor,
+            10,
+            &Plots::default(),
+            [(owner, first.clone())].into_iter(),
+            |_, _| None,
+        );
+        assert!(std::ptr::eq(&*first, &*initial));
+        assert!(coverage.membership(actor, &initial).is_none());
+
+        let (moved, changes) = coverage.publish_changes(
+            actor,
+            10,
+            &initial,
+            [(owner, second.clone())].into_iter(),
+            |source, prior| {
+                assert_eq!(source, owner);
+                assert!(std::ptr::eq(&**prior, &*first));
+                Some(&base_delta)
+            },
+        );
+        assert!(std::ptr::eq(&*second, &*moved));
+        assert_eq!(changes.gained, BTreeSet::from([gained]));
+        assert_eq!(changes.lost, BTreeSet::from([lost]));
+
+        let (shared, changes) = coverage.publish_changes(
+            actor,
+            10,
+            &moved,
+            [(owner, second.clone()), (partner, other)].into_iter(),
+            |_, _| None,
+        );
+        assert_eq!(*shared, BTreeSet::from([kept, gained, foreign]));
+        assert_eq!(
+            coverage.membership(actor, &shared).unwrap()[kept.index()],
+            2
+        );
+        assert_eq!(changes.gained, BTreeSet::from([foreign]));
+        assert!(changes.lost.is_empty());
+
+        let (alone, changes) = coverage.publish_changes(
+            actor,
+            10,
+            &shared,
+            [(owner, second.clone())].into_iter(),
+            |_, _| None,
+        );
+        assert!(std::ptr::eq(&*second, &*alone));
+        assert!(changes.gained.is_empty());
+        assert_eq!(changes.lost, BTreeSet::from([foreign]));
+    }
 
     #[test]
     fn shared_sight_clears_a_plot_after_its_last_contributor_withdraws() {
