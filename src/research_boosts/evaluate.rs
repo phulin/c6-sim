@@ -93,9 +93,12 @@ struct UnpillagedImprovementCounts {
 
 struct OperatingBuildings {
     tallies: [u32; BuildingKind::ALL.len()],
+    present: u128,
     power_plant_districts: u32,
     university_plots: Vec<PlotId>,
 }
+
+const _: () = assert!(BuildingKind::ALL.len() <= u128::BITS as usize);
 
 struct OwnedUnit<'a> {
     kind: &'a UnitKind,
@@ -119,7 +122,6 @@ pub(super) enum PlotSources<'a> {
 /// bound only makes a condition a candidate for authoritative evaluation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RequiredInput {
-    History(Historical),
     Kills,
     Victims,
     Units(u32),
@@ -140,12 +142,12 @@ impl RequiredInput {
         match condition {
             Condition::AtLeast(_, 0) => None,
             Condition::AtLeast(metric, minimum) => Some(match metric {
-                M::Historical(event) => Self::History(*event),
                 M::Kills(_) => Self::Kills,
                 M::Victims(_) => Self::Victims,
                 M::Units(_) | M::ClassUnits(_) | M::LandCombatUnits | M::Corps | M::Armies => {
                     Self::Units(*minimum)
                 }
+                M::Historical(_) => return None,
                 M::Buildings(_)
                 | M::PowerPlants
                 | M::Districts(_)
@@ -239,17 +241,16 @@ impl<'a> Evaluation<'a> {
         }
     }
 
-    pub(super) fn recorded_events(&self) -> impl Iterator<Item = Historical> + '_ {
+    pub(super) fn recorded_events(&self) -> impl Iterator<Item = (Historical, u32)> + '_ {
         self.history
             .into_iter()
             .flat_map(|history| history.counters.iter())
-            .filter_map(|(&event, &count)| (count > 0).then_some(event))
+            .map(|(&event, &count)| (event, count))
     }
 
     pub(super) fn has_required_input(&self, input: RequiredInput) -> bool {
         use RequiredInput::*;
         match input {
-            History(_) => unreachable!("historical inputs are grouped by recorded event"),
             Kills => self
                 .history
                 .is_some_and(|history| !history.kills_by_unit.is_empty()),
@@ -301,9 +302,23 @@ impl<'a> Evaluation<'a> {
         self.operating_buildings().tallies[kind.index()]
     }
 
+    pub(super) fn operating_building_counts(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        let buildings = self.operating_buildings();
+        let mut present = buildings.present;
+        std::iter::from_fn(move || {
+            if present == 0 {
+                return None;
+            }
+            let index = present.trailing_zeros() as usize;
+            present &= present - 1;
+            Some((index, buildings.tallies[index]))
+        })
+    }
+
     fn operating_buildings(&self) -> &OperatingBuildings {
         self.buildings.get_or_init(|| {
             let mut tallies = [0; BuildingKind::ALL.len()];
+            let mut present = 0;
             let mut last_district = [usize::MAX; BuildingKind::ALL.len()];
             let mut power_plant_districts = 0;
             let mut university_plots = Vec::new();
@@ -316,6 +331,7 @@ impl<'a> Evaluation<'a> {
                     }
                     last_district[kind.index()] = index;
                     tallies[kind.index()] += 1;
+                    present |= 1 << kind.index();
                     match kind {
                         BuildingKind::CoalPowerPlant
                         | BuildingKind::OilPowerPlant
@@ -330,6 +346,7 @@ impl<'a> Evaluation<'a> {
             }
             OperatingBuildings {
                 tallies,
+                present,
                 power_plant_districts,
                 university_plots,
             }

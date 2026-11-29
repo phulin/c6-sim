@@ -1,6 +1,5 @@
 //! Typed, deterministic research triggers for the approximate Gathering Storm rules.
 
-use crate::model::UnitKind;
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 #[cfg(test)]
@@ -11,6 +10,7 @@ use crate::model::ImprovementKind;
 use crate::model::LeaderKind;
 #[cfg(test)]
 use crate::model::PlayerCivilization;
+use crate::model::UnitKind;
 use crate::research::{
     ResearchKey,
     membership::{CivicId, TechnologyId},
@@ -458,52 +458,98 @@ pub(crate) struct IndexedTriggers {
 struct TriggerBatch {
     entries: Vec<IndexedTrigger>,
     ungated: u128,
-    history_masks: Vec<u128>,
+    history_masks: Vec<Vec<(u32, u128)>>,
+    building_masks: Vec<Vec<(u32, u128)>>,
+    research_masks: Vec<(ResearchKey, u128)>,
     input_masks: Vec<(RequiredInput, u128)>,
 }
 
 struct IndexedTrigger {
     key: ResearchKey,
-    condition: IndexedCondition,
-}
-
-enum IndexedCondition {
-    Buildings(BuildingKind, u32),
-    Other(&'static Condition),
+    // Exact input masks already proved these entries' conditions.
+    remaining: Option<&'static Condition>,
 }
 
 impl TriggerBatch {
-    fn add(&mut self, trigger: IndexedTrigger, condition: &Condition) {
+    fn add(&mut self, entry: catalog::Automatic) {
         let bit = 1 << self.entries.len();
-        let input = RequiredInput::for_condition(condition);
-        self.entries.push(trigger);
-        match input {
-            Some(RequiredInput::History(event)) => {
-                let index = event as usize;
-                if self.history_masks.len() <= index {
-                    self.history_masks.resize(index + 1, 0);
-                }
-                self.history_masks[index] |= bit;
+        let remaining = match *entry.condition {
+            Condition::AtLeast(Metric::Historical(event), minimum) if minimum > 0 => {
+                Self::add_threshold(&mut self.history_masks, event as usize, minimum, bit);
+                None
             }
-            Some(input) => {
-                if let Some((_, mask)) = self.input_masks.iter_mut().find(|(key, _)| *key == input)
-                {
-                    *mask |= bit;
+            Condition::AtLeast(Metric::Buildings(kind), minimum) if minimum > 0 => {
+                Self::add_threshold(&mut self.building_masks, kind.index(), minimum, bit);
+                None
+            }
+            Condition::Technology(id) => {
+                Self::add_mask(&mut self.research_masks, id.into(), bit);
+                None
+            }
+            Condition::Civic(id) => {
+                Self::add_mask(&mut self.research_masks, id.into(), bit);
+                None
+            }
+            _ => {
+                if let Some(input) = RequiredInput::for_condition(entry.condition) {
+                    Self::add_mask(&mut self.input_masks, input, bit);
                 } else {
-                    self.input_masks.push((input, bit));
+                    self.ungated |= bit;
+                }
+                Some(entry.condition)
+            }
+        };
+        self.entries.push(IndexedTrigger {
+            key: entry.key,
+            remaining,
+        });
+    }
+
+    fn add_mask<K: PartialEq>(masks: &mut Vec<(K, u128)>, key: K, bit: u128) {
+        if let Some((_, mask)) = masks.iter_mut().find(|(existing, _)| *existing == key) {
+            *mask |= bit;
+        } else {
+            masks.push((key, bit));
+        }
+    }
+
+    fn add_threshold(masks: &mut Vec<Vec<(u32, u128)>>, index: usize, minimum: u32, bit: u128) {
+        if masks.len() <= index {
+            masks.resize_with(index + 1, Vec::new);
+        }
+        masks[index].push((minimum, bit));
+    }
+
+    fn reached_thresholds(masks: &[Vec<(u32, u128)>], index: usize, count: u32) -> u128 {
+        let mut reached = 0;
+        if let Some(thresholds) = masks.get(index) {
+            for &(minimum, bit) in thresholds {
+                if count >= minimum {
+                    reached |= bit;
                 }
             }
-            None => self.ungated |= bit,
         }
+        reached
     }
 
     fn candidates<'a>(
         &'a self,
+        player: &Player,
         evaluation: &Evaluation<'_>,
     ) -> impl Iterator<Item = &'a IndexedTrigger> + use<'a> {
         let mut input_mask = self.ungated;
-        for event in evaluation.recorded_events() {
-            if let Some(mask) = self.history_masks.get(event as usize) {
+        for (event, count) in evaluation.recorded_events() {
+            input_mask |= Self::reached_thresholds(&self.history_masks, event as usize, count);
+        }
+        if !self.building_masks.is_empty()
+            && evaluation.has_required_input(RequiredInput::DistrictSlots(1))
+        {
+            for (index, count) in evaluation.operating_building_counts() {
+                input_mask |= Self::reached_thresholds(&self.building_masks, index, count);
+            }
+        }
+        for &(key, mask) in &self.research_masks {
+            if key.kind().completed(player, &key) {
                 input_mask |= mask;
             }
         }
@@ -533,19 +579,7 @@ impl IndexedTriggers {
             if batch.entries.len() == u128::BITS as usize {
                 batches.push(std::mem::take(&mut batch));
             }
-            let condition = match entry.condition {
-                Condition::AtLeast(Metric::Buildings(key), minimum) => {
-                    IndexedCondition::Buildings(*key, *minimum)
-                }
-                condition => IndexedCondition::Other(condition),
-            };
-            batch.add(
-                IndexedTrigger {
-                    key: entry.key,
-                    condition,
-                },
-                entry.condition,
-            );
+            batch.add(entry);
         }
         if !batch.entries.is_empty() {
             batches.push(batch);
@@ -559,18 +593,15 @@ impl IndexedTriggers {
     fn eligible(&self, player: &Player, evaluation: &Evaluation<'_>) -> Vec<Boost> {
         let mut boosts = Vec::new();
         for batch in &self.batches {
-            for trigger in batch.candidates(evaluation) {
+            for trigger in batch.candidates(player, evaluation) {
                 let key = trigger.key;
                 if !key.kind().can_receive_boost(player, &key) {
                     continue;
                 }
-                let satisfied = match trigger.condition {
-                    IndexedCondition::Buildings(key, minimum) => {
-                        minimum == 0 || evaluation.operating_building_count(key) >= minimum
-                    }
-                    IndexedCondition::Other(condition) => evaluate::matches(evaluation, condition),
-                };
-                if satisfied {
+                if trigger
+                    .remaining
+                    .is_none_or(|condition| evaluate::matches(evaluation, condition))
+                {
                     boosts.push(Boost {
                         key,
                         civic: key.kind().is_civic(),
@@ -827,6 +858,95 @@ pub fn missing_references(rules: &Ruleset, condition: &Condition) -> Vec<String>
 mod tests {
     use super::*;
     use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn indexed_candidates_use_building_and_history_thresholds_and_research_prerequisites() {
+        use crate::model::{City, District};
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let mut district = District {
+            city,
+            ..District::default()
+        };
+        district.buildings.install(BuildingKind::Market);
+        let first = game.districts.insert(district.clone());
+        district.buildings.set_pillaged(BuildingKind::Market, true);
+        let second = game.districts.insert(district);
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .extend([first, second]);
+        for _ in 0..2 {
+            record(
+                &mut game,
+                actor,
+                Event::Occurred(Historical::BarbarianKills),
+            );
+        }
+
+        let keys = [
+            TechnologyId::BronzeWorking.into(),
+            TechnologyId::Stirrups.into(),
+            CivicId::Guilds.into(),
+        ];
+        let triggers = IndexedTriggers::new(&rules);
+        let candidates = |game: &Game| {
+            let player = game.players.get(actor).unwrap();
+            let evaluation = Evaluation::new(&rules, game, actor, player, PlotSources::Board, None);
+            triggers
+                .batches
+                .iter()
+                .flat_map(|batch| batch.candidates(player, &evaluation))
+                .map(|trigger| trigger.key)
+                .collect::<Vec<_>>()
+        };
+        let before = candidates(&game);
+        assert!(keys.iter().all(|key| !before.contains(key)));
+
+        game.districts
+            .get_mut(second)
+            .unwrap()
+            .buildings
+            .set_pillaged(BuildingKind::Market, false);
+        record(
+            &mut game,
+            actor,
+            Event::Occurred(Historical::BarbarianKills),
+        );
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert(CivicId::Feudalism);
+        let restored: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        for mut game in [game, restored] {
+            let after = candidates(&game);
+            assert_eq!(
+                after
+                    .into_iter()
+                    .filter(|key| keys.contains(key))
+                    .collect::<Vec<_>>(),
+                keys
+            );
+            let mut named = game.clone();
+            assert_eq!(
+                TriggerPass::indexed(&rules, &triggers).apply(&mut game, actor),
+                TriggerPass::new(&rules).apply(&mut named, actor)
+            );
+            assert_eq!(
+                serde_json::to_vec(&game).unwrap(),
+                serde_json::to_vec(&named).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn indexed_full_pass_preserves_installed_triggers_and_grant_order() {

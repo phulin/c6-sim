@@ -1,4 +1,3 @@
-use crate::model::UnitKind;
 use super::{
     Boost, Condition, Historical, Metric, catalog, eligible_with_sources, evaluate, grant_eligible,
 };
@@ -8,7 +7,7 @@ use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     engine::{GameEvent, Production},
     ids::{PlayerId, PlotId},
-    model::{Era, Game},
+    model::{BuildingKind, DistrictKind, Era, Game, UnitKind},
     rules::Ruleset,
 };
 use std::{
@@ -27,6 +26,7 @@ pub(crate) enum Source {
     Research(ResearchKey),
     Units,
     Buildings,
+    Building(BuildingKind),
     Districts,
     Improvements,
     Population,
@@ -38,9 +38,10 @@ pub(crate) enum Source {
     Alliance,
     Government,
     GreatPeople,
+    GreatPersonClass(crate::culture::Class),
     Parks,
     ThemedBuilding,
-    Appeal,
+    DistrictAppeal(DistrictKind),
     ForeignAirfield,
 }
 
@@ -48,12 +49,26 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
     use Metric as M;
     use Source as S;
     match condition {
+        Condition::AtLeast(M::Buildings(kind), _) => {
+            add(S::Buildings);
+            add(S::Building(*kind));
+        }
+        Condition::AtLeast(M::PowerPlants, _) => {
+            add(S::Buildings);
+            for kind in [
+                BuildingKind::CoalPowerPlant,
+                BuildingKind::OilPowerPlant,
+                BuildingKind::NuclearPowerPlant,
+            ] {
+                add(S::Building(kind));
+            }
+        }
         Condition::AtLeast(metric, _) => add(match metric {
             M::Historical(h) => S::Historical(*h),
             M::Kills(key) => S::Killer((*key).into()),
             M::Victims(key) => S::Victim((*key).into()),
             M::Units(_) | M::ClassUnits(_) | M::LandCombatUnits | M::Corps | M::Armies => S::Units,
-            M::Buildings(_) | M::PowerPlants => S::Buildings,
+            M::Buildings(_) | M::PowerPlants => unreachable!("handled by building arm"),
             M::Districts(_) | M::CompletedDistricts(_) | M::SpecialtyKinds | M::DistrictsTotal => {
                 S::Districts
             }
@@ -67,7 +82,8 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
             M::MetMajors | M::MetCityStates => S::Contacts,
             M::TradeRoutes | M::ForeignTradeRoutes => S::TradeRoutes,
             M::ReligionCities => S::ReligionCities,
-            M::GreatPeople | M::GreatPeopleClass(_) => S::GreatPeople,
+            M::GreatPeople => S::GreatPeople,
+            M::GreatPeopleClass(class) => S::GreatPersonClass(*class),
             M::Artifacts | M::Works => S::ThemedBuilding,
             M::Parks => S::Parks,
             M::GovernmentSlots | M::GovernmentTier | M::Policies => S::Government,
@@ -98,10 +114,11 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
         Condition::UniversityByMountain => {
             add(S::Districts);
             add(S::Buildings);
+            add(S::Building(BuildingKind::University));
         }
         Condition::BreathtakingNeighborhood => {
             add(S::Districts);
-            add(S::Appeal);
+            add(S::DistrictAppeal(DistrictKind::Neighborhood));
         }
         Condition::ForeignContinentAirfield => add(S::ForeignAirfield),
         Condition::ThemedBuilding => add(S::ThemedBuilding),
@@ -221,8 +238,10 @@ pub(crate) fn begin_full_pass(game: &mut Game) {
 pub(crate) fn mark(game: &mut Game, actor: PlayerId, source: Source) {
     if let Some(tracking) = &mut game.systems.research_boosts.tracking
         && !tracking.needs_full
-        && (matches!(source, Source::Killer(_) | Source::Victim(_))
-            || dependents().contains_key(&source))
+        && (matches!(
+            source,
+            Source::Killer(_) | Source::Victim(_) | Source::Building(_) | Source::DistrictAppeal(_)
+        ) || dependents().contains_key(&source))
     {
         tracking.dirty.entry(actor).or_default().insert(source);
     }
@@ -253,14 +272,13 @@ pub(crate) fn plot_changed(game: &mut Game, plot: PlotId) {
             .iter()
             .copied(),
     ) {
-        if let Some(owner) = game
+        if let Some((owner, kind)) = game
             .board
             .get(site)
             .and_then(|tile| game.districts.get(tile.district?))
-            .and_then(|district| game.cities.get(district.city))
-            .map(|city| city.owner)
+            .and_then(|district| Some((game.cities.get(district.city)?.owner, district.kind)))
         {
-            mark(game, owner, Source::Appeal);
+            mark(game, owner, Source::DistrictAppeal(kind));
         }
     }
 }
@@ -287,12 +305,14 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
         let source = match source {
             Source::Killer(key) => Source::Killer(evaluate::base(rules, key).into()),
             Source::Victim(key) => Source::Victim(evaluate::base(rules, key).into()),
+            Source::Building(kind) => Source::Building(evaluate::building_base(rules, kind)),
+            Source::DistrictAppeal(kind) => Source::DistrictAppeal(
+                crate::civilization::infrastructure::district_root(rules, kind).unwrap_or(kind),
+            ),
             source => source,
         };
         for entry in dependents().get(&source).into_iter().flatten() {
-            if entry.kind.definitions(rules).contains_key(&entry.key) {
-                candidates.insert((entry.kind.is_civic(), entry.key), *entry);
-            }
+            candidates.entry(entry.key).or_insert(*entry);
         }
     }
     let tracking = game
@@ -305,7 +325,9 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
         rules,
         game,
         actor,
-        candidates.into_values(),
+        candidates
+            .into_values()
+            .filter(|entry| entry.kind.definitions(rules).contains_key(&entry.key)),
         evaluate::PlotSources::Tracked(&tracking.improvements),
     );
     grant_eligible(rules, game, actor, eligible)
@@ -321,7 +343,10 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
         GameEvent::ResearchCompleted { actor, key, .. } => {
             mark(game, *actor, Source::Research(*key))
         }
-        GameEvent::GreatPersonRecruited { actor, .. } => mark(game, *actor, S::GreatPeople),
+        GameEvent::GreatPersonRecruited { actor, class, .. } => {
+            mark(game, *actor, S::GreatPeople);
+            mark(game, *actor, S::GreatPersonClass(*class));
+        }
         GameEvent::PantheonFounded { actor } => mark(game, *actor, S::Pantheon),
         GameEvent::ReligionFounded { actor, .. } => {
             mark(game, *actor, S::Religion);
@@ -354,8 +379,8 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
                 mark(game, *actor, S::Districts);
                 plot_changed(game, *plot);
             }
-            Production::Building(_) => {
-                mark(game, *actor, S::Buildings);
+            Production::Building(kind) => {
+                mark(game, *actor, S::Building(*kind));
                 mark(game, *actor, S::ThemedBuilding);
             }
             Production::Wonder { plot, .. } => plot_changed(game, *plot),
@@ -451,6 +476,84 @@ mod tests {
             .as_ref()?
             .improvements
             .get()
+    }
+
+    #[test]
+    fn tracked_building_completion_checks_the_replacement_family_in_catalog_order() {
+        use crate::engine::ProductionSource;
+
+        let (mut rules, mut game) = fixture();
+        let actor = game.active_player;
+        rules.unique_content.buildings.insert(
+            BuildingKind::Madrasa,
+            crate::civilization::UniqueBuilding {
+                constructible: true,
+                civilization: None,
+                leader: None,
+                replaces: Some(BuildingKind::Market),
+            },
+        );
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let mut district = District {
+            city,
+            ..District::default()
+        };
+        district.buildings.install(BuildingKind::Market);
+        let first = game.districts.insert(district);
+        let second = game.districts.insert(District {
+            city,
+            ..District::default()
+        });
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .extend([first, second]);
+        track(&mut game);
+        begin_full_pass(&mut game);
+
+        game.districts
+            .get_mut(second)
+            .unwrap()
+            .buildings
+            .install(BuildingKind::Madrasa);
+        assert_eq!(
+            dependents()[&Source::Building(BuildingKind::Market)]
+                .iter()
+                .map(|entry| entry.key)
+                .collect::<Vec<_>>(),
+            [CivicId::Guilds.into()]
+        );
+        on_event(
+            &mut game,
+            &GameEvent::ProductionCompleted {
+                actor,
+                city,
+                item: Production::Building(BuildingKind::Madrasa),
+                source: ProductionSource::Production,
+                plaza_legacy_resolved: false,
+            },
+        );
+        record(
+            &mut game,
+            actor,
+            Event::Occurred(Historical::NaturalWonderDiscovered),
+        );
+        let mut full = game.clone();
+        let actual = apply_dirty(&rules, &mut game, actor);
+        assert_eq!(actual, TriggerPass::new(&rules).apply(&mut full, actor));
+        assert_eq!(
+            actual.iter().map(|boost| boost.key).collect::<Vec<_>>(),
+            [TechnologyId::Astrology.into(), CivicId::Guilds.into()]
+        );
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
     }
 
     #[test]
