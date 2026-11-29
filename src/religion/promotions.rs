@@ -44,7 +44,12 @@ fn grants_martyr(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     })
 }
 pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
-    if grants_martyr(rules, game, actor) {
+    if grants_martyr(rules, game, actor)
+        && game
+            .units
+            .get(id)
+            .is_some_and(|u| !u.promotions.contains_id(PromotionId::Martyr))
+    {
         game.units
             .get_mut(id)
             .unwrap()
@@ -313,12 +318,24 @@ pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {
         .ids()
         .filter(|actor| grants_martyr(rules, game, *actor))
         .collect();
-    for (_, u) in game
-        .units
-        .iter_mut()
-        .filter(|(_, u)| u.kind == UnitKind::Apostle && owners.contains(&u.owner))
-    {
-        u.promotions.insert_id(PromotionId::Martyr);
+    if !owners.is_empty() {
+        let apostles: Vec<_> = game
+            .units
+            .iter()
+            .filter(|(_, u)| {
+                u.kind == UnitKind::Apostle
+                    && owners.contains(&u.owner)
+                    && !u.promotions.contains_id(PromotionId::Martyr)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in apostles {
+            game.units
+                .get_mut(id)
+                .unwrap()
+                .promotions
+                .insert_id(PromotionId::Martyr);
+        }
     }
 
     let empty: Vec<_> = game
@@ -363,5 +380,50 @@ fn claim_pilgrim_visit(u: &mut crate::model::Unit) {
 pub(super) fn visit_pilgrim_waypoint(game: &mut Game, id: UnitId, plot: crate::ids::PlotId) {
     if game.units.get(id).is_some_and(pilgrim_can_visit) && pilgrim_site(game, plot) {
         claim_pilgrim_visit(game.units.get_mut(id).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        model::{City, Unit, WonderKind},
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn pilgrim_refresh_records_only_new_martyr_promotions() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        let apostle = game.units.insert(Unit {
+            owner: actor,
+            kind: UnitKind::Apostle.into(),
+            ..Unit::default()
+        });
+        let start_count = game.units.len();
+        assert!(start_count > 1);
+        game.units.take_changes();
+
+        refresh_pilgrims(&rules, &mut game);
+        assert_eq!(game.units.take_changes(), Some(vec![]));
+
+        game.world.wonders.insert(WonderKind::MontStMichel, city);
+        refresh_pilgrims(&rules, &mut game);
+        assert_eq!(game.units.take_changes(), Some(vec![apostle]));
+        assert!(
+            game.units
+                .get(apostle)
+                .unwrap()
+                .promotions
+                .contains_id(PromotionId::Martyr)
+        );
+
+        refresh_pilgrims(&rules, &mut game);
+        assert_eq!(game.units.take_changes(), Some(vec![]));
     }
 }

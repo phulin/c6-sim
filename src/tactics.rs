@@ -1088,12 +1088,29 @@ pub fn cleanup(game: &mut Game) {
         .retain(|id| game.cities.contains(*id));
 }
 pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    for (_, d) in game.districts.iter_mut() {
-        if game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-            && let Some(f) = &mut d.fortification
-        {
-            f.shots_used = 0;
-        }
+    let fired: Vec<_> = game
+        .districts
+        .iter()
+        .filter(|(_, district)| {
+            district
+                .fortification
+                .as_ref()
+                .is_some_and(|f| f.shots_used != 0)
+                && game
+                    .cities
+                    .get(district.city)
+                    .is_some_and(|city| city.owner == actor)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in fired {
+        game.districts
+            .get_mut(id)
+            .unwrap()
+            .fortification
+            .as_mut()
+            .unwrap()
+            .shots_used = 0;
     }
     game.systems
         .tactics
@@ -1988,6 +2005,51 @@ mod stock_capture_formation_tests {
 
     const ACTOR: PlayerId = PlayerId(0);
     const ENEMY: PlayerId = PlayerId(1);
+
+    #[test]
+    fn activation_records_only_districts_that_fired_for_the_actor() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut add_city = |owner| {
+            game.cities.insert(crate::model::City {
+                owner,
+                ..Default::default()
+            })
+        };
+        let home = add_city(ACTOR);
+        let away = add_city(ENEMY);
+        let mut add_district = |city, shots_used| {
+            game.districts.insert(crate::model::District {
+                city,
+                fortification: Some(crate::fortifications::DistrictFortification {
+                    shots_used,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        };
+        let fired = add_district(home, 1);
+        add_district(home, 0);
+        let foreign = add_district(away, 1);
+        game.districts.take_changes();
+
+        on_player_turn(&rules, &mut game, ACTOR);
+        assert_eq!(game.districts.take_changes(), Some(vec![fired]));
+        let shots = |id| {
+            game.districts
+                .get(id)
+                .unwrap()
+                .fortification
+                .as_ref()
+                .unwrap()
+                .shots_used
+        };
+        assert_eq!(shots(fired), 0);
+        assert_eq!(shots(foreign), 1);
+
+        on_player_turn(&rules, &mut game, ACTOR);
+        assert_eq!(game.districts.take_changes(), Some(vec![]));
+    }
 
     fn add_unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitId {
         crate::lifecycle::insert_unit(

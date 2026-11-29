@@ -292,19 +292,29 @@ pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) ->
     let power = owner_cities(game, actor)
         .map(|(id, c)| (id, c.power.without_temporary(fully_powered_by_project(c))))
         .collect();
-    let (_, dispatch) = plan_dispatch(rules, game, actor, power);
-    // Clearing old fuel credit leaves Power eligibility at its last update.
-    // A positive delivery recalculates it.
-    for (_, city) in game.cities.iter_mut().filter(|(_, c)| c.owner == actor) {
-        city.power.temporary = 0;
-    }
-    for generation in &dispatch.generation {
-        for (&city, &power) in &generation.deliveries {
-            let city = game.cities.get_mut(city).unwrap();
-            city.power.temporary += power;
-            city.power.terrestrial_lasers_powered =
-                terrestrial_laser_power(rules, city, city.power);
-        }
+    let (supplied, dispatch) = plan_dispatch(rules, game, actor, power);
+    let updates: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, city)| city.owner == actor)
+        .filter_map(|(id, city)| {
+            let mut power = city.power;
+            power.temporary = supplied.get(&id).map_or(0, |load| {
+                load.supplied
+                    - power
+                        .without_temporary(fully_powered_by_project(city))
+                        .supplied
+            });
+            // Clearing old fuel credit leaves Power eligibility at its last update.
+            // A positive delivery recalculates it.
+            if power.temporary > 0 {
+                power.terrestrial_lasers_powered = terrestrial_laser_power(rules, city, power);
+            }
+            (power != city.power).then_some((id, power))
+        })
+        .collect();
+    for (id, power) in updates {
+        game.cities.get_mut(id).unwrap().power = power;
     }
     for (resource, amount) in fuel_spent(&dispatch) {
         let player = game.players.get_mut(actor).expect("dispatch owner exists");
@@ -1139,4 +1149,45 @@ pub fn renewable_power_tourism(rules: &Ruleset, game: &Game, city: CityId) -> u3
 /// Potential generation from the city's current Free Power sources.
 pub fn renewable_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     renewable_generation(rules, game, city).total()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn fuel_settlement_records_only_changed_power() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let other = game.players.ids().find(|&p| p != actor).unwrap();
+        let mut add_city = |owner, temporary| {
+            let city = game.cities.insert(City {
+                owner,
+                power: CityPower {
+                    temporary,
+                    terrestrial_lasers_powered: Some(true),
+                    ..CityPower::default()
+                },
+                ..City::default()
+            });
+            game.players.get_mut(owner).unwrap().cities.push(city);
+            city
+        };
+        let expired = add_city(actor, 3);
+        add_city(actor, 0);
+        let foreign = add_city(other, 3);
+        game.cities.take_changes();
+
+        assert_eq!(settle_power(&rules, &mut game, actor), None);
+        assert_eq!(game.cities.take_changes(), Some(vec![expired]));
+        let power = game.cities.get(expired).unwrap().power;
+        assert_eq!(power.temporary, 0);
+        assert_eq!(power.terrestrial_lasers_powered, Some(true));
+        assert_eq!(game.cities.get(foreign).unwrap().power.temporary, 3);
+
+        assert_eq!(settle_power(&rules, &mut game, actor), None);
+        assert_eq!(game.cities.take_changes(), Some(vec![]));
+    }
 }
