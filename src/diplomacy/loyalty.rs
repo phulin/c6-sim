@@ -234,7 +234,9 @@ fn loyalty_breakdown_with_facts(
     // Preserve the whole-point founder display; the offset makes the total exact.
     let whole_grievances = (grievances - LOYALTY_SCALE / 2) / LOYALTY_SCALE;
     let governor = p.governors.iter().find(|g| g.city == Some(city));
-    let garrison = city_condition(rules, game, city, &CityCondition::Garrison);
+    let garrison = c
+        .occupied
+        .then(|| city_condition(rules, game, city, &CityCondition::Garrison));
     let mut out = LoyaltyBreakdown {
         population: population / LOYALTY_SCALE,
         population_fraction: population % LOYALTY_SCALE,
@@ -266,7 +268,7 @@ fn loyalty_breakdown_with_facts(
             HappinessLevel::Unhappy | HappinessLevel::Unrest | HappinessLevel::Revolt => -6,
         },
         starvation: if economy.starving { -4 } else { 0 },
-        occupation: if c.occupied && !garrison { -5 } else { 0 },
+        occupation: if garrison == Some(false) { -5 } else { 0 },
         founder_grievances: whole_grievances,
         founder_grievances_fraction: grievances - whole_grievances * LOYALTY_SCALE,
         monument: i32::from(c.districts.iter().any(|&id| {
@@ -307,7 +309,7 @@ fn loyalty_breakdown_with_facts(
         game,
         city,
         CityPolicyLoyaltyFacts {
-            garrison: Some(garrison),
+            garrison,
             assigned_governor: governor.is_some(),
         },
         |adjustments| adjustments.add.loyalty != 0,
@@ -1088,6 +1090,46 @@ mod tests {
 
     fn capture_result(rules: &Ruleset, game: &Game, target: CityId) -> i32 {
         hypothetical_capture_loyalty_q8(rules, game, ATTACKER, target).unwrap()
+    }
+
+    #[test]
+    fn loyalty_garrisons_follow_live_residents_and_preserve_domain_rules() {
+        use crate::{
+            model::{CivilizationKind, GovernmentKind, PlayerCivilization, PolicyKind, UnitKind},
+            research::membership::CivicId,
+        };
+
+        let (rules, mut game) = capture_fixture();
+        game.units = Default::default();
+        let owner = game.players.get_mut(DEFENDER).unwrap();
+        owner.civilization = Some(PlayerCivilization::Major(CivilizationKind::Zulu));
+        owner.leader = Some(LeaderKind::Shaka);
+        owner.government = Some(GovernmentKind::Chiefdom);
+        owner.civics.insert(CivicId::EarlyEmpire);
+        owner.policies.insert(PolicyKind::Limitanei);
+        let target = city(&mut game, DEFENDER, CENTER, 1);
+        game.cities.get_mut(target).unwrap().occupied = true;
+        let unit = game.units.insert(Unit {
+            owner: DEFENDER,
+            plot: PlotId(CENTER.0 + 1),
+            kind: UnitKind::Galley,
+            ..Default::default()
+        });
+        let source_effects = |game: &Game| {
+            let out = loyalty_breakdown(&rules, game, target);
+            (out.occupation, out.civilization, out.policy)
+        };
+
+        assert_eq!(source_effects(&game), (-5, 0, 0));
+        game.units.get_mut(unit).unwrap().plot = CENTER;
+        assert_eq!(source_effects(&game), (-5, 3, 0));
+        game.units.get_mut(unit).unwrap().kind = UnitKind::Warrior;
+        assert_eq!(source_effects(&game), (0, 3, 2));
+        game.units.get_mut(unit).unwrap().owner = RIVAL;
+        assert_eq!(source_effects(&game), (-5, 0, 0));
+        game.cities.get_mut(target).unwrap().occupied = false;
+        game.units.get_mut(unit).unwrap().owner = DEFENDER;
+        assert_eq!(source_effects(&game), (0, 3, 2));
     }
 
     #[test]

@@ -73,9 +73,8 @@ pub fn city_condition(
         CityCondition::SpecialtyDistricts(n) => specialty_district_count(rules, game, city) >= *n,
         CityCondition::PopulationAtLeast(n) => c.population >= *n,
         CityCondition::PopulationAtMost(n) => c.population <= *n,
-        CityCondition::Garrison => game.units.iter().any(|(_, u)| {
+        CityCondition::Garrison => game.units.units_at(c.plot).any(|(_, u)| {
             u.owner == c.owner
-                && u.plot == c.plot
                 && rules
                     .units
                     .get(u.kind)

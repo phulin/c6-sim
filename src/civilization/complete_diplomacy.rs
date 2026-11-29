@@ -178,13 +178,18 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
             })
             .count() as i32;
     }
-    let garrison = g.units.iter().any(|(_, u)| {
-        u.owner == c.owner && u.plot == c.plot && r.units.get(u.kind).is_some_and(|d| d.melee > 0)
-    });
-    if has(r, p, Trait::Isibongo) && garrison {
-        n += if g.units.iter().any(|(id, u)| {
-            u.owner == c.owner && u.plot == c.plot && crate::tactics::formation(g, id) > 1
-        }) {
+    let isibongo = has(r, p, Trait::Isibongo);
+    let fall_babylon = c.occupied && has(r, p, Trait::FallBabylon);
+    let garrison = (isibongo || fall_babylon)
+        && g.units
+            .units_at(c.plot)
+            .any(|(_, u)| u.owner == c.owner && r.units.get(u.kind).is_some_and(|d| d.melee > 0));
+    if isibongo && garrison {
+        n += if g
+            .units
+            .units_at(c.plot)
+            .any(|(id, u)| u.owner == c.owner && crate::tactics::formation(g, id) > 1)
+        {
             5
         } else {
             3
@@ -193,7 +198,7 @@ pub fn loyalty(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     if has(r, p, Trait::Toqui) && p.governors.iter().any(|gov| gov.city == Some(id)) {
         n += 4;
     }
-    if has(r, p, Trait::FallBabylon) && c.occupied && garrison {
+    if fall_babylon && garrison {
         n += 5;
     }
     if has(r, p, Trait::RadioOranje) {
