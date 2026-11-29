@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::ResourceKind;
 use crate::{
-    civilization::improvement_available,
+    civilization::{ImprovementAccess, improvement_available},
     model::{ImprovementKind, Player, Plot},
     rules::{
         ImprovementDef, WorkTarget, WorkerCapabilities, compiled_construction::ConstructionCatalog,
@@ -283,14 +283,13 @@ impl ImprovementSite<'_> {
         rules: &Ruleset,
         kind: ImprovementKind,
         definition: &ImprovementDef,
+        owner_eligible: bool,
         has_resource: impl FnOnce(ResourceKind) -> bool,
     ) -> Result<(), &'static str> {
         let improvement = kind;
         let tile = self.tile;
         let resource = self.resource;
-        if !improvement_available(rules, self.player, improvement)
-            || !requirements(self.player, &definition.requirements, has_resource)
-        {
+        if !owner_eligible || !requirements(self.player, &definition.requirements, has_resource) {
             return Err("improvement unavailable or prerequisites missing");
         }
         if tile.improvement.is_some() {
@@ -379,7 +378,13 @@ pub(crate) fn assess_improvement_site(
         resource: revealed_resource(rules, game, actor, tile),
         target,
     }
-    .assess(rules, kind, definition, |key| stored_resource(player, key))
+    .assess(
+        rules,
+        kind,
+        definition,
+        improvement_available(rules, player, kind),
+        |key| stored_resource(player, key),
+    )
 }
 
 /// Value a future clear without changing the execution technology gate.
@@ -407,13 +412,13 @@ pub(crate) fn forecast_feature_harvest(
     })
 }
 
-fn assess_core<'a>(
+fn assess_core(
     rules: &Ruleset,
     input: Input<'_>,
     builder: UnitId,
     work: Work,
     has_resource: impl FnOnce(ResourceKind) -> bool,
-    resolve_improvement: impl FnOnce(ImprovementKind) -> Option<&'a ImprovementDef>,
+    eligible_definition: Option<&ImprovementDef>,
     catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Result<Plan, &'static str> {
     let Input {
@@ -450,7 +455,9 @@ fn assess_core<'a>(
                 return Err("inconsistent worker target");
             }
             let kind = improvement;
-            let d = resolve_improvement(kind).ok_or("unknown improvement")?;
+            let d = eligible_definition
+                .or_else(|| rules.improvements.get(kind))
+                .ok_or("unknown improvement")?;
             let actor_def = rules.units.get(u.kind).ok_or("unknown worker definition")?;
             if !actor_def.can_improve {
                 return Err("unit cannot construct ordinary improvements");
@@ -471,7 +478,13 @@ fn assess_core<'a>(
                 resource,
                 target,
             }
-            .assess(rules, kind, d, has_resource)?;
+            .assess(
+                rules,
+                kind,
+                d,
+                eligible_definition.is_some() || improvement_available(rules, player, kind),
+                has_resource,
+            )?;
             Ok(Plan::Construct {
                 unit: builder,
                 plot,
@@ -623,7 +636,7 @@ pub(super) fn prepare(
         id,
         work,
         |key| stored_resource(player, key),
-        |kind| rules.improvements.get(kind),
+        None,
         catalog,
     )
     .map_err(str::to_owned)
@@ -747,7 +760,7 @@ impl<'a> Orders<'a> {
         builder: UnitId,
         site: Input<'a>,
         work: Work,
-        candidate: Option<&'a ImprovementDef>,
+        eligible_definition: Option<&'a ImprovementDef>,
     ) -> bool {
         assess_core(
             self.rules,
@@ -755,7 +768,7 @@ impl<'a> Orders<'a> {
             builder,
             work,
             |key| self.has_resource(key),
-            |kind| candidate.or_else(|| self.rules.improvements.get(kind)),
+            eligible_definition,
             self.catalog.as_ref(),
         )
         .is_ok()
@@ -788,7 +801,8 @@ impl<'a> Orders<'a> {
         out: &mut Vec<Command>,
     ) {
         let adjacent = OnceCell::new();
-        for (improvement, def) in self.rules.improvements.iter() {
+        let access = ImprovementAccess::new(self.rules, self.player);
+        for (improvement, def) in access.sources(self.rules) {
             let nearby = if def.work_target == WorkTarget::AdjacentOrUnderUnit {
                 adjacent
                     .get_or_init(|| {
@@ -942,5 +956,150 @@ pub(crate) fn environment_placement(tile: &Plot, kind: ImprovementKind) -> bool 
         ImprovementKind::WindFarm => tile.hills && !crate::query::is_water(tile),
         ImprovementKind::OffshoreWindFarm => tile.terrain == crate::model::Terrain::Coast,
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        MovementPoints,
+        civilization::UniqueImprovement,
+        model::{CivilizationKind, LeaderKind, PlayerCivilization, Terrain},
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn improvement_sources_preserve_replacement_priority_and_worker_order() {
+        use ImprovementKind::{Camp, Farm, Mine, Pasture};
+
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let (under, next) = game
+            .board
+            .ids()
+            .filter(|&plot| unrestricted(&game, plot))
+            .find_map(|plot| {
+                let next = game
+                    .board
+                    .neighbors(plot)
+                    .into_iter()
+                    .find(|&id| unrestricted(&game, id))?;
+                Some((plot, next))
+            })
+            .unwrap();
+        let builder = game.units.insert(Unit {
+            owner: actor,
+            kind: UnitKind::Builder,
+            plot: under,
+            hp: 100,
+            movement: MovementPoints::ONE,
+            charges: 1,
+            ..Unit::default()
+        });
+        let player = game.players.get_mut(actor).unwrap();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Germany));
+        player.leader = Some(LeaderKind::LudwigIi);
+        player.known_plots.clear();
+        for plot in [under, next] {
+            let site = Plot {
+                owner: Some(actor),
+                terrain: Terrain::Grassland,
+                ..Plot::default()
+            };
+            *game.board.get_mut(plot).unwrap() = site.clone();
+            player.known_plots.insert(plot, site);
+            player.visible.insert(plot);
+        }
+        let adjacent = ImprovementDef {
+            work_target: WorkTarget::AdjacentOrUnderUnit,
+            ..ImprovementDef::default()
+        };
+        rules.improvements = [
+            (Farm, adjacent.clone()),
+            (Mine, ImprovementDef::default()),
+            (Pasture, adjacent.clone()),
+        ]
+        .into_iter()
+        .collect();
+        let replacement = UniqueImprovement {
+            constructible: true,
+            replaces: Some(Farm),
+            ..UniqueImprovement::default()
+        };
+        rules.unique_content.improvements = [
+            (Farm, replacement.clone()),
+            (Mine, replacement.clone()),
+            (
+                Camp,
+                UniqueImprovement {
+                    civilization: player.major_civilization(),
+                    leader: player.leader,
+                    ..replacement
+                },
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let improve = |improvement, plot| Command::ImproveTile {
+            builder,
+            plot,
+            improvement,
+        };
+        let check = |rules: &Ruleset, game: &Game, farm, camp| {
+            let orders = Orders::new(rules, game, actor, game.players.get(actor).unwrap(), None);
+            let expected = [(Farm, under), (Farm, next)]
+                .into_iter()
+                .filter(|_| farm)
+                .chain([(Mine, under), (Pasture, under), (Pasture, next)])
+                .map(|(kind, plot)| improve(kind, plot))
+                .collect::<Vec<_>>();
+            assert_eq!(orders.options(builder), expected);
+            for (kind, plot) in [(Camp, under), (Farm, next), (Mine, next), (Pasture, next)] {
+                let command = improve(kind, plot);
+                let allowed = expected.contains(&command);
+                assert_eq!(orders.allows(builder, &command), allowed);
+                let prepared = prepare(rules, game, actor, &command, None);
+                assert_eq!(prepared.is_ok(), allowed);
+                if kind == Camp {
+                    assert_eq!(prepared.err().as_deref(), Some(camp));
+                }
+            }
+        };
+
+        check(&rules, &game, false, "unknown improvement");
+        rules.improvements.insert(Camp, adjacent);
+        rules
+            .unique_content
+            .improvements
+            .get_mut(Camp)
+            .unwrap()
+            .constructible = false;
+        check(
+            &rules,
+            &game,
+            false,
+            "improvement unavailable or prerequisites missing",
+        );
+
+        // Either ownership mismatch skips Camp. Farm's declaration then wins
+        // its own replacement priority ahead of Mine.
+        game.players.get_mut(actor).unwrap().leader = Some(LeaderKind::FrederickBarbarossa);
+        check(
+            &rules,
+            &game,
+            true,
+            "improvement unavailable or prerequisites missing",
+        );
+        let player = game.players.get_mut(actor).unwrap();
+        player.leader = Some(LeaderKind::LudwigIi);
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::France));
+        check(
+            &rules,
+            &game,
+            true,
+            "improvement unavailable or prerequisites missing",
+        );
     }
 }

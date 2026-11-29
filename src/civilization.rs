@@ -1,8 +1,8 @@
 //! Public-documentation-based identity and bounded abilities, not exact game parity.
 //! Registered identities explicitly list abilities this simulation does not implement.
-use crate::model::ResourceKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
+use crate::model::ResourceKind;
 use crate::{
     model::{BuildingKind, Feature, Player, Plot, Production, Terrain, UnitKind},
     modifier::Modifier,
@@ -409,18 +409,66 @@ pub fn is_building(rules: &Ruleset, actual: BuildingKind, base: BuildingKind) ->
 
 /// Whether this player can construct the improvement under its ownership and replacement rules.
 pub fn improvement_available(rules: &Ruleset, player: &Player, kind: ImprovementKind) -> bool {
-    let uniques = &rules.unique_content.improvements;
-    if uniques
-        .get(kind)
-        .is_some_and(|unique| !unique.constructible || !owns_improvement(player, unique))
-    {
-        return false;
+    ImprovementAccess::resolve(rules, player, ImprovementAccess::bit(kind)).allows(kind)
+}
+
+/// Owner eligibility for the improvement definitions in one ruleset.
+pub(crate) struct ImprovementAccess(u64);
+
+impl ImprovementAccess {
+    const ALL: u64 = u64::MAX >> (u64::BITS as usize - ImprovementKind::ALL.len());
+
+    fn bit(kind: ImprovementKind) -> u64 {
+        1 << kind.index()
     }
 
-    uniques
-        .iter()
-        .find(|(_, unique)| unique.replaces == Some(kind) && owns_improvement(player, unique))
-        .is_none_or(|(replacement, _)| replacement == kind)
+    pub(crate) fn new(rules: &Ruleset, player: &Player) -> Self {
+        Self::resolve(rules, player, Self::ALL)
+    }
+
+    fn resolve(rules: &Ruleset, player: &Player, requested: u64) -> Self {
+        let mut allowed = requested;
+        let mut unreplaced = requested;
+        for (kind, unique) in rules.unique_content.improvements.iter() {
+            let own_kind = Self::bit(kind);
+            let replaces = unique.replaces.map_or(0, Self::bit) & unreplaced;
+            if (own_kind | replaces) & allowed == 0 {
+                continue;
+            }
+            if owns_improvement(player, unique) {
+                // The first owned declaration wins in catalog order, even if
+                // its improvement is unconstructible or has no definition.
+                unreplaced &= !replaces;
+                allowed &= !(replaces & !own_kind);
+            } else {
+                allowed &= !own_kind;
+            }
+            if !unique.constructible {
+                allowed &= !own_kind;
+            }
+        }
+        Self(allowed)
+    }
+
+    fn allows(&self, kind: ImprovementKind) -> bool {
+        self.0 & Self::bit(kind) != 0
+    }
+
+    pub(crate) fn sources(
+        self,
+        rules: &Ruleset,
+    ) -> impl Iterator<Item = (ImprovementKind, &crate::rules::ImprovementDef)> {
+        let mut kinds = self.0;
+        std::iter::from_fn(move || {
+            if kinds == 0 {
+                return None;
+            }
+            let index = kinds.trailing_zeros() as usize;
+            kinds &= kinds - 1;
+            Some(ImprovementKind::ALL[index])
+        })
+        .filter_map(|kind| Some((kind, rules.improvements.get(kind)?)))
+    }
 }
 
 /// The district this player builds in place of `base`.
