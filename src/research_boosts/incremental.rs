@@ -26,7 +26,6 @@ pub(crate) enum Source {
     WonderEra(Era),
     Research(ResearchKey),
     Units,
-    Buildings,
     Building(BuildingKind),
     Districts,
     Improvements,
@@ -58,6 +57,7 @@ impl Source {
                 | Self::Killer(_)
                 | Self::Victim(_)
                 | Self::Research(_)
+                | Self::Building(_)
                 | Self::MetMajor
                 | Self::MetCityState
                 | Self::TradeRoutes
@@ -75,16 +75,10 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) -> bool {
     use Source as S;
     match condition {
         Condition::AtLeast(M::Buildings(kind), _) => {
-            add(S::Buildings);
             add(S::Building(*kind));
         }
         Condition::AtLeast(M::PowerPlants, _) => {
-            add(S::Buildings);
-            for kind in [
-                BuildingKind::CoalPowerPlant,
-                BuildingKind::OilPowerPlant,
-                BuildingKind::NuclearPowerPlant,
-            ] {
+            for kind in evaluate::POWER_PLANT_KINDS {
                 add(S::Building(kind));
             }
         }
@@ -141,7 +135,6 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) -> bool {
         Condition::CompletedSpecialtyDistrict => add(S::Districts),
         Condition::UniversityByMountain => {
             add(S::Districts);
-            add(S::Buildings);
             add(S::Building(BuildingKind::University));
         }
         Condition::BreathtakingNeighborhood => {
@@ -221,6 +214,7 @@ struct Listeners {
     entries: Vec<catalog::Automatic>,
     by_source: BTreeMap<Source, TriggerSet>,
     standing: TriggerSet,
+    building_families: evaluate::BuildingFamilies,
 }
 
 impl Listeners {
@@ -242,6 +236,7 @@ impl Listeners {
         // Compile replacement identities into the notification lookup. The
         // condition still uses the same replacement semantics as the oracle.
         let canonical = by_source.clone();
+        let building_families = evaluate::BuildingFamilies::new(rules);
         let aliases = UnitKind::ALL
             .iter()
             .copied()
@@ -252,12 +247,11 @@ impl Listeners {
                     (Source::Victim(unit), Source::Victim(base)),
                 ]
             })
-            .chain(BuildingKind::ALL.iter().copied().map(|kind| {
-                (
-                    Source::Building(kind),
-                    Source::Building(evaluate::building_base(rules, kind)),
-                )
-            }))
+            .chain(
+                building_families
+                    .aliases()
+                    .map(|(actual, root)| (Source::Building(actual), Source::Building(root))),
+            )
             .chain(DistrictKind::ALL.iter().copied().map(|kind| {
                 let base =
                     crate::civilization::infrastructure::district_root(rules, kind).unwrap_or(kind);
@@ -275,6 +269,7 @@ impl Listeners {
             entries,
             by_source,
             standing,
+            building_families,
         }
     }
 }
@@ -469,11 +464,32 @@ pub(crate) fn park_city_owner_changed(
 }
 
 pub(crate) fn track(game: &mut Game) {
+    game.stop_operating_building_tracking();
     game.systems.research_boosts.tracking = Some(TrackedInputs::default());
 }
 
 pub(crate) fn untrack(game: &mut Game) {
+    game.stop_operating_building_tracking();
     game.systems.research_boosts.tracking = None;
+}
+
+pub(crate) fn reconcile_buildings(game: &mut Game) {
+    if game.systems.research_boosts.tracking.is_some() {
+        for (owner, kind) in crate::model::bookkeeping::OperatingBuildingDistricts::refresh(game) {
+            mark(game, owner, Source::Building(kind));
+        }
+    }
+}
+
+pub(super) fn building_families(game: &Game) -> Option<&evaluate::BuildingFamilies> {
+    let listeners = game
+        .systems
+        .research_boosts
+        .tracking
+        .as_ref()?
+        .listeners
+        .as_ref()?;
+    Some(&listeners.building_families)
 }
 
 pub(crate) fn require_standing_pass(game: &mut Game) {
@@ -500,6 +516,9 @@ pub(crate) fn begin_standing_pass(rules: &Ruleset, game: &mut Game) -> bool {
     tracking.needs_standing_pass = false;
     if tracking.listeners.is_some() {
         return false;
+    }
+    if game.operating_building_districts().is_none() {
+        reconcile_buildings(game);
     }
     let counts = StandingCounts::new(game);
     let tracking = game.systems.research_boosts.tracking.as_mut().unwrap();
@@ -652,11 +671,10 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
         }
         GameEvent::CityFounded { actor, .. } => {
             mark(game, *actor, S::Population);
-            mark(game, *actor, S::Buildings);
             mark(game, *actor, S::Districts);
         }
         GameEvent::CityCaptured { actor, .. } | GameEvent::CityLiberated { actor, .. } => {
-            for source in [S::Population, S::Buildings, S::Districts, S::ThemedBuilding] {
+            for source in [S::Population, S::Districts, S::ThemedBuilding] {
                 mark(game, *actor, source);
             }
         }
@@ -666,10 +684,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
                 mark(game, *actor, S::Districts);
                 plot_changed(game, *plot);
             }
-            Production::Building(kind) => {
-                mark(game, *actor, S::Building(*kind));
-                mark(game, *actor, S::ThemedBuilding);
-            }
+            Production::Building(_) => mark(game, *actor, S::ThemedBuilding),
             Production::Wonder { plot, .. } => plot_changed(game, *plot),
             // System projects and repairs have multiple possible effects.
             Production::Project(_) | Production::Repair(_) => require_standing_pass(game),
@@ -727,7 +742,11 @@ mod tests {
             .map(|index| listeners.entries[index].key)
             .collect();
         assert_eq!(listeners.entries.len(), 62);
-        assert_eq!(standing_keys.len(), 27);
+        assert_eq!(standing_keys.len(), 6, "{standing_keys:?}");
+        assert!(listeners.entries.iter().enumerate().all(|(index, entry)| {
+            !matches!(entry.condition, Condition::AtLeast(Metric::Buildings(_), _))
+                || !listeners.standing.contains(index)
+        }));
 
         for (source, keys) in [
             (Source::Pantheon, vec![CivicId::Mysticism.into()]),
@@ -1206,6 +1225,7 @@ mod tests {
                 plaza_legacy_resolved: false,
             },
         );
+        reconcile_buildings(&mut game);
         record(
             &mut game,
             actor,
@@ -1222,6 +1242,210 @@ mod tests {
             serde_json::to_vec(&game).unwrap(),
             serde_json::to_vec(&full).unwrap()
         );
+    }
+
+    #[test]
+    fn building_count_notifies_after_district_repair_transfer_and_removal() {
+        use crate::production::ConstructionStatus;
+
+        let (rules, mut game) = fixture();
+        let old_owner = PlayerId(1);
+        let new_owner = PlayerId(2);
+        let transferred = game.cities.insert(City {
+            owner: old_owner,
+            ..City::default()
+        });
+        let destination = game.cities.insert(City {
+            owner: new_owner,
+            ..City::default()
+        });
+        game.players
+            .get_mut(old_owner)
+            .unwrap()
+            .cities
+            .push(transferred);
+        game.players
+            .get_mut(new_owner)
+            .unwrap()
+            .cities
+            .push(destination);
+        let mut district = District {
+            city: transferred,
+            construction: ConstructionStatus::Placed,
+            ..District::default()
+        };
+        district.buildings.install(BuildingKind::Market);
+        let moved = game.districts.insert(district);
+        game.cities
+            .get_mut(transferred)
+            .unwrap()
+            .districts
+            .push(moved);
+        let mut district = District {
+            city: destination,
+            ..District::default()
+        };
+        district.buildings.install(BuildingKind::Market);
+        let second = game.districts.insert(district);
+        game.cities
+            .get_mut(destination)
+            .unwrap()
+            .districts
+            .push(second);
+
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        let markets = |game: &Game, actor| {
+            game.operating_building_districts()
+                .unwrap()
+                .count(actor, &[BuildingKind::Market])
+        };
+        assert_eq!(markets(&game, old_owner), 0);
+        assert_eq!(markets(&game, new_owner), 1);
+        game.districts.get_mut(moved).unwrap().construction = ConstructionStatus::Complete;
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, old_owner), 1);
+        assert_dirty_matches_oracle(&rules, &mut game, old_owner, &[]);
+
+        for pillaged in [true, false] {
+            game.districts
+                .get_mut(moved)
+                .unwrap()
+                .buildings
+                .set_pillaged(BuildingKind::Market, pillaged);
+            reconcile_buildings(&mut game);
+            assert_eq!(markets(&game, old_owner), u32::from(!pillaged));
+            assert_eq!(next_dirty_actor(&game, None), Some(old_owner));
+            assert_dirty_matches_oracle(&rules, &mut game, old_owner, &[]);
+        }
+        game.districts.get_mut(moved).unwrap().set_pillaged(true);
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, old_owner), 0);
+        assert_dirty_matches_oracle(&rules, &mut game, old_owner, &[]);
+        game.districts.get_mut(moved).unwrap().set_pillaged(false);
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, old_owner), 1);
+        assert_dirty_matches_oracle(&rules, &mut game, old_owner, &[]);
+
+        game.cities.get_mut(transferred).unwrap().owner = new_owner;
+        game.players
+            .get_mut(old_owner)
+            .unwrap()
+            .cities
+            .retain(|&city| city != transferred);
+        game.players
+            .get_mut(new_owner)
+            .unwrap()
+            .cities
+            .push(transferred);
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, old_owner), 0);
+        assert_eq!(markets(&game, new_owner), 2);
+        assert_eq!(next_dirty_actor(&game, None), Some(old_owner));
+        assert_eq!(next_dirty_actor(&game, Some(old_owner)), Some(new_owner));
+        assert_dirty_matches_oracle(&rules, &mut game, old_owner, &[]);
+        assert_dirty_matches_oracle(&rules, &mut game, new_owner, &[CivicId::Guilds.into()]);
+
+        game.cities.get_mut(transferred).unwrap().districts.clear();
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, new_owner), 1);
+        game.districts.get_mut(moved).unwrap().city = destination;
+        game.cities
+            .get_mut(destination)
+            .unwrap()
+            .districts
+            .push(moved);
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, new_owner), 2);
+        game.districts.remove(second);
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, new_owner), 1);
+        game.cities.remove(destination);
+        reconcile_buildings(&mut game);
+        assert_eq!(markets(&game, new_owner), 0);
+        assert_dirty_matches_oracle(&rules, &mut game, new_owner, &[]);
+    }
+
+    #[test]
+    fn operating_building_families_deduplicate_districts_after_clone_and_load() {
+        let (mut rules, mut game) = fixture();
+        let actor = PlayerId(1);
+        for (kind, base) in [
+            (BuildingKind::Madrasa, BuildingKind::OilPowerPlant),
+            (BuildingKind::NavigationSchool, BuildingKind::Madrasa),
+        ] {
+            rules.unique_content.buildings.insert(
+                kind,
+                crate::civilization::UniqueBuilding {
+                    constructible: true,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(base),
+                },
+            );
+        }
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let mut district = District {
+            city,
+            ..District::default()
+        };
+        for kind in [
+            BuildingKind::OilPowerPlant,
+            BuildingKind::CoalPowerPlant,
+            BuildingKind::Madrasa,
+            BuildingKind::NavigationSchool,
+        ] {
+            district.buildings.install(kind);
+        }
+        let district = game.districts.insert(district);
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .set_pillaged(BuildingKind::OilPowerPlant, true);
+        let wire = serde_json::to_vec(&game).unwrap();
+        for mut branch in [game.clone(), serde_json::from_slice(&wire).unwrap()] {
+            assert!(branch.operating_building_districts().is_none());
+            track(&mut branch);
+            assert!(begin_standing_pass(&rules, &mut branch));
+            let actor_state = branch.players.get(actor).unwrap();
+            let evaluation = evaluate::Evaluation::new(
+                &rules,
+                &branch,
+                actor,
+                actor_state,
+                evaluate::PlotSources::Board,
+                None,
+            );
+            let selected = evaluate::Evaluation::new(
+                &rules,
+                &branch,
+                actor,
+                actor_state,
+                evaluate::PlotSources::Board,
+                None,
+            )
+            .with_standing_counts(standing_counts(&branch));
+            for (metric, threshold, expected) in [
+                (Metric::PowerPlants, 1, true),
+                (Metric::PowerPlants, 2, false),
+                (Metric::Buildings(BuildingKind::OilPowerPlant), 1, true),
+                (Metric::Buildings(BuildingKind::OilPowerPlant), 2, false),
+                (Metric::Buildings(BuildingKind::Madrasa), 1, false),
+            ] {
+                let condition = Condition::AtLeast(metric, threshold);
+                assert_eq!(evaluate::matches(&evaluation, &condition), expected);
+                assert_eq!(evaluate::matches(&selected, &condition), expected);
+            }
+            assert_eq!(serde_json::to_vec(&branch).unwrap(), wire);
+        }
     }
 
     #[test]

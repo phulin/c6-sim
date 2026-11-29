@@ -12,7 +12,7 @@ use crate::{
     store::StoreRevision,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     marker::PhantomData,
     sync::{OnceLock, RwLock},
 };
@@ -202,6 +202,184 @@ impl BuildingMasks {
             || mask
                 .ids()
                 .any(|actual| actual != kind && is_building(rules, actual, kind))
+    }
+}
+
+/// Operating districts by exact building kind, sampled at publication boundaries.
+/// Rules queries choose which kinds to combine, so the index can serve any Ruleset.
+#[derive(Debug, Default)]
+pub(crate) struct OperatingBuildingDistricts {
+    cities: BTreeMap<CityId, (PlayerId, Vec<DistrictId>)>,
+    districts: BTreeMap<DistrictId, (PlayerId, u128)>,
+    by_owner:
+        BTreeMap<PlayerId, crate::rules::stock_kinds::KindMap<BuildingKind, BTreeSet<DistrictId>>>,
+}
+
+const _: () = assert!(BuildingKind::ALL.len() <= u128::BITS as usize);
+
+impl OperatingBuildingDistricts {
+    pub(crate) fn refresh(game: &mut Game) -> Vec<(PlayerId, BuildingKind)> {
+        let city_changes = game.cities.take_building_changes();
+        let district_changes = game.districts.take_building_changes();
+        let previous = game.bookkeeping.operating_building_districts.as_ref();
+        let (mut cities, mut districts) = match (previous, city_changes, district_changes) {
+            (Some(_), Some(cities), Some(districts)) => (cities, districts),
+            _ => (
+                game.cities
+                    .ids()
+                    .chain(
+                        previous
+                            .into_iter()
+                            .flat_map(|index| index.cities.keys().copied()),
+                    )
+                    .collect(),
+                game.districts
+                    .ids()
+                    .chain(
+                        previous
+                            .into_iter()
+                            .flat_map(|index| index.districts.keys().copied()),
+                    )
+                    .collect(),
+            ),
+        };
+        if previous.is_some() && cities.is_empty() && districts.is_empty() {
+            return Vec::new();
+        }
+        let mut index = game
+            .bookkeeping
+            .operating_building_districts
+            .take()
+            .unwrap_or_default();
+        cities.sort_unstable();
+        cities.dedup();
+        for id in cities {
+            let current = game.cities.get(id);
+            let previous = index.cities.get(&id);
+            if previous.map(|(owner, ids)| (*owner, ids.as_slice()))
+                == current.map(|city| (city.owner, city.districts.as_slice()))
+            {
+                continue;
+            }
+            if let Some((_, ids)) = index.cities.remove(&id) {
+                districts.extend(ids);
+            }
+            if let Some(city) = current
+                && game
+                    .players
+                    .get(city.owner)
+                    .is_some_and(|owner| owner.cities.contains(&id))
+            {
+                districts.extend_from_slice(&city.districts);
+                index
+                    .cities
+                    .insert(id, (city.owner, city.districts.clone()));
+            }
+        }
+        districts.sort_unstable();
+        districts.dedup();
+        let mut changed = Vec::new();
+        for id in districts {
+            let current = game.districts.get(id).and_then(|district| {
+                if district.buildings.is_empty() {
+                    return None;
+                }
+                let &(owner, ref ids) = index.cities.get(&district.city)?;
+                if !ids.contains(&id) {
+                    return None;
+                }
+                let kinds = district
+                    .operating_buildings()
+                    .fold(0_u128, |mask, kind| mask | 1 << kind.index());
+                (kinds != 0).then_some((owner, kinds))
+            });
+            let previous = index.districts.get(&id).copied();
+            if previous == current {
+                continue;
+            }
+            if let Some((owner, kinds)) = previous {
+                let kept = current
+                    .filter(|&(other, _)| owner == other)
+                    .map_or(0, |(_, kinds)| kinds);
+                let buildings = index.by_owner.get_mut(&owner).expect("indexed owner");
+                for kind in Self::kinds(kinds & !kept) {
+                    buildings
+                        .get_mut(kind)
+                        .expect("indexed building")
+                        .remove(&id);
+                    changed.push((owner, kind));
+                }
+            }
+            if let Some((owner, kinds)) = current {
+                let kept = previous
+                    .filter(|&(other, _)| owner == other)
+                    .map_or(0, |(_, kinds)| kinds);
+                let buildings = index.by_owner.entry(owner).or_default();
+                for kind in Self::kinds(kinds & !kept) {
+                    buildings.get_or_insert_with(kind, BTreeSet::new).insert(id);
+                    changed.push((owner, kind));
+                }
+                index.districts.insert(id, (owner, kinds));
+            } else {
+                index.districts.remove(&id);
+            }
+        }
+        game.bookkeeping.operating_building_districts = Some(index);
+        changed
+    }
+
+    fn kinds(mut mask: u128) -> impl Iterator<Item = BuildingKind> {
+        std::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            Some(BuildingKind::ALL[index])
+        })
+    }
+
+    /// Count each district once even if it contains more than one requested kind.
+    pub(crate) fn count(&self, owner: PlayerId, kinds: &[BuildingKind]) -> u32 {
+        let Some(buildings) = self.by_owner.get(&owner) else {
+            return 0;
+        };
+        let mut total = 0;
+        for (index, &kind) in kinds.iter().enumerate() {
+            let Some(districts) = buildings.get(kind) else {
+                continue;
+            };
+            total += if total == 0 {
+                districts.len()
+            } else {
+                districts
+                    .iter()
+                    .filter(|id| {
+                        !kinds[..index].iter().any(|&kind| {
+                            buildings
+                                .get(kind)
+                                .is_some_and(|previous| previous.contains(id))
+                        })
+                    })
+                    .count()
+            };
+        }
+        total as u32
+    }
+
+    pub(crate) fn districts<'a>(
+        &'a self,
+        owner: PlayerId,
+        kinds: &'a [BuildingKind],
+    ) -> impl Iterator<Item = DistrictId> + 'a {
+        let buildings = self.by_owner.get(&owner);
+        kinds.iter().flat_map(move |&kind| {
+            buildings
+                .and_then(|map| map.get(kind))
+                .into_iter()
+                .flatten()
+                .copied()
+        })
     }
 }
 
@@ -521,6 +699,7 @@ impl RiverBanks {
 #[derive(Debug, Default)]
 pub struct GameBookkeeping {
     buildings: RwLock<Option<Shared<BuildingMasks>>>,
+    pub(super) operating_building_districts: Option<OperatingBuildingDistricts>,
     districts: RwLock<Option<DistrictIndexCache>>,
     construction_plots: RwLock<Option<ConstructionPlotCache>>,
     city_work_plots: RwLock<Option<CityWorkPlots>>,
@@ -535,6 +714,7 @@ impl Clone for GameBookkeeping {
     fn clone(&self) -> Self {
         Self {
             buildings: RwLock::new(self.buildings.read().unwrap().clone()),
+            operating_building_districts: None,
             districts: RwLock::new(self.districts.read().unwrap().clone()),
             construction_plots: RwLock::new(self.construction_plots.read().unwrap().clone()),
             city_work_plots: RwLock::new(self.city_work_plots.read().unwrap().clone()),

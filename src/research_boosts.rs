@@ -467,7 +467,7 @@ struct TriggerBatch {
     ungated: u128,
     history_masks: Vec<Vec<(u32, u128)>>,
     history_entries: u128,
-    building_masks: Vec<Vec<(u32, u128)>>,
+    building_thresholds: Vec<(BuildingKind, u32, u128)>,
     building_entries: u128,
     research_masks: Vec<(ResearchKey, u128)>,
     input_masks: Vec<(RequiredInput, u128)>,
@@ -489,7 +489,7 @@ impl TriggerBatch {
                 None
             }
             Condition::AtLeast(Metric::Buildings(kind), minimum) if minimum > 0 => {
-                Self::add_threshold(&mut self.building_masks, kind.index(), minimum, bit);
+                self.building_thresholds.push((kind, minimum, bit));
                 self.building_entries |= bit;
                 None
             }
@@ -555,11 +555,11 @@ impl TriggerBatch {
                 input_mask |= Self::reached_thresholds(&self.history_masks, event as usize, count);
             }
         }
-        if self.building_entries & selected != 0
-            && evaluation.has_required_input(RequiredInput::DistrictSlots(1))
-        {
-            for (index, count) in evaluation.operating_building_counts() {
-                input_mask |= Self::reached_thresholds(&self.building_masks, index, count);
+        if self.building_entries & selected != 0 {
+            for &(kind, minimum, bit) in &self.building_thresholds {
+                if bit & selected != 0 && evaluation.operating_building_count(kind) >= minimum {
+                    input_mask |= bit;
+                }
             }
         }
         for &(key, mask) in &self.research_masks {

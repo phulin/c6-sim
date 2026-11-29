@@ -2691,6 +2691,18 @@ impl Game {
         )
     }
 
+    pub(crate) fn operating_building_districts(
+        &self,
+    ) -> Option<&bookkeeping::OperatingBuildingDistricts> {
+        self.bookkeeping.operating_building_districts.as_ref()
+    }
+
+    pub(crate) fn stop_operating_building_tracking(&mut self) {
+        self.cities.stop_building_changes();
+        self.districts.stop_building_changes();
+        self.bookkeeping.operating_building_districts = None;
+    }
+
     pub(crate) fn insert_district(&mut self, district: District) -> DistrictId {
         let owner = self.cities.get(district.city).map(|city| city.owner);
         self.ensure_stock_district_slots();

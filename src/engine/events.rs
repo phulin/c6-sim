@@ -757,6 +757,7 @@ fn publish(
         }
 
         game.flow.phase = ResolutionPhase::ResearchTriggers;
+        crate::research_boosts::reconcile_buildings(game);
         let mut changed = false;
         if changes.full
             || crate::research_boosts::needs_standing_pass(game)

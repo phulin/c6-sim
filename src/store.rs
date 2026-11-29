@@ -67,20 +67,26 @@ impl<I> MutationLog<I> {
     }
 }
 
-/// An optional second reader retains changes until both readers have seen them.
+/// Keep written IDs until each registered reader consumes them.
 #[derive(Clone, Debug)]
 struct MutationReaders {
     primary: Option<usize>,
-    secondary: usize,
+    additional: [Option<usize>; 2],
 }
 
 impl MutationReaders {
     fn compact<I>(&mut self, ids: &mut Vec<I>) {
-        let consumed = self.primary.unwrap_or(ids.len()).min(self.secondary);
+        let consumed = std::iter::once(self.primary)
+            .chain(self.additional)
+            .flatten()
+            .min()
+            .unwrap_or(ids.len());
         if consumed != 0 {
             ids.drain(..consumed);
             self.primary = self.primary.map(|offset| offset - consumed);
-            self.secondary -= consumed;
+            for offset in self.additional.iter_mut().flatten() {
+                *offset -= consumed;
+            }
         }
     }
 }
@@ -209,9 +215,17 @@ impl<I: Id, T> Store<I, T> {
         };
         let ids = self.mutations.0.as_mut().unwrap();
         let changes = readers.primary.replace(ids.len()).map(|start| {
-            if start == 0 && readers.secondary == ids.len() {
+            if start == 0
+                && readers
+                    .additional
+                    .iter()
+                    .flatten()
+                    .all(|&offset| offset == ids.len())
+            {
                 readers.primary = Some(0);
-                readers.secondary = 0;
+                for offset in readers.additional.iter_mut().flatten() {
+                    *offset = 0;
+                }
                 std::mem::take(ids)
             } else {
                 ids[start..].to_vec()
@@ -224,29 +238,53 @@ impl<I: Id, T> Store<I, T> {
     /// Read the same writes independently from `take_changes`. The first call
     /// starts tracking and asks the caller to establish its baseline.
     pub(crate) fn take_secondary_changes(&mut self) -> Option<Vec<I>> {
-        if let Some(readers) = &mut self.mutation_readers {
-            let ids = self.mutations.0.as_mut().unwrap();
-            let start = std::mem::replace(&mut readers.secondary, ids.len());
-            let changes = ids[start..].to_vec();
-            readers.compact(ids);
-            return Some(changes);
-        }
-        let primary = self.mutations.0.as_ref().map(|_| 0);
-        let ids = self.mutations.0.get_or_insert_with(Vec::new);
-        self.mutation_readers = Some(Box::new(MutationReaders {
-            primary,
-            secondary: ids.len(),
-        }));
-        None
+        self.take_additional_changes(0)
     }
 
     pub(crate) fn stop_secondary_changes(&mut self) {
-        if let Some(readers) = self.mutation_readers.take() {
+        self.stop_additional_changes(0);
+    }
+
+    pub(crate) fn take_building_changes(&mut self) -> Option<Vec<I>> {
+        self.take_additional_changes(1)
+    }
+
+    pub(crate) fn stop_building_changes(&mut self) {
+        self.stop_additional_changes(1);
+    }
+
+    fn take_additional_changes(&mut self, reader: usize) -> Option<Vec<I>> {
+        let primary = self.mutations.0.as_ref().map(|_| 0);
+        let readers = self.mutation_readers.get_or_insert_with(|| {
+            Box::new(MutationReaders {
+                primary,
+                additional: [None; 2],
+            })
+        });
+        let ids = self.mutations.0.get_or_insert_with(Vec::new);
+        let changes = readers.additional[reader]
+            .replace(ids.len())
+            .map(|start| ids[start..].to_vec());
+        readers.compact(ids);
+        changes
+    }
+
+    fn stop_additional_changes(&mut self, reader: usize) {
+        let Some(readers) = &mut self.mutation_readers else {
+            return;
+        };
+        if readers.additional[reader].take().is_none() {
+            return;
+        }
+        if readers.additional.iter().flatten().next().is_some() {
+            readers.compact(self.mutations.0.as_mut().unwrap());
+        } else {
             if let Some(start) = readers.primary {
                 self.mutations.0.as_mut().unwrap().drain(..start);
             } else {
                 self.mutations.0 = None;
             }
+            self.mutation_readers = None;
         }
     }
     pub fn ids(&self) -> impl Iterator<Item = I> + '_ {
@@ -314,6 +352,28 @@ mod tests {
         store.get_mut(first);
         store.stop_secondary_changes();
         assert_eq!(store.take_changes(), Some(vec![first]));
+        assert_eq!(store.take_secondary_changes(), None);
+    }
+
+    #[test]
+    fn building_mutation_reader_is_independent_of_religion_and_visibility() {
+        let mut store = Store::<UnitId, u32>::new();
+        assert_eq!(store.take_building_changes(), None);
+        let first = store.insert(1);
+        assert_eq!(store.take_secondary_changes(), None);
+        let second = store.insert(2);
+        assert_eq!(store.take_changes(), None);
+        assert_eq!(store.take_building_changes(), Some(vec![first, second]));
+        store.remove(first);
+        store.stop_building_changes();
+        assert_eq!(store.take_secondary_changes(), Some(vec![second, first]));
+        assert_eq!(store.take_changes(), Some(vec![first]));
+
+        assert_eq!(store.take_building_changes(), None);
+        store.get_mut(second);
+        store.stop_secondary_changes();
+        assert_eq!(store.take_changes(), Some(vec![second]));
+        assert_eq!(store.take_building_changes(), Some(vec![second]));
         assert_eq!(store.take_secondary_changes(), None);
     }
 }

@@ -1255,7 +1255,6 @@ fn gain_city(game: &mut Game, owner: PlayerId, city: CityId) {
     use crate::research_boosts::{Source, mark};
     for source in [
         Source::Population,
-        Source::Buildings,
         Source::Districts,
         Source::Parks,
         Source::ThemedBuilding,

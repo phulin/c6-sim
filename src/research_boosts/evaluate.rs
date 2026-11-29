@@ -1,12 +1,13 @@
 use super::{
     Condition, Historical, History, Metric,
-    incremental::{ImprovementIndex, StandingCounts},
+    incremental::{ImprovementIndex, StandingCounts, building_families},
 };
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::GovernmentKind;
 use crate::model::ImprovementKind;
+use crate::model::bookkeeping::OperatingBuildingDistricts;
 use crate::{
     civilization::{ContentKind, replacement_for},
     ids::*,
@@ -83,6 +84,43 @@ pub(super) fn building_base(rules: &Ruleset, kind: BuildingKind) -> BuildingKind
     current
 }
 
+pub(super) const POWER_PLANT_KINDS: [BuildingKind; 3] = [
+    BuildingKind::CoalPowerPlant,
+    BuildingKind::OilPowerPlant,
+    BuildingKind::NuclearPowerPlant,
+];
+
+#[derive(Debug)]
+pub(super) struct BuildingFamilies {
+    by_base: [Vec<BuildingKind>; BuildingKind::ALL.len()],
+    power_plants: Vec<BuildingKind>,
+}
+
+impl BuildingFamilies {
+    pub(super) fn new(rules: &Ruleset) -> Self {
+        let mut families = Self {
+            by_base: std::array::from_fn(|_| Vec::new()),
+            power_plants: Vec::new(),
+        };
+        for &kind in BuildingKind::ALL {
+            let base = building_base(rules, kind);
+            families.by_base[base.index()].push(kind);
+            if POWER_PLANT_KINDS.contains(&base) {
+                families.power_plants.push(kind);
+            }
+        }
+        families
+    }
+
+    pub(super) fn aliases(&self) -> impl Iterator<Item = (BuildingKind, BuildingKind)> + '_ {
+        self.by_base.iter().enumerate().flat_map(|(base, kinds)| {
+            kinds
+                .iter()
+                .map(move |&kind| (kind, BuildingKind::ALL[base]))
+        })
+    }
+}
+
 struct ImprovedPlot {
     kind: ImprovementKind,
     resource: Option<ResourceKind>,
@@ -96,12 +134,9 @@ struct UnpillagedImprovementCounts {
 
 struct OperatingBuildings {
     tallies: [u32; BuildingKind::ALL.len()],
-    present: u128,
     power_plant_districts: u32,
     university_plots: Vec<PlotId>,
 }
-
-const _: () = assert!(BuildingKind::ALL.len() <= u128::BITS as usize);
 
 struct OwnedUnit<'a> {
     kind: &'a UnitKind,
@@ -151,9 +186,8 @@ impl RequiredInput {
                     Self::Units(*minimum)
                 }
                 M::Historical(_) => return None,
-                M::Buildings(_)
-                | M::PowerPlants
-                | M::Districts(_)
+                M::Buildings(_) | M::PowerPlants => return None,
+                M::Districts(_)
                 | M::CompletedDistricts(_)
                 | M::SpecialtyKinds
                 | M::DistrictsTotal => Self::DistrictSlots(*minimum),
@@ -165,9 +199,9 @@ impl RequiredInput {
                 M::Parks => Self::Parks(*minimum),
                 _ => return None,
             }),
-            Condition::CompletedSpecialtyDistrict
-            | Condition::UniversityByMountain
-            | Condition::BreathtakingNeighborhood => Some(Self::DistrictSlots(1)),
+            Condition::CompletedSpecialtyDistrict | Condition::BreathtakingNeighborhood => {
+                Some(Self::DistrictSlots(1))
+            }
             Condition::ThemedBuilding => Some(Self::ThemedWorkCount),
             Condition::Religion => Some(Self::Religion),
             Condition::Pantheon => Some(Self::Pantheon),
@@ -206,6 +240,7 @@ pub(super) struct Evaluation<'a> {
     history: Option<&'a History>,
     replacement_bases: Option<&'a ReplacementBases>,
     standing_counts: Option<&'a StandingCounts>,
+    building_inputs: Option<(&'a OperatingBuildingDistricts, &'a BuildingFamilies)>,
     government_slots: OnceCell<u32>,
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     district_slots: OnceCell<usize>,
@@ -234,6 +269,7 @@ impl<'a> Evaluation<'a> {
             history: game.systems.research_boosts.players.get(&actor),
             replacement_bases,
             standing_counts: None,
+            building_inputs: None,
             government_slots: OnceCell::new(),
             cities: OnceCell::new(),
             district_slots: OnceCell::new(),
@@ -248,6 +284,12 @@ impl<'a> Evaluation<'a> {
 
     pub(super) fn with_standing_counts(mut self, counts: Option<&'a StandingCounts>) -> Self {
         self.standing_counts = counts;
+        if counts.is_some() {
+            self.building_inputs = self
+                .game
+                .operating_building_districts()
+                .zip(building_families(self.game));
+        }
         self
     }
 
@@ -309,26 +351,22 @@ impl<'a> Evaluation<'a> {
     }
 
     pub(super) fn operating_building_count(&self, kind: BuildingKind) -> u32 {
+        if let Some((buildings, families)) = self.building_inputs {
+            return buildings.count(self.actor, &families.by_base[kind.index()]);
+        }
         self.operating_buildings().tallies[kind.index()]
     }
 
-    pub(super) fn operating_building_counts(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
-        let buildings = self.operating_buildings();
-        let mut present = buildings.present;
-        std::iter::from_fn(move || {
-            if present == 0 {
-                return None;
-            }
-            let index = present.trailing_zeros() as usize;
-            present &= present - 1;
-            Some((index, buildings.tallies[index]))
-        })
+    fn power_plant_district_count(&self) -> u32 {
+        if let Some((buildings, families)) = self.building_inputs {
+            return buildings.count(self.actor, &families.power_plants);
+        }
+        self.operating_buildings().power_plant_districts
     }
 
     fn operating_buildings(&self) -> &OperatingBuildings {
         self.buildings.get_or_init(|| {
             let mut tallies = [0; BuildingKind::ALL.len()];
-            let mut present = 0;
             let mut last_district = [usize::MAX; BuildingKind::ALL.len()];
             let mut power_plant_districts = 0;
             let mut university_plots = Vec::new();
@@ -341,7 +379,6 @@ impl<'a> Evaluation<'a> {
                     }
                     last_district[kind.index()] = index;
                     tallies[kind.index()] += 1;
-                    present |= 1 << kind.index();
                     match kind {
                         BuildingKind::CoalPowerPlant
                         | BuildingKind::OilPowerPlant
@@ -356,7 +393,6 @@ impl<'a> Evaluation<'a> {
             }
             OperatingBuildings {
                 tallies,
-                present,
                 power_plant_districts,
                 university_plots,
             }
@@ -372,6 +408,15 @@ impl<'a> Evaluation<'a> {
                     .is_some_and(|tile| tile.terrain == Terrain::Mountain)
             })
         };
+        if let Some((buildings, families)) = self.building_inputs {
+            return buildings
+                .districts(
+                    self.actor,
+                    &families.by_base[BuildingKind::University.index()],
+                )
+                .filter_map(|id| self.game.districts.get(id))
+                .any(|district| by_mountain(district.plot));
+        }
         if let Some(buildings) = self.buildings.get() {
             return buildings.university_plots.iter().copied().any(by_mountain);
         }
@@ -721,7 +766,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .iter()
             .filter(|person| person.owner == actor && person.definition().class == *class)
             .count() as u32,
-        PowerPlants => evaluation.operating_buildings().power_plant_districts,
+        PowerPlants => evaluation.power_plant_district_count(),
         GovernmentSlots => *evaluation.government_slots.get_or_init(|| {
             p.government
                 .and_then(|kind| rules.governments.get(kind))
