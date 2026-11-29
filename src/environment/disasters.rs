@@ -391,9 +391,11 @@ fn drought_terrain(plot: &Plot) -> bool {
 
 fn drought_coastal_tiles(game: &Game) -> Vec<bool> {
     let board = &game.board;
+    let geometry = board.geometry();
     let mut coastal = vec![false; board.plots.len()];
     let mut seen = vec![false; board.plots.len()];
     let mut water_body = Vec::new();
+    let mut shore = Vec::new();
     let mut neighbors = [PlotId(0); 6];
     for start in board.ids() {
         if seen[start.0 as usize] || !board.get(start).is_some_and(query::is_water) {
@@ -401,30 +403,38 @@ fn drought_coastal_tiles(game: &Game) -> Vec<bool> {
         }
         seen[start.0 as usize] = true;
         water_body.clear();
+        shore.clear();
         water_body.push(start);
         let mut cursor = 0;
         while let Some(&water) = water_body.get(cursor) {
             cursor += 1;
-            for &adjacent in board.neighbors_into(water, &mut neighbors) {
-                if board.get(adjacent).is_some_and(query::is_water) && !seen[adjacent.0 as usize] {
-                    seen[adjacent.0 as usize] = true;
+            let mut navigable = None;
+            for &adjacent in geometry.neighbors_into(water, &mut neighbors) {
+                let index = adjacent.0 as usize;
+                if seen.get(index) != Some(&false) {
+                    continue;
+                }
+                let Some(tile) = board.get(adjacent) else {
+                    continue;
+                };
+                if query::is_water(tile) {
+                    seen[index] = true;
                     water_body.push(adjacent);
+                } else if !coastal[index]
+                    && drought_terrain(tile)
+                    && *navigable.get_or_insert_with(|| {
+                        // Ice adds to the water body's size. The coast requires navigable water.
+                        board.get(water).is_some_and(query::is_navigable_water)
+                            && geography::passable(game, water)
+                    })
+                {
+                    shore.push(index);
                 }
             }
         }
-        if water_body.len() < 10 {
-            continue;
-        }
-        // Ice counts toward the water body's size but cannot make adjacent land coastal.
-        for &water in &water_body {
-            if board.get(water).is_some_and(query::is_navigable_water)
-                && geography::passable(game, water)
-            {
-                for &adjacent in board.neighbors_into(water, &mut neighbors) {
-                    if board.get(adjacent).is_some_and(drought_terrain) {
-                        coastal[adjacent.0 as usize] = true;
-                    }
-                }
+        if water_body.len() >= 10 {
+            for &index in &shore {
+                coastal[index] = true;
             }
         }
     }
@@ -463,24 +473,28 @@ impl DroughtPlacement {
     }
 
     fn footprint(&self, game: &Game, center: PlotId) -> Option<[PlotId; 7]> {
-        let hex = game.board.hex(center)?;
+        let eligible = |plot: PlotId| {
+            game.board.get(plot).is_some_and(|tile| {
+                !self.blocked[plot.0 as usize]
+                    && drought_terrain(tile)
+                    && tile.feature.is_none()
+                    && !tile.river
+                    && !has_river_edge(&game.board, plot)
+            })
+        };
+        if !eligible(center) {
+            return None;
+        }
+        let geometry = game.board.geometry();
+        let hex = geometry.hex(center)?;
         let mut affected = [center; 7];
         // Native order starts southeast and keeps any alias from horizontal wrapping.
         for (plot, direction) in affected[1..].iter_mut().zip([5, 4, 3, 2, 1, 0]) {
-            *plot = game.board.id_at(hex.neighbor(direction))?;
+            *plot = geometry
+                .id_at(hex.neighbor(direction))
+                .filter(|&plot| eligible(plot))?;
         }
-        affected
-            .iter()
-            .all(|&plot| {
-                game.board.get(plot).is_some_and(|tile| {
-                    !self.blocked[plot.0 as usize]
-                        && drought_terrain(tile)
-                        && tile.feature.is_none()
-                        && !tile.river
-                        && !has_river_edge(&game.board, plot)
-                })
-            })
-            .then_some(affected)
+        Some(affected)
     }
 }
 
@@ -1335,4 +1349,32 @@ pub(super) fn river_flood(
         protection,
         floodplains,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn drought_coast_needs_navigable_shore_and_counts_ice_toward_water_body_size() {
+        let mut game = new_game(&Ruleset::stock(), GameConfig::default()).unwrap();
+        game.board = Board::new(12, 1, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        let water = PlotId(9);
+        let shore = PlotId(10);
+        game.board.get_mut(shore).unwrap().terrain = Terrain::Plains;
+        for plot in (1..=9).map(PlotId) {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.terrain = Terrain::Ocean;
+            tile.feature = Some(Feature::Ice);
+        }
+        game.board.get_mut(water).unwrap().feature = None;
+        assert!(!drought_coastal_tiles(&game)[shore.0 as usize]);
+
+        game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
+        assert!(drought_coastal_tiles(&game)[shore.0 as usize]);
+        game.board.get_mut(water).unwrap().feature = Some(Feature::Ice);
+        assert!(!drought_coastal_tiles(&game)[shore.0 as usize]);
+    }
 }

@@ -107,21 +107,20 @@ pub(super) fn register_authored_sites(game: &mut Game) {
         .flatten()
         .map(|site| site.plot)
         .collect();
-    let new_sites: Vec<_> = game
+    let mut new_sites: Vec<_> = game
         .systems
         .environment
         .hazards
-        .iter()
-        .filter_map(|(&plot, hazard)| {
-            (hazard.volcano && !registered.contains(&plot) && ordinary_volcano(game, plot))
-                .then_some(VolcanoSite::new(plot))
-        })
+        .volcanoes()
+        .difference(&registered)
+        .copied()
         .collect();
+    new_sites.retain(|&plot| ordinary_volcano(game, plot));
     game.systems
         .environment
         .volcano_sites
         .get_or_insert_with(Vec::new)
-        .extend(new_sites);
+        .extend(new_sites.into_iter().map(VolcanoSite::new));
 }
 
 pub(crate) fn pending_volcanoes(_rules: &Ruleset, game: &mut Game) -> BTreeSet<PlotId> {
@@ -556,6 +555,51 @@ mod tests {
                 .volcano = true;
         }
         game
+    }
+
+    #[test]
+    fn authored_registration_tracks_hazard_and_terrain_edits_in_plot_order() {
+        let (first, second, third, fourth) = (PlotId(90), PlotId(20), PlotId(70), PlotId(10));
+        let mut game = fixture(&[first]);
+        let register = |game: &mut Game| {
+            register_authored_sites(game);
+            game.systems
+                .environment
+                .volcano_sites
+                .iter()
+                .flatten()
+                .map(|site| site.plot)
+                .collect::<Vec<_>>()
+        };
+        let hazards = &mut game.systems.environment.hazards;
+        for plot in [third, second] {
+            hazards.entry(plot).or_default().volcano = true;
+        }
+        hazards.get_mut(&third).unwrap().submerged = true;
+        game.board.get_mut(third).unwrap().terrain = Terrain::Mountain;
+        assert_eq!(register(&mut game), [first]);
+
+        game.board.get_mut(second).unwrap().terrain = Terrain::Mountain;
+        game.systems
+            .environment
+            .hazards
+            .values_mut()
+            .for_each(|hazard| hazard.submerged = false);
+        assert_eq!(register(&mut game), [first, second, third]);
+
+        game.systems.environment.volcano_sites = None;
+        let mut game = serde_json::from_slice::<Game>(&serde_json::to_vec(&game).unwrap()).unwrap();
+        game.board.get_mut(fourth).unwrap().terrain = Terrain::Mountain;
+        let hazards = &mut game.systems.environment.hazards;
+        hazards.insert(
+            fourth,
+            HazardMetadata {
+                volcano: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(register(&mut game), [fourth, second, third, first]);
+        assert_eq!(register(&mut game), [fourth, second, third, first]);
     }
 
     fn impact_fixture(seed: u64) -> Game {

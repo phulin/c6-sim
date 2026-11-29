@@ -6,17 +6,52 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-/// Plot hazard metadata with an index of land a Flood Barrier can reclaim.
+/// Plot hazard metadata with sparse indexes for coastal floods, volcanoes and fires.
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(transparent)]
 pub struct HazardStore {
     entries: BTreeMap<PlotId, HazardMetadata>,
     #[serde(skip)]
-    coastal_floods: BTreeSet<PlotId>,
+    indexes: HazardIndexes,
     #[serde(skip)]
     touched: Vec<PlotId>,
     #[serde(skip)]
     rebuild: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct HazardIndexes {
+    coastal_floods: BTreeSet<PlotId>,
+    volcanoes: BTreeSet<PlotId>,
+    fires: BTreeSet<PlotId>,
+}
+
+impl HazardIndexes {
+    fn new(entries: &BTreeMap<PlotId, HazardMetadata>) -> Self {
+        let mut indexes = Self::default();
+        for (&plot, hazard) in entries {
+            if hazard.coastal_flooded() {
+                indexes.coastal_floods.insert(plot);
+            }
+            if is_volcano(hazard) {
+                indexes.volcanoes.insert(plot);
+            }
+            if has_fire_deadline(hazard) {
+                indexes.fires.insert(plot);
+            }
+        }
+        indexes
+    }
+
+    fn refresh(&mut self, plot: PlotId, hazard: Option<&HazardMetadata>) {
+        set_membership(
+            &mut self.coastal_floods,
+            plot,
+            hazard.is_some_and(HazardMetadata::coastal_flooded),
+        );
+        set_membership(&mut self.volcanoes, plot, hazard.is_some_and(is_volcano));
+        set_membership(&mut self.fires, plot, hazard.is_some_and(has_fire_deadline));
+    }
 }
 
 impl HazardStore {
@@ -32,65 +67,76 @@ impl HazardStore {
     }
 
     pub fn insert(&mut self, plot: PlotId, hazard: HazardMetadata) -> Option<HazardMetadata> {
-        if hazard.coastal_flooded() {
-            self.coastal_floods.insert(plot);
-        } else {
-            self.coastal_floods.remove(&plot);
-        }
+        self.indexes.refresh(plot, Some(&hazard));
         self.entries.insert(plot, hazard)
     }
 
     pub fn remove(&mut self, plot: &PlotId) -> Option<HazardMetadata> {
-        self.coastal_floods.remove(plot);
+        self.indexes.refresh(*plot, None);
         self.entries.remove(plot)
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.coastal_floods.clear();
+        self.indexes = HazardIndexes::default();
         self.touched.clear();
         self.rebuild = false;
     }
 
     pub(super) fn coastal_floods(&mut self) -> &BTreeSet<PlotId> {
-        if self.rebuild {
-            self.coastal_floods = index_coastal_floods(&self.entries);
+        self.refresh_indexes();
+        &self.indexes.coastal_floods
+    }
+
+    pub(super) fn volcanoes(&mut self) -> &BTreeSet<PlotId> {
+        self.refresh_indexes();
+        &self.indexes.volcanoes
+    }
+
+    pub(super) fn fires(&mut self) -> &BTreeSet<PlotId> {
+        self.refresh_indexes();
+        &self.indexes.fires
+    }
+
+    fn refresh_indexes(&mut self) {
+        if std::mem::take(&mut self.rebuild) {
+            self.indexes = HazardIndexes::new(&self.entries);
             self.touched.clear();
-            self.rebuild = false;
+            return;
         }
         for plot in self.touched.drain(..) {
-            if self
-                .entries
-                .get(&plot)
-                .is_some_and(HazardMetadata::coastal_flooded)
-            {
-                self.coastal_floods.insert(plot);
-            } else {
-                self.coastal_floods.remove(&plot);
-            }
+            self.indexes.refresh(plot, self.entries.get(&plot));
         }
-        &self.coastal_floods
     }
 
     pub(super) fn reclaim_coastal_flood(&mut self, plot: PlotId) {
         self.entries.get_mut(&plot).unwrap().flooded = false;
-        self.coastal_floods.remove(&plot);
+        self.indexes.coastal_floods.remove(&plot);
     }
 }
 
-fn index_coastal_floods(entries: &BTreeMap<PlotId, HazardMetadata>) -> BTreeSet<PlotId> {
-    entries
-        .iter()
-        .filter_map(|(&plot, hazard)| hazard.coastal_flooded().then_some(plot))
-        .collect()
+fn set_membership(index: &mut BTreeSet<PlotId>, plot: PlotId, present: bool) {
+    if present {
+        index.insert(plot);
+    } else {
+        index.remove(&plot);
+    }
+}
+
+fn is_volcano(hazard: &HazardMetadata) -> bool {
+    hazard.volcano && !hazard.submerged
+}
+
+fn has_fire_deadline(hazard: &HazardMetadata) -> bool {
+    hazard.fire_until > 0 || hazard.fire_regrowth_until > 0
 }
 
 impl From<BTreeMap<PlotId, HazardMetadata>> for HazardStore {
     fn from(entries: BTreeMap<PlotId, HazardMetadata>) -> Self {
-        let coastal_floods = index_coastal_floods(&entries);
+        let indexes = HazardIndexes::new(&entries);
         Self {
             entries,
-            coastal_floods,
+            indexes,
             ..Self::default()
         }
     }

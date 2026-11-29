@@ -202,9 +202,9 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game) {
         .systems
         .environment
         .hazards
+        .fires()
         .iter()
-        .filter(|(_, h)| h.fire_until > 0 || h.fire_regrowth_until > 0)
-        .map(|(&plot, _)| plot)
+        .copied()
         .collect();
     for &plot in &active {
         advance_phase(game, plot);
