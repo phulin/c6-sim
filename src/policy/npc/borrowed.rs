@@ -1,6 +1,6 @@
 use super::{
-    MovementScorePlots, NpcPolicy, PolicyFacts, ScoutRoutes, npc_unit_ready,
-    selectable_defensive_strikes,
+    MovementScorePlots, NpcPolicy, PolicyFacts, ScoutRoutes, npc_unit_order_selectable,
+    npc_unit_ready, selectable_defensive_strikes,
     tournament::{Family, Rank, SelectionWork, Tournament},
     unit_ready,
 };
@@ -14,6 +14,7 @@ use crate::{
     rng::Rng,
     systems::SystemCommand,
     tactics::{Command as Tactical, borrowed::UnitOptionGroups},
+    unit_orders::policy::{Kind as UnitOrderKind, Order as UnitOrder},
 };
 use std::cell::OnceCell;
 
@@ -110,7 +111,7 @@ impl NpcPolicy {
             if view.kind() == PlayerKind::FreeCities
                 && let Some(skip) =
                     free_city_worker_skip(view, &view.npc_policy_facts(), |command| {
-                        self.activation.unused(command)
+                        self.unused_unit_order(command)
                     })
             {
                 return Ok(Some(fixed(vec![skip])));
@@ -143,6 +144,10 @@ impl NpcPolicy {
                 && (!current || self.activation.unused(command))
         };
         let allowed = |command: &Command| allowed_from(None, command);
+        let allowed_unit_order = |order: UnitOrder| {
+            npc_unit_order_selectable(order.kind) && (!current || self.unused_unit_order(order))
+        };
+        let score_unit_order = |order: UnitOrder| Self::score_unit_order(facts.kind(), order.kind);
         let movement_plots = MovementScorePlots::default();
         let no_routes = ScoutRoutes::default();
         let score = |command: &Command| Self::score(&facts, command, &no_routes, &movement_plots);
@@ -211,15 +216,12 @@ impl NpcPolicy {
                 if let Some(stats) = stats.as_deref_mut() {
                     stats.holds += 1;
                 }
-                tree.refresh(
-                    Family::Hold,
-                    index,
-                    Best::from_orders(
-                        view.npc_attention_orders(id, |command| allowed_from(Some(id), command)),
-                        |_| true,
-                        &score,
-                    ),
+                let mut best = Best::default();
+                best.extend_unit_orders(
+                    view.npc_attention_orders(id, allowed_unit_order),
+                    score_unit_order,
                 );
+                tree.refresh(Family::Hold, index, best);
             }
             if tree.needs(Family::Work, index) {
                 if let Some(stats) = stats.as_deref_mut() {
@@ -394,7 +396,7 @@ impl NpcPolicy {
             return OptionalChoice::Tournament;
         }
         if view.kind() == PlayerKind::FreeCities
-            && let Some(skip) = free_city_worker_skip(view, &facts, &allowed)
+            && let Some(skip) = free_city_worker_skip(view, &facts, allowed_unit_order)
         {
             return OptionalChoice::Forced(skip, true);
         }
@@ -403,7 +405,15 @@ impl NpcPolicy {
             .eligible_units()
             .map(|id| (id, view.owned_unit(id).unwrap()));
         let mut best = Best::default();
-        rank_residual_base(view, units, &mut best, allowed_from, &score);
+        rank_residual_base(
+            view,
+            units,
+            &mut best,
+            allowed_from,
+            &score,
+            allowed_unit_order,
+            score_unit_order,
+        );
         tree.merge_families(Family::Move, Family::Move, &mut best);
         best.extend(view.npc_environment_orders(), &allowed, &score);
         best.extend(view.npc_city_economy_orders(true), &allowed, &score);
@@ -431,29 +441,34 @@ impl NpcPolicy {
         });
         OptionalChoice::Ordered(best)
     }
+
+    fn unused_unit_order(&self, order: UnitOrder) -> bool {
+        !self
+            .activation
+            .used
+            .iter()
+            .any(|command| UnitOrder::from_command(command) == Some(order))
+    }
 }
 
 // Free City Builders have no improvement planner. Homeland skips them.
 fn free_city_worker_skip(
     view: &PlayerView<'_>,
     facts: &PolicyFacts<'_>,
-    allowed: impl Fn(&Command) -> bool,
+    allowed: impl Fn(UnitOrder) -> bool,
 ) -> Option<Command> {
     view.owned_units()
         .filter(|&(id, unit)| {
             unit.hp > 0 && view.npc_free_city_worker(unit) && unit_ready(facts, id)
         })
         .filter_map(|(unit, _)| {
-            let skip = Command::SkipUnit { unit };
-            (allowed(&skip)
-                && view
-                    .npc_unit_order_options(unit, |order| *order == skip)
-                    .next()
-                    .is_some())
-            .then_some((unit, skip))
+            view.npc_unit_order_options(unit, |order| {
+                order.kind == UnitOrderKind::Skip && allowed(order)
+            })
+            .next()
         })
-        .min_by_key(|&(unit, _)| unit)
-        .map(|(_, skip)| skip)
+        .min_by_key(|order| order.unit)
+        .map(UnitOrder::command)
 }
 
 fn city_ids(view: &PlayerView<'_>, select: impl Fn(CityId) -> bool) -> Vec<CityId> {
@@ -501,21 +516,15 @@ pub(super) enum Candidate {
     Attack(UnitId, AttackMode, AttackTarget),
     Production(CityId, Production),
     Purchase(CityId, Production, Currency),
-    Fortify(UnitId),
-    FortifyUntilHealed(UnitId),
-    RestAndRepair(UnitId),
-    Alert(UnitId),
+    UnitOrder(UnitOrder),
     Order(Box<Command>),
 }
 
 impl From<Command> for Candidate {
     fn from(command: Command) -> Self {
-        match command {
-            Command::FortifyUnit { unit } => Self::Fortify(unit),
-            Command::FortifyUntilHealed { unit } => Self::FortifyUntilHealed(unit),
-            Command::RestAndRepair { unit } => Self::RestAndRepair(unit),
-            Command::AlertUnit { unit } => Self::Alert(unit),
-            _ => Self::Order(Box::new(command)),
+        match UnitOrder::from_command(&command) {
+            Some(order) => Self::UnitOrder(order),
+            None => Self::Order(Box::new(command)),
         }
     }
 }
@@ -541,10 +550,7 @@ impl Candidate {
                 item: item.clone(),
                 currency: *currency,
             },
-            Self::Fortify(unit) => Command::FortifyUnit { unit: *unit },
-            Self::FortifyUntilHealed(unit) => Command::FortifyUntilHealed { unit: *unit },
-            Self::RestAndRepair(unit) => Command::RestAndRepair { unit: *unit },
-            Self::Alert(unit) => Command::AlertUnit { unit: *unit },
+            Self::UnitOrder(order) => order.command(),
             Self::Order(command) => command.as_ref().clone(),
         }
     }
@@ -586,6 +592,16 @@ impl Best {
             if score >= self.score {
                 self.offer(score, command.into());
             }
+        }
+    }
+
+    fn extend_unit_orders(
+        &mut self,
+        orders: impl Iterator<Item = UnitOrder>,
+        score: impl Fn(UnitOrder) -> i64,
+    ) {
+        for order in orders {
+            self.offer(score(order), Candidate::UnitOrder(order));
         }
     }
 
@@ -778,15 +794,16 @@ fn rank_residual_base<'a>(
     best: &mut Best,
     allowed_from: impl Fn(Option<UnitId>, &Command) -> bool,
     score: impl Fn(&Command) -> i64,
+    allowed_unit_order: impl Fn(UnitOrder) -> bool + Copy,
+    score_unit_order: impl Fn(UnitOrder) -> i64,
 ) {
     // An eligible research choice would have skipped this fallback.
     let allowed = |command: &Command| allowed_from(None, command);
     best.extend(view.government_orders(), allowed, &score);
     for (id, _) in units.clone() {
-        best.extend(
-            view.npc_unit_order_options(id, |order| allowed_from(Some(id), order)),
-            |_| true,
-            &score,
+        best.extend_unit_orders(
+            view.npc_unit_order_options(id, allowed_unit_order),
+            &score_unit_order,
         );
     }
     best.extend(view.npc_city_economy_orders(false), allowed, &score);

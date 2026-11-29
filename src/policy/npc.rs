@@ -15,6 +15,7 @@ use crate::{
     player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
     rng::Rng,
+    unit_orders::policy::{Kind as UnitOrderKind, Order as UnitOrder},
 };
 use std::cell::OnceCell;
 
@@ -172,31 +173,37 @@ impl NpcPolicy {
             Command::MoveUnit { unit, to } => {
                 Self::score_move(facts, *unit, *to, scout_routes, plots)
             }
-            Command::DisbandUnit { .. }
-            | Command::WakeUnit { .. }
-            | Command::System(crate::systems::SystemCommand::Culture(
+            Command::System(crate::systems::SystemCommand::Culture(
                 crate::culture::Command::WakePerson { .. },
             )) => -10000,
-            Command::SleepUnit { .. }
-            | Command::System(crate::systems::SystemCommand::Culture(
+            Command::System(crate::systems::SystemCommand::Culture(
                 crate::culture::Command::SleepPerson { .. },
             )) => -10,
-            Command::AlertUnit { .. }
-            | Command::FortifyUnit { .. }
-            | Command::FortifyUntilHealed { .. }
-            | Command::RestAndRepair { .. } => {
-                if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities) {
-                    600
-                } else {
-                    100
-                }
-            }
             Command::EndTurn => -100,
             Command::Purchase {
                 item: Production::Unit(key),
                 ..
             } if key.kind == UnitKind::Settler => -10000,
-            _ => 0,
+            _ => UnitOrder::from_command(c)
+                .map_or(0, |order| Self::score_unit_order(facts.kind(), order.kind)),
+        }
+    }
+
+    fn score_unit_order(actor: PlayerKind, kind: UnitOrderKind) -> i64 {
+        match kind {
+            UnitOrderKind::Skip | UnitOrderKind::AutomateExploration => 0,
+            UnitOrderKind::Disband | UnitOrderKind::Wake => -10000,
+            UnitOrderKind::Sleep => -10,
+            UnitOrderKind::Alert
+            | UnitOrderKind::Fortify
+            | UnitOrderKind::FortifyUntilHealed
+            | UnitOrderKind::RestAndRepair => {
+                if matches!(actor, PlayerKind::CityState | PlayerKind::FreeCities) {
+                    600
+                } else {
+                    100
+                }
+            }
         }
     }
 
@@ -534,23 +541,21 @@ fn unit_ready(facts: &PolicyFacts<'_>, id: UnitId) -> bool {
         )
 }
 
+fn npc_unit_order_selectable(kind: UnitOrderKind) -> bool {
+    !matches!(
+        kind,
+        UnitOrderKind::Disband | UnitOrderKind::AutomateExploration
+    )
+}
+
 fn npc_unit_ready(command: &Command, ready: impl Fn(UnitId) -> bool) -> bool {
     use crate::tactics::Command as T;
     match command {
-        Command::DisbandUnit { .. }
-        | Command::System(crate::systems::SystemCommand::Culture(
+        Command::System(crate::systems::SystemCommand::Culture(
             crate::culture::Command::DisbandPerson { .. },
         ))
-        | Command::AutomateExploration { .. }
         | Command::MoveTo { .. } => false,
         Command::MoveUnit { unit, .. }
-        | Command::SkipUnit { unit }
-        | Command::FortifyUnit { unit }
-        | Command::FortifyUntilHealed { unit }
-        | Command::RestAndRepair { unit }
-        | Command::AlertUnit { unit }
-        | Command::SleepUnit { unit }
-        | Command::WakeUnit { unit }
         | Command::PromoteUnit { unit }
         | Command::UpgradeUnit { unit } => ready(*unit),
         Command::Attack { attacker, .. } => ready(*attacker),
@@ -576,7 +581,8 @@ fn npc_unit_ready(command: &Command, ready: impl Fn(UnitId) -> bool) -> bool {
             | T::Engineer { unit, .. } => ready(*unit),
             T::CityRangedAttack { .. } | T::DistrictRangedAttack { .. } => true,
         },
-        _ => true,
+        _ => UnitOrder::from_command(command)
+            .is_none_or(|order| npc_unit_order_selectable(order.kind) && ready(order.unit)),
     }
 }
 

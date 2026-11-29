@@ -407,8 +407,8 @@ impl PlayerView<'_> {
     pub(crate) fn npc_attention_orders<'a>(
         &'a self,
         unit: UnitId,
-        include: impl Fn(&Command) -> bool + 'a,
-    ) -> impl Iterator<Item = Command> + 'a {
+        include: impl Fn(unit_orders::Order) -> bool + 'a,
+    ) -> impl Iterator<Item = unit_orders::Order> + 'a {
         unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
             .npc_attention_options(unit, self.can_offer_unit_orders(), include)
     }
@@ -416,8 +416,8 @@ impl PlayerView<'_> {
     pub(crate) fn npc_unit_order_options<'a>(
         &'a self,
         unit: UnitId,
-        include: impl Fn(&Command) -> bool + 'a,
-    ) -> impl Iterator<Item = Command> + 'a {
+        include: impl Fn(unit_orders::Order) -> bool + 'a,
+    ) -> impl Iterator<Item = unit_orders::Order> + 'a {
         unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
             .npc_options_with_units(unit, self.can_offer_unit_orders(), include, |plot| {
                 self.owned_units()

@@ -13,6 +13,7 @@ use crate::{
 
 pub(crate) mod hold_placement;
 pub(crate) mod policy;
+use policy::{Kind, Order};
 mod routes;
 pub(crate) use routes::{
     PlannedRoute, plan_exploration_route, plan_move_to_route, stock_attack_origins,
@@ -95,15 +96,12 @@ impl Plan {
                         .is_some_and(|player| player.visible.contains(destination)),
                 },
             )?,
-            Command::AutomateExploration { .. } => {
-                prepare_route(rules, game, id, unit, StandingOrder::AutomateExploration)?
+            _ => {
+                let order = Order::from_command(command).expect("expected a unit order");
+                prepare_order(rules, game, id, unit, order.kind, || {
+                    hold_placement::overstacked(rules, game, id)
+                })?
             }
-            Command::SkipUnit { .. } => prepare_hold(game, id, unit, || {
-                hold_placement::overstacked(rules, game, id)
-            })?,
-            _ => prepare_attention(rules, game, id, unit, command, || {
-                hold_placement::overstacked(rules, game, id)
-            })?,
         };
         Ok(Self { unit: id, effect })
     }
@@ -161,6 +159,23 @@ impl Plan {
             OrderEffect::Route(order) => set_route(game, self.unit, order),
         }
         None
+    }
+}
+
+fn prepare_order(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    kind: Kind,
+    overstacked: impl FnOnce() -> bool,
+) -> Result<OrderEffect, String> {
+    match kind {
+        Kind::Skip => prepare_hold(game, id, unit, overstacked),
+        Kind::AutomateExploration => {
+            prepare_route(rules, game, id, unit, StandingOrder::AutomateExploration)
+        }
+        _ => prepare_attention(rules, game, id, unit, kind, overstacked),
     }
 }
 
@@ -562,14 +577,14 @@ fn prepare_attention(
     game: &Game,
     id: UnitId,
     unit: &Unit,
-    command: &Command,
+    kind: Kind,
     overstacked: impl FnOnce() -> bool,
 ) -> Result<OrderEffect, String> {
     let definition = rules
         .units
         .get(unit.kind)
         .ok_or("missing unit definition")?;
-    if matches!(command, Command::WakeUnit { .. }) {
+    if kind == Kind::Wake {
         return if unit.needs_orders() {
             Err("unit has no standing order".into())
         } else if !unit.can_wake() {
@@ -591,11 +606,11 @@ fn prepare_attention(
                 .is_some_and(|player| player.kind == PlayerKind::Major)
             && overstacked()
     };
-    let (legacy_order, fortify, operation) = match command {
-        Command::DisbandUnit { .. } => {
+    let (legacy_order, fortify, operation) = match kind {
+        Kind::Disband => {
             return prepare_disband(rules, game, id, unit.owner, unit.kind, unit.hp);
         }
-        Command::SleepUnit { .. } => {
+        Kind::Sleep => {
             if unit.is_waiting() || land_combat() {
                 return Err("unit cannot use Sleep in its current state".into());
             }
@@ -604,7 +619,7 @@ fn prepare_attention(
             }
             (StandingOrder::Sleep, false, None)
         }
-        Command::AlertUnit { .. } => {
+        Kind::Alert => {
             if !definition.can_alert
                 || (definition.domain == Domain::Air
                     && visibility::based_aircraft_alert_sight(rules, game, id).is_none())
@@ -628,11 +643,11 @@ fn prepare_attention(
                 Some(WaitingOperation::Alert),
             )
         }
-        Command::FortifyUnit { .. } | Command::FortifyUntilHealed { .. } => {
+        Kind::Fortify | Kind::FortifyUntilHealed => {
             if !can_fortify {
                 return Err("unit cannot fortify here".into());
             }
-            let until_healed = matches!(command, Command::FortifyUntilHealed { .. });
+            let until_healed = kind == Kind::FortifyUntilHealed;
             if until_healed
                 && (definition.domain != Domain::Land || definition.class == UnitClass::Religious)
             {
@@ -666,7 +681,7 @@ fn prepare_attention(
                 )
             }
         }
-        Command::RestAndRepair { .. } => {
+        Kind::RestAndRepair => {
             {
                 if unit.kind == UnitKind::GreatProphet || land_combat() {
                     return Err("unit cannot use Rest and Repair".into());
@@ -684,7 +699,9 @@ fn prepare_attention(
                 Some(WaitingOperation::RestAndRepair),
             )
         }
-        _ => unreachable!("only attention orders reach their preparation"),
+        Kind::Skip | Kind::Wake | Kind::AutomateExploration => {
+            unreachable!("only attention orders reach their preparation")
+        }
     };
     if legacy_order == StandingOrder::HealUntilFull && unit.hp >= 100 {
         return Err("unit is already at full health".into());
