@@ -394,17 +394,26 @@ impl HexGeometry {
     }
 
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
-        let a = self.hex(a)?;
-        let b = self.hex(b)?;
-        let mut distance = a.distance(b);
-        if self.wrap_x {
-            for shift in [-i64::from(self.width), i64::from(self.width)] {
-                let dq = i64::from(a.q) - i64::from(b.q) - shift;
-                let dr = i64::from(a.r) - i64::from(b.r);
-                distance = distance.min(((dq.abs() + dr.abs() + (dq + dr).abs()) / 2) as u32);
-            }
+        let width = self.width;
+        if u64::from(a.0.max(b.0)) >= u64::from(width) * u64::from(self.height) {
+            return None;
         }
-        Some(distance)
+
+        let a_row = a.0 / width;
+        let b_row = b.0 / width;
+        let a_column = 2 * u64::from(a.0 % width) + u64::from(a_row & 1);
+        let b_column = 2 * u64::from(b.0 % width) + u64::from(b_row & 1);
+        let mut horizontal = a_column.abs_diff(b_column);
+        if self.wrap_x {
+            // Both columns lie within one circumference, so the closer image
+            // is reached directly or by crossing the seam once.
+            horizontal = horizontal.min(2 * u64::from(width) - horizontal);
+        }
+        let vertical = u64::from(a_row.abs_diff(b_row));
+
+        // In axial coordinates the doubled column is 2q + r. Of the two
+        // other cube deltas, the larger magnitude is (horizontal + vertical) / 2.
+        Some(vertical.max((horizontal + vertical) / 2) as u32)
     }
 }
 
@@ -793,6 +802,85 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distance_matches_axial_images_for_valid_and_invalid_plots() {
+        fn axial_distance(geometry: HexGeometry, a: PlotId, b: PlotId) -> Option<u32> {
+            let a = geometry.hex(a)?;
+            let b = geometry.hex(b)?;
+            let width = if geometry.wrap_x {
+                i64::from(geometry.width)
+            } else {
+                0
+            };
+            [-width, 0, width]
+                .into_iter()
+                .map(|image| {
+                    let dq = i64::from(a.q) - i64::from(b.q) + image;
+                    let dr = i64::from(a.r) - i64::from(b.r);
+                    ((dq.abs() + dr.abs() + (dq + dr).abs()) / 2) as u32
+                })
+                .min()
+        }
+
+        fn check(geometry: HexGeometry, ids: impl IntoIterator<Item = u32>) {
+            let ids: Vec<_> = ids.into_iter().map(PlotId).collect();
+            for &a in &ids {
+                for &b in &ids {
+                    assert_eq!(
+                        geometry.distance(a, b),
+                        axial_distance(geometry, a, b),
+                        "{geometry:?}, {a:?}, {b:?}"
+                    );
+                }
+            }
+        }
+
+        for wrap_x in [false, true] {
+            for width in 1..=10 {
+                for height in 1..=7 {
+                    let geometry = HexGeometry::new(width, height, wrap_x).unwrap();
+                    check(geometry, (0..=width * height).chain([u32::MAX]));
+                }
+            }
+
+            let max_side = i32::MAX as u32;
+            for (width, height) in [
+                (max_side, 1),
+                (max_side, 2),
+                (1, max_side),
+                (2, max_side),
+                (65535, 65537),
+            ] {
+                let geometry = HexGeometry::new(width, height, wrap_x).unwrap();
+                let count = width * height;
+                check(
+                    geometry,
+                    [
+                        0,
+                        1,
+                        width - 1,
+                        width,
+                        count / 2,
+                        count - width,
+                        count - 1,
+                        count,
+                        u32::MAX,
+                    ],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn board_distance_requires_both_plots_in_storage() {
+        let mut board = Board::new(2, 2, true, Default::default());
+        board.plots = vec![Default::default(); 3].into();
+        assert_eq!(board.geometry().distance(PlotId(0), PlotId(3)), Some(1));
+        assert_eq!(board.distance(PlotId(0), PlotId(3)), None);
+        assert_eq!(board.distance(PlotId(3), PlotId(0)), None);
+        assert_eq!(board.distance(PlotId(0), PlotId(2)), Some(1));
+    }
 
     #[test]
     fn radius_row_spans_match_distance_in_plot_order() {
