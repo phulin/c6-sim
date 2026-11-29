@@ -1430,6 +1430,7 @@ fn city_yield_inputs<'a>(
     };
 
     let owner_traits = CityYieldTraits::new(rules, game, id, c);
+    let yield_modifiers = CityYieldModifiers::new(rules, game, id, c);
     let project = match &c.production {
         Some(Production::Project(key)) => rules.projects.get(*key),
         _ => None,
@@ -1495,7 +1496,14 @@ fn city_yield_inputs<'a>(
             } else {
                 DistrictAdjacencyMode::Current
             };
-            additions += district_adjacency_with_modifiers(rules, game, d.plot, d.kind, mode);
+            additions += district_adjacency_with_modifiers(
+                rules,
+                game,
+                d.plot,
+                d.kind,
+                mode,
+                Some(&yield_modifiers),
+            );
         }
         let family = rules.district_base(d.kind);
         for b in d.intact_buildings() {
@@ -1609,10 +1617,9 @@ fn city_yield_inputs<'a>(
         percent.science += crate::diplomacy::citystate_science_percent(rules, game, id);
     }
     let mut modifier_amenities = 0;
-    for m in modifiers(rules, game, c.owner, Some(c)) {
-        if m.target == Target::City
-            && (!food_only
-                || matches!(m.effect, Effect::FlatYields(y) | Effect::YieldPercent(y) if y.food != 0))
+    for m in &yield_modifiers.modifiers {
+        if (!food_only
+            || matches!(m.effect, Effect::FlatYields(y) | Effect::YieldPercent(y) if y.food != 0))
             && m.condition.matches(&context)
         {
             match m.effect {
@@ -3013,7 +3020,14 @@ pub fn district_adjacency(
     plot: PlotId,
     kind: DistrictKind,
 ) -> Yields {
-    district_adjacency_with_modifiers(rules, game, plot, kind, DistrictAdjacencyMode::Current)
+    district_adjacency_with_modifiers(
+        rules,
+        game,
+        plot,
+        kind,
+        DistrictAdjacencyMode::Current,
+        None,
+    )
 }
 
 /// Modifier-aware adjacency for a placed district, including unfinished construction.
@@ -3028,6 +3042,7 @@ pub(crate) fn placed_district_adjacency(
         district.plot,
         district.kind,
         DistrictAdjacencyMode::Placed,
+        None,
     )
 }
 
@@ -3039,7 +3054,14 @@ pub fn starting_district_adjacency(
     plot: PlotId,
     kind: DistrictKind,
 ) -> Yields {
-    district_adjacency_with_modifiers(rules, game, plot, kind, DistrictAdjacencyMode::Starting)
+    district_adjacency_with_modifiers(
+        rules,
+        game,
+        plot,
+        kind,
+        DistrictAdjacencyMode::Starting,
+        None,
+    )
 }
 
 enum DistrictAdjacencyMode {
@@ -3055,6 +3077,7 @@ fn district_adjacency_with_modifiers(
     plot: PlotId,
     kind: DistrictKind,
     mode: DistrictAdjacencyMode,
+    prepared: Option<&CityYieldModifiers<'_>>,
 ) -> Yields {
     let with_yield_modifiers = !matches!(mode, DistrictAdjacencyMode::Starting);
     let (Some(def), Some(tile)) = (rules.districts.get(kind), game.board.get(plot)) else {
@@ -3125,28 +3148,37 @@ fn district_adjacency_with_modifiers(
         Some(sources),
     );
     if with_yield_modifiers {
-        let city = district.and_then(|d| game.cities.get(d.city));
-        let mut context = city.map_or_else(
-            || Context {
-                technologies: Some(&player.technologies),
-                civics: Some(&player.civics),
-                at_war: game.players.ids().any(|id| at_war(game, owner, id)),
-                ..Context::default()
-            },
-            |city| city_context(game, city),
-        );
-        context.district = Some(family);
-        context.terrain = Some(tile.terrain);
+        let district_city = district.map(|d| d.city);
+        let city = district_city.and_then(|id| game.cities.get(id));
+        let context = LazyCell::new(|| {
+            let mut context = city.map_or_else(
+                || Context {
+                    technologies: Some(&player.technologies),
+                    civics: Some(&player.civics),
+                    at_war: game.players.ids().any(|id| at_war(game, owner, id)),
+                    ..Context::default()
+                },
+                |city| city_context(game, city),
+            );
+            context.district = Some(family);
+            context.terrain = Some(tile.terrain);
+            context
+        });
+        let standalone = LazyCell::new(|| {
+            collect_modifiers(rules, game, owner, city, ModifierScope::City(None))
+        });
+        let applicable = prepared
+            .filter(|prepared| prepared.owner == owner && district_city == Some(prepared.id))
+            .map_or_else(|| standalone.as_slice(), |prepared| &prepared.modifiers);
         let mut percent =
             crate::ordinary_content::district_adjacency_percent(rules, game, owner, family);
-        for modifier in modifiers(rules, game, owner, city) {
-            if modifier.target == Target::City
-                && modifier.condition.matches(&context)
-                && let Effect::DistrictAdjacencyPercent {
-                    district,
-                    percent: amount,
-                } = &modifier.effect
+        for modifier in applicable {
+            if let Effect::DistrictAdjacencyPercent {
+                district,
+                percent: amount,
+            } = &modifier.effect
                 && *district == family
+                && modifier.condition.matches(&context)
             {
                 percent += amount;
             }
@@ -3313,17 +3345,67 @@ fn unit_modifiers<'a>(
         .filter(|m| m.target == Target::Unit)
 }
 
+/// A city yield read and its district adjacency reads see the same modifier
+/// sources. Keep those sources scoped to this immutable read.
+struct CityYieldModifiers<'a> {
+    id: CityId,
+    owner: PlayerId,
+    modifiers: Vec<&'a Modifier>,
+}
+
+impl<'a> CityYieldModifiers<'a> {
+    fn new(rules: &'a Ruleset, game: &'a Game, id: CityId, city: &'a City) -> Self {
+        let local = game
+            .board
+            .get(city.plot)
+            .is_some_and(|plot| plot.city == Some(id))
+            .then_some(id);
+        Self {
+            id,
+            owner: city.owner,
+            modifiers: collect_modifiers(
+                rules,
+                game,
+                city.owner,
+                Some(city),
+                ModifierScope::City(local),
+            ),
+        }
+    }
+}
+
+enum ModifierScope {
+    All,
+    City(Option<CityId>),
+}
+
 pub(crate) fn modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
     city: Option<&'a City>,
 ) -> Vec<&'a Modifier> {
+    collect_modifiers(rules, game, owner, city, ModifierScope::All)
+}
+
+fn collect_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+    city: Option<&'a City>,
+    scope: ModifierScope,
+) -> Vec<&'a Modifier> {
     let Some(player) = game.players.get(owner) else {
         return Vec::new();
     };
-    let mut result: Vec<_> = player.modifiers.iter().collect();
-    result.extend(civilization::modifiers(rules, player));
+    let city_only = matches!(scope, ModifierScope::City(_));
+    let local = match scope {
+        ModifierScope::All => None,
+        ModifierScope::City(city) => city,
+    };
+    let target = |modifier: &&Modifier| !city_only || modifier.target == Target::City;
+    let mut result: Vec<_> = player.modifiers.iter().filter(target).collect();
+    result.extend(civilization::modifiers(rules, player).filter(target));
     if let Some(profile) = city_state_production::profile(rules, player) {
         result.push(&profile.city);
     }
@@ -3331,28 +3413,41 @@ pub(crate) fn modifiers<'a>(
         .active_government()
         .and_then(|key| rules.governments.get(key))
     {
-        result.extend(government.modifiers.iter());
+        result.extend(government.modifiers.iter().filter(target));
     }
     for policy in crate::ordinary_content::active_policy_keys(rules, game, owner) {
         if let Some(p) = rules.policies.get(policy) {
-            result.extend(p.modifiers.iter());
+            result.extend(p.modifiers.iter().filter(target));
         }
     }
     // Empire effects apply once per source; local effects stay with their owning city.
     let relevant = |source: &City, m: &&Modifier| {
-        matches!(m.target, Target::Player | Target::Unit)
-            || city.is_some_and(|requested| requested.plot == source.plot)
+        target(m)
+            && (matches!(m.target, Target::Player | Target::Unit)
+                || city.is_some_and(|requested| requested.plot == source.plot))
     };
-    for (id, source) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
+    let mut add_city = |id, source: &'a City| {
         result.extend(source.modifiers.iter().filter(|m| relevant(source, m)));
         for (_, _, _, building) in
             crate::ordinary_content::intact_building_definitions(rules, game, id)
         {
             result.extend(building.modifiers.iter().filter(|m| relevant(source, m)));
         }
+    };
+    if let Some(id) = local {
+        if let Some(source) = city {
+            add_city(id, source);
+        }
+    } else {
+        for (id, source) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
+            if !city_only || city.is_some_and(|requested| requested.plot == source.plot) {
+                add_city(id, source);
+            }
+        }
     }
     for (kind, id) in game.world.operational_wonders() {
-        if let Some(source) = game.cities.get(*id).filter(|c| c.owner == owner)
+        if local.is_none_or(|local| local == *id)
+            && let Some(source) = game.cities.get(*id).filter(|c| c.owner == owner)
             && let Some(w) = rules.wonders.get(*kind)
         {
             result.extend(w.modifiers.iter().filter(|m| relevant(source, m)));
@@ -3361,7 +3456,7 @@ pub(crate) fn modifiers<'a>(
     if let Some(religion) = player.religion.and_then(|id| game.world.religions.get(id)) {
         for belief in religion.beliefs.iter() {
             if let Some(b) = rules.beliefs.get(belief) {
-                result.extend(b.modifiers.iter());
+                result.extend(b.modifiers.iter().filter(target));
             }
         }
     }
@@ -5919,6 +6014,131 @@ mod tests {
         assert!(with_adjacency > food(&game));
         game.cities.get_mut(city).unwrap().production = None;
         assert_eq!(ordinary_food, food(&game));
+    }
+
+    #[test]
+    fn settlement_reads_local_modifiers_for_city_and_district_conditions() {
+        use crate::modifier::Condition;
+        use crate::production::ConstructionStatus;
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(5, 3, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        let owner = game.active_player;
+        let center = PlotId(5);
+        let campus = PlotId(6);
+        let other_center = PlotId(9);
+        let city = game.cities.insert(City {
+            owner,
+            plot: center,
+            territory: [center, campus].into(),
+            population: 1,
+            loyalty: 100,
+            amenities_bonus: 1,
+            workforce: Some(crate::city_economy::Workforce::default()),
+            ..City::default()
+        });
+        let other_city = game.cities.insert(City {
+            owner,
+            plot: other_center,
+            territory: [other_center].into(),
+            population: 1,
+            loyalty: 100,
+            amenities_bonus: 1,
+            workforce: Some(crate::city_economy::Workforce::default()),
+            ..City::default()
+        });
+        game.players.get_mut(owner).unwrap().cities = vec![city, other_city];
+        for (plot, city) in [(center, city), (other_center, other_city)] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(owner);
+            tile.city = Some(city);
+            tile.terrain = Terrain::Grassland;
+        }
+        let district = game.districts.insert(District {
+            city,
+            plot: campus,
+            kind: DistrictKind::Campus,
+            construction: ConstructionStatus::Complete,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let tile = game.board.get_mut(campus).unwrap();
+        tile.owner = Some(owner);
+        tile.district = Some(district);
+        tile.terrain = Terrain::Plains;
+        game.board.get_mut(PlotId(7)).unwrap().feature = Some(Feature::Geothermal);
+
+        let queries = CitySettlementQueries::new(owner, None);
+        let opening = |game: &Game| {
+            queries
+                .opening_yields(&rules, game, &[city, other_city])
+                .map(|(_, facts)| facts.yields)
+                .collect::<Vec<_>>()
+        };
+        let before = opening(&game);
+        let base = district_adjacency(&rules, &game, campus, DistrictKind::Campus);
+        assert!(base.science > 0);
+
+        let research = Modifier {
+            target: Target::City,
+            condition: Condition::Terrain(Terrain::Plains),
+            effect: Effect::DistrictAdjacencyPercent {
+                district: DistrictKind::Campus,
+                percent: 100,
+            },
+        };
+        let gold = Modifier {
+            target: Target::City,
+            condition: Condition::Terrain(Terrain::Grassland),
+            effect: Effect::FlatYields(Yields {
+                gold: 100,
+                ..Yields::ZERO
+            }),
+        };
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .modifiers
+            .push(gold.clone());
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .modifiers
+            .extend([research, gold]);
+        let local = game.cities.get(city).unwrap();
+        let prepared = CityYieldModifiers::new(&rules, &game, city, local);
+        assert_eq!(
+            prepared.modifiers,
+            modifiers(&rules, &game, owner, Some(local))
+                .into_iter()
+                .filter(|modifier| modifier.target == Target::City)
+                .collect::<Vec<_>>(),
+        );
+        let after = opening(&game);
+        assert_eq!(after[0].gold - before[0].gold, 200);
+        assert_eq!(after[1].gold - before[1].gold, 100);
+        assert_eq!(
+            district_adjacency(&rules, &game, campus, DistrictKind::Campus).science,
+            2 * base.science,
+        );
+        let other = game.cities.get(other_city).unwrap();
+        let other_modifiers = CityYieldModifiers::new(&rules, &game, other_city, other);
+        assert_eq!(
+            district_adjacency_with_modifiers(
+                &rules,
+                &game,
+                campus,
+                DistrictKind::Campus,
+                DistrictAdjacencyMode::Current,
+                Some(&other_modifiers),
+            )
+            .science,
+            2 * base.science,
+        );
+        assert_eq!(after[0].science - before[0].science, base.science);
+        assert_eq!(after[1].science, before[1].science);
     }
 
     #[test]
