@@ -111,10 +111,10 @@ pub(crate) fn validate_policy_definition(
         | PolicyEffect::Amenities(condition, _)
         | PolicyEffect::Loyalty(condition, _)
         | PolicyEffect::Growth(condition, _) => city_condition_references_valid(rules, condition),
-        PolicyEffect::Adjacency(key, _) | PolicyEffect::BuildingYieldPercent(key, _) => {
-            district(key)
+        PolicyEffect::BuildingYieldPercent(key, _) => district(key),
+        PolicyEffect::TypedModifier(modifier) => {
+            crate::modifier::valid_policy_adjacency_modifier(rules, modifier)
         }
-        PolicyEffect::DistrictAdjacencyModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::BuildingYieldModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::BuildingYields(keys, _) => !keys.is_empty() && keys.iter().all(building),
         PolicyEffect::GreatPersonPointModifier(modifier) => modifier.is_valid(rules),

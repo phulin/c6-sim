@@ -52,10 +52,11 @@ pub(crate) use conditional::{
     regional_building_amenities, stock_wonder_plot_appeal, wonder_great_person_points,
     wonder_modifiers_in_channel, wonder_plot_amenities,
 };
-pub(crate) use district_adjacency::policy_district_adjacency_percent;
 pub use district_adjacency::{
-    AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
-    DistrictAdjacencyYieldModifier,
+    AdjacentPlotCondition, DistrictAdjacencyRecipient, DistrictAdjacencyYieldModifier,
+};
+pub(crate) use district_adjacency::{
+    DistrictAdjacencyFacts, DistrictAdjacencyModifiers, valid_policy_adjacency_modifier,
 };
 pub use district_yield::DistrictAdjacencyYieldCopy;
 pub(crate) use district_yield::{

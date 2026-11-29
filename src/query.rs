@@ -33,8 +33,9 @@ use crate::formation_production::pricing::{
 };
 use crate::geography::{NaturalWonderYieldSources, PlotWonders, wonder_yield_sources};
 use crate::modifier::{
-    Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
-    Target, WonderChannel, city_modifiers, city_state_production,
+    Adjustments, Context, DistrictAdjacencyFacts, DistrictAdjacencyModifiers, Effect, Modifier,
+    PoweredBuildingAmenities, RegionalBuildingAmenities, Target, WonderChannel, city_modifiers,
+    city_state_production,
 };
 use crate::ordinary_content::ActivePolicySources;
 use crate::production::{BuildProduction, ProductionWork};
@@ -1671,8 +1672,7 @@ fn city_yield_inputs<'a>(
             additions += district_adjacency_with_modifiers(
                 rules,
                 game,
-                d.plot,
-                d.kind,
+                DistrictAdjacencySite::Hosted(d, d.kind),
                 mode,
                 Some(&yield_modifiers),
                 policies,
@@ -3193,6 +3193,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     }
 }
 /// Current adjacency yields, including governor, city-state, and policy effects.
+/// A different district kind on the plot is treated as a hypothetical placement without a host city.
 pub fn district_adjacency(
     rules: &Ruleset,
     game: &Game,
@@ -3202,8 +3203,25 @@ pub fn district_adjacency(
     district_adjacency_with_modifiers(
         rules,
         game,
-        plot,
-        kind,
+        DistrictAdjacencySite::Plot(plot, kind),
+        DistrictAdjacencyMode::Current,
+        None,
+        None,
+    )
+}
+
+/// Read the base family's current adjacency using the installed district as its host.
+/// Used by the legacy building yield threshold.
+pub(crate) fn hosted_district_family_adjacency(
+    rules: &Ruleset,
+    game: &Game,
+    district: &District,
+    family: DistrictKind,
+) -> Yields {
+    district_adjacency_with_modifiers(
+        rules,
+        game,
+        DistrictAdjacencySite::Hosted(district, family),
         DistrictAdjacencyMode::Current,
         None,
         None,
@@ -3219,8 +3237,7 @@ pub(crate) fn placed_district_adjacency(
     district_adjacency_with_modifiers(
         rules,
         game,
-        district.plot,
-        district.kind,
+        DistrictAdjacencySite::Hosted(district, district.kind),
         DistrictAdjacencyMode::Placed,
         None,
         None,
@@ -3238,8 +3255,7 @@ pub fn starting_district_adjacency(
     district_adjacency_with_modifiers(
         rules,
         game,
-        plot,
-        kind,
+        DistrictAdjacencySite::Plot(plot, kind),
         DistrictAdjacencyMode::Starting,
         None,
         None,
@@ -3253,30 +3269,40 @@ enum DistrictAdjacencyMode {
     Placed,
 }
 
-fn district_adjacency_with_modifiers(
-    rules: &Ruleset,
-    game: &Game,
-    plot: PlotId,
-    kind: DistrictKind,
+enum DistrictAdjacencySite<'a> {
+    Plot(PlotId, DistrictKind),
+    Hosted(&'a District, DistrictKind),
+}
+
+fn district_adjacency_with_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    site: DistrictAdjacencySite<'_>,
     mode: DistrictAdjacencyMode,
-    prepared: Option<&CityYieldModifiers<'_>>,
-    policies: Option<&ActivePolicySources<'_>>,
+    prepared: Option<&CityYieldModifiers<'a>>,
+    policies: Option<&ActivePolicySources<'a>>,
 ) -> Yields {
     let with_yield_modifiers = !matches!(mode, DistrictAdjacencyMode::Starting);
+    let (plot, kind) = match site {
+        DistrictAdjacencySite::Plot(plot, kind) => (plot, kind),
+        DistrictAdjacencySite::Hosted(district, kind) => (district.plot, kind),
+    };
     let (Some(def), Some(tile)) = (rules.districts.get(kind), game.board.get(plot)) else {
         return Yields::ZERO;
     };
-    let family = rules
-        .unique_districts
-        .get(kind)
-        .and_then(|u| u.replaces)
-        .unwrap_or(kind);
-    let district = tile.district.and_then(|id| game.districts.get(id));
+    let family = rules.district_base(kind);
+    let host = match site {
+        DistrictAdjacencySite::Plot(..) => tile
+            .district
+            .and_then(|id| game.districts.get(id))
+            .filter(|district| district.kind == kind),
+        DistrictAdjacencySite::Hosted(district, _) => Some(district),
+    };
+    let district = host.filter(|d| d.kind == kind);
     if district.is_some_and(|d| {
-        d.kind == kind
-            && (d.pillaged
-                || !matches!(mode, DistrictAdjacencyMode::Placed)
-                    && !crate::production::district_completed(d))
+        d.pillaged
+            || !matches!(mode, DistrictAdjacencyMode::Placed)
+                && !crate::production::district_completed(d)
     }) {
         return Yields::ZERO;
     }
@@ -3304,13 +3330,13 @@ fn district_adjacency_with_modifiers(
         plot,
         kind,
         def,
-        district.filter(|district| district.kind == kind),
+        district,
         pantheon_modifiers(),
     );
     let mut base = def
         .adjacency
         .scale_percent(sources.amount.saturating_add(sources.contribution));
-    if with_yield_modifiers && let Some(d) = district {
+    if with_yield_modifiers && let Some(d) = host {
         base = base.scale_percent(
             100 + crate::diplomacy::citystate_adjacency_percent(game, d.city, family),
         );
@@ -3318,7 +3344,7 @@ fn district_adjacency_with_modifiers(
     }
     let mut adjacency =
         base + crate::ordinary_content::extra_district_adjacency(rules, game, plot, family);
-    let Some((owner, player)) = owned_by else {
+    let Some((owner, _)) = owned_by else {
         return adjacency;
     };
     adjacency += pantheon_yields;
@@ -3330,51 +3356,31 @@ fn district_adjacency_with_modifiers(
         adjacency,
         Some(sources),
     );
-    if with_yield_modifiers {
-        let district_city = district.map(|d| d.city);
-        let city = district_city.and_then(|id| game.cities.get(id));
-        let context = LazyCell::new(|| {
-            let mut context = city.map_or_else(
-                || Context {
-                    technologies: Some(&player.technologies),
-                    civics: Some(&player.civics),
-                    at_war: game.players.ids().any(|id| at_war(game, owner, id)),
-                    ..Context::default()
-                },
-                |city| city_context(game, city),
-            );
-            context.district = Some(family);
-            context.terrain = Some(tile.terrain);
-            context
-        });
+    if with_yield_modifiers && adjacency != Yields::ZERO {
+        let city = host.map(|district| district.city);
         let standalone = LazyCell::new(|| {
-            collect_modifiers(
+            let mut adjacency =
+                DistrictAdjacencyModifiers::from_policies(rules, game, owner, policies);
+            visit_modifiers(
                 rules,
                 game,
                 owner,
-                city,
-                ModifierScope::City(None),
+                city.and_then(|id| game.cities.get(id)),
+                ModifierScope::DistrictAdjacency,
                 policies,
-            )
+                |modifier| adjacency.add_legacy(modifier),
+            );
+            adjacency
         });
         let applicable = prepared
-            .filter(|prepared| prepared.owner == owner && district_city == Some(prepared.id))
-            .map_or_else(|| standalone.as_slice(), |prepared| &prepared.modifiers);
-        let mut percent = crate::modifier::policy_district_adjacency_percent(
-            rules, game, owner, family, policies,
-        );
-        for modifier in applicable {
-            if let Effect::DistrictAdjacencyPercent {
-                district,
-                percent: amount,
-            } = &modifier.effect
-                && *district == family
-                && modifier.condition.matches(&context)
-            {
-                percent += amount;
-            }
-        }
-        adjacency = adjacency.scale_percent(100 + percent);
+            .filter(|prepared| prepared.owner == owner && city == Some(prepared.id))
+            .map_or_else(
+                || &*standalone,
+                |prepared| prepared.adjacency(rules, game, policies),
+            );
+        let facts =
+            DistrictAdjacencyFacts::new(rules, game, owner, city, plot, tile.terrain, family);
+        adjacency = adjacency.scale_percent(100_i32.saturating_add(applicable.percent(&facts)));
         adjacency += crate::ordinary_content::adjacency_conversion_with_sources(
             rules, game, owner, family, adjacency, policies,
         );
@@ -3543,6 +3549,7 @@ struct CityYieldModifiers<'a> {
     id: CityId,
     owner: PlayerId,
     modifiers: Vec<&'a Modifier>,
+    adjacency: OnceCell<DistrictAdjacencyModifiers<'a>>,
 }
 
 impl<'a> CityYieldModifiers<'a> {
@@ -3558,18 +3565,36 @@ impl<'a> CityYieldModifiers<'a> {
             .get(city.plot)
             .is_some_and(|plot| plot.city == Some(id))
             .then_some(id);
+        let modifiers = collect_modifiers(
+            rules,
+            game,
+            city.owner,
+            Some(city),
+            ModifierScope::City(local),
+            policies,
+        );
         Self {
             id,
             owner: city.owner,
-            modifiers: collect_modifiers(
-                rules,
-                game,
-                city.owner,
-                Some(city),
-                ModifierScope::City(local),
-                policies,
-            ),
+            modifiers,
+            adjacency: OnceCell::new(),
         }
+    }
+
+    fn adjacency(
+        &self,
+        rules: &'a Ruleset,
+        game: &'a Game,
+        policies: Option<&ActivePolicySources<'a>>,
+    ) -> &DistrictAdjacencyModifiers<'a> {
+        self.adjacency.get_or_init(|| {
+            let mut adjacency =
+                DistrictAdjacencyModifiers::from_policies(rules, game, self.owner, policies);
+            for modifier in &self.modifiers {
+                adjacency.add_legacy(modifier);
+            }
+            adjacency
+        })
     }
 }
 
@@ -3578,6 +3603,7 @@ enum ModifierScope {
     City(Option<CityId>),
     CityAmenities(Option<CityId>),
     CityDistrictProduction(DistrictKind),
+    DistrictAdjacency,
 }
 
 pub(crate) fn modifiers<'a>(
@@ -3618,13 +3644,18 @@ fn visit_modifiers<'a>(
     };
     let city_only = !matches!(scope, ModifierScope::All);
     let local = match scope {
-        ModifierScope::All | ModifierScope::CityDistrictProduction(_) => None,
+        ModifierScope::All
+        | ModifierScope::CityDistrictProduction(_)
+        | ModifierScope::DistrictAdjacency => None,
         ModifierScope::City(city) | ModifierScope::CityAmenities(city) => city,
     };
     let selects = |modifier: &&Modifier| {
         (!city_only || modifier.target == Target::City)
             && match scope {
                 ModifierScope::CityAmenities(_) => matches!(modifier.effect, Effect::Amenities(_)),
+                ModifierScope::DistrictAdjacency => {
+                    matches!(modifier.effect, Effect::DistrictAdjacencyPercent { .. })
+                }
                 ModifierScope::CityDistrictProduction(district) => {
                     matches!(modifier.effect, Effect::ProductionPercent(_))
                         && matches!(
@@ -6504,8 +6535,7 @@ mod tests {
             district_adjacency_with_modifiers(
                 &rules,
                 &game,
-                campus,
-                DistrictKind::Campus,
+                DistrictAdjacencySite::Plot(campus, DistrictKind::Campus),
                 DistrictAdjacencyMode::Current,
                 Some(&other_modifiers),
                 None,
@@ -6851,6 +6881,7 @@ mod tests {
     fn opening_income_shares_eligible_policy_sources_across_recipients() {
         use crate::modifier::{
             BuildingYieldCondition, BuildingYieldModifier, Condition, Operation, Value,
+            recipient::{self, Adjustment, DistrictCondition, DistrictModifier},
         };
         use crate::ordinary_content::{CityCondition, PolicyEffect};
         use crate::production::ConstructionStatus;
@@ -6879,7 +6910,12 @@ mod tests {
                     PolicyEffect::CityYields(large_city, food(300)),
                     PolicyEffect::CityYieldPercent(large_city, food(100)),
                     PolicyEffect::ImprovementYields(ImprovementKind::Farm, food(700)),
-                    PolicyEffect::Adjacency(DistrictKind::Campus, 100),
+                    PolicyEffect::TypedModifier(recipient::Modifier::District(
+                        DistrictModifier::AdjacencyPercent(Adjustment {
+                            conditions: vec![DistrictCondition::Family(DistrictKind::Campus)],
+                            value: 100,
+                        }),
+                    )),
                     PolicyEffect::BuildingYieldModifier(BuildingYieldModifier {
                         district: DistrictKind::Campus,
                         condition: BuildingYieldCondition::City(large_city),

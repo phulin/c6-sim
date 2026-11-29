@@ -321,8 +321,6 @@ pub enum Value {
     },
     /// Percentage points applied to renewable Power generation.
     RenewablePower(i32),
-    /// Percentage points applied to a district's placement adjacency yields.
-    DistrictAdjacency(i32),
     /// Copies one live adjacency yield from an operating district to its city.
     DistrictAdjacencyYieldCopy(DistrictAdjacencyYieldCopy),
     /// Percentage points added to a pillage or plunder yield reward.
@@ -503,7 +501,6 @@ impl WonderChannel {
                     | Value::Experience(_)
                     | Value::Tourism { .. }
                     | Value::RenewablePower(_)
-                    | Value::DistrictAdjacency(_)
                     | Value::DistrictAdjacencyYieldCopy(_)
                     | Value::ItemProduction { .. }
                     | Value::UnitGoldMaintenanceReduction(_)
@@ -923,7 +920,6 @@ impl Values {
             | Value::BuildCharges(_)
             | Value::Experience(_)
             | Value::RenewablePower(_)
-            | Value::DistrictAdjacency(_)
             | Value::DistrictAdjacencyYieldCopy(_)
             | Value::UnitGoldMaintenanceReduction(_)
             | Value::UnitGoldMaintenanceSurcharge(_)
@@ -1667,7 +1663,7 @@ impl<'a> RecipientFacts<'a> {
         })
     }
 
-    fn matches(
+    pub(super) fn matches(
         &self,
         game: &'a Game,
         source_city: Option<CityId>,

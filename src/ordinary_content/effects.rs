@@ -503,14 +503,6 @@ pub fn wonder_plot(game: &Game, city: CityId, key: WonderKind) -> Option<PlotId>
                 .is_some_and(|p| p.wonder.as_ref() == Some(kind))
         })
 }
-pub fn district_adjacency_percent(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    family: DistrictKind,
-) -> i32 {
-    crate::modifier::policy_district_adjacency_percent(rules, game, actor, family, None)
-}
 pub fn unit_maintenance_reduction(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     use crate::modifier::{Operation, Value};
     active_policy_effects(rules, game, actor)

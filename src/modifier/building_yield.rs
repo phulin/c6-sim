@@ -10,7 +10,7 @@ use crate::{
         city_condition_references_valid,
     },
     production::district_operational,
-    query::{district_adjacency, starting_district_adjacency},
+    query::{hosted_district_family_adjacency, starting_district_adjacency},
     rules::Ruleset,
     yields::Yields,
 };
@@ -91,7 +91,7 @@ pub(crate) fn building_yield_percents(
             })
             .any(|d| {
                 let yields = if legacy {
-                    district_adjacency(rules, game, d.plot, district)
+                    hosted_district_family_adjacency(rules, game, d, district)
                 } else {
                     starting_district_adjacency(rules, game, d.plot, d.kind)
                 };

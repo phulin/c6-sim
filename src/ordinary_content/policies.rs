@@ -13,6 +13,7 @@ use crate::{
         StrategicResourceSource, Target, TilePurchaseCostRecipient, TourismPolicyModifier,
         TourismPolicyScope, TradeRouteCondition, TradeRouteResourceSelector, UnitAcquisitionSource,
         UpgradeCostChannel, UpgradeCostRecipient, Value,
+        recipient::{self, Adjustment, DistrictCondition, DistrictModifier},
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -55,10 +56,12 @@ fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> Policy
 }
 
 fn district_adjacency(family: DistrictKind, percent: i32) -> PolicyEffect {
-    DistrictAdjacencyModifier(crate::modifier::DistrictAdjacencyModifier {
-        recipient: crate::modifier::DistrictAdjacencyRecipient::OwnedDistrictFamily(family.into()),
-        operation: AddPercent(Value::DistrictAdjacency(percent)),
-    })
+    TypedModifier(recipient::Modifier::District(
+        DistrictModifier::AdjacencyPercent(Adjustment {
+            conditions: vec![DistrictCondition::Family(family)],
+            value: percent,
+        }),
+    ))
 }
 
 fn upgrade_discount(channel: UpgradeCostChannel, percent: i32) -> PolicyEffect {

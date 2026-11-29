@@ -18,10 +18,13 @@ use c6_sim::{
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Feature, Game, Improvement, Plot, Production, Religion, Terrain},
     modifier::{
-        AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
-        DistrictAdjacencyYieldModifier, Operation, Value,
+        AdjacentPlotCondition, Condition, DistrictAdjacencyRecipient,
+        DistrictAdjacencyYieldModifier, Effect, Modifier, Operation, Target, Value,
+        recipient::{
+            self, Adjustment, CityCondition, DistrictCondition, DistrictModifier, PlayerCondition,
+        },
     },
-    ordinary_content::{self, PolicyEffect},
+    ordinary_content::{CityCondition as CityFact, PolicyEffect},
     production::{self, ConstructionStatus},
     query,
     rules::{DistrictAdjacencyRule, DistrictAdjacencySource, Ruleset},
@@ -511,19 +514,23 @@ fn stock_adjacency_cards_target_the_documented_district_families() {
         let families: Vec<_> = rules.policies[key]
             .effects
             .iter()
-            .filter_map(|effect| match effect {
-                PolicyEffect::DistrictAdjacencyModifier(DistrictAdjacencyModifier {
-                    recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(family),
-                    operation,
-                }) => {
-                    assert_eq!(
-                        *operation,
-                        Operation::AddPercent(Value::DistrictAdjacency(100))
-                    );
-                    Some(*family)
-                }
-                PolicyEffect::Adjacency(..) => panic!("{key} uses the legacy effect"),
-                _ => None,
+            .filter_map(|effect| {
+                let PolicyEffect::TypedModifier(recipient::Modifier::District(
+                    DistrictModifier::AdjacencyPercent(adjustment),
+                )) = effect
+                else {
+                    return None;
+                };
+                assert_eq!(adjustment.value, 100);
+                let [DistrictCondition::Family(family)] = adjustment.conditions.as_slice() else {
+                    panic!("{key} must target one district family");
+                };
+                let serialized = serde_json::to_string(effect).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<PolicyEffect>(&serialized).unwrap(),
+                    *effect
+                );
+                Some(*family)
             })
             .collect();
         assert_eq!(families, expected, "{key}");
@@ -557,49 +564,56 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         .policies
         .insert(PolicyKind::Scripture);
 
-    let legacy: PolicyEffect = serde_json::from_str(r#"{"Adjacency":["holy_site",100]}"#).unwrap();
-    let mut legacy_rules = rules.clone();
-    legacy_rules
-        .policies
-        .get_mut(PolicyKind::Scripture)
-        .unwrap()
-        .effects = vec![legacy];
     let expected = Yields {
         faith: 602,
         ..Yields::ZERO
     };
-    for rulebook in [&rules, &legacy_rules] {
-        assert_eq!(
-            query::district_adjacency(rulebook, &game, plot, DistrictKind::Lavra),
-            expected
-        );
-        assert_eq!(
-            query::city_yields(rulebook, &game, city) - baseline,
-            Yields {
-                faith: 301,
-                ..Yields::ZERO
-            }
-        );
-    }
-
-    // Both formats contribute before rounding the combined multiplier.
-    let effects = &mut rules
-        .policies
-        .get_mut(PolicyKind::Scripture)
-        .unwrap()
-        .effects;
-    let PolicyEffect::DistrictAdjacencyModifier(modifier) = &mut effects[0] else {
-        panic!("Scripture must install a typed adjacency modifier");
-    };
-    modifier.operation = Operation::AddPercent(Value::DistrictAdjacency(50));
-    effects.push(PolicyEffect::Adjacency(DistrictKind::HolySite, 50));
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
         expected
     );
     assert_eq!(
-        ordinary_content::district_adjacency_percent(&rules, &game, OWNER, DistrictKind::Campus),
-        0
+        query::city_yields(&rules, &game, city) - baseline,
+        Yields {
+            faith: 301,
+            ..Yields::ZERO
+        }
+    );
+
+    // All three sources must contribute before scaling the 301 hundredths of Faith.
+    rules
+        .policies
+        .get_mut(PolicyKind::Scripture)
+        .unwrap()
+        .effects = vec![adjacency_adjustment(
+        vec![DistrictCondition::Family(DistrictKind::HolySite)],
+        33,
+    )];
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .modifiers
+        .push(legacy_adjacency(
+            DistrictKind::HolySite,
+            Condition::HasCivic(CivicId::Theology),
+            33,
+        ));
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .modifiers
+        .push(legacy_adjacency(
+            DistrictKind::HolySite,
+            Condition::Capital,
+            34,
+        ));
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
+        expected
+    );
+    assert_eq!(
+        query::city_yields(&rules, &game, city).faith - baseline.faith,
+        301
     );
 
     let starting = Yields {
@@ -610,12 +624,136 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
         starting
     );
-    game.players.get_mut(OWNER).unwrap().government_phase = GovernmentPhase::Anarchy {
+    let generic_only = starting.scale_percent(167);
+    game.players.get_mut(OWNER).unwrap().policies.clear();
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
+        generic_only
+    );
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.policies.insert(PolicyKind::Scripture);
+    player.government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,
     };
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),
-        starting
+        generic_only
+    );
+}
+
+fn adjacency_adjustment(conditions: Vec<DistrictCondition>, value: i32) -> PolicyEffect {
+    PolicyEffect::TypedModifier(recipient::Modifier::District(
+        DistrictModifier::AdjacencyPercent(Adjustment { conditions, value }),
+    ))
+}
+
+fn legacy_adjacency(district: DistrictKind, condition: Condition, percent: i32) -> Modifier {
+    Modifier {
+        target: Target::City,
+        condition,
+        effect: Effect::DistrictAdjacencyPercent { district, percent },
+    }
+}
+
+#[test]
+fn city_and_building_sources_follow_the_installed_district() {
+    let (mut rules, mut game, city, plot, adjacent) = fixture();
+    // Keep the city comparison exact through its fixed-point yield accumulation.
+    rules
+        .districts
+        .get_mut(DistrictKind::HolySite)
+        .unwrap()
+        .adjacency
+        .faith = 125;
+    let holy_site = add_district(&mut game, city, plot, DistrictKind::HolySite);
+    game.districts
+        .get_mut(holy_site)
+        .unwrap()
+        .buildings
+        .install(c6_sim::model::BuildingKind::Shrine);
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Plains;
+    game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
+    let other_city = add_city(&mut game, PlotId(66));
+    let other_plot = PlotId(68);
+    add_district(&mut game, other_city, other_plot, DistrictKind::HolySite);
+    let near_other = game.board.neighbors(other_plot)[0];
+    game.board.get_mut(near_other).unwrap().terrain = Terrain::Mountain;
+    game.board.get_mut(other_plot).unwrap().terrain = Terrain::Plains;
+    let base_city = query::city_yields(&rules, &game, city);
+    let base_other_city = query::city_yields(&rules, &game, other_city);
+
+    rules
+        .policies
+        .get_mut(PolicyKind::Scripture)
+        .unwrap()
+        .effects = vec![
+        adjacency_adjustment(
+            vec![
+                DistrictCondition::City(CityCondition::City(CityFact::Capital)),
+                DistrictCondition::Terrain(Terrain::Plains),
+            ],
+            30,
+        ),
+        // No Family condition: this grant can also apply to hypothetical districts.
+        adjacency_adjustment(
+            vec![DistrictCondition::City(CityCondition::Owner(
+                PlayerCondition::HasCivic(CivicId::Theology),
+            ))],
+            20,
+        ),
+    ];
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.civics.insert(CivicId::Theology);
+    player.policies.insert(PolicyKind::Scripture);
+    for family in [DistrictKind::HolySite, DistrictKind::Campus] {
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .modifiers
+            .push(legacy_adjacency(family, Condition::Always, 40));
+        rules
+            .buildings
+            .get_mut(c6_sim::model::BuildingKind::Shrine)
+            .unwrap()
+            .modifiers
+            .push(legacy_adjacency(
+                family,
+                Condition::Terrain(Terrain::Plains),
+                10,
+            ));
+    }
+
+    let starting = |game: &Game, site| {
+        query::starting_district_adjacency(&rules, game, site, DistrictKind::HolySite)
+    };
+    let expected = [
+        (city, plot, base_city, 200),
+        (other_city, other_plot, base_other_city, 120),
+    ];
+    for (city, plot, base_city, scale) in expected {
+        let base = starting(&game, plot);
+        assert!(base.faith > 0);
+        let current = query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite);
+        assert_eq!(current, base.scale_percent(scale));
+        assert_eq!(
+            query::city_yields(&rules, &game, city).faith - base_city.faith,
+            current.faith - base.faith
+        );
+    }
+
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, DistrictKind::HolySite),
+        starting(&game, plot).scale_percent(160)
+    );
+
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Plains;
+    let hypothetical =
+        query::starting_district_adjacency(&rules, &game, plot, DistrictKind::Campus);
+    assert!(hypothetical.science > 0);
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, DistrictKind::Campus),
+        hypothetical.scale_percent(120)
     );
 }
 
