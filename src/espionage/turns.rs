@@ -306,7 +306,17 @@ fn allowed_current_host(_rules: &Ruleset, game: &Game, actor: PlayerId, host: Pl
 
 /// Reconcile obsolete references without selecting missions, promotions or escape routes.
 pub fn reconcile(rules: &Ruleset, game: &mut Game) {
-    let ids: Vec<_> = game.systems.espionage.spies.keys().copied().collect();
+    let state = &game.systems.espionage;
+    if state.spies.is_empty()
+        && state.sources.is_empty()
+        && state.pursuit.is_empty()
+        && state.siphon_estimates.is_empty()
+        && state.siphon_debt.is_empty()
+    {
+        return;
+    }
+
+    let ids: Vec<_> = state.spies.keys().copied().collect();
     for id in ids {
         let s = &game.systems.espionage.spies[&id];
         if !valid_spy_registration(game, s, id) {
@@ -380,9 +390,8 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
             .is_some_and(|c| c.owner == debt.owner)
             && game.players.get(debt.owner).is_some_and(siphon_owner_valid)
     });
-    let valid: BTreeSet<_> = game.districts.ids().collect();
     for s in state.spies.values_mut() {
-        s.intel.retain(|d| valid.contains(&d.district));
+        s.intel.retain(|d| game.districts.contains(d.district));
     }
 }
 

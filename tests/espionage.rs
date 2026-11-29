@@ -125,6 +125,63 @@ fn finish_travel(r: &Ruleset, g: &mut Game, owner: PlayerId, spy: UnitId) {
     g.turn = due;
     espionage::on_player_turn(r, g, owner);
 }
+#[test]
+fn reconcile_removes_destroyed_districts_from_spy_intel() {
+    let (rules, mut game, spy, _, away, district) = fixture();
+    establish(&rules, &mut game, spy, away);
+    let record = &game.systems.espionage.spies[&spy];
+    assert!(record.intel.iter().any(|intel| intel.district == district));
+    let retained: Vec<_> = record
+        .intel
+        .iter()
+        .map(|intel| intel.district)
+        .filter(|&id| id != district)
+        .collect();
+    assert!(!retained.is_empty());
+    let mission = record.status.clone();
+    let rng = game.rng.clone();
+
+    game.districts.remove(district).unwrap();
+    espionage::reconcile(&rules, &mut game);
+
+    let record = &game.systems.espionage.spies[&spy];
+    assert_eq!(
+        record
+            .intel
+            .iter()
+            .map(|intel| intel.district)
+            .collect::<Vec<_>>(),
+        retained
+    );
+    assert_eq!(record.status, mission);
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
+fn reconcile_expires_source_networks_without_registered_spies() {
+    let (rules, mut game, spy, _, away, _) = fixture();
+    establish(&rules, &mut game, spy, away);
+    let until = game.turn + 1;
+    game.systems
+        .espionage
+        .spies
+        .get_mut(&spy)
+        .unwrap()
+        .sources_until = until;
+    espionage::reconcile(&rules, &mut game);
+    assert_eq!(game.systems.espionage.spies[&spy].sources_until, 0);
+    game.systems.espionage.spies.clear();
+
+    espionage::reconcile(&rules, &mut game);
+    let state = serde_json::to_value(&game.systems.espionage).unwrap();
+    assert_eq!(state["sources"]["0"][away.0.to_string()]["until"], until);
+
+    game.turn = until;
+    espionage::reconcile(&rules, &mut game);
+    let state = serde_json::to_value(&game.systems.espionage).unwrap();
+    assert_eq!(state["sources"], serde_json::json!({}));
+}
+
 fn active_simulator(rules: &Ruleset, game: &Game, actor: PlayerId) -> Simulator {
     assert_eq!(game.active_player, actor);
     Simulator {
