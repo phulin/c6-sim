@@ -6,6 +6,7 @@ use crate::model::UnitKind;
 use crate::{
     engine::{AttackTarget, Command, Error},
     fortifications::FortifiedSiteId,
+    hex::{HexDistancePoint, HexGeometry},
     ids::{PlotId, UnitId},
     model::{PlayerKind, Production},
     npc::{PolicyFacts, ScoutRoutes},
@@ -15,10 +16,76 @@ use crate::{
 };
 use std::cell::OnceCell;
 
+const UNREACHABLE_PLOT: i64 = i64::MAX / 1024;
+
 #[derive(Default)]
 struct MovementScorePlots {
-    foreign: OnceCell<Vec<PlotId>>,
-    home: OnceCell<Vec<PlotId>>,
+    barbarian: OnceCell<Option<ObservedEnemyPlots>>,
+    local: OnceCell<LocalMovementPlots>,
+}
+
+struct LocalMovementPlots {
+    foreign: Vec<PlotId>,
+    home: Vec<PlotId>,
+}
+
+struct ObservedEnemyPlots {
+    geometry: Option<HexGeometry>,
+    points: Vec<HexDistancePoint>,
+}
+
+impl ObservedEnemyPlots {
+    fn new(geometry: Option<HexGeometry>, mut plots: impl Iterator<Item = PlotId>) -> Option<Self> {
+        // A nonempty source set still selects the pursuit score if all plots are invalid.
+        let first = plots.next()?;
+        let points = geometry.map_or_else(Vec::new, |geometry| {
+            std::iter::once(first)
+                .chain(plots)
+                .filter_map(|plot| geometry.distance_point(plot))
+                .collect()
+        });
+        Some(Self { geometry, points })
+    }
+
+    fn separations(&self, origin: PlotId, destination: PlotId) -> (i64, i64) {
+        let Some(geometry) = self.geometry else {
+            return (UNREACHABLE_PLOT, UNREACHABLE_PLOT);
+        };
+        let origin = geometry.distance_point(origin);
+        let destination = geometry.distance_point(destination);
+        let separation = |distance| {
+            if distance == u32::MAX {
+                UNREACHABLE_PLOT
+            } else {
+                i64::from(distance)
+            }
+        };
+        if let (Some(origin), Some(destination)) = (origin, destination) {
+            let mut before = u32::MAX;
+            let mut after = u32::MAX;
+            for &enemy in &self.points {
+                before = before.min(geometry.distance_between_points(origin, enemy));
+                after = after.min(geometry.distance_between_points(destination, enemy));
+            }
+            return (separation(before), separation(after));
+        }
+
+        let Some(point) = origin.or(destination) else {
+            return (UNREACHABLE_PLOT, UNREACHABLE_PLOT);
+        };
+        let nearest = separation(
+            self.points
+                .iter()
+                .map(|&enemy| geometry.distance_between_points(point, enemy))
+                .min()
+                .unwrap_or(u32::MAX),
+        );
+        if origin.is_some() {
+            (nearest, UNREACHABLE_PLOT)
+        } else {
+            (UNREACHABLE_PLOT, nearest)
+        }
+    }
 }
 
 /// Barbarian raiders and local development/defense for city states and free cities.
@@ -104,42 +171,38 @@ impl NpcPolicy {
                 let Some((origin, kind)) = facts.unit_identity(*unit) else {
                     return -10000;
                 };
-                let geometry = facts.geometry();
-                let separation = |a, b| {
-                    geometry
-                        .and_then(|geometry| geometry.distance(a, b))
-                        .map(i64::from)
-                        .unwrap_or(i64::MAX / 1024)
-                };
                 let scout = kind == UnitKind::Scout;
-                let enemies = if !scout && facts.kind() != PlayerKind::Major {
-                    plots
-                        .foreign
-                        .get_or_init(|| facts.foreign_plots().collect())
-                        .as_slice()
-                } else {
-                    &[]
-                };
-                if facts.kind() == PlayerKind::Barbarian && !scout && !enemies.is_empty() {
-                    let before = enemies
-                        .iter()
-                        .map(|p| separation(origin, *p))
-                        .min()
-                        .unwrap();
-                    let after = enemies.iter().map(|p| separation(*to, *p)).min().unwrap();
+                if facts.kind() == PlayerKind::Barbarian
+                    && !scout
+                    && let Some(enemies) = plots.barbarian.get_or_init(|| {
+                        ObservedEnemyPlots::new(facts.geometry(), facts.foreign_plots())
+                    })
+                {
+                    let (before, after) = enemies.separations(origin, *to);
                     4000 + (before - after) * 100
                 } else if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities)
                     && !scout
                 {
-                    let home = plots
+                    let geometry = facts.geometry();
+                    let separation = |a, b| {
+                        geometry
+                            .and_then(|geometry| geometry.distance(a, b))
+                            .map(i64::from)
+                            .unwrap_or(UNREACHABLE_PLOT)
+                    };
+                    let local = plots.local.get_or_init(|| LocalMovementPlots {
+                        foreign: facts.foreign_plots().collect(),
+                        home: facts.home_plots().collect(),
+                    });
+                    let home = local
                         .home
-                        .get_or_init(|| facts.home_plots().collect())
                         .iter()
                         .copied()
                         .min_by_key(|p| separation(*to, *p));
                     if let Some(home) = home {
                         let distance = separation(*to, home);
-                        let threats: Vec<_> = enemies
+                        let threats: Vec<_> = local
+                            .foreign
                             .iter()
                             .filter(|p| separation(home, **p) <= 4)
                             .collect();

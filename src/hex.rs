@@ -194,6 +194,13 @@ pub struct HexGeometry {
     height: u32,
     wrap_x: bool,
 }
+/// A plot's row and doubled column in a particular geometry.
+#[derive(Clone, Copy)]
+pub(crate) struct HexDistancePoint {
+    row: u32,
+    column: u32,
+}
+
 impl HexGeometry {
     pub fn new(width: u32, height: u32, wrap_x: bool) -> Option<Self> {
         if width == 0
@@ -394,26 +401,42 @@ impl HexGeometry {
     }
 
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
-        let width = self.width;
-        if u64::from(a.0.max(b.0)) >= u64::from(width) * u64::from(self.height) {
+        if a.0.max(b.0) >= self.width * self.height {
             return None;
         }
+        Some(self.distance_between_points(
+            self.distance_point_in_bounds(a),
+            self.distance_point_in_bounds(b),
+        ))
+    }
 
-        let a_row = a.0 / width;
-        let b_row = b.0 / width;
-        let a_column = 2 * u64::from(a.0 % width) + u64::from(a_row & 1);
-        let b_column = 2 * u64::from(b.0 % width) + u64::from(b_row & 1);
-        let mut horizontal = a_column.abs_diff(b_column);
+    #[inline]
+    pub(crate) fn distance_point(&self, plot: PlotId) -> Option<HexDistancePoint> {
+        (plot.0 < self.width * self.height).then(|| self.distance_point_in_bounds(plot))
+    }
+
+    #[inline]
+    fn distance_point_in_bounds(&self, plot: PlotId) -> HexDistancePoint {
+        let row = plot.0 / self.width;
+        let column = 2 * (plot.0 % self.width) + (row & 1);
+        HexDistancePoint { row, column }
+    }
+
+    /// Measure points obtained from this geometry.
+    #[inline]
+    pub(crate) fn distance_between_points(&self, a: HexDistancePoint, b: HexDistancePoint) -> u32 {
+        let mut horizontal = a.column.abs_diff(b.column);
         if self.wrap_x {
-            // Both columns lie within one circumference, so the closer image
-            // is reached directly or by crossing the seam once.
-            horizontal = horizontal.min(2 * u64::from(width) - horizontal);
+            // Both columns lie within one circumference, so crossing the seam once suffices.
+            horizontal = horizontal.min(2 * self.width - horizontal);
         }
-        let vertical = u64::from(a_row.abs_diff(b_row));
+        let vertical = a.row.abs_diff(b.row);
 
-        // In axial coordinates the doubled column is 2q + r. Of the two
-        // other cube deltas, the larger magnitude is (horizontal + vertical) / 2.
-        Some(vertical.max((horizontal + vertical) / 2) as u32)
+        // The doubled column is 2q + r. The larger of the other cube deltas
+        // is (horizontal + vertical) / 2. With at least two rows the sum is
+        // bounded by 2 * width + height - 2 <= width * height. A single row
+        // fits because the width is at most i32::MAX.
+        vertical.max((horizontal + vertical) / 2)
     }
 }
 

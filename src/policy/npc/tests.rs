@@ -1061,3 +1061,46 @@ fn used_move_is_excluded_without_reordering_remaining_tied_destinations() {
         assert_choice(&mut policy, &view, &moves);
     }
 }
+
+#[test]
+fn prepared_enemy_separations_preserve_checked_plot_distances() {
+    let contact_sets: &[&[PlotId]] = &[
+        &[],
+        &[PlotId(40), PlotId(u32::MAX)],
+        &[PlotId(0), PlotId(13), PlotId(31), PlotId(13)],
+        &[PlotId(7), PlotId(8), PlotId(27), PlotId(40)],
+    ];
+    for geometry in [
+        None,
+        HexGeometry::new(8, 5, false),
+        HexGeometry::new(8, 5, true),
+    ] {
+        for &plots in contact_sets {
+            let prepared = ObservedEnemyPlots::new(geometry, plots.iter().copied());
+            assert_eq!(prepared.is_none(), plots.is_empty());
+            let Some(prepared) = prepared else {
+                continue;
+            };
+            let nearest = |plot| {
+                plots
+                    .iter()
+                    .map(|&enemy| {
+                        geometry
+                            .and_then(|geometry| geometry.distance(plot, enemy))
+                            .map_or(UNREACHABLE_PLOT, i64::from)
+                    })
+                    .min()
+                    .unwrap()
+            };
+            for origin in [PlotId(0), PlotId(7), PlotId(24), PlotId(40)] {
+                for destination in [PlotId(1), PlotId(8), PlotId(38), PlotId(40)] {
+                    assert_eq!(
+                        prepared.separations(origin, destination),
+                        (nearest(origin), nearest(destination)),
+                        "{geometry:?}, {plots:?}, {origin:?}, {destination:?}",
+                    );
+                }
+            }
+        }
+    }
+}
