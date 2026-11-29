@@ -48,7 +48,7 @@ fn fixture(kind: UnitKind) -> (Simulator, UnitId, CityId, ReligionId) {
         p.units.clear();
         p.known_cliff_edges.clear();
         p.visible = all.clone().into();
-        p.discovered = all.clone();
+        p.discovered = all.clone().into();
     }
     let p = game.players.get_mut(PlayerId(0)).unwrap();
     p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Byzantium));

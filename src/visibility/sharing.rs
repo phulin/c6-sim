@@ -321,7 +321,7 @@ impl ObserverSharing {
         game: &Game,
         bases: &base_sight::Bases,
         actor: PlayerId,
-    ) -> Vec<(Contributor, Shared<BTreeSet<PlotId>>)> {
+    ) -> Vec<(Contributor, Shared<SightMembership>)> {
         let mut sources: Vec<_> = std::iter::once(actor)
             .chain(
                 self.partners()

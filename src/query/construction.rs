@@ -988,8 +988,8 @@ enum Tiles<'a> {
     Truth(&'a Board),
     Known {
         plots: &'a BTreeMap<PlotId, Plot>,
-        visible: &'a BTreeSet<PlotId>,
-        discovered: &'a BTreeSet<PlotId>,
+        visible: &'a SightMembership,
+        discovered: &'a SightMembership,
     },
 }
 #[derive(Clone, Copy)]

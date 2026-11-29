@@ -70,7 +70,6 @@ pub(crate) fn resolve_resource_revelation(
     let matching_plots: Vec<_> = player
         .discovered
         .iter()
-        .copied()
         .filter(|&plot| {
             game.board
                 .get(plot)

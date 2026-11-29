@@ -19,7 +19,7 @@ impl VisibleObservers {
         self.plots.fill(0);
         self.sparse.clear();
         for (actor, player) in game.players.iter() {
-            for &plot in player.visible.iter() {
+            for plot in player.visible.iter() {
                 self.add(actor, plot);
             }
         }
@@ -110,7 +110,7 @@ pub(super) fn route_plots(
     }
 }
 
-type SightSources = Vec<(Contributor, Shared<BTreeSet<PlotId>>)>;
+type SightSources = Vec<(Contributor, Shared<SightMembership>)>;
 
 #[derive(Default)]
 pub(super) struct ObserverHistory {

@@ -427,7 +427,7 @@ impl PlayerView<'_> {
                 .cities
                 .current_entries()
                 .any(|(_, city)| city.owner == owner && self.is_visible(city.plot))
-            || self.player.visible.iter().any(|&plot| {
+            || self.player.visible.iter().any(|plot| {
                 self.known_plot(plot)
                     .is_some_and(|tile| tile.owner == Some(owner))
             })

@@ -1,6 +1,6 @@
 //! Air order admission reads only the player's disclosed facts.
 use super::*;
-use crate::model::DistrictKind;
+use crate::model::{DistrictKind, SightMembership};
 use crate::visibility::{self, intelligence::PlayerEntityKnowledge};
 
 #[derive(Clone, Copy)]
@@ -86,7 +86,7 @@ impl<'a> Facts<'a> {
         self.game.systems.air.aircraft.get(&id)
     }
 
-    pub fn visible_plots(self) -> &'a BTreeSet<PlotId> {
+    pub fn visible_plots(self) -> &'a SightMembership {
         &self.player.visible
     }
 
@@ -352,7 +352,6 @@ impl<'a> Facts<'a> {
         let (start, end) = self.range_rows(from, range);
         self.visible_plots()
             .range(start..=end)
-            .copied()
             .filter(move |&plot| {
                 self.distance(from, plot)
                     .is_some_and(|distance| distance <= range)

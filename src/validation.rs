@@ -488,7 +488,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             require(game.board.get(plot).is_some(), "invalid remembered plot ID")?;
             validate_plot_keys(rules, remembered)?;
         }
-        for &plot in p.discovered.iter().chain(&p.visible) {
+        for plot in p.discovered.iter().chain(p.visible.iter()) {
             require(game.board.get(plot).is_some(), "invalid visibility plot ID")?;
         }
         for &player in p.met.iter().chain(p.envoys.keys()) {

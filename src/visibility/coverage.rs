@@ -1,7 +1,7 @@
 //! Current visibility after combining a player's independent and shared sight.
 use crate::{
     ids::{Id, PlayerId, PlotId},
-    model::Shared,
+    model::{Shared, SightMembership},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ pub(super) enum Contributor {
     SuzerainCity(crate::ids::CityId),
 }
 
-type Plots = Shared<BTreeSet<PlotId>>;
+type Plots = Shared<SightMembership>;
 type Sources = BTreeMap<Contributor, Plots>;
 
 #[derive(Default)]
@@ -24,8 +24,8 @@ pub(super) struct PlotChanges {
 impl PlotChanges {
     fn between(previous: &Plots, next: &Plots) -> Self {
         Self {
-            gained: next.difference(previous).copied().collect(),
-            lost: previous.difference(next).copied().collect(),
+            gained: next.difference(previous).collect(),
+            lost: previous.difference(next).collect(),
         }
     }
 }
@@ -81,13 +81,6 @@ impl SightCoverage {
     ) -> Plots {
         self.publish_shared(actor, plot_count, previous, sources.collect(), |_, _| None)
             .0
-    }
-
-    pub(super) fn membership(&self, actor: PlayerId, visible: &BTreeSet<PlotId>) -> Option<&[u32]> {
-        let Coverage::Shared(coverage) = self.0.get(&actor)? else {
-            return None;
-        };
-        std::ptr::eq(&*coverage.visible, visible).then_some(&coverage.counts)
     }
 
     pub(super) fn uses_visible(&self, actor: PlayerId, visible: &Plots) -> bool {
@@ -204,7 +197,7 @@ impl ObserverCoverage {
             sources: BTreeMap::new(),
             counts: vec![0; plot_count],
             outside_board: BTreeMap::new(),
-            visible: Plots::default(),
+            visible: SightMembership::with_plot_count(plot_count).into(),
             touched: Vec::new(),
         }
     }
@@ -226,22 +219,22 @@ impl ObserverCoverage {
                         self.change_count(plot, after.contains(&plot));
                     }
                 } else {
-                    for &plot in before.difference(after) {
+                    for plot in before.difference(after) {
                         self.change_count(plot, false);
                     }
-                    for &plot in after.difference(before) {
+                    for plot in after.difference(before) {
                         self.change_count(plot, true);
                     }
                 }
             } else {
-                for &plot in before.iter() {
+                for plot in before.iter() {
                     self.change_count(plot, false);
                 }
             }
         }
         for (source, after) in &next {
             if !previous.contains_key(source) {
-                for &plot in after.iter() {
+                for plot in after.iter() {
                     self.change_count(plot, true);
                 }
             }
@@ -252,7 +245,10 @@ impl ObserverCoverage {
         if self.touched.is_empty() {
             return changes;
         }
-        let visible: &mut BTreeSet<_> = &mut self.visible;
+        let visible: &mut SightMembership = &mut self.visible;
+        if visible.is_empty() {
+            visible.bind(self.counts.len());
+        }
         for &plot in &self.touched {
             let has_sight = self
                 .counts
@@ -317,7 +313,6 @@ mod tests {
             |_, _| None,
         );
         assert!(std::ptr::eq(&*first, &*initial));
-        assert!(coverage.membership(actor, &initial).is_none());
 
         let (moved, changes) = coverage.publish_changes(
             actor,
@@ -341,11 +336,11 @@ mod tests {
             [(owner, second.clone()), (partner, other)].into_iter(),
             |_, _| None,
         );
-        assert_eq!(*shared, BTreeSet::from([kept, gained, foreign]));
-        assert_eq!(
-            coverage.membership(actor, &shared).unwrap()[kept.index()],
-            2
-        );
+        assert_eq!(*shared, SightMembership::from([kept, gained, foreign]));
+        let Coverage::Shared(observer) = &coverage.0[&actor] else {
+            panic!("expected shared observer coverage");
+        };
+        assert_eq!(observer.counts[kept.index()], 2);
         assert_eq!(changes.gained, BTreeSet::from([foreign]));
         assert!(changes.lost.is_empty());
 
@@ -431,8 +426,8 @@ mod tests {
             [(owner, personal)].into_iter(),
             |_, _| None,
         );
-        assert_eq!(*initial, BTreeSet::from([local, remote]));
-        assert_eq!(*final_view, BTreeSet::from([local]));
+        assert_eq!(*initial, SightMembership::from([local, remote]));
+        assert_eq!(*final_view, SightMembership::from([local]));
         assert_eq!(changes.lost, BTreeSet::from([remote]));
     }
 }

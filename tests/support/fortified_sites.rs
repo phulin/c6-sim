@@ -41,7 +41,7 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
         p.visible = all.clone().into();
-        p.discovered = all.clone();
+        p.discovered = all.clone().into();
         p.known_cliff_edges.clear();
         p.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         p.leader = Some(LeaderKind::Trajan);

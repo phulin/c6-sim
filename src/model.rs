@@ -27,10 +27,12 @@ mod owner_unit_kind_counts;
 mod plot_entries;
 pub(crate) use plot_entries::MainPlotOccupant;
 mod shared;
+mod sight_membership;
 mod treasury;
 pub use improvement_ownership::ImprovementOwnership;
 use owner_unit_ids::{StockOwnerUnitId, StockOwnerUnitIds};
 pub use shared::Shared;
+pub use sight_membership::SightMembership;
 pub use treasury::Treasury;
 pub(crate) use treasury::{GOLD_Q8_SCALE, stock_q8_from_cents, stock_q8_to_cents};
 
@@ -307,8 +309,8 @@ pub struct Player {
     #[serde(default, with = "crate::cliffs::knowledge_serde")]
     pub known_cliff_edges: KnownCliffEdges,
     pub known_plots: Shared<BTreeMap<PlotId, Plot>>,
-    pub discovered: BTreeSet<PlotId>,
-    pub visible: Shared<BTreeSet<PlotId>>,
+    pub discovered: SightMembership,
+    pub visible: Shared<SightMembership>,
     pub met: BTreeSet<PlayerId>,
     /// Raw stockpile, including resources reserved for city production.
     pub resources: ResourceBalances,
@@ -2754,6 +2756,13 @@ impl<'de> Deserialize<'de> for Game {
 
 impl Game {
     pub(crate) fn rebuild_bookkeeping(&mut self) {
+        let plot_count = self.board.plots.len();
+        for (_, player) in self.players.iter_mut() {
+            player.discovered.bind(plot_count);
+            if !player.visible.covers(plot_count) {
+                player.visible.bind(plot_count);
+            }
+        }
         self.bookkeeping.sight_sites = None;
         self.bookkeeping.short_sight = None;
         self.bookkeeping.sight_coverage = Default::default();

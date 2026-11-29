@@ -1190,7 +1190,7 @@ mod stock_resources_tests {
                 .iter()
                 .copied()
                 .map(PlotId)
-                .collect::<BTreeSet<_>>();
+                .collect::<crate::model::SightMembership>();
             assert_eq!(&*player.visible, &expected, "current sight for {id:?}");
             assert_eq!(&player.discovered, &expected, "explored plots for {id:?}");
             assert_eq!(

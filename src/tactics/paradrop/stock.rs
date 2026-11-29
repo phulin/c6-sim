@@ -261,7 +261,7 @@ impl<'a> Assessment<'a> {
             .player
             .visible
             .iter()
-            .filter_map(|&to| {
+            .filter_map(|to| {
                 (self.valid_landing(View::Disclosed, to, range)
                     && (!occupied.contains(&to)
                         || !self.first_resident_blocks(View::Disclosed, to)))

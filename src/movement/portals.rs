@@ -358,7 +358,6 @@ pub(crate) fn refresh_knowledge(rules: &Ruleset, game: &mut Game, actor: PlayerI
     let possible_origins = player
         .visible
         .iter()
-        .copied()
         .filter(|&plot| tile(plot).is_some_and(source_active))
         .flat_map(|source| geometry.neighbors(source));
     let entrances: BTreeSet<_> = possible_origins
@@ -593,7 +592,7 @@ mod tests {
     fn observe(rules: &Ruleset, game: &mut Game, actor: PlayerId, hidden: &[PlotId]) {
         let player = game.players.get_mut(actor).unwrap();
         player.visible = game.board.ids().filter(|id| !hidden.contains(id)).collect();
-        for &plot in player.visible.iter() {
+        for plot in player.visible.iter() {
             player
                 .known_plots
                 .insert(plot, game.board.get(plot).unwrap().clone());

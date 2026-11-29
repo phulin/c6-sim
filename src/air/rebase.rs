@@ -333,7 +333,6 @@ impl<'a> StockRebase<'a> {
             .player
             .visible
             .range(PlotId(start)..=PlotId(end))
-            .copied()
             .map(Base::Airstrip);
 
         let occupied_origin = stock_occupied(self.rules, self.game, self.actor, self.origin);

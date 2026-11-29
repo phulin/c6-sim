@@ -472,7 +472,7 @@ fn visible_units(
     opening_only: bool,
 ) -> Vec<(UnitSightingId, UnitSighting)> {
     let player = game.players.get(actor).expect("active observer exists");
-    let Some((&first, &last)) = player.visible.first().zip(player.visible.last()) else {
+    let Some((first, last)) = player.visible.first().zip(player.visible.last()) else {
         return Vec::new();
     };
     let mut visible_ids = Vec::new();

@@ -259,7 +259,12 @@ impl<'a> PolicyFacts<'a> {
                 .filter_map(|id| geography.wonders.get(id))
             {
                 if !crate::geography::definition(wonder.kind).passable {
-                    blocked.extend(wonder.tiles.intersection(&self.player.discovered));
+                    blocked.extend(
+                        wonder
+                            .tiles
+                            .iter()
+                            .filter(|plot| self.player.discovered.contains(plot)),
+                    );
                 }
             }
         }

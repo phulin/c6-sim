@@ -189,7 +189,7 @@ fn discover_instances_once_not_tiles_and_record_foreign_continents() {
     let mut seen = g.systems.geography.wonders[&id].tiles.clone();
     seen.extend([home, foreign]);
     g.players.get_mut(p).unwrap().visible = seen.clone().into();
-    g.players.get_mut(p).unwrap().discovered = seen;
+    g.players.get_mut(p).unwrap().discovered = seen.into();
     let rng = g.rng.clone();
     let score = g.players.get(p).unwrap().era_score;
     refresh_discoveries(&r, &mut g);
@@ -622,7 +622,7 @@ fn scout_sight_respects_range_and_repeatability_on_narrow_and_wide_boards() {
             c6_sim::visibility::refresh_visibility(&rules, &mut game);
             let visible = game.players.get(player).unwrap().visible.clone();
             assert!(visible.contains(&source));
-            assert!(visible.iter().all(|&plot| {
+            assert!(visible.iter().all(|plot| {
                 game.board
                     .distance(source, plot)
                     .is_some_and(|distance| distance <= range)

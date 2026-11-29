@@ -448,7 +448,6 @@ impl<'a> Orders<'a> {
             .discovered
             .range(start..=end)
             .chain(self.player.visible.range(start..=end))
-            .copied()
             .collect();
         for device in [Device::Nuclear, Device::Thermonuclear] {
             if self.device_available(device) {

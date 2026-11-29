@@ -296,7 +296,8 @@ pub(crate) fn remove_wonder(game: &mut Game, id: WonderId) {
             let player = game.players.get(actor)?;
             let plots: BTreeSet<_> = instance
                 .tiles
-                .intersection(&player.discovered)
+                .iter()
+                .filter(|plot| player.discovered.contains(plot))
                 .copied()
                 .collect();
             (!plots.is_empty()).then_some((actor, plots))
@@ -1967,7 +1968,7 @@ pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
         observers,
         None,
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &SightMembership::default(),
         None,
         None,
     );
@@ -2031,11 +2032,11 @@ fn register_natural_wonder_discovery(
 
 fn visible_continents<'a>(
     continents: &'a BTreeMap<PlotId, ContinentId>,
-    plots: &'a BTreeSet<PlotId>,
+    plots: &'a SightMembership,
 ) -> impl Iterator<Item = ContinentId> + 'a {
-    let mut mapped = continents.range(plots.first().copied().unwrap_or(PlotId(0))..);
+    let mut mapped = continents.range(plots.first().unwrap_or(PlotId(0))..);
     let mut next = mapped.next();
-    plots.iter().filter_map(move |&plot| {
+    plots.iter().filter_map(move |plot| {
         // Sweep nearby entries in order and seek past gaps between sight regions.
         if next.is_some_and(|(&ahead, _)| plot.0.saturating_sub(ahead.0) > 16) {
             mapped = continents.range(plot..);
@@ -2050,7 +2051,7 @@ fn visible_continents<'a>(
 
 /// Sight already checked against the continent stamps in an exclusive decision
 /// session. The stamps are assigned during map setup.
-pub(crate) type SurveyedContinentSight = BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>;
+pub(crate) type SurveyedContinentSight = BTreeMap<PlayerId, Shared<SightMembership>>;
 
 pub(crate) struct DiscoveryChanges<'a> {
     pub(crate) observed: &'a BTreeMap<PlayerId, BTreeSet<PlotId>>,
@@ -2065,7 +2066,7 @@ pub(crate) fn refresh_discoveries_with_passage(
     observers: Vec<PlayerId>,
     passage: Option<&crate::visibility::PassageSight>,
     passage_players: &BTreeSet<PlayerId>,
-    journey_sight: &BTreeSet<PlotId>,
+    journey_sight: &SightMembership,
     mut surveyed: Option<&mut SurveyedContinentSight>,
     changes: Option<DiscoveryChanges<'_>>,
 ) {
@@ -2175,7 +2176,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                 if !same_sight {
                     p.visible
                         .difference(previous)
-                        .filter_map(|plot| geography.continents.get(plot).copied())
+                        .filter_map(|plot| geography.continents.get(&plot).copied())
                         .any(discover);
                 }
             } else {
@@ -2406,7 +2407,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     || game
                         .players
                         .get(*actor)
-                        .is_none_or(|p| !plots.is_subset(&p.discovered))
+                        .is_none_or(|p| !plots.iter().all(|plot| p.discovered.contains(plot)))
                     || s.knowledge
                         .get(actor)
                         .is_none_or(|knowledge| !knowledge.wonders.contains(id))

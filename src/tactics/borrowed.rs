@@ -426,16 +426,10 @@ impl<'a> Orders<'a> {
             unit.plot,
             GIANT_DEATH_ROBOT_JUMP_RANGE,
             |first, last| {
-                targets.extend(
-                    self.player
-                        .visible
-                        .range(first..=last)
-                        .copied()
-                        .filter(|&plot| {
-                            jump.landing(plot, PlacementView::Disclosed(self.sightings))
-                                .is_some()
-                        }),
-                );
+                targets.extend(self.player.visible.range(first..=last).filter(|&plot| {
+                    jump.landing(plot, PlacementView::Disclosed(self.sightings))
+                        .is_some()
+                }));
             },
         );
         targets
@@ -470,7 +464,7 @@ impl<'a> Orders<'a> {
                 || self.player.visible.iter().any(|plot| {
                     self.player
                         .known_plots
-                        .get(plot)
+                        .get(&plot)
                         .is_some_and(|tile| tile.owner == Some(owner))
                 })
                 || self

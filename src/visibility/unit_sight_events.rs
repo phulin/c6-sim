@@ -2,9 +2,9 @@
 use super::*;
 
 pub(super) struct UnitSightEvents<'a> {
-    previous: BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>,
+    previous: BTreeMap<PlayerId, Shared<SightMembership>>,
     sharing: &'a Sharing,
-    stationary: Option<Vec<Option<Shared<BTreeSet<PlotId>>>>>,
+    stationary: Option<Vec<Option<Shared<SightMembership>>>>,
     moved: BTreeMap<PlayerId, PublishedSight>,
 }
 
@@ -13,7 +13,7 @@ impl<'a> UnitSightEvents<'a> {
         game: &Game,
         sharing: &'a Sharing,
         recalculated: impl Iterator<Item = PlayerId>,
-        stationary: Option<Vec<Option<Shared<BTreeSet<PlotId>>>>>,
+        stationary: Option<Vec<Option<Shared<SightMembership>>>>,
         moved: BTreeMap<PlayerId, PublishedSight>,
     ) -> Self {
         let previous = recalculated
@@ -42,7 +42,7 @@ impl<'a> UnitSightEvents<'a> {
         owner: PlayerId,
         waypoints: &[PublishedSight],
         final_sight: Option<&PublishedSight>,
-        suzerain: &BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>,
+        suzerain: &BTreeMap<PlayerId, Shared<SightMembership>>,
         check_shared_recipients: bool,
     ) -> Vec<UnitSightAddition> {
         let stationary = |recipient, plot| {

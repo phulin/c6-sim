@@ -601,10 +601,12 @@ fn villages_in_sight(
     let Some(sight) = crate::visibility::unit_sight(rules, game, id) else {
         return BTreeSet::new();
     };
+    let visible = &game.players.get(actor).unwrap().visible;
     game.systems
         .npc
         .villages
-        .intersection(&game.players.get(actor).unwrap().visible)
+        .iter()
+        .filter(|plot| visible.contains(plot))
         .copied()
         .filter(|&plot| sight.sees_plot(plot))
         .collect()

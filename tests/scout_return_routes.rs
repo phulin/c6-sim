@@ -131,17 +131,11 @@ fn detour() -> RouteFixture {
         .into_iter()
         .chain([origin])
         .collect();
-    player.discovered = player
-        .visible
-        .iter()
-        .copied()
-        .chain(path)
-        .chain([home])
-        .collect();
+    player.discovered = player.visible.iter().chain(path).chain([home]).collect();
     player.known_plots = player
         .discovered
         .iter()
-        .map(|&plot| (plot, sim.game.board.get(plot).unwrap().clone()))
+        .map(|plot| (plot, sim.game.board.get(plot).unwrap().clone()))
         .collect();
     RouteFixture {
         sim,

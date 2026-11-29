@@ -145,7 +145,7 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     let requirements = ResourceRevealRequirements::new(rules);
     for actor in observers {
         let player = game.players.get(actor).unwrap();
-        let newly_discovered: Vec<_> = observed.difference(&player.discovered).copied().collect();
+        let newly_discovered: Vec<_> = observed.difference(&player.discovered).collect();
         let circumnavigated = completes_circumnavigation(game, actor, &newly_discovered);
         let revealed_resources = game
             .systems
@@ -154,20 +154,20 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
             .revealed_resources
             .get(&actor);
         let player = game.players.get_mut(actor).unwrap();
+        player.discovered.bind(game.board.plots.len());
         player.discovered.extend(newly_discovered);
         let grants = revealed_resources.into_iter().flatten().copied().collect();
         let hidden_resources = requirements.hidden(&player.technologies, grants);
         publish_observed_plots(
             &game.board,
-            &observed,
-            None,
+            intelligence::ObservedPlots::Sight(&observed),
             &mut player.known_plots,
             |resource| hidden_resources.contains(*resource),
         );
         record_new_cliff_edges(
             &game.board,
             &observed,
-            &BTreeSet::new(),
+            &SightMembership::default(),
             &mut player.known_cliff_edges,
         );
         if circumnavigated {
@@ -243,7 +243,7 @@ fn unit_visible_in(
     game: &Game,
     actor: PlayerId,
     target: (UnitId, &Unit),
-    visible: &BTreeSet<PlotId>,
+    visible: &SightMembership,
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> bool {
     let (_, unit) = target;
@@ -727,7 +727,7 @@ impl SightInterests {
 
 /// Visibility membership for publication and discovery plots in sight-source order.
 struct PublishedSight {
-    plots: Shared<BTreeSet<PlotId>>,
+    plots: Shared<SightMembership>,
     additions: Vec<UnitSightAddition>,
 }
 
@@ -1061,7 +1061,10 @@ fn refresh(
         .collect()
     };
     let mut waypoint_sight = Vec::new();
-    let mut journey_sight = BTreeSet::new();
+    let mut journey_sight = SightMembership::default();
+    if passage.is_some() {
+        journey_sight.bind(plot_count);
+    }
     if let Some(passage) = passage {
         for waypoint in &passage.waypoints {
             let mut known = SightPlots::new(plot_count);
@@ -1078,7 +1081,7 @@ fn refresh(
                 }
             }
             let known = known.publish();
-            journey_sight.extend(known.plots.iter().copied());
+            journey_sight.extend(known.plots.iter());
             waypoint_sight.push(known);
         }
     }
@@ -1122,7 +1125,7 @@ fn refresh(
         }
     });
     // Suzerainty adds city-center sight outside the shareable base sight.
-    let suzerain_sight: BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>> = recalculations
+    let suzerain_sight: BTreeMap<PlayerId, Shared<SightMembership>> = recalculations
         .keys()
         .filter_map(|&id| {
             if world_changes.is_some() && !tracks_passage && assault_reveals.is_none() {
@@ -1194,7 +1197,6 @@ fn refresh(
     let mut passage_players = BTreeSet::new();
     let mut cliff_sight = None;
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
-    let mut observed_marks = intelligence::ObservedPlotMarks::take(game, plot_count);
     let mut geography_observers = Vec::with_capacity(work.len());
     let mut geography_plots = BTreeMap::<_, BTreeSet<PlotId>>::new();
     let mut roster_changes = world_changes
@@ -1298,17 +1300,16 @@ fn refresh(
         let sight_reused = std::ptr::eq(visible, &*observer.visible);
         let glimpsed = passage_for_player.map(|_| {
             passage_players.insert(id);
-            visible
-                .union(&journey_sight)
-                .copied()
-                .collect::<BTreeSet<_>>()
+            let mut observed = visible.clone();
+            observed.extend(journey_sight.iter());
+            observed
         });
         let observed = glimpsed.as_ref().unwrap_or(visible);
         if let Some(changes) = geography_delta {
             let mut added =
                 plot_changes.map_or_else(BTreeSet::new, |changes| changes.gained.clone());
             if passage_for_player.is_some() {
-                added.extend(&journey_sight);
+                added.extend(journey_sight.iter());
             }
             added.extend(
                 changes
@@ -1372,16 +1373,8 @@ fn refresh(
             && !changed_detector_sharing
             && passage_for_player.is_none()
             && entity_knowledge.for_player(id).is_some();
-        let visible_counts = world_changes.and_then(|_| coverage.membership(id, visible));
-        let own_counts = world_changes.and_then(|_| cached_bases.as_ref()?.membership(id, visible));
         let sees = |plot: &PlotId| {
-            visible_counts
-                .and_then(|counts| counts.get(plot.index()).map(|&count| count != 0))
-                .or_else(|| {
-                    own_counts.and_then(|counts| counts.get(plot.index()).map(|&count| count != 0))
-                })
-                .unwrap_or_else(|| visible.contains(plot))
-                || passage_for_player.is_some() && journey_sight.contains(plot)
+            visible.contains(plot) || passage_for_player.is_some() && journey_sight.contains(plot)
         };
         let dirty_observed = changed_entities
             .filter(|_| scoped_sightings || scoped_plot_knowledge)
@@ -1412,33 +1405,27 @@ fn refresh(
                             dirty.extend(
                                 journey_sight
                                     .iter()
-                                    .copied()
                                     .filter(|p| !observer.visible.contains(p)),
                             );
                         }
                     } else {
-                        dirty.extend(observed.difference(&observer.visible).copied());
+                        dirty.extend(observed.difference(&observer.visible));
                     }
                 }
                 dirty
             });
         let dirty_visible = dirty_observed.as_ref().filter(|_| scoped_sightings);
-        let assessed = dirty_visible.unwrap_or(observed);
-        let mut memory_marks = None;
         let new_contacts = if recalculate
             || dirty_visible.is_none_or(|dirty| !dirty.is_empty())
             || roster_changes.contains_key(&id)
         {
-            let assessment = observed_marks.observe(assessed);
-            // Full publication samples entity sightings and plot memory over the
-            // same sight, including any passage glimpses.
-            if changed_entities.is_none() {
-                memory_marks = Some(assessment.membership());
-            }
             intelligence::Observer {
                 actor: id,
                 visible,
-                observed: assessment,
+                observed: dirty_visible.map_or(
+                    intelligence::ObservedPlots::Sight(observed),
+                    intelligence::ObservedPlots::Changed,
+                ),
                 sight_changed: recalculate,
                 lost: plot_changes.map(|changes| &changes.lost),
                 reconcile_roster: changed_entities.is_none(),
@@ -1456,7 +1443,7 @@ fn refresh(
         // sight in this session. Every previously visible plot was already
         // discovered. A fresh refresh can repair missing discovery history.
         let newly_discovered: Vec<_> = if refresh_all_cliffs {
-            observed.difference(&observer.discovered).copied().collect()
+            observed.difference(&observer.discovered).collect()
         } else if sight_reused && glimpsed.is_none() {
             Vec::new()
         } else if let Some(changes) = plot_changes {
@@ -1467,14 +1454,13 @@ fn refresh(
                 .chain(
                     passage_for_player
                         .into_iter()
-                        .flat_map(|_| journey_sight.iter().copied()),
+                        .flat_map(|_| journey_sight.iter()),
                 )
                 .filter(|plot| !observer.discovered.contains(plot))
                 .collect()
         } else {
             observed
                 .difference(&observer.visible)
-                .copied()
                 .filter(|plot| !observer.discovered.contains(plot))
                 .collect()
         };
@@ -1505,7 +1491,10 @@ fn refresh(
                 .update(id, &changes.gained, &changes.lost);
         }
         if let Some(player) = game.players.get_mut(id) {
-            player.discovered.extend(newly_discovered);
+            if !newly_discovered.is_empty() {
+                player.discovered.bind(plot_count);
+                player.discovered.extend(newly_discovered);
+            }
             let visible = new_visible
                 .as_ref()
                 .map_or(&*player.visible, |sight| &*sight.plots);
@@ -1563,12 +1552,14 @@ fn refresh(
             let memory_plots = dirty_observed
                 .as_ref()
                 .filter(|_| scoped_plot_knowledge && !reveal_changed)
-                .unwrap_or(observed);
+                .map_or(
+                    intelligence::ObservedPlots::Sight(observed),
+                    intelligence::ObservedPlots::Changed,
+                );
             if !memory_plots.is_empty() {
                 publish_observed_plots(
                     &game.board,
                     memory_plots,
-                    memory_marks,
                     &mut player.known_plots,
                     |resource| hidden_resources.contains(*resource),
                 );
@@ -1664,7 +1655,6 @@ fn refresh(
         }
     }
     game.systems.entity_knowledge = entity_knowledge;
-    game.bookkeeping.observed_plots = observed_marks.into_bitmap();
     game.bookkeeping.short_sight = short_sight;
     game.bookkeeping.sight_coverage = coverage;
     sites.bases = cached_bases;
@@ -1725,12 +1715,11 @@ fn refresh(
 
 fn publish_observed_plots(
     board: &crate::hex::Board,
-    observed: &BTreeSet<PlotId>,
-    marks: Option<intelligence::PlotMembership<'_>>,
+    observed: intelligence::ObservedPlots<'_>,
     known_plots: &mut Shared<BTreeMap<PlotId, Plot>>,
     is_hidden: impl Fn(&ResourceKind) -> bool,
 ) {
-    let Some((&first, &last)) = observed.first().zip(observed.last()) else {
+    let Some((first, last)) = observed.bounds() else {
         return;
     };
     let mut updates = Vec::new();
@@ -1751,23 +1740,20 @@ fn publish_observed_plots(
     // When sight covers much of the remembered map, scan its range in plot
     // order. A small visible area can use lookups to skip distant history.
     if known_plots.len() > observed.len().saturating_mul(2) {
-        for &plot in observed {
+        for plot in observed.iter() {
             check(plot, known_plots.get(&plot));
         }
-    } else if let Some(marks) = marks {
+    } else if let intelligence::ObservedPlots::Sight(_) = observed {
         let mut matched = 0;
         for (&plot, tile) in known_plots.range(first..=last) {
-            if marks
-                .contains(plot)
-                .unwrap_or_else(|| observed.contains(&plot))
-            {
+            if observed.contains(&plot) {
                 matched += 1;
                 check(plot, Some(tile));
             }
         }
         // Newly visible plots and old saves can lack remembered entries.
         if matched != observed.len() {
-            for &plot in observed {
+            for plot in observed.iter() {
                 if !known_plots.contains_key(&plot) {
                     check(plot, None);
                 }
@@ -1776,7 +1762,7 @@ fn publish_observed_plots(
     } else {
         let mut known = known_plots.range(first..=last);
         let mut next = known.next();
-        for &plot in observed {
+        for plot in observed.iter() {
             while next.is_some_and(|(&id, _)| id < plot) {
                 next = known.next();
             }
@@ -1832,23 +1818,23 @@ fn known_plot_matches(known: &Plot, actual: &Plot, hidden: bool) -> bool {
 /// An unchanged shoreline only needs edges with a newly visible endpoint.
 fn record_new_cliff_edges(
     board: &crate::hex::Board,
-    visible: &BTreeSet<PlotId>,
-    previous: &BTreeSet<PlotId>,
+    visible: &SightMembership,
+    previous: &SightMembership,
     known: &mut KnownCliffEdges,
 ) {
     record_cliff_edges_from(
         board,
         visible,
         previous,
-        visible.difference(previous).copied(),
+        visible.difference(previous),
         known,
     );
 }
 
 fn record_cliff_edges_from(
     board: &crate::hex::Board,
-    visible: &BTreeSet<PlotId>,
-    previous: &BTreeSet<PlotId>,
+    visible: &SightMembership,
+    previous: &SightMembership,
     added: impl Iterator<Item = PlotId>,
     known: &mut KnownCliffEdges,
 ) {
@@ -1896,7 +1882,7 @@ impl CliffSight {
     fn record(
         &mut self,
         board: &crate::hex::Board,
-        visible: &BTreeSet<PlotId>,
+        visible: &SightMembership,
         known: &mut KnownCliffEdges,
     ) {
         let Some(unique) = known.unique_mut() else {
@@ -1950,16 +1936,16 @@ impl CliffSight {
     fn visit_visible_edges(
         &mut self,
         board: &crate::hex::Board,
-        visible: &BTreeSet<PlotId>,
+        visible: &SightMembership,
         mut record: impl FnMut(PlotId, &[(PlotId, bool)]),
     ) {
         let geometry = board.geometry();
-        for &plot in visible {
+        for plot in visible.iter() {
             if let Some(mark) = self.marks.get_mut(plot.index()) {
                 *mark |= Self::VISIBLE;
             }
         }
-        for &a in visible {
+        for a in visible.iter() {
             let Some(mark) = self.marks.get_mut(a.index()) else {
                 continue;
             };
@@ -2031,8 +2017,8 @@ impl SightPlots {
         self.short_sources[source].insert(center).unwrap_or(true)
     }
 
-    fn into_ordered(self) -> BTreeSet<PlotId> {
-        self.plots.into_iter().collect()
+    fn into_ordered(self) -> SightMembership {
+        SightMembership::from_bitmap(self.visible, self.plots)
     }
 
     fn reveal_unit(
@@ -2072,20 +2058,14 @@ impl SightPlots {
         self.publish_reusing(None)
     }
 
-    fn publish_reusing(self, previous: Option<&Shared<BTreeSet<PlotId>>>) -> PublishedSight {
-        // Reuse a settled tree if this refresh recorded exactly the same plots.
-        // Membership uses the marks we already filled in sight-source order.
+    fn publish_reusing(mut self, previous: Option<&Shared<SightMembership>>) -> PublishedSight {
+        let additions = std::mem::take(&mut self.additions);
+        let membership = self.into_ordered();
         let plots = previous
-            .filter(|previous| {
-                previous.len() == self.plots.len()
-                    && previous.iter().all(|&plot| self.contains(plot))
-            })
+            .filter(|previous| ***previous == membership)
             .cloned()
-            .unwrap_or_else(|| self.plots.into_iter().collect());
-        PublishedSight {
-            plots,
-            additions: self.additions,
-        }
+            .unwrap_or_else(|| membership.into());
+        PublishedSight { plots, additions }
     }
 }
 
@@ -2679,10 +2659,8 @@ mod tests {
     fn dense_plot_publication_updates_current_sight_and_repairs_missing_memory() {
         let mut board = crate::hex::Board::new(14, 1, false, Plot::default());
         let (deposit, changed, fogged, missing) = (PlotId(2), PlotId(3), PlotId(5), PlotId(6));
-        let observed: BTreeSet<_> = (1..=11)
-            .map(PlotId)
-            .filter(|&plot| plot != fogged)
-            .collect();
+        let mut observed = SightMembership::with_plot_count(board.plots.len());
+        observed.extend((1..=11).map(PlotId).filter(|&plot| plot != fogged));
         let mut known: Shared<BTreeMap<_, _>> = (0..14)
             .map(PlotId)
             .filter(|&plot| plot != missing)
@@ -2693,18 +2671,17 @@ mod tests {
         board.get_mut(fogged).unwrap().hills = true;
         board.get_mut(missing).unwrap().hills = true;
 
-        let mut marks = intelligence::ObservedPlotMarks::new(board.plots.len());
-        let membership = Some(marks.observe(&observed).membership());
-        publish_observed_plots(&board, &observed, membership, &mut known, |_| true);
+        let observed = intelligence::ObservedPlots::Sight(&observed);
+        publish_observed_plots(&board, observed, &mut known, |_| true);
         assert!(known[&deposit].resource.is_none());
         assert!(known[&changed].hills);
         assert!(known[&missing].hills);
         assert!(!known[&fogged].hills);
 
-        publish_observed_plots(&board, &observed, membership, &mut known, |_| false);
+        publish_observed_plots(&board, observed, &mut known, |_| false);
         assert_eq!(known[&deposit].resource, Some(ResourceKind::Iron));
         let retained = known.clone();
-        publish_observed_plots(&board, &observed, membership, &mut known, |_| false);
+        publish_observed_plots(&board, observed, &mut known, |_| false);
         assert!(std::ptr::eq(&*known, &*retained));
     }
 
@@ -2724,7 +2701,7 @@ mod tests {
         let cliff_wire = serde_json::json!([[0, 1, true], [1, 2, false]]);
         let player = game.players.get_mut(actor).unwrap();
         player.known_plots = remembered.clone().into();
-        player.visible = visible.clone().into();
+        player.visible = visible.iter().copied().collect();
         player.known_cliff_edges =
             BTreeMap::from([((second, third), false), ((first, second), true)]).into();
         let remembered_wire = serde_json::to_value(remembered).unwrap();
@@ -4520,7 +4497,7 @@ mod tests {
         assert!(sight.contains(out_of_bounds));
         assert_eq!(
             sight.into_ordered(),
-            BTreeSet::from([first, second, out_of_bounds])
+            SightMembership::from([first, second, out_of_bounds])
         );
     }
 
@@ -4545,7 +4522,7 @@ mod tests {
     }
 
     #[test]
-    fn matching_publication_reuses_the_tree_and_keeps_new_source_order() {
+    fn matching_publication_reuses_membership_and_keeps_new_source_order() {
         let (first, second, third) = (PlotId(0), PlotId(1), PlotId(2));
         let previous = Shared::from([first, second]);
         let mut sight = SightPlots::new(3);
@@ -4572,7 +4549,7 @@ mod tests {
         changed.record(second);
         changed.record(third);
         let published = changed.publish_reusing(Some(&previous));
-        assert_eq!(*published.plots, BTreeSet::from([second, third]));
+        assert_eq!(*published.plots, SightMembership::from([second, third]));
     }
 
     #[test]
@@ -4631,13 +4608,13 @@ mod tests {
             let board = crate::hex::Board::new(width, 4, wrap_x, Plot::default());
             let mut cliff_sight = CliffSight::new(&board);
             for hidden_remainder in 0..4 {
-                let visible: BTreeSet<_> = board
+                let visible: SightMembership = board
                     .ids()
                     .filter(|plot| plot.0 % 4 != hidden_remainder)
                     .collect();
                 let expected = visible
                     .iter()
-                    .flat_map(|&a| board.neighbors(a).into_iter().map(move |b| (a, b)))
+                    .flat_map(|a| board.neighbors(a).into_iter().map(move |b| (a, b)))
                     .filter(|&(a, b)| a < b && visible.contains(&b))
                     .map(|edge| (edge, false))
                     .collect();
@@ -4656,14 +4633,19 @@ mod tests {
         board.get_mut(east).unwrap().terrain = Terrain::Coast;
         assert!(board.set_cliff(ridge, east, true));
 
-        let previous = BTreeSet::from([west, ridge]);
+        let previous = SightMembership::from([west, ridge]);
         let mut known = Shared::default();
         CliffSight::new(&board).record(&board, &previous, &mut known);
         let snapshot = known.clone();
-        record_new_cliff_edges(&board, &BTreeSet::from([east]), &previous, &mut known);
+        record_new_cliff_edges(
+            &board,
+            &SightMembership::from([east]),
+            &previous,
+            &mut known,
+        );
         assert_eq!(snapshot, known);
 
-        let visible = BTreeSet::from([ridge, east]);
+        let visible = SightMembership::from([ridge, east]);
         record_new_cliff_edges(&board, &visible, &previous, &mut known);
         assert_eq!(
             *known,
@@ -4684,14 +4666,14 @@ mod tests {
         let mut cliff_sight = CliffSight::new(&board);
         cliff_sight.record(
             &board,
-            &BTreeSet::from([origin, east, across_seam]),
+            &SightMembership::from([origin, east, across_seam]),
             &mut known,
         );
         assert_eq!(known.get(&(origin, east)), Some(&false));
         assert_eq!(known.get(&(origin, below)), Some(&false));
         assert_eq!(known.get(&(origin, across_seam)), Some(&false));
 
-        cliff_sight.record(&board, &BTreeSet::from([origin, below]), &mut known);
+        cliff_sight.record(&board, &SightMembership::from([origin, below]), &mut known);
         assert_eq!(known.get(&(origin, below)), Some(&true));
     }
 
@@ -4859,7 +4841,11 @@ mod tests {
 
         let mut cliff_sight = CliffSight::new(&board);
         let mut known = Shared::default();
-        cliff_sight.record(&board, &BTreeSet::from([west, center, east]), &mut known);
+        cliff_sight.record(
+            &board,
+            &SightMembership::from([west, center, east]),
+            &mut known,
+        );
         assert_eq!(
             *known,
             BTreeMap::from([
@@ -4870,14 +4856,14 @@ mod tests {
         );
 
         let mut other_known = Shared::default();
-        cliff_sight.record(&board, &BTreeSet::from([west]), &mut other_known);
+        cliff_sight.record(&board, &SightMembership::from([west]), &mut other_known);
         assert!(other_known.is_empty());
 
         assert!(board.set_cliff(west, east, false));
         let mut cliff_sight = CliffSight::new(&board);
-        cliff_sight.record(&board, &BTreeSet::from([east]), &mut known);
+        cliff_sight.record(&board, &SightMembership::from([east]), &mut known);
         assert_eq!(known.get(&(west, east)), Some(&true));
-        cliff_sight.record(&board, &BTreeSet::from([west, east]), &mut known);
+        cliff_sight.record(&board, &SightMembership::from([west, east]), &mut known);
         assert_eq!(known.get(&(west, east)), Some(&false));
     }
 }

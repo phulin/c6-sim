@@ -2,7 +2,7 @@
 use super::{PassageSight, detects_concealed_at, foreign_unit_detectable};
 use crate::{
     ids::*,
-    model::{City, DistrictKind, Game, Shared, Unit, UnitKind, bookkeeping::PlotBitmap},
+    model::{City, DistrictKind, Game, Shared, SightMembership, Unit, UnitKind},
     production::ConstructionStatus,
     rules::{Ruleset, UnitClass},
 };
@@ -261,12 +261,11 @@ impl PlayerEntityKnowledge {
             return Some(known);
         }
         let sites = Sites::new(game);
-        let mut observed_marks = ObservedPlotMarks::new(game.board.plots.len());
         let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
         Observer {
             actor,
             visible: &player.visible,
-            observed: observed_marks.observe(&player.visible),
+            observed: ObservedPlots::Sight(&player.visible),
             sight_changed: false,
             lost: None,
             reconcile_roster: false,
@@ -937,86 +936,68 @@ impl Sites {
     }
 }
 
-/// Scratch membership shared across observers during one publication.
-pub(super) struct ObservedPlotMarks {
-    marks: PlotBitmap,
-}
-
-impl ObservedPlotMarks {
-    pub(super) fn new(plot_count: usize) -> Self {
-        Self {
-            marks: PlotBitmap::new(plot_count),
-        }
-    }
-
-    pub(super) fn take(game: &mut Game, plot_count: usize) -> Self {
-        let mut marks = std::mem::take(&mut game.bookkeeping.observed_plots);
-        marks.resize(plot_count);
-        Self { marks }
-    }
-
-    pub(super) fn into_bitmap(self) -> PlotBitmap {
-        self.marks
-    }
-
-    pub(super) fn observe<'plots, 'marks>(
-        &'marks mut self,
-        plots: &'plots BTreeSet<PlotId>,
-    ) -> ObservedPlots<'plots, 'marks> {
-        self.marks.clear();
-        for &plot in plots {
-            self.marks.insert(plot);
-        }
-        ObservedPlots {
-            plots,
-            membership: PlotMembership(&self.marks),
-        }
-    }
-}
-
+/// Full published membership or the dirty plots selected by targeted publication.
 #[derive(Clone, Copy)]
-pub(super) struct PlotMembership<'a>(&'a PlotBitmap);
+pub(super) enum ObservedPlots<'a> {
+    Sight(&'a SightMembership),
+    Changed(&'a BTreeSet<PlotId>),
+}
 
-impl PlotMembership<'_> {
-    pub(super) fn contains(&self, plot: PlotId) -> Option<bool> {
-        self.0.contains(plot)
+impl<'a> ObservedPlots<'a> {
+    pub(super) fn contains(&self, plot: &PlotId) -> bool {
+        match self {
+            Self::Sight(plots) => plots.contains(plot),
+            Self::Changed(plots) => plots.contains(plot),
+        }
     }
-}
 
-pub(super) struct ObservedPlots<'plots, 'marks> {
-    plots: &'plots BTreeSet<PlotId>,
-    membership: PlotMembership<'marks>,
-}
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Sight(plots) => plots.len(),
+            Self::Changed(plots) => plots.len(),
+        }
+    }
 
-impl<'marks> ObservedPlots<'_, 'marks> {
-    pub(super) fn membership(&self) -> PlotMembership<'marks> {
-        self.membership
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(super) fn bounds(&self) -> Option<(PlotId, PlotId)> {
+        match self {
+            Self::Sight(plots) => plots.first().zip(plots.last()),
+            Self::Changed(plots) => plots.first().copied().zip(plots.last().copied()),
+        }
+    }
+
+    pub(super) fn iter(self) -> impl Iterator<Item = PlotId> + 'a {
+        let (sight, changed) = match self {
+            Self::Sight(plots) => (Some(plots.iter()), None),
+            Self::Changed(plots) => (None, Some(plots.iter().copied())),
+        };
+        sight
+            .into_iter()
+            .flatten()
+            .chain(changed.into_iter().flatten())
     }
 
     fn visit<T>(&self, sites: &BTreeMap<PlotId, T>, mut visit: impl FnMut(PlotId, &T)) {
-        // Both paths visit the intersection in plot order. Dense membership makes
-        // scanning sites cheaper unless the assessed plot set is much smaller.
-        let scan_limit = self.plots.len().saturating_mul(8);
+        // Both paths visit the intersection in plot order.
+        let scan_limit = self.len().saturating_mul(8);
         if sites.len() < scan_limit {
             let mut assess = |(&plot, facts): (&PlotId, &T)| {
-                // The ordered set also holds any plot IDs outside the board.
-                let observed = self
-                    .membership
-                    .contains(plot)
-                    .unwrap_or_else(|| self.plots.contains(&plot));
-                if observed {
+                if self.contains(&plot) {
                     visit(plot, facts);
                 }
             };
             if sites.len() > 16 {
-                if let Some((&first, &last)) = self.plots.first().zip(self.plots.last()) {
+                if let Some((first, last)) = self.bounds() {
                     sites.range(first..=last).for_each(assess);
                 }
             } else {
                 sites.iter().for_each(&mut assess);
             }
         } else {
-            for &plot in self.plots {
+            for plot in self.iter() {
                 if let Some(facts) = sites.get(&plot) {
                     visit(plot, facts);
                 }
@@ -1027,9 +1008,9 @@ impl<'marks> ObservedPlots<'_, 'marks> {
 
 pub(super) struct Observer<'a> {
     pub actor: PlayerId,
-    pub visible: &'a BTreeSet<PlotId>,
+    pub visible: &'a SightMembership,
     /// Known plots reviewed during this publication, including transient sight.
-    pub observed: ObservedPlots<'a, 'a>,
+    pub observed: ObservedPlots<'a>,
     pub sight_changed: bool,
     pub lost: Option<&'a BTreeSet<PlotId>>,
     pub reconcile_roster: bool,
@@ -1225,13 +1206,12 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
     }
     let mut entities = EntityKnowledge::default();
     let sites = Sites::new(game);
-    let mut observed_marks = ObservedPlotMarks::new(game.board.plots.len());
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     for (actor, player) in game.players.iter() {
         Observer {
             actor,
             visible: &player.visible,
-            observed: observed_marks.observe(&player.visible),
+            observed: ObservedPlots::Sight(&player.visible),
             sight_changed: false,
             lost: None,
             reconcile_roster: false,

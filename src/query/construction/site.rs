@@ -2,14 +2,14 @@ use super::{TileTerrain, WonderPlacement};
 use crate::{
     hex::HexGeometry,
     ids::{PlayerId, PlotId},
-    model::{City, Feature, Player, Plot, bookkeeping::PlotBitmap},
+    model::{City, Feature, Player, Plot, SightMembership, bookkeeping::PlotBitmap},
     query,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) fn observed_tile<'a>(
     plots: &'a BTreeMap<PlotId, Plot>,
-    visible: &BTreeSet<PlotId>,
+    visible: &SightMembership,
     plot: PlotId,
 ) -> Option<&'a Plot> {
     visible.contains(&plot).then(|| plots.get(&plot)).flatten()

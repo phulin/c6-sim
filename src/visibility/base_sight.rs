@@ -2,7 +2,7 @@
 use super::*;
 use std::borrow::Cow;
 
-type Plots = Shared<BTreeSet<PlotId>>;
+type Plots = Shared<SightMembership>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Footprint {
@@ -229,7 +229,10 @@ impl OwnerCoverage {
                 .unwrap_or(0)
         };
         self.previous = Some(self.plots.clone());
-        let plots: &mut BTreeSet<_> = &mut self.plots;
+        let plots: &mut SightMembership = &mut self.plots;
+        if plots.is_empty() {
+            plots.bind(self.counts.len());
+        }
         for &plot in &self.touched {
             if count_at(plot) != 0 {
                 plots.insert(plot);
@@ -248,15 +251,6 @@ impl Bases {
             .get(&owner)
             .map_or(&self.owners.empty, |coverage| &coverage.plots)
             .clone()
-    }
-
-    pub(super) fn membership(
-        &self,
-        owner: PlayerId,
-        visible: &BTreeSet<PlotId>,
-    ) -> Option<&[usize]> {
-        let coverage = self.owners.coverage.get(&owner)?;
-        std::ptr::eq(&*coverage.plots, visible).then_some(&coverage.counts)
     }
 
     pub(super) fn stationary(
@@ -349,7 +343,7 @@ impl Bases {
         sites: &intelligence::Sites,
         owner: PlayerId,
         interests: Option<&SightInterests>,
-        previous: Option<&BTreeSet<PlotId>>,
+        previous: Option<&SightMembership>,
         changed_only: bool,
     ) -> Vec<UnitSightAddition> {
         let Some(interests) = interests else {
@@ -593,8 +587,8 @@ mod tests {
         assert!(bases.touched(unchanged, &unchanged_view).is_none());
         assert!(std::ptr::eq(&*bases.plots(unchanged), &*unchanged_view));
         assert_eq!(bases.touched(owner, &initial), Some(&[gained, lost][..]));
-        assert_eq!(*initial, BTreeSet::from([kept, lost]));
-        assert_eq!(*bases.plots(owner), BTreeSet::from([gained, kept]));
+        assert_eq!(*initial, SightMembership::from([kept, lost]));
+        assert_eq!(*bases.plots(owner), SightMembership::from([gained, kept]));
     }
 
     #[test]
@@ -610,7 +604,7 @@ mod tests {
         bases.owners.update(owner, 8, [plot], true);
         bases.owners.finish_changes();
         let visible = bases.plots(owner);
-        assert_eq!(*visible, BTreeSet::from([plot]));
+        assert_eq!(*visible, SightMembership::from([plot]));
         assert_eq!(bases.touched(owner, &empty), Some(&[plot][..]));
         assert!(bases.touched(absent, &empty).is_none());
         assert!(std::ptr::eq(&*bases.plots(absent), &*empty));
@@ -628,6 +622,6 @@ mod tests {
         assert!(bases.changed_owners().next().is_none());
         assert!(bases.touched(owner, &visible).is_none());
         assert!(std::ptr::eq(&*bases.plots(owner), &*withdrawn));
-        assert_eq!(*visible, BTreeSet::from([plot]));
+        assert_eq!(*visible, SightMembership::from([plot]));
     }
 }

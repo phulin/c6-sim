@@ -177,7 +177,7 @@ impl<'a> BorrowedDiplomacy<'a> {
                     self.player
                         .visible
                         .iter()
-                        .filter_map(|id| self.player.known_plots.get(id)?.city),
+                        .filter_map(|id| self.player.known_plots.get(&id)?.city),
                 );
             }
         }

@@ -78,17 +78,28 @@ impl<I: Id> Bitmap<I> {
         })
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.words.fill(0);
+    #[inline]
+    pub(crate) fn remove(&mut self, id: I) -> Option<bool> {
+        let index = id.index();
+        (index < self.len).then(|| {
+            let word = &mut self.words[index / 64];
+            let bit = 1 << (index % 64);
+            let removed = *word & bit != 0;
+            *word &= !bit;
+            removed
+        })
     }
 
-    pub(crate) fn resize(&mut self, len: usize) {
-        self.words.resize(len.div_ceil(64), 0);
-        let remainder = len % 64;
-        if len < self.len && remainder != 0 {
-            *self.words.last_mut().unwrap() &= (1 << remainder) - 1;
-        }
-        self.len = len;
+    pub(crate) fn domain_len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn words(&self) -> &[u64] {
+        &self.words
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.words.fill(0);
     }
 
     pub(crate) fn ids(&self) -> impl Iterator<Item = I> + '_ {
@@ -585,7 +596,6 @@ pub struct GameBookkeeping {
     construction_plots: RwLock<Option<ConstructionPlotCache>>,
     city_work_plots: RwLock<Option<CityWorkPlots>>,
     river_banks: RwLock<Option<Shared<RiverBanks>>>,
-    pub(crate) observed_plots: PlotBitmap,
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
     pub(crate) sight_coverage: crate::visibility::SightCoverage,
     pub(crate) sight_sites: Option<Box<crate::visibility::intelligence::Sites>>,
@@ -599,7 +609,6 @@ impl Clone for GameBookkeeping {
             construction_plots: RwLock::new(self.construction_plots.read().unwrap().clone()),
             city_work_plots: RwLock::new(self.city_work_plots.read().unwrap().clone()),
             river_banks: RwLock::new(self.river_banks.read().unwrap().clone()),
-            observed_plots: PlotBitmap::default(),
             short_sight: None,
             sight_coverage: Default::default(),
             sight_sites: None,
@@ -632,9 +641,6 @@ impl GameBookkeeping {
                 }
                 plots
             });
-        game.bookkeeping
-            .observed_plots
-            .resize(game.board.plots.len());
     }
 
     /// Claims within work range. Callers still check current plot ownership and use.
@@ -980,8 +986,9 @@ mod tests {
         assert_eq!(bits.contains(PlotId(64)), Some(true));
         assert_eq!(bits.contains(PlotId(65)), None);
         assert_eq!(bits.insert(PlotId(u32::MAX)), None);
-        bits.resize(64);
-        bits.resize(65);
+        assert_eq!(bits.remove(PlotId(64)), Some(true));
+        assert_eq!(bits.remove(PlotId(64)), Some(false));
+        assert_eq!(bits.remove(PlotId(65)), None);
         assert_eq!(bits.contains(PlotId(63)), Some(true));
         assert_eq!(bits.contains(PlotId(64)), Some(false));
         bits.clear();

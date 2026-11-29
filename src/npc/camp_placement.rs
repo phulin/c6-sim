@@ -52,8 +52,8 @@ pub(super) fn attempt_count(game: &Game) -> usize {
     }
 }
 
-fn mark_visible(visible: &mut [bool], plots: &BTreeSet<PlotId>) {
-    for plot in plots {
+fn mark_visible(visible: &mut [bool], plots: &crate::model::SightMembership) {
+    for plot in plots.iter() {
         if let Some(value) = visible.get_mut(plot.index()) {
             *value = true;
         }

@@ -62,12 +62,7 @@ fn check(game: &Game) {
             assert!(cities.contains(&capital));
         }
         assert!(player.visible.is_subset(&player.discovered));
-        assert!(
-            player
-                .visible
-                .iter()
-                .all(|id| game.board.get(*id).is_some())
-        );
+        assert!(player.visible.iter().all(|id| game.board.get(id).is_some()));
     }
     for (id, city) in game.cities.iter() {
         assert!(game.players.contains(city.owner));
