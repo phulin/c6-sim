@@ -710,10 +710,8 @@ fn scientific_city_state(s: &mut Simulator, identity: CityStateIdentity) -> Play
 }
 #[test]
 fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
-    use c6_sim::modifier::{
-        CityStateCount, NationalYieldModifier, Operation, RecipientKind, Value,
-    };
-    use c6_sim::ordinary_content::{self, PolicyEffect, WonderEffect};
+    use c6_sim::modifier::recipient::{Adjustment, CityStateYield, Modifier, PlayerModifier};
+    use c6_sim::ordinary_content::{self, WonderEffect};
     let (mut s, city) = fixture();
     let a = PlayerId(0);
     scientific_city_state(&mut s, CityStateIdentity::Bologna);
@@ -732,19 +730,15 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
     Arc::make_mut(&mut s.rules).policies.insert(
         PolicyKind::Rationalism,
         PolicyDef {
-            effects: vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
-                recipient: RecipientKind::Player,
-                count: CityStateCount::Suzerainties,
-                operations: vec![Operation::AddPercent(Value::Science(5))],
-            })],
-            modifiers: vec![c6_sim::modifier::recipient::Modifier::Player(
-                c6_sim::modifier::recipient::PlayerModifier::RecurringSciencePercent(
-                    c6_sim::modifier::recipient::Adjustment {
-                        conditions: vec![],
-                        value: 7,
-                    },
-                ),
-            )],
+            modifiers: vec![
+                Modifier::Player(PlayerModifier::CityStateYields(
+                    CityStateYield::SciencePercentPerSuzerainty(5),
+                )),
+                Modifier::Player(PlayerModifier::RecurringSciencePercent(Adjustment {
+                    conditions: vec![],
+                    value: 7,
+                })),
+            ],
             ..Default::default()
         },
     );

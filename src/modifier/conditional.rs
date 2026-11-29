@@ -20,7 +20,7 @@ use crate::{
     },
     ordinary_content::{
         ActivePolicySources, BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS,
-        PolicyEffect, TourismSource, WonderEffect, city_condition, intact_building_definitions,
+        TourismSource, WonderEffect, city_condition, intact_building_definitions,
         operating_building_definitions,
     },
     rules::{
@@ -313,14 +313,13 @@ pub enum Value {
     },
     /// Percentage points added to the Gold discount on a border tile purchase.
     TilePurchaseGoldDiscount(i32),
-    /// Whole units of a Strategic Resource produced per eligible deposit each turn.
-    StrategicResourceIncome(i32),
 }
 
 pub(crate) struct LiveSuzerainties<'a> {
     game: &'a Game,
     owner: PlayerId,
     counts: [OnceCell<u32>; 6],
+    total: OnceCell<i32>,
 }
 
 impl<'a> LiveSuzerainties<'a> {
@@ -329,7 +328,14 @@ impl<'a> LiveSuzerainties<'a> {
             game,
             owner,
             counts: Default::default(),
+            total: OnceCell::new(),
         }
+    }
+
+    fn total(&self) -> i32 {
+        *self
+            .total
+            .get_or_init(|| super::national_yield::live_suzerain_count(self.game, self.owner))
     }
 
     pub(crate) fn count(&self, category: CityStateCategory) -> u32 {
@@ -471,7 +477,6 @@ impl WonderChannel {
                     | Value::DistrictAdjacencyYieldCopy(_)
                     | Value::PillageReward { .. }
                     | Value::TilePurchaseGoldDiscount(_)
-                    | Value::StrategicResourceIncome(_)
                     | Value::IntrinsicBuildingYield { .. }
             ),
             Self::Yields => value.is_yield(),
@@ -869,7 +874,6 @@ impl Values {
             | Value::DistrictAdjacencyYieldCopy(_)
             | Value::PillageReward { .. }
             | Value::TilePurchaseGoldDiscount(_)
-            | Value::StrategicResourceIncome(_)
             | Value::IntrinsicBuildingYield { .. }
             | Value::Tourism { .. } => return,
         };
@@ -1331,27 +1335,12 @@ pub struct BuildingModifier {
     pub adjustments: Adjustments,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum CityPolicyEffect<'a> {
-    Modifier(PolicyModifier),
-    Other(&'a PolicyEffect),
-}
-
 /// City policy conditions already resolved during the round Loyalty calculation.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CityPolicyLoyaltyFacts {
     pub garrison: Option<bool>,
     /// Rank of the assigned governor, including an unestablished governor. Zero if absent.
     pub assigned_governor_rank: Option<i32>,
-}
-
-impl<'a> CityPolicyEffect<'a> {
-    pub(crate) fn modifier(self) -> Option<PolicyModifier> {
-        match self {
-            Self::Modifier(modifier) => Some(modifier),
-            Self::Other(_) => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -2513,7 +2502,7 @@ pub fn city_policy_modifiers<'a>(
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = PolicyModifier> + 'a {
-    city_policy_effects(rules, game, city, |_| true, None).filter_map(CityPolicyEffect::modifier)
+    city_policy_effects(rules, game, city, |_| true, None)
 }
 
 pub(crate) fn city_policy_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
@@ -2541,7 +2530,6 @@ fn city_policy_strength(
     strength: impl Fn(&Values) -> i32 + Copy,
 ) -> i32 {
     city_policy_effects(rules, game, city, |a| strength(&a.add) != 0, None)
-        .filter_map(CityPolicyEffect::modifier)
         .map(|modifier| strength(&modifier.adjustments.add))
         .sum()
 }
@@ -2552,7 +2540,7 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
     city: CityId,
     loyalty_facts: CityPolicyLoyaltyFacts,
     include: impl Fn(&Adjustments) -> bool + Copy + 'a,
-) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
+) -> impl Iterator<Item = PolicyModifier> + 'a {
     city_policy_effects_inner(rules, game, city, loyalty_facts, include, None)
 }
 
@@ -2563,7 +2551,7 @@ pub(crate) fn city_policy_effects<'a>(
     city: CityId,
     include: impl Fn(&Adjustments) -> bool + Copy + 'a,
     policies: Option<&'a ActivePolicySources<'a>>,
-) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
+) -> impl Iterator<Item = PolicyModifier> + 'a {
     city_policy_effects_inner(
         rules,
         game,
@@ -2581,7 +2569,7 @@ fn city_policy_effects_inner<'a>(
     loyalty_facts: CityPolicyLoyaltyFacts,
     include: impl Fn(&Adjustments) -> bool + Copy + 'a,
     policies: Option<&'a ActivePolicySources<'a>>,
-) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
+) -> impl Iterator<Item = PolicyModifier> + 'a {
     RecipientFacts::resolve(rules, game, Recipient::City(city))
         .into_iter()
         .flat_map(move |mut facts| {
@@ -2624,8 +2612,6 @@ fn city_policy_effects_inner<'a>(
                     definition
                         .modifiers
                         .iter()
-                        .map(Ok)
-                        .chain(definition.effects.iter().map(Err))
                         .enumerate()
                         .map(move |(index, grant)| (policy, index, grant))
                 })
@@ -2633,7 +2619,7 @@ fn city_policy_effects_inner<'a>(
                     let mut building = None;
                     let mut occurrences = 1;
                     let adjustments = match grant {
-                        Ok(recipient::Modifier::City(modifier)) => assess_city_policy_modifier(
+                        recipient::Modifier::City(modifier) => assess_city_policy_modifier(
                             rules,
                             game,
                             &facts,
@@ -2641,8 +2627,8 @@ fn city_policy_effects_inner<'a>(
                             modifier,
                             include,
                         )?,
-                        Ok(recipient::Modifier::District(
-                            recipient::DistrictModifier::FlatYields(a),
+                        recipient::Modifier::District(recipient::DistrictModifier::FlatYields(
+                            a,
                         )) => {
                             let mut adjustments = Adjustments::default();
                             adjustments.add.yields = a.value;
@@ -2662,7 +2648,7 @@ fn city_policy_effects_inner<'a>(
                                     total
                                 })?
                         }
-                        Ok(recipient::Modifier::Building(modifier)) => {
+                        recipient::Modifier::Building(modifier) => {
                             use recipient::{BuildingCondition, BuildingModifier::*};
                             let mut adjustments = Adjustments::default();
                             match modifier {
@@ -2717,21 +2703,16 @@ fn city_policy_effects_inner<'a>(
                             }
                             adjustments
                         }
-                        Err(
-                            effect @ (PolicyEffect::SuzerainYields(_)
-                            | PolicyEffect::SuzerainYieldPercent(_)),
-                        ) => return Some((CityPolicyEffect::Other(effect), 1)),
-                        Err(_) => return None,
-                        Ok(_) => return None,
+                        _ => return None,
                     };
                     Some((
-                        CityPolicyEffect::Modifier(PolicyModifier {
+                        PolicyModifier {
                             policy,
                             owner,
                             effect_index,
                             building,
                             adjustments,
-                        }),
+                        },
                         occurrences,
                     ))
                 })
@@ -2769,11 +2750,14 @@ fn assess_city_policy_modifier<'a>(
     use recipient::CityModifier::*;
     let mut adjustments = Adjustments::default();
     let conditions: &[TypedCityCondition] = match modifier {
-        FlatYields(a) | FlatYieldsPerCitizen(a) | FlatYieldsPerCompletedWonder(a) => {
+        FlatYields(a)
+        | FlatYieldsPerCitizen(a)
+        | FlatYieldsPerCompletedWonder(a)
+        | FlatYieldsPerSuzerainty(a) => {
             adjustments.add.yields = a.value;
             &a.conditions
         }
-        YieldPercent(a) => {
+        YieldPercent(a) | YieldPercentPerSuzerainty(a) => {
             adjustments.percent.yields = a.value;
             &a.conditions
         }
@@ -2842,6 +2826,18 @@ fn assess_city_policy_modifier<'a>(
                 .add
                 .yields
                 .scale_percent(count.saturating_mul(100));
+        }
+        FlatYieldsPerSuzerainty(_) => {
+            adjustments.add.yields = adjustments
+                .add
+                .yields
+                .scale_percent(suzerainties.total().saturating_mul(100));
+        }
+        YieldPercentPerSuzerainty(_) => {
+            adjustments.percent.yields = adjustments
+                .percent
+                .yields
+                .scale_percent(suzerainties.total().saturating_mul(100));
         }
         LoyaltyPerGovernorPromotion(amount) => {
             let rank = facts

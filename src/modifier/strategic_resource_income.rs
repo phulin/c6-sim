@@ -1,9 +1,9 @@
-use super::{Operation, Value};
+use super::recipient::PlayerModifier;
 use crate::model::ResourceKind;
 use crate::{
     ids::PlayerId,
     model::Game,
-    ordinary_content::{PolicyEffect, active_policy_effects},
+    ordinary_content::active_player_policy_modifiers,
     rules::{ResourceClass, Ruleset},
 };
 use serde::{Deserialize, Serialize};
@@ -17,32 +17,14 @@ pub enum StrategicResourceSource {
     ExtractingImprovement,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StrategicResourceIncomeModifier {
-    pub resources: Vec<ResourceKind>,
-    pub source: StrategicResourceSource,
-    pub operation: Operation,
-}
-
-impl StrategicResourceIncomeModifier {
-    fn amount(&self) -> Option<i32> {
-        match self.operation {
-            Operation::Add(Value::StrategicResourceIncome(amount)) => Some(amount),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
-        self.amount().is_some()
-            && !self.resources.is_empty()
-            && self.resources.iter().all(|key| {
-                rules
-                    .resources
-                    .get(*key)
-                    .is_some_and(|resource| resource.class == ResourceClass::Strategic)
-            })
-    }
+pub(crate) fn valid_strategic_resources(rules: &Ruleset, resources: &[ResourceKind]) -> bool {
+    !resources.is_empty()
+        && resources.iter().all(|key| {
+            rules
+                .resources
+                .get(*key)
+                .is_some_and(|resource| resource.class == ResourceClass::Strategic)
+        })
 }
 
 #[derive(Default)]
@@ -70,18 +52,14 @@ pub(crate) fn strategic_resource_policy_income(
     use StrategicResourceSource::{ConnectedDeposit, ExtractingImprovement};
 
     let mut rates = BTreeMap::<_, StrategicResourceIncomeRates>::new();
-    for effect in active_policy_effects(rules, game, actor) {
-        let (resources, source, amount) = match effect {
-            PolicyEffect::StrategicResourceIncomeModifier(modifier) => {
-                let Some(amount) = modifier.amount() else {
-                    continue;
-                };
-                (&modifier.resources, modifier.source, amount)
-            }
-            PolicyEffect::ResourceAccumulation(resources, amount) => {
-                (resources, ConnectedDeposit, *amount)
-            }
-            _ => continue,
+    for modifier in active_player_policy_modifiers(rules, game, actor) {
+        let PlayerModifier::StrategicResourceIncome {
+            resources,
+            source,
+            per_deposit,
+        } = modifier
+        else {
+            continue;
         };
         for (index, key) in resources.iter().enumerate() {
             if resources[..index].contains(key) {
@@ -89,8 +67,8 @@ pub(crate) fn strategic_resource_policy_income(
             }
             let rate = rates.entry(*key).or_default();
             match source {
-                ConnectedDeposit => rate.connected += i64::from(amount),
-                ExtractingImprovement => rate.extracting += i64::from(amount),
+                ConnectedDeposit => rate.connected += i64::from(*per_deposit),
+                ExtractingImprovement => rate.extracting += i64::from(*per_deposit),
             }
         }
     }

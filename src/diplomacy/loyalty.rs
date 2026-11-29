@@ -5,7 +5,7 @@ use crate::{
     city_economy::{FoodBalance, HappinessLevel},
     hex::{Hex, visit_plot_rings},
     modifier::{
-        Adjustments, CityPolicyEffect, CityPolicyLoyaltyFacts, WonderChannel, city_modifiers,
+        Adjustments, CityPolicyLoyaltyFacts, WonderChannel, city_modifiers,
         city_policy_effects_with_loyalty_facts,
     },
     ordinary_content::{
@@ -314,7 +314,6 @@ fn loyalty_breakdown_with_facts(
         },
         |adjustments| adjustments.add.loyalty != 0,
     )
-    .filter_map(CityPolicyEffect::modifier)
     .map(|modifier| modifier.adjustments.add.loyalty)
     .sum();
     out.city_state += citystate_loyalty(game, city);

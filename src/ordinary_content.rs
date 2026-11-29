@@ -94,21 +94,11 @@ pub enum PolicyEffect {
     /// Recurring class-specific points paid to the policy owner.
     GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier),
     GreatPeoplePercent(i32),
-    /// Legacy serialized flat bonus per connected deposit, including covered sites.
-    ResourceAccumulation(Vec<ResourceKind>, i32),
     Influence(i32),
     NoInfluence,
     FirstEnvoyDouble,
     DifferentGovernmentEnvoyDouble,
     OpenCityStates,
-    /// Recurring yield adjustments paid once to the policy owner per counted input.
-    NationalYieldModifier(crate::modifier::NationalYieldModifier),
-    /// Legacy serialized suzerainty yields, including capital-local Food and Production.
-    SuzerainYields(Yields),
-    /// Legacy serialized suzerainty rates. Only Science and Culture are national.
-    SuzerainYieldPercent(Yields),
-    /// Legacy serialized Gold per assigned Envoy.
-    EnvoyGold(i32),
     AllRockBandPromotions,
     BlockForeignRockBands,
     /// Legacy serialized percentage, with its scope implied by the source.
@@ -135,8 +125,6 @@ pub enum PolicyEffect {
     SpaceportResourcesAndPower,
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
     PillageRewardModifier(crate::modifier::Operation),
-    /// A flat stockpile bonus per eligible domestic Strategic Resource deposit.
-    StrategicResourceIncomeModifier(crate::modifier::StrategicResourceIncomeModifier),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {
@@ -335,6 +323,20 @@ pub fn active_policy_effects<'a>(
     actor: PlayerId,
 ) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
     active_policy_definitions(rules, game, actor).flat_map(|(_, policy)| policy.effects.iter())
+}
+
+pub(crate) fn active_player_policy_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = &'a crate::modifier::recipient::PlayerModifier> + 'a {
+    use crate::modifier::recipient::Modifier;
+    active_policy_definitions(rules, game, actor)
+        .flat_map(|(_, policy)| &policy.modifiers)
+        .filter_map(|modifier| match modifier {
+            Modifier::Player(modifier) => Some(modifier),
+            _ => None,
+        })
 }
 
 pub(crate) fn active_unit_policy_modifiers<'a>(

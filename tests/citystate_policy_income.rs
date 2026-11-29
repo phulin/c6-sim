@@ -16,13 +16,14 @@ use c6_sim::{
     government::GovernmentPhase,
     ids::*,
     model::*,
-    modifier::{CityStateCount, NationalYieldModifier, Operation, RecipientKind, Value},
-    ordinary_content::{self as ordinary, PolicyEffect},
-    query, research,
+    modifier::recipient::{
+        Adjustment, CityCondition, CityModifier, CityStateYield, Modifier, NationalYield,
+        PlayerModifier,
+    },
+    ordinary_content as ordinary, query, research,
     rules::*,
     setup::{self, DifficultySettings, GameConfig, GameDifficulty},
     trade,
-    validation::validate_game,
     yields::Yields,
 };
 use std::sync::Arc;
@@ -523,7 +524,7 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
             .policies
             .get_mut(*key)
             .unwrap()
-            .effects
+            .modifiers
             .clear();
     }
     assert_eq!(income(&s), Yields::ZERO);
@@ -533,15 +534,17 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
         .policies
         .get_mut(PolicyKind::Raj)
         .unwrap()
-        .effects = vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
-        recipient: RecipientKind::Player,
-        count: CityStateCount::Suzerainties,
-        operations: vec![
-            Operation::Add(Value::Gold(123)),
-            Operation::Add(Value::Culture(456)),
-            Operation::AddPercent(Value::Culture(5)),
-        ],
-    })];
+        .modifiers = vec![
+        Modifier::Player(PlayerModifier::CityStateYields(
+            CityStateYield::YieldPerSuzerainty(NationalYield::Gold(123)),
+        )),
+        Modifier::Player(PlayerModifier::CityStateYields(
+            CityStateYield::YieldPerSuzerainty(NationalYield::Culture(456)),
+        )),
+        Modifier::Player(PlayerModifier::CityStateYields(
+            CityStateYield::CulturePercentPerSuzerainty(5),
+        )),
+    ];
     assert_eq!(income(&s).gold, 123);
     assert_eq!(income(&s).culture, 456);
     assert_eq!(query::recurring_culture_percent(&s.rules, &s.game, A), 5);
@@ -579,50 +582,14 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
 }
 
 #[test]
-fn unsupported_national_yield_operations_are_rejected() {
-    let mut s = fixture(false, false);
+fn city_state_yields_use_recipient_specific_channels() {
     let definitions = [
-        (
-            RecipientKind::City,
-            CityStateCount::Suzerainties,
-            vec![Operation::Add(Value::Gold(1))],
-        ),
-        (RecipientKind::Player, CityStateCount::Suzerainties, vec![]),
-        (
-            RecipientKind::Player,
-            CityStateCount::Suzerainties,
-            vec![Operation::Add(Value::Food(1))],
-        ),
-        (
-            RecipientKind::Player,
-            CityStateCount::Suzerainties,
-            vec![Operation::Add(Value::Production(1))],
-        ),
-        (
-            RecipientKind::Player,
-            CityStateCount::Suzerainties,
-            vec![Operation::AddPercent(Value::Gold(1))],
-        ),
-        (
-            RecipientKind::Player,
-            CityStateCount::AssignedEnvoys,
-            vec![Operation::AddPercent(Value::Science(1))],
-        ),
+        serde_json::json!({"Player": {"CityStateYields": {"YieldPerSuzerainty": {"Food": 1}}}}),
+        serde_json::json!({"City": {"CityStateYields": {"GoldPerAssignedEnvoy": 1}}}),
+        serde_json::json!({"Player": {"CityStateYields": {"GoldPercentPerSuzerainty": 1}}}),
     ];
-    for (recipient, count, operations) in definitions {
-        Arc::make_mut(&mut s.rules)
-            .policies
-            .get_mut(PolicyKind::Raj)
-            .unwrap()
-            .effects = vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
-            recipient,
-            count,
-            operations,
-        })];
-        assert_eq!(
-            validate_game(&s.rules, &s.game).unwrap_err(),
-            "invalid policy effect: raj"
-        );
+    for definition in definitions {
+        assert!(serde_json::from_value::<Modifier>(definition).is_err());
     }
 }
 #[test]
@@ -785,19 +752,29 @@ fn custom_food_production_and_other_percent_channels_keep_local_behavior() {
         .policies
         .get_mut(PolicyKind::Raj)
         .unwrap()
-        .effects = vec![
-        PolicyEffect::SuzerainYields(Yields {
-            food: 123,
-            production: 456,
-            ..Yields::ZERO
-        }),
-        PolicyEffect::SuzerainYieldPercent(Yields {
-            gold: 17,
-            faith: 19,
-            science: 23,
-            culture: 29,
-            ..Yields::ZERO
-        }),
+        .modifiers = vec![
+        Modifier::City(CityModifier::FlatYieldsPerSuzerainty(Adjustment {
+            conditions: vec![CityCondition::City(ordinary::CityCondition::Capital)],
+            value: Yields {
+                food: 123,
+                production: 456,
+                ..Yields::ZERO
+            },
+        })),
+        Modifier::City(CityModifier::YieldPercentPerSuzerainty(Adjustment {
+            conditions: vec![],
+            value: Yields {
+                gold: 17,
+                faith: 19,
+                ..Yields::ZERO
+            },
+        })),
+        Modifier::Player(PlayerModifier::CityStateYields(
+            CityStateYield::SciencePercentPerSuzerainty(23),
+        )),
+        Modifier::Player(PlayerModifier::CityStateYields(
+            CityStateYield::CulturePercentPerSuzerainty(29),
+        )),
     ];
     let c = city(&s);
     let local = ordinary::city_yields(&s.rules, &s.game, c);

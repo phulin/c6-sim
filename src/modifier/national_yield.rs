@@ -1,57 +1,14 @@
 //! City-State counts and the policy adjustments applied to recurring national yields.
-use super::{Operation, RecipientKind, Value};
+use super::recipient::{CityStateYield, Modifier, NationalYield, PlayerModifier};
 use crate::{
     diplomacy::suzerain,
     ids::PlayerId,
     model::{Game, PlayerKind},
-    ordinary_content::{ActivePolicySources, PolicyEffect, active_policy_effects},
+    ordinary_content::ActivePolicySources,
     rules::Ruleset,
     yields::Yields,
 };
-use serde::{Deserialize, Serialize};
 use std::cell::LazyCell;
-
-/// Counted inputs are derived from the current diplomacy state for the policy owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CityStateCount {
-    /// Live City-States of which the player is the current Suzerain.
-    Suzerainties,
-    /// Real Envoys assigned to live City-States, including retained wartime Envoys.
-    AssignedEnvoys,
-}
-
-/// Flat yields are in hundredths. Science and Culture rates are percentage points.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NationalYieldModifier {
-    pub recipient: RecipientKind,
-    pub count: CityStateCount,
-    pub operations: Vec<Operation>,
-}
-
-impl NationalYieldModifier {
-    pub(crate) fn is_valid(&self) -> bool {
-        self.recipient == RecipientKind::Player
-            && !self.operations.is_empty()
-            && self.operations.iter().all(|operation| {
-                matches!(
-                    (self.count, operation),
-                    (
-                        CityStateCount::Suzerainties,
-                        Operation::Add(
-                            Value::Gold(_)
-                                | Value::Science(_)
-                                | Value::Culture(_)
-                                | Value::Faith(_)
-                        ) | Operation::AddPercent(Value::Science(_) | Value::Culture(_))
-                    ) | (
-                        CityStateCount::AssignedEnvoys,
-                        Operation::Add(Value::Gold(_))
-                    )
-                )
-            })
-    }
-}
 
 pub(crate) fn live_suzerain_count(game: &Game, actor: PlayerId) -> i32 {
     game.players
@@ -63,41 +20,18 @@ pub(crate) fn live_suzerain_count(game: &Game, actor: PlayerId) -> i32 {
         .min(i32::MAX as usize) as i32
 }
 
-/// Legacy effects supply the same operations for their national channels. Their
-/// remaining local channels still belong to the city yield stage.
-fn visit_policy_operations<'a>(
-    effects: impl Iterator<Item = &'a PolicyEffect>,
-    mut visit: impl FnMut(CityStateCount, Operation),
-) {
-    use CityStateCount::{AssignedEnvoys, Suzerainties};
-    use Operation::{Add, AddPercent};
-    use Value::{Culture, Faith, Gold, Science};
-
-    for effect in effects {
-        match effect {
-            PolicyEffect::NationalYieldModifier(modifier) if modifier.is_valid() => {
-                for &operation in &modifier.operations {
-                    visit(modifier.count, operation);
-                }
-            }
-            PolicyEffect::SuzerainYields(yields) => {
-                for value in [
-                    Gold(yields.gold),
-                    Science(yields.science),
-                    Culture(yields.culture),
-                    Faith(yields.faith),
-                ] {
-                    visit(Suzerainties, Add(value));
-                }
-            }
-            PolicyEffect::EnvoyGold(gold) => visit(AssignedEnvoys, Add(Gold(*gold))),
-            PolicyEffect::SuzerainYieldPercent(yields) => {
-                visit(Suzerainties, AddPercent(Science(yields.science)));
-                visit(Suzerainties, AddPercent(Culture(yields.culture)));
-            }
-            _ => {}
-        }
-    }
+fn city_state_yields<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    policies: Option<&'a ActivePolicySources<'a>>,
+) -> impl Iterator<Item = CityStateYield> + 'a {
+    ActivePolicySources::definitions(rules, game, actor, policies)
+        .flat_map(|(_, definition)| &definition.modifiers)
+        .filter_map(|modifier| match modifier {
+            Modifier::Player(PlayerModifier::CityStateYields(term)) => Some(*term),
+            _ => None,
+        })
 }
 
 pub(crate) fn national_policy_yields(
@@ -126,23 +60,28 @@ pub(crate) fn national_policy_yields(
             .fold(0i64, |sum, (_, n)| sum.saturating_add(i64::from(*n)))
     });
     let (mut gold, mut science, mut culture, mut faith) = (0i64, 0i64, 0i64, 0i64);
-    let effects = ActivePolicySources::effects(rules, game, actor, policies);
-    visit_policy_operations(effects, |count, operation| {
-        let (total, rate) = match operation {
-            Operation::Add(Value::Gold(rate)) => (&mut gold, rate),
-            Operation::Add(Value::Science(rate)) => (&mut science, rate),
-            Operation::Add(Value::Culture(rate)) => (&mut culture, rate),
-            Operation::Add(Value::Faith(rate)) => (&mut faith, rate),
-            _ => return,
+    for term in city_state_yields(rules, game, actor, policies) {
+        let (total, rate) = match term {
+            CityStateYield::GoldPerAssignedEnvoy(rate) => (&mut gold, rate),
+            CityStateYield::YieldPerSuzerainty(NationalYield::Gold(rate)) => (&mut gold, rate),
+            CityStateYield::YieldPerSuzerainty(NationalYield::Science(rate)) => {
+                (&mut science, rate)
+            }
+            CityStateYield::YieldPerSuzerainty(NationalYield::Culture(rate)) => {
+                (&mut culture, rate)
+            }
+            CityStateYield::YieldPerSuzerainty(NationalYield::Faith(rate)) => (&mut faith, rate),
+            _ => continue,
         };
         if rate != 0 {
-            let count = match count {
-                CityStateCount::Suzerainties => *suzerainties,
-                CityStateCount::AssignedEnvoys => *assigned_envoys,
+            let count = if matches!(term, CityStateYield::GoldPerAssignedEnvoy(_)) {
+                *assigned_envoys
+            } else {
+                *suzerainties
             };
             *total = total.saturating_add(i64::from(rate).saturating_mul(count));
         }
-    });
+    }
     let [gold, science, culture, faith] =
         [gold, science, culture, faith].map(|amount| player.generated_income(clamp_i32(amount)));
     Yields {
@@ -165,24 +104,20 @@ pub(crate) fn national_policy_yield_percent(
     actor: PlayerId,
     channel: NationalYieldPercent,
 ) -> i32 {
-    let mut rate = 0i64;
-    let effects = active_policy_effects(rules, game, actor);
-    visit_policy_operations(effects, |count, operation| {
-        let amount = match (&channel, count, operation) {
-            (
-                NationalYieldPercent::Science,
-                CityStateCount::Suzerainties,
-                Operation::AddPercent(Value::Science(amount)),
-            )
-            | (
-                NationalYieldPercent::Culture,
-                CityStateCount::Suzerainties,
-                Operation::AddPercent(Value::Culture(amount)),
-            ) => amount,
-            _ => return,
-        };
-        rate = rate.saturating_add(i64::from(amount));
-    });
+    let rate =
+        city_state_yields(rules, game, actor, None)
+            .filter_map(|term| match (&channel, term) {
+                (
+                    NationalYieldPercent::Science,
+                    CityStateYield::SciencePercentPerSuzerainty(rate),
+                )
+                | (
+                    NationalYieldPercent::Culture,
+                    CityStateYield::CulturePercentPerSuzerainty(rate),
+                ) => Some(i64::from(rate)),
+                _ => None,
+            })
+            .fold(0i64, i64::saturating_add);
     if rate == 0 {
         return 0;
     }

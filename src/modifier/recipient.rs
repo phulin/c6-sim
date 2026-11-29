@@ -214,6 +214,8 @@ pub enum CityModifier {
     FlatYields(Adjustment<CityCondition, Yields>),
     FlatYieldsPerCitizen(Adjustment<CityCondition, Yields>),
     FlatYieldsPerCompletedWonder(Adjustment<CityCondition, Yields>),
+    FlatYieldsPerSuzerainty(Adjustment<CityCondition, Yields>),
+    YieldPercentPerSuzerainty(Adjustment<CityCondition, Yields>),
     /// Applies to the city's yield calculation. Production includes all orders and processes.
     YieldPercent(Adjustment<CityCondition, Yields>),
     Housing(Adjustment<CityCondition, i32>),

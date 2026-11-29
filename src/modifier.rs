@@ -39,11 +39,10 @@ pub use conditional::{
     plot_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
-    CityModifierFacts, CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties,
-    PlotBuildingEffect, RecipientFacts, RecipientLocation, RegionalBuildingAmenities,
-    TradeRouteContext, WonderChannel, building_training_experience_sources,
-    city_building_modifiers_without_power, city_modifiers, city_policy_defense_strength,
-    city_policy_effects, city_policy_effects_with_loyalty_facts,
+    CityModifierFacts, CityPolicyLoyaltyFacts, LiveSuzerainties, PlotBuildingEffect,
+    RecipientFacts, RecipientLocation, RegionalBuildingAmenities, TradeRouteContext, WonderChannel,
+    building_training_experience_sources, city_building_modifiers_without_power, city_modifiers,
+    city_policy_defense_strength, city_policy_effects, city_policy_effects_with_loyalty_facts,
     city_policy_ranged_strike_strength, city_policy_spy_defense, installed_wonder_plot_appeal,
     plot_building_effects, plot_modifiers, plot_policy_modifiers_with_sources,
     powered_building_amenities, regional_building_amenities, stock_wonder_plot_appeal,
@@ -72,15 +71,15 @@ pub(crate) use movement::{
     territory_activation_movement_modifier, unit_activation_movement_modifier,
     unit_movement_modifier, unit_movement_modifier_for,
 };
-pub use national_yield::{CityStateCount, NationalYieldModifier};
 pub(crate) use national_yield::{
-    NationalYieldPercent, live_suzerain_count, national_policy_yield_percent,
-    national_policy_yields,
+    NationalYieldPercent, national_policy_yield_percent, national_policy_yields,
 };
 pub use pillage_reward::PillageRewardChannel;
 pub(crate) use pillage_reward::pillage_reward_percent;
-pub(crate) use strategic_resource_income::strategic_resource_policy_income;
-pub use strategic_resource_income::{StrategicResourceIncomeModifier, StrategicResourceSource};
+pub use strategic_resource_income::StrategicResourceSource;
+pub(crate) use strategic_resource_income::{
+    strategic_resource_policy_income, valid_strategic_resources,
+};
 pub use tile_purchase_cost::{TilePurchaseCostModifier, TilePurchaseCostRecipient};
 pub(crate) use tourism::policy_tourism_percents;
 pub use tourism::{TourismPolicyModifier, TourismPolicyScope};

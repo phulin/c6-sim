@@ -45,17 +45,12 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::TilePurchaseCostModifier(modifier) => modifier.discount().is_some(),
         PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
-        PolicyEffect::NationalYieldModifier(modifier) => modifier.is_valid(),
         PolicyEffect::GreatPersonPointModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::GreatPeople {
             building: Some(key),
             ..
         }
         | PolicyEffect::FavorPerBuilding(key, _) => building(key),
-        PolicyEffect::ResourceAccumulation(keys, _) => {
-            !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(*key))
-        }
-        PolicyEffect::StrategicResourceIncomeModifier(modifier) => modifier.is_valid(rules),
         _ => true,
     }) {
         return Err(format!("invalid policy effect: {key}"));
@@ -1108,16 +1103,6 @@ impl<'a> ActivePolicySources<'a> {
         } else {
             PolicyDefinitions::Live(eligible_policy_definitions(rules, game, owner))
         }
-    }
-
-    pub(crate) fn effects<'r>(
-        rules: &'r Ruleset,
-        game: &'r Game,
-        owner: PlayerId,
-        prepared: Option<&'r ActivePolicySources<'r>>,
-    ) -> impl Iterator<Item = &'r PolicyEffect> + 'r {
-        Self::definitions(rules, game, owner, prepared)
-            .flat_map(|(_, policy)| policy.effects.iter())
     }
 }
 

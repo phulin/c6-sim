@@ -8,15 +8,14 @@ use crate::rules::DistrictFamily;
 use crate::{
     culture::Class,
     modifier::{
-        CityStateCount, CombatRecipientCondition, GreatPersonPointRecipient,
-        ItemProductionSelector, NationalYieldModifier, Operation, PillageRewardChannel,
-        RecipientKind, StrategicResourceSource, TilePurchaseCostRecipient, TourismPolicyModifier,
-        TourismPolicyScope, TradeRouteCondition, TradeRouteEndpoint, TradeRouteResourceSelector,
-        UnitAcquisitionSource, UpgradeCostChannel, Value,
+        CombatRecipientCondition, GreatPersonPointRecipient, ItemProductionSelector, Operation,
+        PillageRewardChannel, StrategicResourceSource, TilePurchaseCostRecipient,
+        TourismPolicyModifier, TourismPolicyScope, TradeRouteCondition, TradeRouteEndpoint,
+        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel, Value,
         recipient::{
-            self, Adjustment, CityModifier, DistrictCondition, DistrictModifier,
-            OrderProductionRate, ProductionOrderModifier, ProductionOrderSelector,
-            TradeRouteInfrastructure, TradeRouteModifier,
+            self, Adjustment, CityModifier, CityStateYield, DistrictCondition, DistrictModifier,
+            Modifier, NationalYield, OrderProductionRate, PlayerModifier, ProductionOrderModifier,
+            ProductionOrderSelector, TradeRouteInfrastructure, TradeRouteModifier,
         },
     },
     production_rules::UnitSelector,
@@ -63,14 +62,6 @@ fn tourism_modifier(
     })
 }
 
-fn national_yield_modifier(count: CityStateCount, operations: Vec<Operation>) -> PolicyEffect {
-    NationalYieldModifier(NationalYieldModifier {
-        recipient: RecipientKind::Player,
-        count,
-        operations,
-    })
-}
-
 fn great_person_points(
     class: Class,
     amount: i32,
@@ -82,16 +73,6 @@ fn great_person_points(
             None => GreatPersonPointRecipient::Player,
         },
         operation: Add(Value::GreatPersonPoints { class, amount }),
-    })
-}
-
-fn improved_resource_income(resources: [ResourceKind; 2]) -> PolicyEffect {
-    // The public card descriptions say improved resources, modeled here as deposits
-    // with a working extracting improvement.
-    StrategicResourceIncomeModifier(crate::modifier::StrategicResourceIncomeModifier {
-        resources: resources.into(),
-        source: StrategicResourceSource::ExtractingImprovement,
-        operation: Add(Value::StrategicResourceIncome(1)),
     })
 }
 
@@ -272,10 +253,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![national_yield_modifier(
-                CityStateCount::Suzerainties,
-                vec![AddPercent(Value::Culture(5))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Collectivism,
@@ -595,10 +573,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![improved_resource_income([
-                ResourceKind::Niter,
-                ResourceKind::Coal,
-            ])],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Ecommerce,
@@ -662,10 +637,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![improved_resource_income([
-                ResourceKind::Horses,
-                ResourceKind::Iron,
-            ])],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ExodusOfTheEvangelists,
@@ -1328,10 +1300,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![national_yield_modifier(
-                CityStateCount::Suzerainties,
-                vec![AddPercent(Value::Science(5))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::InternationalWaters,
@@ -1662,10 +1631,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![national_yield_modifier(
-                CityStateCount::AssignedEnvoys,
-                vec![Add(Value::Gold(100))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Meritocracy,
@@ -1715,14 +1681,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![ResourceAccumulation(
-                vec![
-                    ResourceKind::Aluminum,
-                    ResourceKind::Oil,
-                    ResourceKind::Uranium,
-                ],
-                2,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MilitaryOrganization,
@@ -2120,15 +2079,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![national_yield_modifier(
-                CityStateCount::Suzerainties,
-                vec![
-                    Add(Value::Gold(200)),
-                    Add(Value::Science(200)),
-                    Add(Value::Culture(200)),
-                    Add(Value::Faith(200)),
-                ],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Rationalism,
@@ -2192,10 +2143,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![improved_resource_income([
-                ResourceKind::Aluminum,
-                ResourceKind::Oil,
-            ])],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Retainers,
@@ -3527,6 +3475,60 @@ fn stock_trade_route_modifiers(key: PolicyKind) -> impl Iterator<Item = recipien
     modifiers.into_iter().map(recipient::Modifier::TradeRoute)
 }
 
+fn stock_city_state_and_resource_modifiers(key: PolicyKind) -> Vec<Modifier> {
+    use CityStateYield::*;
+    use StrategicResourceSource::{ConnectedDeposit, ExtractingImprovement};
+
+    let city_state_yield = |amount| Modifier::Player(PlayerModifier::CityStateYields(amount));
+    let resources = |resources, source, per_deposit| {
+        Modifier::Player(PlayerModifier::StrategicResourceIncome {
+            resources,
+            source,
+            per_deposit,
+        })
+    };
+    match key {
+        PolicyKind::CollectiveActivism => vec![city_state_yield(CulturePercentPerSuzerainty(5))],
+        PolicyKind::InternationalSpaceAgency => {
+            vec![city_state_yield(SciencePercentPerSuzerainty(5))]
+        }
+        PolicyKind::MerchantConfederation => vec![city_state_yield(GoldPerAssignedEnvoy(100))],
+        PolicyKind::Raj => [
+            NationalYield::Gold(200),
+            NationalYield::Science(200),
+            NationalYield::Culture(200),
+            NationalYield::Faith(200),
+        ]
+        .map(|amount| city_state_yield(YieldPerSuzerainty(amount)))
+        .into(),
+        PolicyKind::DrillManuals => vec![resources(
+            vec![ResourceKind::Niter, ResourceKind::Coal],
+            ExtractingImprovement,
+            1,
+        )],
+        PolicyKind::EquestrianOrders => vec![resources(
+            vec![ResourceKind::Horses, ResourceKind::Iron],
+            ExtractingImprovement,
+            1,
+        )],
+        PolicyKind::ResourceManagement => vec![resources(
+            vec![ResourceKind::Aluminum, ResourceKind::Oil],
+            ExtractingImprovement,
+            1,
+        )],
+        PolicyKind::MilitaryIndustrialComplex => vec![resources(
+            vec![
+                ResourceKind::Aluminum,
+                ResourceKind::Oil,
+                ResourceKind::Uranium,
+            ],
+            ConnectedDeposit,
+            2,
+        )],
+        _ => vec![],
+    }
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3543,6 +3545,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_unit_activity_modifiers(key))
         .chain(stock_espionage_modifiers(key))
         .chain(stock_trade_route_modifiers(key))
+        .chain(stock_city_state_and_resource_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

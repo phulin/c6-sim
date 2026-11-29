@@ -1799,6 +1799,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     CityModifier::FlatYields(adjustment)
                     | CityModifier::FlatYieldsPerCitizen(adjustment)
                     | CityModifier::FlatYieldsPerCompletedWonder(adjustment)
+                    | CityModifier::FlatYieldsPerSuzerainty(adjustment)
+                    | CityModifier::YieldPercentPerSuzerainty(adjustment)
                     | CityModifier::YieldPercent(adjustment),
                 ) => adjustment
                     .conditions
@@ -1887,6 +1889,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .conditions
                     .iter()
                     .all(|condition| condition.references_valid(rules)),
+                RecipientModifier::Player(PlayerModifier::CityStateYields(_)) => true,
+                RecipientModifier::Player(PlayerModifier::StrategicResourceIncome {
+                    resources,
+                    ..
+                }) => crate::modifier::valid_strategic_resources(rules, resources),
                 RecipientModifier::Unit(
                     UnitModifier::AcquiredBuildCharges(adjustment)
                     | UnitModifier::AcquiredReligiousCharges(adjustment),
