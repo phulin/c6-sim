@@ -37,6 +37,35 @@ struct RankedJob {
 }
 
 #[derive(Default)]
+pub(crate) struct AssignedCityFood<'r> {
+    ranked: Vec<RankedJob>,
+    inputs: Option<CityYieldInputs<'r>>,
+}
+
+impl AssignedCityFood<'_> {
+    pub(crate) fn read(self, rules: &Ruleset, game: &Game, id: CityId, city: &City) -> FoodBalance {
+        let compose = worked_plot_yields_for_city(rules, game, id, city, None);
+        let plot_yields = |plot| {
+            self.ranked
+                .iter()
+                .find(|job| job.job == Job::Tile(plot))
+                .map_or_else(|| compose(plot), |job| job.yields)
+        };
+        let inputs = self
+            .inputs
+            .unwrap_or_else(|| CityYieldInputs::for_food(rules, game, id, city, &plot_yields));
+        let food = inputs.food_from_workforce(rules, game, id, &plot_yields);
+        FoodBalance::new(city.population, food)
+    }
+}
+
+enum AssessmentFood<'a, 'r> {
+    Compute,
+    Project(&'a CityYieldInputs<'r>),
+    Capture(&'a mut AssignedCityFood<'r>),
+}
+
+#[derive(Default)]
 struct CityJobs {
     jobs: Vec<(Job, u32)>,
     unemployed: u32,
@@ -175,7 +204,15 @@ fn projected_jobs(rules: &Ruleset, game: &Game, city: CityId) -> CityJobs {
     };
     let plot_yields = worked_plot_yields_for_city(rules, game, city, c, None);
     let workable = workable_plots_with_rules(rules, game, city);
-    assess(rules, game, city, &workable, None, None, &plot_yields)
+    assess(
+        rules,
+        game,
+        city,
+        &workable,
+        AssessmentFood::Compute,
+        None,
+        &plot_yields,
+    )
 }
 
 pub(crate) fn assigned_specialists<'a>(
@@ -243,7 +280,7 @@ pub(crate) fn add_citizen_yields(
         game,
         city,
         &workable,
-        Some(inputs),
+        AssessmentFood::Project(inputs),
         None,
         plot_yields,
     );
@@ -257,12 +294,12 @@ fn unemployed_yields(count: u32) -> Yields {
     }
 }
 
-fn assess(
-    rules: &Ruleset,
+fn assess<'r>(
+    rules: &'r Ruleset,
     game: &Game,
     city: CityId,
     workable: &[PlotId],
-    inputs: Option<&CityYieldInputs<'_>>,
+    food: AssessmentFood<'_, 'r>,
     retained: Option<(StoredJobs<'_>, u32)>,
     plot_yields: &impl Fn(PlotId) -> Yields,
 ) -> CityJobs {
@@ -345,6 +382,7 @@ fn assess(
         }
     }
 
+    let standalone = OnceCell::new();
     {
         ranked.sort_unstable_by_key(|work| (work.plot_order, work.job));
         if ranked.is_empty() {
@@ -353,14 +391,11 @@ fn assess(
             let needed = OnceCell::new();
             let food_needed = |fixed: &CityJobs| {
                 *needed.get_or_init(|| {
-                    let standalone_inputs;
-                    let inputs = match inputs {
-                        Some(inputs) => inputs,
-                        None => {
-                            standalone_inputs =
-                                CityYieldInputs::for_food(rules, game, city, c, plot_yields);
-                            &standalone_inputs
-                        }
+                    let inputs = match &food {
+                        AssessmentFood::Project(inputs) => inputs,
+                        _ => standalone.get_or_init(|| {
+                            CityYieldInputs::for_food(rules, game, city, c, plot_yields)
+                        }),
                     };
                     let initial = fixed_food_output(rules, game, city, fixed, inputs, plot_yields);
                     let food = initial.project(&mut inputs.food_projection(rules, game, city));
@@ -377,8 +412,12 @@ fn assess(
                     best_stock_jobs(&ranked, remaining, preferences, food_needed, &mut jobs);
             }
         }
-        return jobs;
     }
+    if let AssessmentFood::Capture(output) = food {
+        output.ranked = ranked;
+        output.inputs = standalone.into_inner();
+    }
+    jobs
 }
 
 fn fixed_food_output(
@@ -591,6 +630,27 @@ pub(crate) fn assign_citizens_with_snapshot(
     city: CityId,
     snapshot: Option<&WorkedPlotYieldSnapshot>,
 ) {
+    assign_citizens_inner(rules, game, city, snapshot, AssessmentFood::Compute);
+}
+
+/// Keep the live inputs read while ranking jobs for the final growth focus.
+pub(crate) fn assign_citizens_for_growth_focus<'r>(
+    rules: &'r Ruleset,
+    game: &mut Game,
+    city: CityId,
+) -> AssignedCityFood<'r> {
+    let mut food = AssignedCityFood::default();
+    assign_citizens_inner(rules, game, city, None, AssessmentFood::Capture(&mut food));
+    food
+}
+
+fn assign_citizens_inner<'r>(
+    rules: &'r Ruleset,
+    game: &mut Game,
+    city: CityId,
+    snapshot: Option<&WorkedPlotYieldSnapshot>,
+    food: AssessmentFood<'_, 'r>,
+) {
     let workable = workable_plots_with_rules(rules, game, city);
     normalize(rules, game, city, &workable);
     let Some(c) = game.cities.get(city) else {
@@ -604,7 +664,7 @@ pub(crate) fn assign_citizens_with_snapshot(
                 .and_then(|snapshot| snapshot.get(plot))
                 .unwrap_or_else(|| compose(plot))
         };
-        assess(rules, game, city, &workable, None, None, &plot_yields)
+        assess(rules, game, city, &workable, food, None, &plot_yields)
     };
     store_jobs(rules, game, city, jobs);
 }
@@ -625,7 +685,7 @@ pub(crate) fn population_changed(rules: &Ruleset, game: &mut Game, city: CityId,
                 game,
                 city,
                 &workable,
-                None,
+                AssessmentFood::Compute,
                 Some((jobs, openings)),
                 &plot_yields,
             )
@@ -871,7 +931,15 @@ mod tests {
             production: if plot == center { 1000 } else { 100 },
             ..Yields::ZERO
         };
-        let fresh = assess(&rules, &game, city, &workable, None, None, &plot_yields);
+        let fresh = assess(
+            &rules,
+            &game,
+            city,
+            &workable,
+            AssessmentFood::Compute,
+            None,
+            &plot_yields,
+        );
         assert_eq!(fresh.plots().collect::<Vec<_>>(), [lock, ordinary]);
         assert_eq!(fresh.unemployed, 0);
 
@@ -881,12 +949,93 @@ mod tests {
             &game,
             city,
             &workable,
-            None,
+            AssessmentFood::Compute,
             Some((stored, 1)),
             &plot_yields,
         );
         assert_eq!(grown.plots().collect::<Vec<_>>(), [outside, ordinary, lock]);
         assert_eq!(grown.unemployed, 0);
+    }
+
+    #[test]
+    fn assigned_food_uses_the_published_workforce_after_starvation_ranking() {
+        use crate::{
+            model::{Improvement, ImprovementKind, PlayerKind, Plot, Terrain},
+            setup::{GameConfig, new_game},
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                width: 20,
+                height: 14,
+                major_players: 2,
+                city_states: 1,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let owner = game
+            .players
+            .iter()
+            .find(|(_, player)| player.kind == PlayerKind::CityState)
+            .map(|(id, _)| id)
+            .unwrap();
+        let center = PlotId(7 * game.board.width + 10);
+        let [mine, grass, lock] = {
+            let mut tiles = stock_city_plots(&game.board, center);
+            std::array::from_fn(|_| tiles.next().unwrap())
+        };
+        for (id, terrain) in [
+            (center, Terrain::Grassland),
+            (mine, Terrain::Desert),
+            (grass, Terrain::Grassland),
+            (lock, Terrain::Desert),
+        ] {
+            *game.board.get_mut(id).unwrap() = Plot {
+                terrain,
+                owner: Some(owner),
+                ..Plot::default()
+            };
+        }
+        let mine_tile = game.board.get_mut(mine).unwrap();
+        mine_tile.hills = true;
+        mine_tile.improvement = Some(Improvement {
+            kind: ImprovementKind::Mine,
+            pillaged: false,
+        });
+        let city = game.cities.insert(City {
+            owner,
+            plot: center,
+            population: 2,
+            focus: CitizenFocus::Production,
+            territory: [center, mine, grass, lock].into(),
+            worked_plots: [mine, lock].into(),
+            workforce: Some(Workforce::default()),
+            ..City::default()
+        });
+        game.cities.get_mut(city).unwrap().set_loyalty(100);
+        game.board.get_mut(center).unwrap().city = Some(city);
+        game.systems
+            .city_economy
+            .cities
+            .entry(city)
+            .or_default()
+            .locked_tiles
+            .insert(lock);
+        let before = crate::query::city_food(&rules, &game, city);
+        let assigned_food = assign_citizens_for_growth_focus(&rules, &mut game, city);
+        let state = game.cities.get(city).unwrap();
+        assert!(assigned_food.inputs.is_some());
+        assert_eq!(state.worked_plots, [grass, lock].into());
+        let final_food = crate::query::city_food(&rules, &game, city);
+        assert!(final_food > before);
+        assert_eq!(
+            assigned_food.read(&rules, &game, city, state).raw_q8(),
+            FoodBalance::new(state.population, final_food).raw_q8(),
+        );
     }
 
     #[test]

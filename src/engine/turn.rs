@@ -1067,7 +1067,10 @@ fn settle_cities(
     events: &mut Vec<String>,
     settlement: &mut CitySettlements<'_>,
 ) {
-    let cities = game.players.get(actor).unwrap().cities.clone();
+    let player = game.players.get(actor).unwrap();
+    let cities = player.cities.clone();
+    let single_city_state = player.kind == PlayerKind::CityState && cities.len() == 1;
+    let mut assigned_food = None;
 
     // Trade Routes start and advance outside this loop. Removed routes are
     // skipped by ID, and Loyalty transfers follow settlement of every city.
@@ -1222,24 +1225,47 @@ fn settle_cities(
         loyalty_transfers.extend(loyalty_transfer);
         let unchanged_plot_inputs =
             !owner_yields_changed && !loyalty_changed && game.flow.pending_events.is_empty();
-        crate::city_economy::assign_citizens_with_snapshot(
-            rules,
-            game,
-            id,
-            unchanged_plot_inputs.then_some(&plot_yields),
-        );
-        if !game.flow.pending_events.is_empty() {
+        let snapshot = unchanged_plot_inputs.then_some(&plot_yields);
+        // A lone City-State city can share the live inputs read during assignment.
+        // Keep older plot samples and mutation barriers on the normal query path.
+        let live_focus_inputs = single_city_state
+            && loyalty_transfers.is_empty()
+            && game.flow.pending_events.is_empty()
+            && game.players.get(actor).unwrap().cities.as_slice() == [id]
+            && game
+                .cities
+                .get(id)
+                .is_some_and(|city| city.founder != actor || city.founded_turn != game.turn)
+            && snapshot
+                .and_then(query::WorkedPlotYieldSnapshot::populated)
+                .is_none();
+        let focus_inputs = if live_focus_inputs {
+            Some(crate::city_economy::assign_citizens_for_growth_focus(
+                rules, game, id,
+            ))
+        } else {
+            crate::city_economy::assign_citizens_with_snapshot(rules, game, id, snapshot);
+            None
+        };
+        let post_assignment_effects = !game.flow.pending_events.is_empty();
+        if post_assignment_effects {
             settle_semantic_effects(rules, game, events);
             settlement.invalidate_owner();
         }
         if crate::environment::refresh_city_power(rules, game, id) {
             settlement.invalidate_owner();
+        } else if !post_assignment_effects && let Some(inputs) = focus_inputs {
+            let city = game
+                .cities
+                .get(id)
+                .expect("assigned City-State city exists");
+            assigned_food = Some((id, inputs.read(rules, game, id, city)));
         }
     }
     for transfer in loyalty_transfers {
         transfer.complete(rules, game, events);
     }
-    crate::city_economy::settle_stock_city_state_growth_focus(rules, game, actor);
+    crate::city_economy::settle_stock_city_state_growth_focus(rules, game, actor, assigned_food);
 }
 
 fn settle_round_end(rules: &Ruleset, game: &mut Game) {

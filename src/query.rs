@@ -1137,9 +1137,7 @@ fn city_food_inner<'a>(
         CityYieldScope::Food,
         &plot_yields,
     );
-    let mut yields = inputs.initial;
-    crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &plot_yields, &mut yields);
-    inputs.food_projection(rules, game, id)(yields.food, yields.production)
+    inputs.food_from_workforce(rules, game, id, &plot_yields)
 }
 
 // Keep fixed yield sources in application order so that saturating addition has
@@ -1219,7 +1217,7 @@ pub(crate) struct CityYieldInputs<'a> {
 impl<'a> CityYieldInputs<'a> {
     pub(crate) fn for_food(
         rules: &'a Ruleset,
-        game: &'a Game,
+        game: &Game,
         id: CityId,
         city: &City,
         plot_yields: &impl Fn(PlotId) -> Yields,
@@ -1233,6 +1231,18 @@ impl<'a> CityYieldInputs<'a> {
             CityYieldScope::Food,
             plot_yields,
         )
+    }
+
+    pub(crate) fn food_from_workforce(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        plot_yields: &impl Fn(PlotId) -> Yields,
+    ) -> i32 {
+        let mut yields = self.initial;
+        crate::city_economy::add_citizen_yields(rules, game, city, self, plot_yields, &mut yields);
+        self.food_projection(rules, game, city)(yields.food, yields.production)
     }
 
     pub(crate) fn converts_production_to_food(&self) -> bool {
@@ -1557,10 +1567,10 @@ fn typed_city_production_percent(
 
 fn city_yield_inputs<'a>(
     rules: &'a Ruleset,
-    game: &'a Game,
+    game: &Game,
     id: CityId,
     c: &City,
-    query_context: CityYieldContext<'_, 'a>,
+    query_context: CityYieldContext<'_, '_>,
     scope: CityYieldScope,
     plot_yields: &impl Fn(PlotId) -> Yields,
 ) -> CityYieldInputs<'a> {

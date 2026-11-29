@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use assignments::{
-    add_citizen_yields, assign_citizens_with_snapshot, assigned_specialists, population_changed,
-    stock_city_plots,
+    add_citizen_yields, assign_citizens_for_growth_focus, assign_citizens_with_snapshot,
+    assigned_specialists, population_changed, stock_city_plots,
 };
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
 pub(crate) use reconciliation::initialize_workforces;
@@ -1039,6 +1039,7 @@ pub(crate) fn settle_stock_city_state_growth_focus(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
+    assigned_food: Option<(CityId, FoodBalance)>,
 ) {
     let player = game.players.get(actor).expect("settling player exists");
     if player.kind != PlayerKind::CityState {
@@ -1052,8 +1053,10 @@ pub(crate) fn settle_stock_city_state_growth_focus(
         if data.founder == actor && data.founded_turn == game.turn {
             continue;
         }
-        let food = crate::query::city_food(rules, game, city);
-        let surplus = FoodBalance::new(data.population, food);
+        let surplus = assigned_food.filter(|(id, _)| *id == city).map_or_else(
+            || FoodBalance::new(data.population, crate::query::city_food(rules, game, city)),
+            |(_, food)| food,
+        );
         let favor_food = surplus.0 < FoodBank::UNITS_PER_FOOD
             && i64::from(crate::query::housing(rules, game, city)) > i64::from(data.population);
         let mut preferences = data.focus.preferences();
