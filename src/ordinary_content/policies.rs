@@ -8,7 +8,7 @@ use crate::rules::DistrictFamily;
 use crate::{
     culture::Class,
     modifier::{
-        CityStateCount, CombatRecipientCondition, Condition, GreatPersonPointRecipient,
+        CityStateCount, CombatRecipientCondition, GreatPersonPointRecipient,
         ItemProductionSelector, NationalYieldModifier, Operation, PillageRewardChannel,
         RecipientCondition, RecipientKind, Rule, SpyOperationRecipient, StrategicResourceSource,
         TilePurchaseCostRecipient, TourismPolicyModifier, TourismPolicyScope, TradeRouteCondition,
@@ -27,7 +27,6 @@ use Operation::{Add, AddPercent};
 use PolicyEffect::*;
 use TourismPolicyScope::*;
 use TourismSource::*;
-use std::sync::LazyLock;
 const fn y(
     food: i32,
     production: i32,
@@ -44,18 +43,6 @@ const fn y(
         culture,
         faith,
     }
-}
-
-fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> PolicyEffect {
-    let mut conditions = vec![RecipientCondition::SameOwner];
-    if condition != CityCondition::All {
-        conditions.push(RecipientCondition::City(condition));
-    }
-    CityModifier(Rule {
-        recipient: RecipientKind::City,
-        conditions,
-        operations,
-    })
 }
 
 fn upgrade_discount(channel: UpgradeCostChannel, percent: i32) -> PolicyEffect {
@@ -135,34 +122,6 @@ fn improved_resource_income(resources: [ResourceKind; 2]) -> PolicyEffect {
         source: StrategicResourceSource::ExtractingImprovement,
         operation: Add(Value::StrategicResourceIncome(1)),
     })
-}
-
-pub(crate) fn public_transportation_yield_rules() -> &'static [Rule; 3] {
-    static RULES: LazyLock<[Rule; 3]> = LazyLock::new(|| {
-        let rule = |minimum_appeal: Option<i16>, operations| {
-            let mut conditions = vec![RecipientCondition::Fact(Condition::District(
-                DistrictKind::Neighborhood,
-            ))];
-            conditions.extend(minimum_appeal.map(RecipientCondition::AppealAtLeast));
-            Rule {
-                recipient: RecipientKind::District,
-                conditions,
-                operations,
-            }
-        };
-        [
-            rule(None, vec![Add(Value::Gold(100))]),
-            rule(
-                Some(2),
-                vec![Add(Value::Food(300)), Add(Value::Production(100))],
-            ),
-            rule(
-                Some(4),
-                vec![Add(Value::Food(100)), Add(Value::Production(100))],
-            ),
-        ]
-    });
-    &RULES
 }
 
 fn combat_modifier(conditions: Vec<CombatRecipientCondition>, strength: i32) -> PolicyEffect {
@@ -256,10 +215,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(CityCondition::All, vec![Add(Value::Amenities(-1))]),
-                city_modifier(CityCondition::All, vec![Add(Value::Loyalty(-5))]),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Bastions,
@@ -275,13 +231,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::PublicWorks],
-            effects: vec![city_modifier(
-                CityCondition::All,
-                vec![
-                    Add(Value::CityDefenseStrength(6)),
-                    Add(Value::CityRangedStrikeStrength(5)),
-                ],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Caravansaries,
@@ -349,10 +299,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(GovernorPromotions(2), vec![Add(Value::Amenities(1))]),
-                city_modifier(GovernorPromotions(2), vec![Add(Value::Housing(2))]),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CollectiveActivism,
@@ -389,7 +336,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 improvement_modifier(ImprovementKind::Farm, Value::Production(100)),
-                city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
                 IndustrialAdjacencyFood,
                 GreatPeoplePercent(-50),
             ],
@@ -428,10 +374,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(ForeignContinent, vec![AddPercent(Value::Growth(15))]),
-                city_modifier(ForeignContinent, vec![Add(Value::Loyalty(3))]),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ColonialTaxes,
@@ -447,17 +390,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![CityYieldModifier(Rule {
-                recipient: RecipientKind::City,
-                conditions: vec![
-                    RecipientCondition::SameOwner,
-                    RecipientCondition::ForeignContinentFromOriginalCapital,
-                ],
-                operations: vec![
-                    Operation::AddPercent(Value::Production(10)),
-                    Operation::AddPercent(Value::Gold(25)),
-                ],
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Colonization,
@@ -489,7 +422,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GovernorLoyaltyPerPromotion(1)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Conscription,
@@ -598,7 +531,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![CulturePerSpecialtyDistrict(100), FaithEntertainmentPurchase],
+            effects: vec![FaithEntertainmentPurchase],
         },
         PolicyRule {
             key: PolicyKind::CyberWarfare,
@@ -633,10 +566,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(PopulationAtMost(6), vec![Add(Value::Loyalty(4))]),
-                city_modifier(PopulationAtLeast(7), vec![AddPercent(Value::Gold(-15))]),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DefenseOfMotherland,
@@ -668,16 +598,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(Governor, vec![Add(Value::Loyalty(4))]),
-                city_modifier(
-                    NoEstablishedGovernor,
-                    vec![
-                        AddPercent(Value::Science(-15)),
-                        AddPercent(Value::Culture(-15)),
-                    ],
-                ),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DiplomaticLeague,
@@ -728,10 +649,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                FavorPerBuilding(BuildingKind::BroadcastCenter, 3),
-                city_modifier(CityCondition::All, vec![AddPercent(Value::Culture(-10))]),
-            ],
+            effects: vec![FavorPerBuilding(BuildingKind::BroadcastCenter, 3)],
         },
         PolicyRule {
             key: PolicyKind::DrillManuals,
@@ -1160,17 +1078,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Scripture],
-            effects: vec![CityYieldModifier(Rule {
-                recipient: RecipientKind::City,
-                conditions: vec![
-                    RecipientCondition::SameOwner,
-                    RecipientCondition::Fact(Condition::Capital),
-                ],
-                operations: vec![
-                    Operation::Add(Value::Gold(100)),
-                    Operation::Add(Value::Faith(100)),
-                ],
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GothicArchitecture,
@@ -1202,7 +1110,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GovernmentBuildingYields(y(100, 100, 100, 100, 100, 100))],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovClassicalRepublic,
@@ -1218,10 +1126,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(DistrictPresent, vec![Add(Value::Housing(1))]),
-                city_modifier(DistrictPresent, vec![Add(Value::Amenities(1))]),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovCommunism,
@@ -1237,7 +1142,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GovernorCitizenYields(y(0, 60, 0, 0, 0, 0))],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovDemocracy,
@@ -1292,10 +1197,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![city_modifier(
-                EstablishedGovernor,
-                vec![AddPercent(Value::Gold(10))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovMonarchy,
@@ -1311,10 +1213,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                WallHousing(1),
-                FavorPerBuilding(BuildingKind::RenaissanceWalls, 2),
-            ],
+            effects: vec![FavorPerBuilding(BuildingKind::RenaissanceWalls, 2)],
         },
         PolicyRule {
             key: PolicyKind::GovOligarchy,
@@ -1353,7 +1252,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GovernorCitizenYields(y(0, 0, 0, 0, 0, 50))],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GrandOpera,
@@ -1386,10 +1285,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![city_modifier(
-                CityCondition::All,
-                vec![AddPercent(Value::Production(25))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GrandeArmee,
@@ -1517,10 +1413,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MedinaQuarter],
-            effects: vec![city_modifier(
-                SpecialtyDistricts(2),
-                vec![Add(Value::Housing(1))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::IntegratedSpaceCell,
@@ -1686,10 +1579,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![city_modifier(
-                SpecialtyDistricts(2),
-                vec![Add(Value::Amenities(1))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LightningWarfare,
@@ -1737,7 +1627,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![city_modifier(Garrison, vec![Add(Value::Loyalty(2))])],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LiteraryTradition,
@@ -1806,13 +1696,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                WonderCulture(400),
-                WonderForeignPressure {
-                    radius: 9,
-                    amount: 2,
-                },
-            ],
+            effects: vec![WonderForeignPressure {
+                radius: 9,
+                amount: 2,
+            }],
         },
         PolicyRule {
             key: PolicyKind::Maneuver,
@@ -1892,10 +1779,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                WarWeariness(-25),
-                city_modifier(Garrison, vec![Add(Value::Loyalty(4))]),
-            ],
+            effects: vec![WarWeariness(-25)],
         },
         PolicyRule {
             key: PolicyKind::MedinaQuarter,
@@ -1911,10 +1795,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NewDeal],
-            effects: vec![city_modifier(
-                SpecialtyDistricts(3),
-                vec![Add(Value::Housing(2))],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MerchantConfederation,
@@ -2030,20 +1911,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::IntegratedSpaceCell],
-            effects: vec![
-                city_modifier(
-                    Building(BuildingKind::MilitaryAcademy),
-                    vec![Add(Value::Science(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::Seaport),
-                    vec![Add(Value::Science(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::RenaissanceWalls),
-                    vec![Add(Value::Science(200))],
-                ),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Monasticism,
@@ -2059,16 +1927,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(
-                    District(DistrictKind::HolySite),
-                    vec![AddPercent(Value::Science(75))],
-                ),
-                city_modifier(
-                    NoDistrict(DistrictKind::HolySite),
-                    vec![AddPercent(Value::Culture(-25))],
-                ),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Monumentality,
@@ -2100,10 +1959,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                BlockForeignRockBands,
-                city_modifier(PopulationAtLeast(10), vec![Add(Value::Amenities(-1))]),
-            ],
+            effects: vec![BlockForeignRockBands],
         },
         PolicyRule {
             key: PolicyKind::NationalIdentity,
@@ -2199,10 +2055,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(SpecialtyDistricts(3), vec![Add(Value::Housing(4))]),
-                city_modifier(SpecialtyDistricts(3), vec![Add(Value::Amenities(2))]),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NobelPrize,
@@ -2296,25 +2149,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                Healing(10),
-                city_modifier(
-                    Building(BuildingKind::Barracks),
-                    vec![Add(Value::Production(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::Stable),
-                    vec![Add(Value::Production(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::Armory),
-                    vec![Add(Value::Production(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::MilitaryAcademy),
-                    vec![Add(Value::Production(200))],
-                ),
-            ],
+            effects: vec![Healing(10)],
         },
         PolicyRule {
             key: PolicyKind::Praetorium,
@@ -2330,7 +2165,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::CommunicationsOffice],
-            effects: vec![city_modifier(Governor, vec![Add(Value::Loyalty(2))])],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PressGangs,
@@ -2394,11 +2229,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: public_transportation_yield_rules()
-                .iter()
-                .cloned()
-                .map(CityYieldModifier)
-                .collect(),
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PublicWorks,
@@ -2547,7 +2378,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Propaganda],
-            effects: vec![city_modifier(Garrison, vec![Add(Value::Amenities(1))])],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Retinues,
@@ -2595,16 +2426,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(
-                    BuildingEither(BuildingKind::Bank, BuildingKind::Shipyard),
-                    vec![
-                        AddPercent(Value::Production(25)),
-                        AddPercent(Value::Gold(50)),
-                    ],
-                ),
-                city_modifier(CityCondition::All, vec![Add(Value::Amenities(-2))]),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::RogueState,
@@ -2655,10 +2477,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(Capital, vec![AddPercent(Value::Production(50))]),
-                GovernorsDisabled,
-            ],
+            effects: vec![GovernorsDisabled],
         },
         PolicyRule {
             key: PolicyKind::SatelliteBroadcasts,
@@ -2754,13 +2573,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![city_modifier(
-                District(DistrictKind::Spaceport),
-                vec![
-                    AddPercent(Value::Production(15)),
-                    AddPercent(Value::Science(15)),
-                ],
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Skyscrapers,
@@ -2811,13 +2624,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                GovernorForeignPressure(2),
-                city_modifier(
-                    Governor,
-                    vec![AddPercent(Value::Gold(25)), AddPercent(Value::Faith(25))],
-                ),
-            ],
+            effects: vec![GovernorForeignPressure(2)],
         },
         PolicyRule {
             key: PolicyKind::SportsMedia,
@@ -2833,10 +2640,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![RegionalBuildingModifier {
-                building: BuildingKind::Stadium,
-                rule: Rule::regional_building_amenities(6, 1),
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::StrategicAirForce,
@@ -2925,28 +2729,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                city_modifier(
-                    Building(BuildingKind::ResearchLab),
-                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::MilitaryAcademy),
-                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::CoalPowerPlant),
-                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::OilPowerPlant),
-                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
-                ),
-                city_modifier(
-                    Building(BuildingKind::NuclearPowerPlant),
-                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
-                ),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ToArms,
@@ -3078,11 +2861,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Rationalism],
-            effects: vec![CityYieldModifier(Rule {
-                recipient: RecipientKind::City,
-                conditions: vec![RecipientCondition::SameOwner],
-                operations: vec![Operation::Add(Value::Production(100))],
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Veterancy,
@@ -3169,15 +2948,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     | PolicyKind::SoftTargets
             );
         match card.key {
-            PolicyKind::Monasticism => {
-                card.effects = vec![
-                    city_modifier(
-                        District(DistrictKind::HolySite),
-                        vec![AddPercent(Value::Science(75))],
-                    ),
-                    city_modifier(CityCondition::All, vec![AddPercent(Value::Culture(-25))]),
-                ]
-            }
+            PolicyKind::Monasticism | PolicyKind::RobberBarons => card.effects.clear(),
             PolicyKind::Isolationism => {
                 card.effects = vec![
                     TradeYields {
@@ -3209,21 +2980,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             PolicyKind::Collectivism => {
                 card.effects = vec![
                     improvement_modifier(ImprovementKind::Farm, Value::Food(100)),
-                    city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
                     GreatPeoplePercent(-50),
-                ]
-            }
-            PolicyKind::RobberBarons => {
-                card.effects = vec![
-                    city_modifier(
-                        Building(BuildingKind::StockExchange),
-                        vec![AddPercent(Value::Gold(50))],
-                    ),
-                    city_modifier(
-                        Building(BuildingKind::Factory),
-                        vec![AddPercent(Value::Production(25))],
-                    ),
-                    city_modifier(CityCondition::All, vec![Add(Value::Amenities(-2))]),
                 ]
             }
             PolicyKind::AfterActionReports => {
@@ -3472,6 +3229,319 @@ fn stock_adjacency_modifiers(key: PolicyKind) -> impl Iterator<Item = recipient:
     })
 }
 
+fn city_modifier<V>(
+    modifier: fn(Adjustment<recipient::CityCondition, V>) -> CityModifier,
+    condition: Option<recipient::CityCondition>,
+    value: V,
+) -> recipient::Modifier {
+    recipient::Modifier::City(modifier(Adjustment {
+        conditions: condition.into_iter().collect(),
+        value,
+    }))
+}
+
+fn stock_city_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
+    use recipient::{BuildingModifier, CityCondition as Fact, Modifier};
+    match key {
+        PolicyKind::CommunicationsOffice => {
+            vec![Modifier::City(CityModifier::LoyaltyPerGovernorPromotion(1))]
+        }
+        PolicyKind::CultureIndustry => vec![Modifier::District(DistrictModifier::FlatYields(
+            Adjustment {
+                conditions: vec![DistrictCondition::Specialty],
+                value: y(0, 0, 0, 0, 100, 0),
+            },
+        ))],
+        PolicyKind::GovAutocracy => vec![Modifier::Building(
+            BuildingModifier::FlatYieldsPerGovernmentBuilding(y(100, 100, 100, 100, 100, 100)),
+        )],
+        PolicyKind::GovCommunism | PolicyKind::GovTheocracy => vec![city_modifier(
+            CityModifier::FlatYieldsPerCitizen,
+            Some(Fact::City(Governor)),
+            if key == PolicyKind::GovCommunism {
+                y(0, 60, 0, 0, 0, 0)
+            } else {
+                y(0, 0, 0, 0, 0, 50)
+            },
+        )],
+        PolicyKind::GovMonarchy => [
+            BuildingKind::AncientWalls,
+            BuildingKind::MedievalWalls,
+            BuildingKind::RenaissanceWalls,
+        ]
+        .into_iter()
+        .map(|wall| Modifier::Building(BuildingModifier::WallHousing { wall, amount: 1 }))
+        .collect(),
+        PolicyKind::MandalaState => vec![city_modifier(
+            CityModifier::FlatYieldsPerCompletedWonder,
+            None,
+            y(0, 0, 0, 0, 400, 0),
+        )],
+        PolicyKind::SportsMedia => vec![Modifier::City(CityModifier::RegionalBuildingAmenities {
+            building: BuildingKind::Stadium,
+            radius: 6,
+            amount: 1,
+        })],
+        PolicyKind::AutomatedWorkforce => vec![
+            city_modifier(CityModifier::Amenities, None, -1),
+            city_modifier(CityModifier::Loyalty, None, -5),
+        ],
+        PolicyKind::Bastions => vec![
+            city_modifier(CityModifier::DefenseStrength, None, 6),
+            city_modifier(CityModifier::RangedStrikeStrength, None, 5),
+        ],
+        PolicyKind::CivilPrestige => vec![
+            city_modifier(
+                CityModifier::Amenities,
+                Some(Fact::City(GovernorPromotions(2))),
+                1,
+            ),
+            city_modifier(
+                CityModifier::Housing,
+                Some(Fact::City(GovernorPromotions(2))),
+                2,
+            ),
+        ],
+        PolicyKind::Collectivism => vec![city_modifier(CityModifier::Housing, None, 2)],
+        PolicyKind::ColonialOffices => vec![
+            city_modifier(
+                CityModifier::GrowthPercent,
+                Some(Fact::City(ForeignContinent)),
+                15,
+            ),
+            city_modifier(CityModifier::Loyalty, Some(Fact::City(ForeignContinent)), 3),
+        ],
+        PolicyKind::ColonialTaxes => vec![city_modifier(
+            CityModifier::YieldPercent,
+            Some(Fact::ForeignContinentFromOriginalCapital),
+            y(0, 10, 25, 0, 0, 0),
+        )],
+        PolicyKind::Decentralization => vec![
+            city_modifier(
+                CityModifier::Loyalty,
+                Some(Fact::City(PopulationAtMost(6))),
+                4,
+            ),
+            city_modifier(
+                CityModifier::YieldPercent,
+                Some(Fact::City(PopulationAtLeast(7))),
+                y(0, 0, -15, 0, 0, 0),
+            ),
+        ],
+        PolicyKind::DespoticPaternalism => vec![
+            city_modifier(CityModifier::Loyalty, Some(Fact::City(Governor)), 4),
+            city_modifier(
+                CityModifier::YieldPercent,
+                Some(Fact::City(NoEstablishedGovernor)),
+                y(0, 0, 0, -15, -15, 0),
+            ),
+        ],
+        PolicyKind::DisinformationCampaign => vec![city_modifier(
+            CityModifier::YieldPercent,
+            None,
+            y(0, 0, 0, 0, -10, 0),
+        )],
+        PolicyKind::GodKing => vec![city_modifier(
+            CityModifier::FlatYields,
+            Some(Fact::City(Capital)),
+            y(0, 0, 100, 0, 0, 100),
+        )],
+        PolicyKind::GovClassicalRepublic => vec![
+            city_modifier(CityModifier::Housing, Some(Fact::City(DistrictPresent)), 1),
+            city_modifier(
+                CityModifier::Amenities,
+                Some(Fact::City(DistrictPresent)),
+                1,
+            ),
+        ],
+        PolicyKind::GovMerchantRepublic => vec![city_modifier(
+            CityModifier::YieldPercent,
+            Some(Fact::City(EstablishedGovernor)),
+            y(0, 0, 10, 0, 0, 0),
+        )],
+        PolicyKind::GrandArmee => vec![city_modifier(
+            CityModifier::YieldPercent,
+            None,
+            y(0, 25, 0, 0, 0, 0),
+        )],
+        PolicyKind::Insulae => vec![city_modifier(
+            CityModifier::Housing,
+            Some(Fact::City(SpecialtyDistricts(2))),
+            1,
+        )],
+        PolicyKind::Liberalism => vec![city_modifier(
+            CityModifier::Amenities,
+            Some(Fact::City(SpecialtyDistricts(2))),
+            1,
+        )],
+        PolicyKind::Limitanei => vec![city_modifier(
+            CityModifier::Loyalty,
+            Some(Fact::City(Garrison)),
+            2,
+        )],
+        PolicyKind::MartialLaw => vec![city_modifier(
+            CityModifier::Loyalty,
+            Some(Fact::City(Garrison)),
+            4,
+        )],
+        PolicyKind::MedinaQuarter => vec![city_modifier(
+            CityModifier::Housing,
+            Some(Fact::City(SpecialtyDistricts(3))),
+            2,
+        )],
+        PolicyKind::MilitaryResearch => vec![
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::MilitaryAcademy))),
+                y(0, 0, 0, 200, 0, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::Seaport))),
+                y(0, 0, 0, 200, 0, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::RenaissanceWalls))),
+                y(0, 0, 0, 200, 0, 0),
+            ),
+        ],
+        PolicyKind::Monasticism => vec![
+            city_modifier(
+                CityModifier::YieldPercent,
+                Some(Fact::City(District(DistrictKind::HolySite))),
+                y(0, 0, 0, 75, 0, 0),
+            ),
+            city_modifier(CityModifier::YieldPercent, None, y(0, 0, 0, 0, -25, 0)),
+        ],
+        PolicyKind::MusicCensorship => vec![city_modifier(
+            CityModifier::Amenities,
+            Some(Fact::City(PopulationAtLeast(10))),
+            -1,
+        )],
+        PolicyKind::NewDeal => vec![
+            city_modifier(
+                CityModifier::Housing,
+                Some(Fact::City(SpecialtyDistricts(3))),
+                4,
+            ),
+            city_modifier(
+                CityModifier::Amenities,
+                Some(Fact::City(SpecialtyDistricts(3))),
+                2,
+            ),
+        ],
+        PolicyKind::PraetorianGuard => vec![
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::Barracks))),
+                y(0, 200, 0, 0, 0, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::Stable))),
+                y(0, 200, 0, 0, 0, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::Armory))),
+                y(0, 200, 0, 0, 0, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::MilitaryAcademy))),
+                y(0, 200, 0, 0, 0, 0),
+            ),
+        ],
+        PolicyKind::Praetorium => vec![city_modifier(
+            CityModifier::Loyalty,
+            Some(Fact::City(Governor)),
+            2,
+        )],
+        PolicyKind::Retainers => vec![city_modifier(
+            CityModifier::Amenities,
+            Some(Fact::City(Garrison)),
+            1,
+        )],
+        PolicyKind::PublicTransport => [
+            (None, y(0, 0, 100, 0, 0, 0)),
+            (Some(2), y(300, 100, 0, 0, 0, 0)),
+            (Some(4), y(100, 100, 0, 0, 0, 0)),
+        ]
+        .into_iter()
+        .map(|(appeal, value)| {
+            let mut conditions = vec![DistrictCondition::Kind(DistrictKind::Neighborhood)];
+            conditions.extend(appeal.map(DistrictCondition::AppealAtLeast));
+            recipient::Modifier::District(DistrictModifier::FlatYields(Adjustment {
+                conditions,
+                value,
+            }))
+        })
+        .collect(),
+        PolicyKind::RobberBarons => vec![
+            city_modifier(
+                CityModifier::YieldPercent,
+                Some(Fact::City(Building(BuildingKind::StockExchange))),
+                y(0, 0, 50, 0, 0, 0),
+            ),
+            city_modifier(
+                CityModifier::YieldPercent,
+                Some(Fact::City(Building(BuildingKind::Factory))),
+                y(0, 25, 0, 0, 0, 0),
+            ),
+            city_modifier(CityModifier::Amenities, None, -2),
+        ],
+        PolicyKind::Samoderzhaviye => vec![city_modifier(
+            CityModifier::YieldPercent,
+            Some(Fact::City(Capital)),
+            y(0, 50, 0, 0, 0, 0),
+        )],
+        PolicyKind::SkyAndStars => vec![city_modifier(
+            CityModifier::YieldPercent,
+            Some(Fact::City(District(DistrictKind::Spaceport))),
+            y(0, 15, 0, 15, 0, 0),
+        )],
+        PolicyKind::Soldarity => vec![city_modifier(
+            CityModifier::YieldPercent,
+            Some(Fact::City(Governor)),
+            y(0, 0, 25, 0, 0, 25),
+        )],
+        PolicyKind::ThirdAlternative => vec![
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::ResearchLab))),
+                y(0, 0, 400, 0, 200, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::MilitaryAcademy))),
+                y(0, 0, 400, 0, 200, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::CoalPowerPlant))),
+                y(0, 0, 400, 0, 200, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::OilPowerPlant))),
+                y(0, 0, 400, 0, 200, 0),
+            ),
+            city_modifier(
+                CityModifier::FlatYields,
+                Some(Fact::City(Building(BuildingKind::NuclearPowerPlant))),
+                y(0, 0, 400, 0, 200, 0),
+            ),
+        ],
+        PolicyKind::UrbanPlanning => vec![city_modifier(
+            CityModifier::FlatYields,
+            None,
+            y(0, 100, 0, 0, 0, 0),
+        )],
+        _ => vec![],
+    }
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, YieldChannel};
     use recipient::{
@@ -3482,6 +3552,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     let mut modifiers: Vec<_> = stock_production_modifier(key)
         .into_iter()
         .chain(stock_adjacency_modifiers(key))
+        .chain(stock_city_modifiers(key))
         .collect();
     let building_yield = match key {
         PolicyKind::FreeMarket => Some((DistrictFamily::CommercialHub, YieldChannel::Gold)),

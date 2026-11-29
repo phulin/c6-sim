@@ -7,8 +7,14 @@ use c6_sim::{
     Command, GameConfig, Simulator,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Game, Plot},
-    modifier::{Condition, Operation, RecipientCondition, RecipientKind, Rule, Value},
-    ordinary_content::{self, CityCondition, PolicyEffect},
+    modifier::{
+        Condition, Operation, RecipientCondition, RecipientKind, Rule, Value,
+        recipient::{
+            Adjustment, BuildingCondition, BuildingModifier, CityCondition, CityModifier,
+            DistrictCondition, DistrictModifier, Modifier,
+        },
+    },
+    ordinary_content,
     production::ConstructionStatus,
     query,
     rules::Ruleset,
@@ -93,80 +99,67 @@ fn slot_policies(s: &mut Simulator) {
 }
 
 #[test]
-fn district_policy_modifiers_validate_scope_operations_and_district_keys() {
+fn district_policy_modifiers_validate_district_and_city_conditions() {
     let (mut rules, game) = fixture();
-    let rule = Rule {
-        recipient: RecipientKind::District,
-        conditions: vec![
-            RecipientCondition::Fact(Condition::District(DistrictKind::Neighborhood)),
-            RecipientCondition::AppealAtLeast(2),
-        ],
-        operations: vec![Operation::Add(Value::Gold(100))],
-    };
-    let set_effect = |rules: &mut Ruleset, effect| {
+    let set_modifier = |rules: &mut Ruleset, conditions| {
         rules
             .policies
             .get_mut(PolicyKind::PublicTransport)
             .unwrap()
-            .effects = vec![effect];
+            .modifiers = vec![Modifier::District(DistrictModifier::FlatYields(
+            Adjustment {
+                conditions,
+                value: Yields {
+                    gold: 100,
+                    ..Yields::ZERO
+                },
+            },
+        ))];
     };
-    set_effect(&mut rules, PolicyEffect::CityYieldModifier(rule.clone()));
+    set_modifier(
+        &mut rules,
+        vec![
+            DistrictCondition::Kind(DistrictKind::Neighborhood),
+            DistrictCondition::AppealAtLeast(2),
+        ],
+    );
     assert!(validate_game(&rules, &game).is_ok());
-    for invalid in [
-        Rule {
-            recipient: RecipientKind::City,
-            ..rule.clone()
-        },
-        Rule {
-            conditions: vec![RecipientCondition::AppealAtLeast(2)],
-            ..rule.clone()
-        },
-        Rule {
-            operations: vec![Operation::AddPercent(Value::Gold(100))],
-            ..rule.clone()
-        },
-        Rule {
-            operations: vec![Operation::Add(Value::Amenities(100))],
-            ..rule.clone()
-        },
-    ] {
-        set_effect(&mut rules, PolicyEffect::CityYieldModifier(invalid));
-        assert_eq!(
-            validate_game(&rules, &game),
-            Err("invalid policy effect: public_transport".into())
-        );
-    }
-    // The ruleset must lack the referenced district for this invalid condition.
-    let mut without_observatory = rules.clone();
-    without_observatory
-        .districts
-        .remove(DistrictKind::Observatory);
-    set_effect(
-        &mut without_observatory,
-        PolicyEffect::CityYieldModifier(Rule {
-            conditions: vec![RecipientCondition::Fact(Condition::District(
-                DistrictKind::Observatory,
-            ))],
-            ..rule.clone()
-        }),
+    set_modifier(
+        &mut rules,
+        vec![DistrictCondition::City(CityCondition::SameCity)],
     );
-    assert_eq!(
-        validate_game(&without_observatory, &game),
-        Err("invalid policy effect: public_transport".into())
+    assert!(validate_game(&rules, &game).is_err());
+
+    rules.districts.remove(DistrictKind::Observatory);
+    set_modifier(
+        &mut rules,
+        vec![DistrictCondition::Kind(DistrictKind::Observatory)],
     );
-    set_effect(&mut rules, PolicyEffect::CityModifier(rule.clone()));
-    assert_eq!(
-        validate_game(&rules, &game),
-        Err("invalid policy effect: public_transport".into())
-    );
-    set_effect(&mut rules, PolicyEffect::CityYieldModifier(rule.clone()));
+    assert!(validate_game(&rules, &game).is_err());
+
     rules
         .wonders
         .get_mut(WonderKind::HangingGardens)
         .unwrap()
         .modifier_rules
-        .push(rule);
+        .push(Rule {
+            recipient: RecipientKind::District,
+            conditions: vec![RecipientCondition::Fact(Condition::District(
+                DistrictKind::Neighborhood,
+            ))],
+            operations: vec![Operation::Add(Value::Gold(100))],
+        });
     assert!(validate_game(&rules, &game).is_err());
+}
+
+fn production_yields(production: i32) -> Adjustment<CityCondition, Yields> {
+    Adjustment {
+        conditions: Vec::new(),
+        value: Yields {
+            production,
+            ..Yields::ZERO
+        },
+    }
 }
 
 #[test]
@@ -176,27 +169,11 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
         .policies
         .get_mut(PolicyKind::UrbanPlanning)
         .unwrap()
-        .effects
+        .modifiers
         .extend([
-            PolicyEffect::CityYields(
-                CityCondition::All,
-                Yields {
-                    production: 200,
-                    ..Yields::ZERO
-                },
-            ),
-            PolicyEffect::CityYieldModifier(Rule {
-                recipient: RecipientKind::City,
-                conditions: vec![RecipientCondition::SameOwner],
-                operations: vec![Operation::AddPercent(Value::Production(40))],
-            }),
-            PolicyEffect::CityYieldPercent(
-                CityCondition::All,
-                Yields {
-                    production: 60,
-                    ..Yields::ZERO
-                },
-            ),
+            Modifier::City(CityModifier::FlatYields(production_yields(200))),
+            Modifier::City(CityModifier::YieldPercent(production_yields(40))),
+            Modifier::City(CityModifier::YieldPercent(production_yields(60))),
         ]);
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     add_city(&mut s.game, OWNER, PlotId(0));
@@ -221,7 +198,7 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
         .policies
         .get_mut(PolicyKind::UrbanPlanning)
         .unwrap()
-        .effects
+        .modifiers
         .remove(0);
     assert_eq!(
         ordinary_content::city_yields(rules, &s.game, city).production,
@@ -233,29 +210,32 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
 }
 
 #[test]
-fn serialized_building_yields_saturate_at_each_grant_in_policy_order() {
+fn building_yields_saturate_at_each_grant_in_policy_order() {
     let (mut rules, game) = fixture();
-    let legacy = serde_json::json!({
-        "BuildingYields": [[BuildingKind::Library, BuildingKind::Shrine], Yields {
-            production: i32::MAX,
-            ..Yields::ZERO
-        }]
-    });
-    let legacy_effect: PolicyEffect = serde_json::from_value(legacy.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&legacy_effect).unwrap(), legacy);
-    let typed = |amount| {
-        PolicyEffect::CityModifier(Rule {
-            recipient: RecipientKind::City,
-            conditions: vec![],
-            operations: vec![Operation::Add(Value::Production(amount))],
-        })
+    let city = |amount| Modifier::City(CityModifier::FlatYields(production_yields(amount)));
+    let building = |kind| {
+        Modifier::Building(BuildingModifier::FlatYields(Adjustment {
+            conditions: vec![BuildingCondition::Family(kind)],
+            value: Yields {
+                production: i32::MAX,
+                ..Yields::ZERO
+            },
+        }))
     };
-    rules.policies.get_mut(PolicyKind::GodKing).unwrap().effects = vec![typed(-400)];
     rules
         .policies
-        .get_mut(PolicyKind::UrbanPlanning)
+        .get_mut(PolicyKind::GodKing)
         .unwrap()
-        .effects = vec![typed(100), legacy_effect, typed(-10)];
+        .modifiers = vec![city(-400)];
+    let policy = rules.policies.get_mut(PolicyKind::UrbanPlanning).unwrap();
+    policy.modifiers = vec![
+        city(100),
+        building(BuildingKind::Library),
+        building(BuildingKind::Shrine),
+        city(-10),
+    ];
+    let serialized = serde_json::to_vec(&policy.modifiers).unwrap();
+    policy.modifiers = serde_json::from_slice(&serialized).unwrap();
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     let city = add_city(&mut s.game, OWNER, PlotId(0));
     add_building(

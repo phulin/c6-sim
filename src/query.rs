@@ -33,7 +33,7 @@ use crate::formation_production::pricing::{
 };
 use crate::geography::{NaturalWonderYieldSources, PlotWonders, wonder_yield_sources};
 use crate::modifier::{
-    Adjustments, Context, DistrictAdjacencyFacts, DistrictAdjacencyModifiers, Effect, Modifier,
+    Adjustments, Context, DistrictAdjacencyModifiers, DistrictModifierFacts, Effect, Modifier,
     PoweredBuildingAmenities, RegionalBuildingAmenities, Target, WonderChannel, city_modifiers,
     city_state_production,
 };
@@ -3337,7 +3337,7 @@ fn district_adjacency_with_modifiers<'a>(
                 || &*standalone,
                 |prepared| prepared.adjacency(rules, game, policies),
             );
-        let facts = DistrictAdjacencyFacts::new(rules, game, owner, city, plot, tile.terrain, kind);
+        let facts = DistrictModifierFacts::new(rules, game, owner, city, plot, tile.terrain, kind);
         adjacency = adjacency.scale_percent(100_i32.saturating_add(applicable.percent(&facts)));
         adjacency += crate::ordinary_content::adjacency_conversion_with_sources(
             rules, game, owner, family, adjacency, policies,
@@ -6626,9 +6626,13 @@ mod tests {
                     resource: Some(ResourceKind::Iron),
                     ..Requirements::default()
                 },
-                effects: vec![crate::ordinary_content::PolicyEffect::Amenities(
-                    crate::ordinary_content::CityCondition::All,
-                    3,
+                modifiers: vec![crate::modifier::recipient::Modifier::City(
+                    crate::modifier::recipient::CityModifier::Amenities(
+                        crate::modifier::recipient::Adjustment {
+                            conditions: vec![],
+                            value: 3,
+                        },
+                    ),
                 )],
                 ..PolicyDef::default()
             },
@@ -6817,7 +6821,10 @@ mod tests {
     fn opening_income_shares_eligible_policy_sources_across_recipients() {
         use crate::modifier::{
             BuildingYieldCondition, YieldChannel,
-            recipient::{self, Adjustment, BuildingModifier, DistrictCondition, DistrictModifier},
+            recipient::{
+                self, Adjustment, BuildingModifier, CityModifier, DistrictCondition,
+                DistrictModifier,
+            },
         };
         use crate::ordinary_content::{CityCondition, PolicyEffect};
         use crate::production::ConstructionStatus;
@@ -6843,13 +6850,23 @@ mod tests {
                     technology: Some(TechnologyId::Pottery),
                     ..Requirements::default()
                 },
-                effects: vec![
-                    PolicyEffect::CityYields(large_city, food(300)),
-                    PolicyEffect::CityYieldPercent(large_city, food(100)),
-                    PolicyEffect::ImprovementYields(ImprovementKind::Farm, food(700)),
-                    PolicyEffect::CityYields(CityCondition::All, food(100)),
-                ],
+                effects: vec![PolicyEffect::ImprovementYields(
+                    ImprovementKind::Farm,
+                    food(700),
+                )],
                 modifiers: vec![
+                    recipient::Modifier::City(CityModifier::FlatYields(Adjustment {
+                        conditions: vec![recipient::CityCondition::City(large_city)],
+                        value: food(300),
+                    })),
+                    recipient::Modifier::City(CityModifier::YieldPercent(Adjustment {
+                        conditions: vec![recipient::CityCondition::City(large_city)],
+                        value: food(100),
+                    })),
+                    recipient::Modifier::City(CityModifier::FlatYields(Adjustment {
+                        conditions: vec![],
+                        value: food(100),
+                    })),
                     recipient::Modifier::Building(BuildingModifier::YieldPercent {
                         district: DistrictFamily::Campus,
                         condition: BuildingYieldCondition::City(large_city),

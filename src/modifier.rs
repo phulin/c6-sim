@@ -56,7 +56,8 @@ pub use district_adjacency::{
     AdjacentPlotCondition, DistrictAdjacencyRecipient, DistrictAdjacencyYieldModifier,
 };
 pub(crate) use district_adjacency::{
-    DistrictAdjacencyFacts, DistrictAdjacencyModifiers, valid_adjacency_adjustment,
+    DistrictAdjacencyModifiers, DistrictModifierFacts, valid_adjacency_adjustment,
+    valid_district_condition,
 };
 pub use district_yield::DistrictAdjacencyYieldCopy;
 pub(crate) use district_yield::{

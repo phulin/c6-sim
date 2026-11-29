@@ -183,7 +183,7 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
         }
     }
 
-    pub(crate) fn percent(&self, facts: &DistrictAdjacencyFacts<'_>) -> i32 {
+    pub(crate) fn percent(&self, facts: &DistrictModifierFacts<'_>) -> i32 {
         self.all
             .iter()
             .chain(&self.by_family[facts.family.index()])
@@ -199,7 +199,7 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
     }
 }
 
-pub(crate) struct DistrictAdjacencyFacts<'a> {
+pub(crate) struct DistrictModifierFacts<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
@@ -207,13 +207,14 @@ pub(crate) struct DistrictAdjacencyFacts<'a> {
     plot: PlotId,
     terrain: Terrain,
     family: DistrictFamily,
+    kind: DistrictKind,
     at_war: OnceCell<bool>,
     appeal: OnceCell<i16>,
     suzerainties: LiveSuzerainties<'a>,
     city_facts: OnceCell<Option<CityModifierFacts<'a>>>,
 }
 
-impl<'a> DistrictAdjacencyFacts<'a> {
+impl<'a> DistrictModifierFacts<'a> {
     pub(crate) fn new(
         rules: &'a Ruleset,
         game: &'a Game,
@@ -231,6 +232,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
             plot,
             terrain,
             family: rules.district_family(kind),
+            kind,
             at_war: OnceCell::new(),
             appeal: OnceCell::new(),
             suzerainties: LiveSuzerainties::new(game, owner),
@@ -238,9 +240,15 @@ impl<'a> DistrictAdjacencyFacts<'a> {
         }
     }
 
-    fn matches(&self, condition: DistrictCondition) -> bool {
+    pub(crate) fn matches(&self, condition: DistrictCondition) -> bool {
         match condition {
             DistrictCondition::Family(family) => self.family == family,
+            DistrictCondition::Kind(kind) => self.kind == kind,
+            DistrictCondition::Specialty => self
+                .rules
+                .districts
+                .get(self.kind)
+                .is_some_and(|def| def.specialty),
             DistrictCondition::City(CityCondition::Owner(condition)) => {
                 self.owner_matches(condition)
             }
@@ -288,14 +296,19 @@ pub(crate) fn valid_adjacency_adjustment(
     adjustment
         .conditions
         .iter()
-        .all(|condition| match condition {
-            DistrictCondition::Family(family) => rules
-                .districts
-                .keys()
-                .any(|kind| rules.district_family(kind) == *family),
-            DistrictCondition::City(condition) => condition.is_valid(rules, false),
-            _ => true,
-        })
+        .all(|condition| valid_district_condition(rules, *condition))
+}
+
+pub(crate) fn valid_district_condition(rules: &Ruleset, condition: DistrictCondition) -> bool {
+    match condition {
+        DistrictCondition::Family(family) => rules
+            .districts
+            .keys()
+            .any(|kind| rules.district_family(kind) == family),
+        DistrictCondition::Kind(kind) => rules.districts.contains_key(kind),
+        DistrictCondition::City(condition) => condition.is_valid(rules, false),
+        _ => true,
+    }
 }
 
 #[cfg(test)]

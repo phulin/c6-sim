@@ -10,7 +10,7 @@ use c6_sim::{
     ids::*,
     model::{City, District, Feature, Game, Improvement, Plot, Terrain},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
-    ordinary_content::{self as ordinary, BuildingEffect::*, PolicyEffect},
+    ordinary_content::{self as ordinary, BuildingEffect::*},
     query,
     rules::{FlightTourismSource, Ruleset},
     setup::{GameConfig, new_game},
@@ -294,40 +294,23 @@ fn powered_building_yield_modifiers_require_local_additive_yields() {
 }
 
 #[test]
-fn regional_building_policy_requires_a_known_building_and_a_regional_amenity_rule() {
+fn regional_building_policy_requires_a_known_building() {
+    use c6_sim::modifier::recipient::{CityModifier, Modifier};
+
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();
-    for (building, rule) in [
-        (BuildingKind::Palace, regional_rule(6, 1)),
-        (
-            BuildingKind::Stadium,
-            Rule {
-                conditions: vec![RecipientCondition::SameCity],
-                ..regional_rule(6, 1)
-            },
-        ),
-    ] {
-        let effect = rules
-            .policies
-            .get_mut(PolicyKind::SportsMedia)
-            .unwrap()
-            .effects
-            .iter_mut()
-            .find(|effect| matches!(effect, PolicyEffect::RegionalBuildingModifier { .. }))
-            .unwrap();
-        *effect = PolicyEffect::RegionalBuildingModifier {
-            building: building.into(),
-            rule,
-        };
-        let error = Simulator::new(Arc::new(rules.clone()), game.clone())
-            .err()
-            .unwrap();
-        assert!(
-            error
-                .to_string()
-                .contains("invalid policy effect: sports_media")
-        );
-    }
+    assert!(Simulator::new(Arc::new(rules.clone()), game.clone()).is_ok());
+    rules
+        .policies
+        .get_mut(PolicyKind::SportsMedia)
+        .unwrap()
+        .modifiers = vec![Modifier::City(CityModifier::RegionalBuildingAmenities {
+        building: BuildingKind::Stadium,
+        radius: 6,
+        amount: 1,
+    })];
+    rules.buildings.remove(BuildingKind::Stadium);
+    assert!(Simulator::new(Arc::new(rules), game).is_err());
 }
 
 #[test]

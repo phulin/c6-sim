@@ -354,14 +354,18 @@ fn fixed_income_ignores_capital_local_conditions_city_count_and_capital_move() {
         .policies
         .get_mut(PolicyKind::Raj)
         .unwrap()
-        .effects
-        .push(PolicyEffect::CityYieldPercent(
-            ordinary::CityCondition::All,
-            Yields {
-                gold: 300,
-                culture: 300,
-                ..Yields::ZERO
-            },
+        .modifiers
+        .push(c6_sim::modifier::recipient::Modifier::City(
+            c6_sim::modifier::recipient::CityModifier::YieldPercent(
+                c6_sim::modifier::recipient::Adjustment {
+                    conditions: vec![],
+                    value: Yields {
+                        gold: 300,
+                        culture: 300,
+                        ..Yields::ZERO
+                    },
+                },
+            ),
         ));
     assert_eq!(income(&s), expected);
     let mut extra = s.game.cities.get(c).unwrap().clone();
@@ -381,8 +385,8 @@ fn fixed_income_ignores_capital_local_conditions_city_count_and_capital_move() {
             .policies
             .get_mut(PolicyKind::Raj)
             .unwrap()
-            .effects
-            .retain(|e| !matches!(e, PolicyEffect::CityYieldPercent(..)));
+            .modifiers
+            .pop();
         assert_eq!(
             query::city_yields(&s.rules, &s.game, c),
             query::city_yields(&without.rules, &without.game, c)

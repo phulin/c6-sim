@@ -174,37 +174,9 @@ pub(crate) fn city_yields_without_modifiers(
                 out += modifier.adjustments.add.yields;
                 continue;
             }
-            CityPolicyEffect::Other { effect, .. } => effect,
+            CityPolicyEffect::Other(effect) => effect,
         };
         match effect {
-            PolicyEffect::BuildingYields(kinds, y) => {
-                // Preserve per-grant saturation for serialized custom rules.
-                for k in kinds {
-                    if has_building(rules, game, city, *k) {
-                        out += *y;
-                    }
-                }
-            }
-            PolicyEffect::CulturePerSpecialtyDistrict(n) => {
-                out.culture += n * specialty_district_count(rules, game, city) as i32
-            }
-            PolicyEffect::GovernorCitizenYields(y)
-                if city_condition(rules, game, city, &CityCondition::Governor) =>
-            {
-                out += times(*y, c.population as i32)
-            }
-            PolicyEffect::GovernmentBuildingYields(y) => {
-                let n = government_building_count(rules, game, city);
-                out += times(*y, n)
-            }
-            PolicyEffect::WonderCulture(n) => {
-                out.culture += n * game
-                    .world
-                    .wonders
-                    .values()
-                    .filter(|id| **id == city)
-                    .count() as i32
-            }
             // Custom Food/Production channels retain their existing capital-local scope.
             PolicyEffect::SuzerainYields(y)
                 if (y.food != 0 || y.production != 0)
@@ -293,7 +265,7 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
                 out += modifier.adjustments.percent.yields;
                 continue;
             }
-            CityPolicyEffect::Other { effect, .. } => effect,
+            CityPolicyEffect::Other(effect) => effect,
         };
         if let PolicyEffect::SuzerainYieldPercent(y) = effect {
             let mut local = *y;
@@ -341,38 +313,27 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
 }
 pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
     use crate::query::housing::{HousingEffect, HousingSource};
-    for effect in city_policy_effects(
+    for modifier in city_policy_effects(
         evaluation.rules,
         evaluation.game,
         evaluation.city_id,
         |a| a.add.housing != 0,
         None,
-    ) {
-        match effect {
-            CityPolicyEffect::Modifier(modifier) => evaluation.add(
-                HousingSource::Policy(modifier.policy),
-                HousingEffect::Flat(modifier.adjustments.add.housing),
-            ),
-            CityPolicyEffect::Other {
-                policy,
-                effect: PolicyEffect::WallHousing(amount),
-            } => {
-                for wall in [
-                    BuildingKind::AncientWalls,
-                    BuildingKind::MedievalWalls,
-                    BuildingKind::RenaissanceWalls,
-                ] {
-                    evaluation.add(
-                        HousingSource::PolicyWall { policy, wall },
-                        HousingEffect::PolicyWall {
-                            amount: *amount,
-                            wall,
-                        },
-                    );
+    )
+    .filter_map(CityPolicyEffect::modifier)
+    {
+        let source = modifier
+            .building
+            .map_or(HousingSource::Policy(modifier.policy), |wall| {
+                HousingSource::PolicyWall {
+                    policy: modifier.policy,
+                    wall,
                 }
-            }
-            _ => {}
-        }
+            });
+        evaluation.add(
+            source,
+            HousingEffect::Flat(modifier.adjustments.add.housing),
+        );
     }
     if let Some(player) = evaluation.game.players.get(evaluation.city.owner)
         && let Some(key) = player.active_government()
@@ -694,16 +655,8 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         return 0;
     };
     let ordinary = city_policy_effects(rules, game, city, |a| a.add.loyalty != 0, None)
-        .map(|effect| match effect {
-            CityPolicyEffect::Modifier(modifier) => modifier.adjustments.add.loyalty,
-            CityPolicyEffect::Other {
-                effect: PolicyEffect::GovernorLoyaltyPerPromotion(n),
-                ..
-            } => crate::diplomacy::established_governor(game, city)
-                .map(|g| g.promotions.len() as i32 * n)
-                .unwrap_or(0),
-            _ => 0,
-        })
+        .filter_map(CityPolicyEffect::modifier)
+        .map(|modifier| modifier.adjustments.add.loyalty)
         .sum::<i32>()
         + wonder_effects(rules, game, c.owner)
             .map(|(key, source, e)| match *e {

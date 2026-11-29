@@ -9,8 +9,8 @@ use crate::{
         city_policy_effects_with_loyalty_facts,
     },
     ordinary_content::{
-        CityCondition, LoyaltyWonderArea, PolicyEffect, city_condition,
-        city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
+        CityCondition, LoyaltyWonderArea, city_condition, city_infrastructure_loyalty,
+        loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
     },
     query::{self, CityYieldFacts, city_yield_facts},
 };
@@ -311,17 +311,12 @@ fn loyalty_breakdown_with_facts(
         CityPolicyLoyaltyFacts {
             garrison,
             assigned_governor: governor.is_some(),
+            governor_rank: Some(governor.map_or(0, |g| (g.promotions.len() + 1) as i32)),
         },
         |adjustments| adjustments.add.loyalty != 0,
     )
-    .map(|effect| match effect {
-        CityPolicyEffect::Modifier(modifier) => modifier.adjustments.add.loyalty,
-        CityPolicyEffect::Other {
-            effect: PolicyEffect::GovernorLoyaltyPerPromotion(amount),
-            ..
-        } => governor.map_or(0, |g| (g.promotions.len() + 1) as i32 * amount),
-        _ => 0,
-    })
+    .filter_map(CityPolicyEffect::modifier)
+    .map(|modifier| modifier.adjustments.add.loyalty)
     .sum();
     out.city_state += citystate_loyalty(game, city);
     out.policy += crate::environment::foreign_continent_loyalty(game, city);

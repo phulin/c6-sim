@@ -1058,54 +1058,6 @@ fn validate_city_or_plot_condition(
     }
 }
 
-pub(crate) fn validate_city_policy_rule(
-    rules: &Ruleset,
-    rule: &Rule,
-    yields_only: bool,
-) -> Result<(), String> {
-    validate_policy_modifier_source(rule)?;
-    if yields_only && rule.recipient == RecipientKind::District {
-        require(
-            !rule.operations.is_empty()
-                && rule.operations.iter().all(
-                    |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
-                )
-                && rule.conditions.iter().any(|condition| {
-                    matches!(condition, RecipientCondition::Fact(Condition::District(_)))
-                }),
-            "district policy modifier requires an operating district condition and additive yields",
-        )?;
-    } else {
-        require(
-            rule.recipient == RecipientKind::City
-                && !rule.operations.is_empty()
-                && rule
-                    .operations
-                    .iter()
-                    .all(|operation| match (operation, yields_only) {
-                        (
-                            Operation::Add(
-                                Value::Amenities(_)
-                                | Value::Housing(_)
-                                | Value::Loyalty(_)
-                                | Value::CityDefenseStrength(_)
-                                | Value::CityRangedStrikeStrength(_),
-                            )
-                            | Operation::AddPercent(Value::Growth(_)),
-                            false,
-                        ) => true,
-                        (Operation::Add(value) | Operation::AddPercent(value), _) => {
-                            value.is_yield()
-                        }
-                    }),
-            "policy modifier requires supported city values",
-        )?;
-    }
-    rule.conditions
-        .iter()
-        .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
-}
-
 fn validate_policy_modifier_source(rule: &Rule) -> Result<(), String> {
     require(
         !rule.conditions.iter().any(|condition| {
@@ -1871,14 +1823,69 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_requirements(rules, &policy.requirements)?;
         for (index, modifier) in policy.modifiers.iter().enumerate() {
             use crate::modifier::recipient::{
-                ActivationMovementCondition, BuildingModifier, CityModifier, DistrictModifier,
-                Modifier as RecipientModifier, PlayerModifier, UnitCondition,
+                ActivationMovementCondition, BuildingCondition, BuildingModifier, CityModifier,
+                DistrictModifier, Modifier as RecipientModifier, PlayerModifier, UnitCondition,
                 UnitDefinitionCondition, UnitModifier,
             };
             let valid = match modifier {
                 RecipientModifier::City(CityModifier::ProductionOrderPercent(modifier)) => {
                     modifier.is_valid(rules, false)
                 }
+                RecipientModifier::City(
+                    CityModifier::FlatYields(adjustment)
+                    | CityModifier::FlatYieldsPerCitizen(adjustment)
+                    | CityModifier::FlatYieldsPerCompletedWonder(adjustment)
+                    | CityModifier::YieldPercent(adjustment),
+                ) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| condition.is_valid(rules, false)),
+                RecipientModifier::City(
+                    CityModifier::Amenities(adjustment)
+                    | CityModifier::Housing(adjustment)
+                    | CityModifier::Loyalty(adjustment)
+                    | CityModifier::GrowthPercent(adjustment)
+                    | CityModifier::DefenseStrength(adjustment)
+                    | CityModifier::RangedStrikeStrength(adjustment),
+                ) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| condition.is_valid(rules, false)),
+                RecipientModifier::City(CityModifier::LoyaltyPerGovernorPromotion(_)) => true,
+                RecipientModifier::City(CityModifier::RegionalBuildingAmenities {
+                    building,
+                    ..
+                }) => rules.buildings.contains_key(*building),
+                RecipientModifier::Building(BuildingModifier::FlatYields(adjustment)) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| match condition {
+                        BuildingCondition::Family(kind) => rules.buildings.contains_key(*kind),
+                        BuildingCondition::DistrictFamily(kind) => {
+                            rules.districts.contains_key(*kind)
+                        }
+                        BuildingCondition::City(condition) => {
+                            crate::ordinary_content::city_condition_references_valid(
+                                rules, condition,
+                            )
+                        }
+                    }),
+                RecipientModifier::Building(BuildingModifier::FlatYieldsPerGovernmentBuilding(
+                    _,
+                )) => true,
+                RecipientModifier::Building(BuildingModifier::WallHousing { wall, .. }) => {
+                    rules.buildings.contains_key(*wall)
+                        && matches!(
+                            wall,
+                            BuildingKind::AncientWalls
+                                | BuildingKind::MedievalWalls
+                                | BuildingKind::RenaissanceWalls
+                        )
+                }
+                RecipientModifier::District(DistrictModifier::FlatYields(adjustment)) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|&condition| crate::modifier::valid_district_condition(rules, condition)),
                 RecipientModifier::District(DistrictModifier::AdjacencyPercent(adjustment)) => {
                     crate::modifier::valid_adjacency_adjustment(rules, adjustment)
                 }

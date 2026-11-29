@@ -3,7 +3,7 @@ use super::*;
 use crate::action_space::{PolicyLoadoutOptions, PolicyOption};
 use crate::culture::{self, Class};
 use crate::model::GovernmentKind;
-use crate::model::{DistrictKind, InstalledPolicies};
+use crate::model::InstalledPolicies;
 #[cfg(test)]
 use crate::research::{membership::CivicId, membership::TechnologyId};
 use std::cmp::Reverse;
@@ -40,7 +40,6 @@ pub(crate) fn validate_policy_definition(
     {
         return Err(format!("invalid policy eligibility: {key}"));
     }
-    let district = |key: &DistrictKind| rules.districts.contains_key(*key);
     let building = |key: &crate::model::BuildingKind| rules.buildings.contains_key(*key);
     if policy.effects.iter().any(|effect| !match effect {
         PolicyEffect::UpgradeGoldDiscount(percent)
@@ -52,16 +51,6 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
         PolicyEffect::NationalYieldModifier(modifier) => modifier.is_valid(),
         PolicyEffect::BuilderAcquisitionModifier(rule) => rule.is_builder_acquisition_rule(),
-        PolicyEffect::CityYieldModifier(rule) => {
-            crate::validation::validate_city_policy_rule(rules, rule, true).is_ok()
-        }
-        PolicyEffect::CityModifier(rule) => {
-            crate::validation::validate_city_policy_rule(rules, rule, false).is_ok()
-        }
-        PolicyEffect::RegionalBuildingModifier {
-            building: key,
-            rule,
-        } => building(key) && rule.regional_building_value().is_some(),
         PolicyEffect::PlotModifier(rule) => {
             crate::validation::validate_plot_policy_rule(rules, rule).is_ok()
         }
@@ -88,13 +77,6 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::UnitGoldMaintenanceModifier(rule) => {
             rule.is_unit_gold_maintenance_rule(rules)
         }
-        PolicyEffect::CityYields(condition, _)
-        | PolicyEffect::CityYieldPercent(condition, _)
-        | PolicyEffect::Housing(condition, _)
-        | PolicyEffect::Amenities(condition, _)
-        | PolicyEffect::Loyalty(condition, _)
-        | PolicyEffect::Growth(condition, _) => city_condition_references_valid(rules, condition),
-        PolicyEffect::BuildingYields(keys, _) => !keys.is_empty() && keys.iter().all(building),
         PolicyEffect::GreatPersonPointModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::GreatPeople {
             building: Some(key),

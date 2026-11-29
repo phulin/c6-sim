@@ -1,7 +1,4 @@
 //! Combat and lifecycle regressions for fortified sites.
-use c6_sim::tactics::PromotionId;
-use c6_sim::model::UnitKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -9,8 +6,11 @@ use c6_sim::model::GovernmentKind;
 use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
+use c6_sim::model::ResourceKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{PolicyKind, ProjectKind};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
+use c6_sim::tactics::PromotionId;
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::action_space::resolves;
@@ -19,7 +19,7 @@ use c6_sim::{
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
     model::{Feature, Game, Improvement, PlayerKind, Production, Terrain},
-    ordinary_content::PolicyEffect,
+    modifier::recipient::{CityModifier, Modifier},
     production,
     systems::SystemCommand,
     tactics,
@@ -663,11 +663,14 @@ fn free_city_district_uses_its_founders_training_history() {
 }
 
 #[test]
-fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
+fn bastions_and_serialized_modifiers_strengthen_both_fortified_sites() {
     let (mut s, _, city, district, _) = fixture();
     assert!(matches!(
-        s.rules.policies[PolicyKind::Bastions].effects.as_slice(),
-        [PolicyEffect::CityModifier(_)]
+        s.rules.policies[PolicyKind::Bastions].modifiers.as_slice(),
+        [
+            Modifier::City(CityModifier::DefenseStrength(_)),
+            Modifier::City(CityModifier::RangedStrikeStrength(_))
+        ]
     ));
     let actor = PlayerId(1);
     walls(&mut s.game, city, 1);
@@ -719,7 +722,9 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
         .policies
         .get_mut(PolicyKind::Bastions)
         .unwrap()
-        .effects = serde_json::from_str(r#"[{"CityDefense":6},{"CityRanged":5}]"#).unwrap();
+        .modifiers = serde_json::from_str(
+            r#"[{"City":{"DefenseStrength":{"value":6}}},{"City":{"RangedStrikeStrength":{"value":5}}}]"#,
+        ).unwrap();
     assert_eq!(strengths(&s), expected);
     assert_eq!(commands.map(|command| remaining_hp(&s, command)), stock);
 }

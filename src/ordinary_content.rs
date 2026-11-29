@@ -17,7 +17,6 @@ mod wonders;
 pub use effects::*;
 pub use events::*;
 pub use infrastructure::*;
-pub(crate) use policies::public_transportation_yield_rules;
 pub use wonders::wonder_allowed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,22 +91,9 @@ pub enum PolicyEffect {
         trade_routes: bool,
     },
     NuclearMaintenanceDiscount(i32),
-    CulturePerSpecialtyDistrict(i32),
     KillEarlierEraGoldPercent(i32),
-    GovernorCitizenYields(Yields),
-    GovernmentBuildingYields(Yields),
-    WallHousing(i32),
     /// Legacy serialized class filter for ordinary combat strength.
     ClassCombat(Vec<UnitClass>, i32),
-    CityYields(CityCondition, Yields),
-    /// Conditional city yield adjustments, including additions per qualifying district.
-    CityYieldModifier(crate::modifier::Rule),
-    CityYieldPercent(CityCondition, Yields),
-    Housing(CityCondition, i32),
-    Amenities(CityCondition, i32),
-    Loyalty(CityCondition, i32),
-    Growth(CityCondition, i32),
-    BuildingYields(Vec<BuildingKind>, Yields),
     /// Legacy serialized additive yields for an operating improvement.
     ImprovementYields(ImprovementKind, Yields),
     TradeYields {
@@ -141,10 +127,6 @@ pub enum PolicyEffect {
     BuilderAcquisitionModifier(crate::modifier::Rule),
     /// Legacy serialized combat predicate, including theological combat.
     Combat(CombatCondition, i32),
-    /// Legacy serialized flat City Defense Strength.
-    CityDefense(i32),
-    /// Legacy serialized flat City Ranged Strike Strength.
-    CityRanged(i32),
     Experience {
         class: Option<UnitClass>,
         percent: i32,
@@ -195,7 +177,6 @@ pub enum PolicyEffect {
     Favor(i32),
     FavorPerBuilding(BuildingKind, i32),
     CongressRefundPercent(i32),
-    GovernorLoyaltyPerPromotion(i32),
     GovernorForeignPressure(i32),
     NoSettlers,
     GovernorsDisabled,
@@ -209,10 +190,8 @@ pub enum PolicyEffect {
     CampusAdjacencyProduction,
     CommercialAdjacencyScience,
     CampusAdjacencyGold,
-    PublicTransport,
     ProjectBuildingGreatPeoplePercent(i32),
     ProjectCitizenPressure(i32),
-    WonderCulture(i32),
     WonderForeignPressure {
         radius: u32,
         amount: i32,
@@ -220,17 +199,10 @@ pub enum PolicyEffect {
     FavorFromAlliancesAndSuzerainty(i32),
     SpaceportResourcesAndPower,
     CombatRange(i32),
-    /// Conditional adjustments for cities, including yields and combat strength.
-    CityModifier(crate::modifier::Rule),
     /// An ordinary combat strength adjustment for the owner's units.
     CombatModifier(crate::modifier::CombatModifier),
     /// Conditional additive plot yields for an operating improvement.
     PlotModifier(crate::modifier::Rule),
-    /// A regional city modifier applied once if an operating building is in range.
-    RegionalBuildingModifier {
-        building: BuildingKind,
-        rule: crate::modifier::Rule,
-    },
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
     PillageRewardModifier(crate::modifier::Operation),
     /// A flat stockpile bonus per eligible domestic Strategic Resource deposit.

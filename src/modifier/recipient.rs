@@ -212,11 +212,19 @@ pub enum CityTourismSource {
 #[serde(deny_unknown_fields)]
 pub enum CityModifier {
     FlatYields(Adjustment<CityCondition, Yields>),
+    FlatYieldsPerCitizen(Adjustment<CityCondition, Yields>),
+    FlatYieldsPerCompletedWonder(Adjustment<CityCondition, Yields>),
     /// Applies to the city's yield calculation. Production includes all orders and processes.
     YieldPercent(Adjustment<CityCondition, Yields>),
     Housing(Adjustment<CityCondition, i32>),
     Amenities(Adjustment<CityCondition, i32>),
+    RegionalBuildingAmenities {
+        building: BuildingKind,
+        radius: u32,
+        amount: i32,
+    },
     Loyalty(Adjustment<CityCondition, i32>),
+    LoyaltyPerGovernorPromotion(i32),
     GrowthPercent(Adjustment<CityCondition, i32>),
     DefenseStrength(Adjustment<CityCondition, i32>),
     RangedStrikeStrength(Adjustment<CityCondition, i32>),
@@ -325,6 +333,8 @@ impl ProductionOrderSelector {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DistrictCondition {
+    Specialty,
+    Kind(DistrictKind),
     Family(DistrictFamily),
     City(CityCondition),
     Terrain(Terrain),
@@ -359,6 +369,11 @@ pub enum BuildingCondition {
 #[serde(deny_unknown_fields)]
 pub enum BuildingModifier {
     FlatYields(Adjustment<BuildingCondition, Yields>),
+    FlatYieldsPerGovernmentBuilding(Yields),
+    WallHousing {
+        wall: BuildingKind,
+        amount: i32,
+    },
     YieldPercent {
         district: DistrictFamily,
         condition: BuildingYieldCondition,
