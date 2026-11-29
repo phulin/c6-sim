@@ -305,6 +305,91 @@ fn flat_npc_fixture(kind: PlayerKind) -> (Simulator, PlayerId) {
     (sim, actor)
 }
 
+#[test]
+fn residual_city_state_economy_keeps_tile_swaps() {
+    use crate::city_economy::Command as CityOrder;
+
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
+    let row = 3 * sim.game.board.width;
+    let receiver = authored_city(&mut sim, actor, PlotId(row + 1));
+    let receiver_tile = PlotId(row + 2);
+    let swap_tile = PlotId(row + 3);
+    sim.game
+        .cities
+        .get_mut(receiver)
+        .unwrap()
+        .territory
+        .insert(receiver_tile);
+    sim.game.board.get_mut(receiver_tile).unwrap().owner = Some(actor);
+    {
+        let view = sim.player_view().unwrap();
+        assert!(view.npc_city_economy_orders(false).is_empty());
+        assert!(view.npc_city_economy_orders(true).is_empty());
+    }
+
+    let donor = authored_city(&mut sim, actor, PlotId(row + 5));
+    sim.game
+        .cities
+        .get_mut(donor)
+        .unwrap()
+        .territory
+        .insert(swap_tile);
+    sim.game.board.get_mut(swap_tile).unwrap().owner = Some(actor);
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let view = sim.player_view().unwrap();
+    let swap = Command::System(SystemCommand::CityEconomy(CityOrder::SwapTile {
+        from_city: donor,
+        city: receiver,
+        plot: swap_tile,
+    }));
+    assert!(view.city_economy_options(receiver).contains(&swap));
+    assert_eq!(view.npc_city_economy_orders(true), [swap]);
+}
+
+#[test]
+fn residual_civilization_orders_keep_known_choices_before_conditional_ties() {
+    use crate::civilization::actions::Command as CivilizationOrder;
+    use crate::model::{Plot, Terrain};
+
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Barbarian);
+    let remembered = PlotId(3 * sim.game.board.width + 3);
+    let visible = PlotId(3 * sim.game.board.width + 5);
+    let conditional_unit = place_npc_unit(&mut sim, actor, remembered, UnitKind::Legion, 100);
+    let known_unit = place_npc_unit(&mut sim, actor, visible, UnitKind::Legion, 100);
+    for unit in [conditional_unit, known_unit] {
+        let state = sim.game.units.get_mut(unit).unwrap();
+        state.charges = 1;
+        state.standing_order = StandingOrder::Sleep;
+    }
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.visible.insert(visible);
+    for plot in [remembered, visible] {
+        player.known_plots.insert(
+            plot,
+            Plot {
+                terrain: Terrain::Grassland,
+                ..Default::default()
+            },
+        );
+    }
+    let fort = |unit, plot| {
+        Command::System(SystemCommand::Civilization(
+            CivilizationOrder::CreateInfrastructure {
+                unit,
+                kind: ImprovementKind::RomanFort,
+                plot,
+            },
+        ))
+    };
+    assert_ranked_choices(
+        &sim,
+        &[
+            fort(known_unit, visible),
+            fort(conditional_unit, remembered),
+        ],
+    );
+}
+
 fn place_npc_unit(
     sim: &mut Simulator,
     owner: PlayerId,

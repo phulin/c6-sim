@@ -155,6 +155,17 @@ impl<'a> PolicyFacts<'a> {
         unit_mission(self.game, self.actor, id, self.legacy_captives)
     }
 
+    pub(crate) fn is_captive(&self, id: UnitId) -> bool {
+        let npc = &self.game.systems.npc;
+        let captive = npc.captives.contains_key(&id)
+            || self.legacy_captives
+                && self.game.systems.tactics.civilian_origins.contains_key(&id)
+                // An ordinary mission takes precedence over a legacy origin.
+                && !npc.units.contains_key(&id)
+                && operations::unit_operation(self.game, id).is_none();
+        captive && self.owned_unit(id).is_some()
+    }
+
     pub(crate) fn home_plots(&self) -> impl Iterator<Item = PlotId> {
         self.game
             .cities
@@ -500,5 +511,71 @@ impl PolicyFacts<'_> {
                 .filter(|&&neighbor| self.known_plot(neighbor).is_none())
                 .count() as i64
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::City, setup::GameConfig};
+
+    #[test]
+    fn captive_readiness_agrees_with_public_mission_precedence() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, GameConfig::default()).unwrap();
+        let actor = barbarian(&game).unwrap();
+        let rival = PlayerId(0);
+        let home = PlotId(0);
+        let city = game.cities.insert(City {
+            owner: rival,
+            plot: PlotId(1),
+            ..Default::default()
+        });
+        game.players.get_mut(rival).unwrap().cities.push(city);
+        let target = RaidTarget {
+            city,
+            plot: PlotId(1),
+        };
+        let component = scout_reports::CityComponent::for_target(&game, target).unwrap();
+        let unit = game.units.insert(Unit {
+            owner: actor,
+            ..Default::default()
+        });
+        let foreign = game.units.insert(Unit {
+            owner: rival,
+            ..Default::default()
+        });
+        let matches_mission = |game: &Game, id, expected| {
+            let facts =
+                PolicyFacts::borrowed(&rules, game, actor, game.players.get(actor).unwrap(), None);
+            assert_eq!(facts.is_captive(id), expected);
+            assert_eq!(
+                facts.is_captive(id),
+                matches!(facts.mission(id), Some(UnitMission::Captive { .. }))
+            );
+        };
+        matches_mission(&game, unit, false);
+        game.systems.tactics.civilian_origins.insert(unit, rival);
+        matches_mission(&game, unit, true);
+
+        let role = Role::Raider {
+            target: Some(target),
+        };
+        game.systems.npc.units.insert(unit, CampUnit { home, role });
+        matches_mission(&game, unit, false);
+        let mut operation = StockOperation::start(StockOperationKind::Raid, target, component, 0);
+        operation.members.insert(unit, role);
+        game.world
+            .camps
+            .entry(home)
+            .or_default()
+            .stock_operations
+            .active = Some(operation);
+        matches_mission(&game, unit, false);
+
+        game.systems.npc.captives.insert(unit, None);
+        matches_mission(&game, unit, true);
+        game.systems.npc.captives.insert(foreign, None);
+        matches_mission(&game, foreign, false);
     }
 }

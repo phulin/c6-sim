@@ -8,7 +8,7 @@ use crate::{
     fortifications::FortifiedSiteId,
     ids::{PlotId, UnitId},
     model::{PlayerKind, Production},
-    npc::{PolicyFacts, ScoutRoutes, UnitMission},
+    npc::{PolicyFacts, ScoutRoutes},
     player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
     rng::Rng,
@@ -319,13 +319,12 @@ fn selectable_defensive_strikes<'a>(
 
 // NPCs alone suppress attention to waiting units. External policies retain all choices.
 fn unit_ready(facts: &PolicyFacts<'_>, id: UnitId) -> bool {
-    let captive = |id| matches!(facts.mission(id), Some(UnitMission::Captive { .. }));
-    !captive(id)
+    !facts.is_captive(id)
         && facts.escort_group(id).map_or_else(
             || facts.owned_unit(id).is_none_or(|unit| unit.needs_orders()),
             |group| {
                 group.members().all(|member| {
-                    !captive(member)
+                    !facts.is_captive(member)
                         && facts
                             .owned_unit(member)
                             .is_some_and(|unit| unit.needs_orders() && !unit.movement.is_empty())

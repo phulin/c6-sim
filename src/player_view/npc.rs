@@ -10,9 +10,10 @@ pub(crate) struct OpeningProductionChoices {
 
 impl PlayerView<'_> {
     pub(crate) fn npc_wander_near_camp_orders(&self) -> impl Iterator<Item = Command> + '_ {
-        self.game
-            .units
-            .ids_for_owner_in_slot_order(self.actor)
+        (self.kind() == PlayerKind::FreeCities)
+            .then(|| self.game.units.ids_for_owner_in_slot_order(self.actor))
+            .into_iter()
+            .flatten()
             .filter_map(|unit| {
                 crate::unit_orders::stock_free_city_wander_home(
                     self.rules, self.game, self.actor, unit,
@@ -201,7 +202,8 @@ impl PlayerView<'_> {
         use crate::city_economy::Command as CityOrder;
 
         let stock_city_state = self.kind() == PlayerKind::CityState;
-        if stock_city_state && !domain {
+        // Stock City-States only get tile swaps from these choices.
+        if stock_city_state && (!domain || self.player.cities.len() < 2) {
             return Vec::new();
         }
         let mut cities: Vec<_> = self.owned_cities().map(|(city, _)| city).collect();

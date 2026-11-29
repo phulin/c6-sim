@@ -81,14 +81,15 @@ impl NpcPolicy {
             .owned_units()
             .filter(|&(id, unit)| {
                 unit.hp > 0
+                    && unit.needs_orders()
                     && unit_ready(&facts, id)
                     && !view.npc_assigned_builder(id)
                     && !view.npc_spent_free_city_defender(id)
                     && !view.npc_assigned_city_defender(id)
+                    && !view.npc_free_city_worker(unit)
             })
             .collect();
         units.sort_unstable_by_key(|(id, _)| *id);
-        units.retain(|&(_, unit)| !view.npc_free_city_worker(unit));
         let ready = |id| {
             units.binary_search_by_key(&id, |&(unit, _)| unit).is_ok() || unit_ready(&facts, id)
         };
@@ -540,25 +541,18 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
     let mut rng = None;
     let mut sample =
         |family: &ActionFamily| family.sample(rng.get_or_insert_with(|| representative_rng(view)));
-    let mut units: Vec<_> = view.owned_units().map(|(id, _)| id).collect();
-    units.sort_unstable();
-    let mut civilization = Vec::new();
-    let mut conditional = Vec::new();
-    for family in units
-        .into_iter()
-        .flat_map(|unit| view.civilization_unit_options(unit))
-    {
-        if !matches!(family.availability, Availability::Unconfirmed { .. }) {
-            let into = if family.availability == Availability::Known {
-                &mut civilization
-            } else {
-                &mut conditional
-            };
-            into.extend(family.choices.representative_commands_with(&mut sample));
+    let mut commands = Vec::new();
+    if let Some(choices) = view.civilization_choices() {
+        let mut conditional = Vec::new();
+        let civilization = |command| Command::System(SystemCommand::Civilization(command));
+        // Civilization advertises all known orders before conditional ones.
+        for unit in choices.optional_unit_ids() {
+            let [known, uncertain] = choices.local_options(unit).into_buckets();
+            commands.extend(known.into_iter().map(civilization));
+            conditional.extend(uncertain.into_iter().map(civilization));
         }
+        commands.extend(conditional);
     }
-    let mut commands = civilization;
-    commands.extend(conditional);
     commands.extend(representatives(view.congress_options(), &mut sample));
 
     let mut culture: Vec<_> = view
