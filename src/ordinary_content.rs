@@ -95,15 +95,8 @@ pub enum PolicyEffect {
     /// Legacy serialized discount on the Gold fee for a border tile purchase.
     PlotPurchaseDiscount(i32),
     TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier),
-    Experience {
-        class: Option<UnitClass>,
-        percent: i32,
-    },
-    InjuryPenaltyReduction(i32),
-    NaturalWonderDiscoveryExperiencePercent(i32),
     /// Movement allowance for standalone Great People of this class.
     MovementGreatPerson(crate::culture::Class, i32),
-    Healing(i32),
     WarWeariness(i32),
     HomeWarWearinessImmune,
     /// Legacy serialized flat points per turn, optionally per operating building family.
@@ -130,13 +123,6 @@ pub enum PolicyEffect {
     SuzerainYieldPercent(Yields),
     /// Legacy serialized Gold per assigned Envoy.
     EnvoyGold(i32),
-    /// Legacy serialized rank and duration adjustments scoped by their effect.
-    SpyOffense(i32),
-    SpyDefense(i32),
-    SpyTimePercent(i32),
-    SpyOperationModifier(crate::modifier::SpyOperationModifier),
-    ExtraUndetectedTechBoost,
-    AllSpyPromotions,
     AllRockBandPromotions,
     BlockForeignRockBands,
     /// Legacy serialized percentage, with its scope implied by the source.
@@ -161,7 +147,6 @@ pub enum PolicyEffect {
     },
     FavorFromAlliancesAndSuzerainty(i32),
     SpaceportResourcesAndPower,
-    CombatRange(i32),
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
     PillageRewardModifier(crate::modifier::Operation),
     /// A flat stockpile bonus per eligible domestic Strategic Resource deposit.

@@ -2150,38 +2150,73 @@ fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
 }
 
 #[test]
-fn spy_operation_rules_validate_the_operation_for_each_recipient() {
-    use c6_sim::modifier::{Operation, SpyOperationModifier, SpyOperationRecipient, Value};
-    use c6_sim::ordinary_content::PolicyEffect;
+fn spy_policy_definitions_round_trip_and_defense_checks_the_target_city() {
+    use c6_sim::{
+        modifier::recipient::{Adjustment, CityCondition, CityModifier, Modifier, UnitModifier},
+        ordinary_content::{self, CityCondition as CityFact},
+    };
 
-    let mut rules = stock_ruleset();
-    let game = new_game(&rules, GameConfig::default()).unwrap();
-    c6_sim::validation::validate_game(&rules, &game).unwrap();
-    for (recipient, operation) in [
-        (
-            SpyOperationRecipient::MissionDuration,
-            Operation::Add(Value::SpyRank(1)),
-        ),
-        (
-            SpyOperationRecipient::OffensiveCheck,
-            Operation::AddPercent(Value::SpyRank(1)),
-        ),
-        (
-            SpyOperationRecipient::ForeignOperationInCity,
-            Operation::Add(Value::CombatStrength(1)),
-        ),
-    ] {
-        rules
-            .policies
-            .get_mut(PolicyKind::Cryptography)
-            .unwrap()
-            .effects = vec![PolicyEffect::SpyOperationModifier(SpyOperationModifier {
-            recipient,
-            operation,
-        })];
-        assert_eq!(
-            c6_sim::validation::validate_game(&rules, &game).unwrap_err(),
-            "invalid policy effect: cryptography"
-        );
-    }
+    let (mut rules, game, _, home, away, _) = fixture();
+    let modifier = |condition| {
+        Modifier::City(CityModifier::ForeignSpyDefense(Adjustment {
+            conditions: vec![condition],
+            value: 2,
+        }))
+    };
+    let defense = modifier(CityCondition::City(CityFact::PopulationAtLeast(6)));
+    let offense = Modifier::Unit(UnitModifier::OffensiveSpyRank(1));
+    rules
+        .policies
+        .get_mut(PolicyKind::Cryptography)
+        .unwrap()
+        .modifiers = vec![defense.clone(), offense];
+    let rules: Ruleset = serde_json::from_value(serde_json::to_value(rules).unwrap()).unwrap();
+    assert_eq!(
+        rules.policies[PolicyKind::Cryptography].modifiers[0],
+        defense
+    );
+
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let owner = PlayerId(0);
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player.government = Some(GovernmentKind::Democracy);
+    player.government_history = c6_sim::government::initial_history(player.government);
+    player.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&sim.rules, player.government);
+    player.civics.insert(CivicId::ColdWar);
+    configuration_fixture::select(&mut sim, owner, &[PolicyKind::Cryptography]);
+
+    assert_eq!(
+        ordinary_content::spy_offensive_levels(&sim.rules, &sim.game, owner),
+        1
+    );
+    assert_eq!(
+        ordinary_content::spy_defensive_levels(&sim.rules, &sim.game, home),
+        0
+    );
+    sim.game.cities.get_mut(home).unwrap().population = 6;
+    assert_eq!(
+        ordinary_content::spy_defensive_levels(&sim.rules, &sim.game, home),
+        2
+    );
+    assert_eq!(
+        ordinary_content::spy_defensive_levels(&sim.rules, &sim.game, away),
+        0
+    );
+
+    let mut invalid_rules = (*sim.rules).clone();
+    invalid_rules
+        .policies
+        .get_mut(PolicyKind::Cryptography)
+        .unwrap()
+        .modifiers[0] = modifier(CityCondition::SameCity);
+    let game = new_game(&invalid_rules, GameConfig::default()).unwrap();
+    let error = c6_sim::validation::validate_game(&invalid_rules, &game).unwrap_err();
+    assert!(
+        error.contains("invalid or unsupported recipient modifier"),
+        "{error}"
+    );
 }

@@ -117,7 +117,7 @@ fn garrison_injury_reduction(rules: &Ruleset, game: &Game, id: UnitId, unit: &Un
     if ignores_wounded_penalty(game, id) {
         return 100;
     }
-    crate::query::injury_reduction_percent(rules, game, unit.owner)
+    crate::query::injury_reduction_percent(rules, game, unit)
 }
 
 fn wounded_garrison_strength(

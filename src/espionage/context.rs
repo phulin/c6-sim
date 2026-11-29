@@ -153,7 +153,7 @@ pub(super) fn actual_defense(rules: &Ruleset, game: &Game, actor: PlayerId, op: 
     i32::from(polygraph)
         + 2 * i32::from(quarter)
         + crate::ordinary_content::spy_city_security_with_rules(rules, game, city)
-        + crate::ordinary_content::spy_defensive_levels(rules, game, owner)
+        + crate::ordinary_content::spy_defensive_levels(rules, game, city)
         + crate::diplomacy::spy_defense_levels(game, city)
 }
 

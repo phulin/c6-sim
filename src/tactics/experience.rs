@@ -316,17 +316,19 @@ fn general_experience_multiplier(
     unit: &Unit,
     definition: &UnitDef,
 ) -> i128 {
-    use crate::ordinary_content::{PolicyEffect, active_policy_effects};
+    use crate::{
+        modifier::recipient::UnitModifier, ordinary_content::active_unit_policy_modifiers,
+    };
 
     let q8 = |percent: i32| experience_percent_q8(percent as f32);
     let owner = unit.owner;
     let government = crate::government::abilities(rules, game, owner);
-    let policy_modifiers = active_policy_effects(rules, game, owner)
-        .filter_map(|effect| match effect {
-            PolicyEffect::Experience { class, percent }
-                if class.is_none() || *class == Some(definition.class) =>
+    let policy_modifiers = active_unit_policy_modifiers(rules, game, owner)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::CombatExperiencePercent(adjustment)
+                if adjustment.matches_unit(game, unit, definition) =>
             {
-                Some(q8(*percent))
+                Some(q8(adjustment.value))
             }
             _ => None,
         })
@@ -384,48 +386,39 @@ pub(crate) fn stock_upgrade_experience_modifier(
     experience_percent_q8((multiplier.max(0) >> 8) as f32) as u64
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ReconDiscovery {
-    NaturalWonder,
-    TribalVillage,
-}
-
 /// Award guaranteed exploration XP using the policies that apply to the discovery.
 pub(crate) fn award_recon_discovery_experience(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
-    discovery: ReconDiscovery,
+    discovery: crate::modifier::recipient::ReconDiscovery,
 ) {
-    use crate::ordinary_content::{PolicyEffect, active_policy_effects};
+    use crate::{
+        modifier::recipient::{ReconDiscovery, UnitModifier},
+        ordinary_content::active_unit_policy_modifiers,
+    };
 
     let Some(unit) = game.units.get(id) else {
         return;
     };
-    if !rules
+    let Some(definition) = rules
         .units
         .get(unit.kind)
-        .is_some_and(|def| def.class == UnitClass::Recon)
-    {
+        .filter(|def| def.class == UnitClass::Recon)
+    else {
         return;
-    }
+    };
     let base = match discovery {
         ReconDiscovery::NaturalWonder => 10,
         ReconDiscovery::TribalVillage => 5,
     };
-    let percent = active_policy_effects(rules, game, unit.owner)
-        .filter_map(|effect| match (discovery, effect) {
-            (
-                ReconDiscovery::NaturalWonder,
-                PolicyEffect::NaturalWonderDiscoveryExperiencePercent(percent),
-            )
-            | (
-                ReconDiscovery::TribalVillage,
-                PolicyEffect::Experience {
-                    class: Some(UnitClass::Recon),
-                    percent,
-                },
-            ) => Some(i64::from(*percent)),
+    let percent = active_unit_policy_modifiers(rules, game, unit.owner)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::ReconDiscoveryExperiencePercent { source, adjustment }
+                if *source == discovery && adjustment.matches_unit(game, unit, definition) =>
+            {
+                Some(i64::from(adjustment.value))
+            }
             _ => None,
         })
         .sum::<i64>();

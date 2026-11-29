@@ -6,13 +6,12 @@ use crate::{
     diplomacy::CityStateCategory,
     modifier::{
         CityModifierFacts, CityPolicyEffect, LiveSuzerainties, NationalYieldPercent, Recipient,
-        RecipientKind, RecipientLocation, SpyOperationRecipient, TourismPolicyScope,
-        UnitAcquisitionSource, WonderChannel, city_modifiers, city_policy_effects,
-        live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
-        plot_policy_modifiers_with_sources, policy_tourism_percents,
+        RecipientKind, RecipientLocation, TourismPolicyScope, UnitAcquisitionSource, WonderChannel,
+        city_modifiers, city_policy_effects, live_suzerain_count, national_policy_yield_percent,
+        national_policy_yields, plot_modifiers, plot_policy_modifiers_with_sources,
+        policy_tourism_percents,
         recipient::{ProductionOrderSelector, UnitModifier},
-        regional_building_amenities, spy_policy_adjustment, wonder_modifiers_in_channel,
-        wonder_plot_amenities,
+        regional_building_amenities, wonder_modifiers_in_channel, wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -1008,21 +1007,27 @@ pub fn spaceport_resource_and_power(rules: &Ruleset, game: &Game, city: CityId) 
     }
 }
 pub fn spy_offensive_levels(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    spy_policy_adjustment(rules, game, actor, SpyOperationRecipient::OffensiveCheck)
+    active_unit_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::OffensiveSpyRank(levels) => Some(levels),
+            _ => None,
+        })
+        .sum()
 }
-pub fn spy_defensive_levels(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    spy_policy_adjustment(
-        rules,
-        game,
-        actor,
-        SpyOperationRecipient::ForeignOperationInCity,
-    )
+pub fn spy_defensive_levels(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    crate::modifier::city_policy_spy_defense(rules, game, city)
 }
 pub fn spy_duration_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    spy_policy_adjustment(rules, game, actor, SpyOperationRecipient::MissionDuration)
+    active_unit_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::SpyMissionDurationPercent(percent) => Some(percent),
+            _ => None,
+        })
+        .sum()
 }
 pub fn spy_extra_boost(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::ExtraUndetectedTechBoost)
+    active_unit_policy_modifiers(rules, game, actor)
+        .any(|modifier| matches!(modifier, UnitModifier::ExtraUndetectedTechBoost))
 }
 pub fn alliance_points_per_turn(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     active_policy_effects(rules, game, actor)

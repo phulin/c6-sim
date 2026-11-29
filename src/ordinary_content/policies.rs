@@ -10,7 +10,7 @@ use crate::{
     modifier::{
         CityStateCount, CombatRecipientCondition, GreatPersonPointRecipient,
         ItemProductionSelector, NationalYieldModifier, Operation, PillageRewardChannel,
-        RecipientCondition, RecipientKind, Rule, SpyOperationRecipient, StrategicResourceSource,
+        RecipientCondition, RecipientKind, Rule, StrategicResourceSource,
         TilePurchaseCostRecipient, TourismPolicyModifier, TourismPolicyScope, TradeRouteCondition,
         TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel, Value,
         recipient::{
@@ -143,10 +143,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Experience {
-                class: None,
-                percent: 25,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Agoge,
@@ -461,16 +458,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                SpyOperationModifier(crate::modifier::SpyOperationModifier {
-                    recipient: SpyOperationRecipient::ForeignOperationInCity,
-                    operation: Add(Value::SpyRank(2)),
-                }),
-                SpyOperationModifier(crate::modifier::SpyOperationModifier {
-                    recipient: SpyOperationRecipient::OffensiveCheck,
-                    operation: Add(Value::SpyRank(1)),
-                }),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CultureIndustry,
@@ -669,10 +657,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Experience {
-                class: None,
-                percent: 100,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::EquestrianOrders,
@@ -921,7 +906,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![AllSpyPromotions],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryCulture,
@@ -1587,12 +1572,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![SpyOperationModifier(
-                crate::modifier::SpyOperationModifier {
-                    recipient: SpyOperationRecipient::MissionDuration,
-                    operation: AddPercent(Value::SpyMissionDuration(-25)),
-                },
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MandalaState,
@@ -1776,17 +1756,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                ResourceAccumulation(
-                    vec![
-                        ResourceKind::Aluminum,
-                        ResourceKind::Oil,
-                        ResourceKind::Uranium,
-                    ],
-                    2,
-                ),
-                CombatRange(1),
-            ],
+            effects: vec![ResourceAccumulation(
+                vec![
+                    ResourceKind::Aluminum,
+                    ResourceKind::Oil,
+                    ResourceKind::Uranium,
+                ],
+                2,
+            )],
         },
         PolicyRule {
             key: PolicyKind::MilitaryOrganization,
@@ -1886,7 +1863,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![InjuryPenaltyReduction(50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NativeConquest,
@@ -2005,7 +1982,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ExtraUndetectedTechBoost],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::OnlineCommunities,
@@ -2060,7 +2037,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![Healing(10)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Praetorium,
@@ -2596,13 +2573,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NativeConquest],
-            effects: vec![
-                NaturalWonderDiscoveryExperiencePercent(100),
-                Experience {
-                    class: Some(UnitClass::Recon),
-                    percent: 100,
-                },
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Symphonies,
@@ -2653,10 +2624,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![Experience {
-                class: None,
-                percent: 50,
-            }],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TotalWar,
@@ -2869,16 +2837,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             PolicyKind::EliteForces => {
                 card.min_era = Era::Industrial;
                 card.max_era = Era::Future;
-                card.effects = vec![Experience {
-                    class: None,
-                    percent: 100,
-                }];
-            }
-            PolicyKind::AfterActionReports => {
-                card.effects = vec![Experience {
-                    class: None,
-                    percent: 50,
-                }]
             }
             _ => {}
         }
@@ -3536,6 +3494,74 @@ fn stock_unit_economy_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     modifiers.into_iter().map(Modifier::Unit).collect()
 }
 
+fn stock_unit_activity_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
+    use recipient::{
+        Modifier, ReconDiscovery, UnitCondition, UnitDefinitionCondition, UnitModifier,
+    };
+
+    let unconditional = |value| Adjustment {
+        conditions: vec![],
+        value,
+    };
+    let recon = |value| Adjustment {
+        conditions: vec![UnitCondition::Definition(UnitDefinitionCondition::Class(
+            UnitClass::Recon,
+        ))],
+        value,
+    };
+    let modifiers = match key {
+        PolicyKind::AfterActionReports | PolicyKind::ToArms => {
+            vec![UnitModifier::CombatExperiencePercent(unconditional(50))]
+        }
+        PolicyKind::EliteForces => {
+            vec![UnitModifier::CombatExperiencePercent(unconditional(100))]
+        }
+        PolicyKind::Survey => vec![
+            UnitModifier::ReconDiscoveryExperiencePercent {
+                source: ReconDiscovery::NaturalWonder,
+                adjustment: recon(100),
+            },
+            UnitModifier::CombatExperiencePercent(recon(100)),
+            UnitModifier::ReconDiscoveryExperiencePercent {
+                source: ReconDiscovery::TribalVillage,
+                adjustment: recon(100),
+            },
+        ],
+        PolicyKind::MilitaryIndustrialComplex => vec![UnitModifier::CombatRange(unconditional(1))],
+        PolicyKind::NationalIdentity => {
+            vec![UnitModifier::InjuryPenaltyReductionPercent(unconditional(
+                50,
+            ))]
+        }
+        // This existing card declaration is dormant in ordinary recovery.
+        PolicyKind::PraetorianGuard => vec![UnitModifier::Healing(unconditional(10))],
+        _ => vec![],
+    };
+    modifiers.into_iter().map(Modifier::Unit).collect()
+}
+
+fn stock_espionage_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
+    use recipient::{Modifier, UnitModifier};
+
+    match key {
+        PolicyKind::Cryptography => vec![
+            Modifier::City(CityModifier::ForeignSpyDefense(Adjustment {
+                conditions: vec![],
+                value: 2,
+            })),
+            Modifier::Unit(UnitModifier::OffensiveSpyRank(1)),
+        ],
+        PolicyKind::Machiavellianism => {
+            vec![Modifier::Unit(UnitModifier::SpyMissionDurationPercent(-25))]
+        }
+        PolicyKind::NuclearEspionage => {
+            vec![Modifier::Unit(UnitModifier::ExtraUndetectedTechBoost)]
+        }
+        PolicyKind::FutureCounterScience => vec![Modifier::Unit(UnitModifier::AllSpyPromotions)],
+        _ => vec![],
+    }
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3549,6 +3575,8 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_adjacency_modifiers(key))
         .chain(stock_city_modifiers(key))
         .chain(stock_unit_economy_modifiers(key))
+        .chain(stock_unit_activity_modifiers(key))
+        .chain(stock_espionage_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

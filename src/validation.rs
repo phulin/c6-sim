@@ -1810,7 +1810,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     | CityModifier::Loyalty(adjustment)
                     | CityModifier::GrowthPercent(adjustment)
                     | CityModifier::DefenseStrength(adjustment)
-                    | CityModifier::RangedStrikeStrength(adjustment),
+                    | CityModifier::RangedStrikeStrength(adjustment)
+                    | CityModifier::ForeignSpyDefense(adjustment),
                 ) => adjustment
                     .conditions
                     .iter()
@@ -1903,6 +1904,12 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 RecipientModifier::Unit(UnitModifier::UpgradeCostDiscountPercent { percent, .. }) => {
                     (0..=100).contains(percent)
                 }
+                RecipientModifier::Unit(
+                    UnitModifier::OffensiveSpyRank(_)
+                    | UnitModifier::SpyMissionDurationPercent(_)
+                    | UnitModifier::ExtraUndetectedTechBoost
+                    | UnitModifier::AllSpyPromotions,
+                ) => true,
                 RecipientModifier::Unit(UnitModifier::CombatStrength(adjustment)) => adjustment
                     .conditions
                     .iter()
@@ -1912,7 +1919,14 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                         }
                         UnitCombatCondition::Encounter(condition) => condition.is_valid(),
                     }),
-                RecipientModifier::Unit(UnitModifier::ReligiousStrength(adjustment)) => adjustment
+                RecipientModifier::Unit(
+                    UnitModifier::ReligiousStrength(adjustment)
+                    | UnitModifier::Healing(adjustment)
+                    | UnitModifier::CombatRange(adjustment)
+                    | UnitModifier::InjuryPenaltyReductionPercent(adjustment)
+                    | UnitModifier::CombatExperiencePercent(adjustment)
+                    | UnitModifier::ReconDiscoveryExperiencePercent { adjustment, .. },
+                ) => adjustment
                     .conditions
                     .iter()
                     .all(|condition| condition.valid_for_owned_unit_policy(rules)),

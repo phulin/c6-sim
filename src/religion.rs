@@ -562,7 +562,7 @@ impl TheologicalCombatant {
         } else {
             strength.with_injury(
                 wounds,
-                crate::query::injury_reduction_percent(rules, game, self.owner),
+                crate::query::injury_reduction_percent(rules, game, unit),
             )
         }
     }
@@ -2144,52 +2144,19 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
         .map(|(id, _)| crate::diplomacy::religious_strength_bonus(game, id))
         .max()
         .unwrap_or(0);
-    use crate::modifier::recipient::{
-        Modifier, UnitCondition, UnitDefinitionCondition, UnitModifier,
-    };
-    let typed: i32 =
-        crate::ordinary_content::ActivePolicySources::definitions(rules, game, u.owner, None)
-            .flat_map(|(_, policy)| &policy.modifiers)
-            .filter_map(|modifier| {
-                let Modifier::Unit(UnitModifier::ReligiousStrength(adjustment)) = modifier else {
-                    return None;
-                };
-                adjustment
-                    .conditions
-                    .iter()
-                    .all(|condition| match condition {
-                        UnitCondition::Owner(condition) => condition.matches(game, u.owner),
-                        UnitCondition::Definition(UnitDefinitionCondition::Kind(kind)) => {
-                            u.kind == *kind
-                        }
-                        UnitCondition::Definition(UnitDefinitionCondition::Class(class)) => rules
-                            .units
-                            .get(u.kind)
-                            .is_some_and(|unit| unit.class == *class),
-                        UnitCondition::Definition(UnitDefinitionCondition::Domain(domain)) => rules
-                            .units
-                            .get(u.kind)
-                            .is_some_and(|unit| unit.domain == *domain),
-                        UnitCondition::Terrain(terrain) => game
-                            .board
-                            .get(u.plot)
-                            .is_some_and(|plot| plot.terrain == *terrain),
-                        UnitCondition::InOwnedOrAlliedTerritory => game
-                            .board
-                            .get(u.plot)
-                            .and_then(|plot| plot.owner)
-                            .is_some_and(|owner| {
-                                owner == u.owner
-                                    || game
-                                        .diplomacy
-                                        .relation(u.owner, owner)
-                                        .is_some_and(|r| r.alliance)
-                            }),
-                        UnitCondition::OtherThanSourceUnit
-                        | UnitCondition::WithinSourceRadius(_) => false,
-                    })
-                    .then_some(adjustment.value)
+    use crate::modifier::recipient::UnitModifier;
+
+    let typed = rules.units.get(u.kind).map_or(0, |definition| {
+        crate::ordinary_content::active_unit_policy_modifiers(rules, game, u.owner)
+            .filter_map(|modifier| match modifier {
+                UnitModifier::ReligiousStrength(adjustment)
+                    if adjustment.matches_unit(game, u, definition) =>
+                {
+                    Some(adjustment.value)
+                }
+                _ => None,
             })
-            .sum();
+            .sum::<i32>()
+    });
     modifier_bonus + governor + typed
 }

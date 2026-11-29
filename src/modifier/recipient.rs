@@ -462,6 +462,19 @@ impl UnitCondition {
     }
 }
 
+impl<V> Adjustment<UnitCondition, V> {
+    pub(crate) fn matches_unit(
+        &self,
+        game: &Game,
+        unit: &Unit,
+        definition: &crate::rules::UnitDef,
+    ) -> bool {
+        self.conditions
+            .iter()
+            .all(|condition| condition.matches_unit(game, unit, definition))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitCombatCondition {
     Unit(UnitCondition),
@@ -521,6 +534,12 @@ pub enum UnitMaintenanceCondition {
     MilitaryCombatUnit,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReconDiscovery {
+    NaturalWonder,
+    TribalVillage,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum UnitModifier {
@@ -532,6 +551,13 @@ pub enum UnitModifier {
     ActivationMovement(Adjustment<ActivationMovementCondition, i32>),
     StartMovement(Adjustment<UnitCondition, u8>),
     Healing(Adjustment<UnitCondition, i32>),
+    CombatRange(Adjustment<UnitCondition, i32>),
+    InjuryPenaltyReductionPercent(Adjustment<UnitCondition, i32>),
+    CombatExperiencePercent(Adjustment<UnitCondition, i32>),
+    ReconDiscoveryExperiencePercent {
+        source: ReconDiscovery,
+        adjustment: Adjustment<UnitCondition, i32>,
+    },
     SiegeRange(Adjustment<UnitCondition, i32>),
     SiegeStrength(Adjustment<UnitCondition, i32>),
     TrainingExperiencePercent(Adjustment<UnitTrainingCondition, i32>),
@@ -539,6 +565,8 @@ pub enum UnitModifier {
     AcquiredReligiousCharges(Adjustment<UnitAcquisitionCondition, u32>),
     OffensiveSpyRank(i32),
     SpyMissionDurationPercent(i32),
+    ExtraUndetectedTechBoost,
+    AllSpyPromotions,
     GoldMaintenanceReduction(Adjustment<UnitMaintenanceCondition, i32>),
     GoldMaintenanceSurcharge(Adjustment<UnitMaintenanceCondition, i32>),
     UpgradeCostDiscountPercent {

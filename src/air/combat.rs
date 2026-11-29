@@ -1012,7 +1012,7 @@ pub(super) fn with_injury(
     if crate::tactics::ignores_wounded_penalty(game, id) {
         return strength;
     }
-    let reduction = crate::query::injury_reduction_percent(rules, game, unit.owner);
+    let reduction = crate::query::injury_reduction_percent(rules, game, unit);
     strength.with_injury(100 - unit.hp + additional_damage, reduction)
 }
 

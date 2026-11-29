@@ -2232,7 +2232,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                     rules,
                     game,
                     unit,
-                    crate::tactics::ReconDiscovery::NaturalWonder,
+                    crate::modifier::recipient::ReconDiscovery::NaturalWonder,
                 );
             }
         }

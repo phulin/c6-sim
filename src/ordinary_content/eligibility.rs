@@ -44,7 +44,6 @@ pub(crate) fn validate_policy_definition(
     if policy.effects.iter().any(|effect| !match effect {
         PolicyEffect::TilePurchaseCostModifier(modifier) => modifier.discount().is_some(),
         PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
-        PolicyEffect::SpyOperationModifier(modifier) => modifier.is_valid(),
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
         PolicyEffect::NationalYieldModifier(modifier) => modifier.is_valid(),
         PolicyEffect::TradeResourceModifier(rule) => {

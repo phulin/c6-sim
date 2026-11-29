@@ -525,7 +525,7 @@ fn settle_village(
             rules,
             game,
             id,
-            crate::tactics::ReconDiscovery::TribalVillage,
+            crate::modifier::recipient::ReconDiscovery::TribalVillage,
         );
     }
     crate::environment::historic_moment(

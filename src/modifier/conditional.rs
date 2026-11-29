@@ -315,10 +315,6 @@ pub enum Value {
     TilePurchaseGoldDiscount(i32),
     /// Whole units of a Strategic Resource produced per eligible deposit each turn.
     StrategicResourceIncome(i32),
-    /// Whole effective ranks during a spy check, relative to the recipient's side.
-    SpyRank(i32),
-    /// Percentage points applied to a spy mission's start-time clock.
-    SpyMissionDuration(i32),
 }
 
 pub(crate) struct LiveSuzerainties<'a> {
@@ -476,8 +472,6 @@ impl WonderChannel {
                     | Value::PillageReward { .. }
                     | Value::TilePurchaseGoldDiscount(_)
                     | Value::StrategicResourceIncome(_)
-                    | Value::SpyRank(_)
-                    | Value::SpyMissionDuration(_)
                     | Value::IntrinsicBuildingYield { .. }
             ),
             Self::Yields => value.is_yield(),
@@ -841,6 +835,7 @@ pub struct Values {
     pub appeal: i32,
     pub city_defense_strength: i32,
     pub city_ranged_strike_strength: i32,
+    pub foreign_spy_defense: i32,
 }
 
 impl Values {
@@ -875,8 +870,6 @@ impl Values {
             | Value::PillageReward { .. }
             | Value::TilePurchaseGoldDiscount(_)
             | Value::StrategicResourceIncome(_)
-            | Value::SpyRank(_)
-            | Value::SpyMissionDuration(_)
             | Value::IntrinsicBuildingYield { .. }
             | Value::Tourism { .. } => return,
         };
@@ -896,6 +889,9 @@ impl Values {
         self.city_ranged_strike_strength = self
             .city_ranged_strike_strength
             .saturating_add(other.city_ranged_strike_strength);
+        self.foreign_spy_defense = self
+            .foreign_spy_defense
+            .saturating_add(other.foreign_spy_defense);
     }
 }
 
@@ -2503,6 +2499,10 @@ pub(crate) fn city_policy_ranged_strike_strength(
     })
 }
 
+pub(crate) fn city_policy_spy_defense(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    city_policy_strength(rules, game, city, |values| values.foreign_spy_defense)
+}
+
 fn city_policy_strength(
     rules: &Ruleset,
     game: &Game,
@@ -2768,6 +2768,10 @@ fn assess_city_policy_modifier<'a>(
         }
         RangedStrikeStrength(a) => {
             adjustments.add.city_ranged_strike_strength = a.value;
+            &a.conditions
+        }
+        ForeignSpyDefense(a) => {
+            adjustments.add.foreign_spy_defense = a.value;
             &a.conditions
         }
         LoyaltyPerGovernorPromotion(amount) => {

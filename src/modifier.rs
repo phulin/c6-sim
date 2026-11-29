@@ -15,7 +15,6 @@ mod combat;
 mod conditional;
 mod district_adjacency;
 mod district_yield;
-mod espionage;
 mod founder_yield;
 mod great_person_points;
 mod movement;
@@ -45,10 +44,10 @@ pub(crate) use conditional::{
     TradeRouteContext, WonderChannel, building_training_experience_sources,
     city_building_modifiers_without_power, city_modifiers, city_policy_defense_strength,
     city_policy_effects, city_policy_effects_with_loyalty_facts,
-    city_policy_ranged_strike_strength, installed_wonder_plot_appeal, plot_building_effects,
-    plot_modifiers, plot_policy_modifiers_with_sources, powered_building_amenities,
-    regional_building_amenities, stock_wonder_plot_appeal, wonder_great_person_points,
-    wonder_modifiers_in_channel, wonder_plot_amenities,
+    city_policy_ranged_strike_strength, city_policy_spy_defense, installed_wonder_plot_appeal,
+    plot_building_effects, plot_modifiers, plot_policy_modifiers_with_sources,
+    powered_building_amenities, regional_building_amenities, stock_wonder_plot_appeal,
+    wonder_great_person_points, wonder_modifiers_in_channel, wonder_plot_amenities,
 };
 pub use district_adjacency::{
     AdjacentPlotCondition, DistrictAdjacencyRecipient, DistrictAdjacencyYieldModifier,
@@ -62,8 +61,6 @@ pub(crate) use district_yield::{
     COAL_PLANT_ADJACENCY, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
     city_district_yields, operating_building_adjacency_yields,
 };
-pub(crate) use espionage::spy_policy_adjustment;
-pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
 pub(crate) use founder_yield::{
     FounderIncome, recurring_income as founder_recurring_income,
     recurring_yields as founder_recurring_yields, stock_modifiers as stock_founder_yield_modifiers,

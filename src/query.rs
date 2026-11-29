@@ -2225,14 +2225,23 @@ pub(crate) fn unit_injury_penalty(rules: &Ruleset, game: &Game, id: UnitId, unit
     if crate::tactics::ignores_wounded_penalty(game, id) {
         return 0;
     }
-    let wound_reduction = injury_reduction_percent(rules, game, unit.owner);
+    let wound_reduction = injury_reduction_percent(rules, game, unit);
     apply_percent((100 - unit.hp).max(0) / 10, -wound_reduction.clamp(0, 100))
 }
 
-pub(crate) fn injury_reduction_percent(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
-    crate::ordinary_content::active_policy_effects(rules, game, owner)
-        .filter_map(|effect| match effect {
-            crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) => Some(percent),
+pub(crate) fn injury_reduction_percent(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
+    use crate::modifier::recipient::UnitModifier;
+
+    let Some(definition) = rules.units.get(unit.kind) else {
+        return 0;
+    };
+    crate::ordinary_content::active_unit_policy_modifiers(rules, game, unit.owner)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::InjuryPenaltyReductionPercent(adjustment)
+                if adjustment.matches_unit(game, unit, definition) =>
+            {
+                Some(adjustment.value)
+            }
             _ => None,
         })
         .sum()
@@ -2488,13 +2497,14 @@ fn unescorted_stats(
             ),
         );
     let policy_range = if d.ranged > 0 || d.bombard > 0 {
-        crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
-            .filter_map(|effect| {
-                if let crate::ordinary_content::PolicyEffect::CombatRange(range) = effect {
-                    Some(range)
-                } else {
-                    None
+        use crate::modifier::recipient::UnitModifier;
+
+        crate::ordinary_content::active_unit_policy_modifiers(rules, game, unit.owner)
+            .filter_map(|modifier| match modifier {
+                UnitModifier::CombatRange(adjustment) if adjustment.matches_unit(game, unit, d) => {
+                    Some(adjustment.value)
                 }
+                _ => None,
             })
             .sum::<i32>()
             .max(0) as u32
