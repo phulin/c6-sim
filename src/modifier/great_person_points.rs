@@ -62,7 +62,7 @@ pub(crate) fn apply_great_person_point_policies(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    points: &mut BTreeMap<Class, i32>,
+    mut add_points: impl FnMut(Class, i32),
     percent: &mut i32,
 ) {
     let mut building_counts = None;
@@ -92,7 +92,7 @@ pub(crate) fn apply_great_person_point_policies(
                 .filter_map(|(&actual, &count)| is_building(rules, actual, key).then_some(count))
                 .sum()
         });
-        *points.entry(class).or_default() += amount * count as i32;
+        add_points(class, amount * count as i32);
     }
 }
 

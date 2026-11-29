@@ -1,5 +1,6 @@
 //! Contextual civilization people rules.
 use super::*;
+use crate::culture::GreatPersonPointRates;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 
@@ -66,79 +67,92 @@ pub fn gp_recruit(g: &mut Game, actor: PlayerId, class: Class) {
 }
 
 pub fn gp_city_points(r: &Ruleset, g: &Game, id: CityId, class: Class) -> i32 {
-    let Some(c) = g.cities.get(id) else { return 0 };
-    let Some(p) = g.players.get(c.owner) else {
-        return 0;
+    g.cities.get(id).map_or(0, |city| {
+        city_great_person_bonuses(r, g, id, city).amount(class)
+    })
+}
+
+pub(crate) fn city_great_person_bonuses(
+    rules: &Ruleset,
+    game: &Game,
+    id: CityId,
+    city: &City,
+) -> GreatPersonPointRates {
+    let mut points = GreatPersonPointRates::default();
+    let Some(owner) = game.players.get(city.owner) else {
+        return points;
     };
-    let mut n = 0;
-    if has(r, p, Trait::Taxis)
-        && class == Class::Prophet
-        && c.districts
+
+    let mut taxis = false;
+    let mut nobel_prize = false;
+    let mut scottish_enlightenment = false;
+    for ability in crate::civilization::abilities(rules, owner) {
+        match ability {
+            Ability::Rule(Trait::Taxis) => taxis = true,
+            Ability::Rule(Trait::NobelPrize) => nobel_prize = true,
+            Ability::Rule(Trait::ScottishEnlightenment) => scottish_enlightenment = true,
+            _ => {}
+        }
+    }
+    let mut holy_site = false;
+    let mut campus = false;
+    let mut industrial_zone = false;
+    let mut lavra = false;
+    let districts = || {
+        city.districts
             .iter()
-            .filter_map(|id| g.districts.get(*id))
-            .any(|d| {
-                crate::production::district_operational(d)
-                    && family(r, d.kind) == DistrictKind::HolySite
-            })
-    {
-        n += 100;
-    }
-    if has(r, p, Trait::NobelPrize) {
-        if class == Class::Scientist && city_building(g, c, BuildingKind::University) {
-            n += 100;
-        }
-        if class == Class::Engineer && city_building(g, c, BuildingKind::Factory) {
-            n += 100;
+            .filter_map(|id| game.districts.get(*id))
+            .filter(|d| crate::production::district_operational(d))
+    };
+    for district in districts() {
+        lavra |= district.kind == DistrictKind::Lavra;
+        if taxis || scottish_enlightenment {
+            match family(rules, district.kind) {
+                DistrictKind::HolySite => holy_site = true,
+                DistrictKind::Campus => campus = true,
+                DistrictKind::IndustrialZone => industrial_zone = true,
+                _ => {}
+            }
         }
     }
-    if has(r, p, Trait::ScottishEnlightenment) {
+
+    if taxis && holy_site {
+        points.add(Class::Prophet, 100);
+    }
+    if nobel_prize {
+        if city_building(game, city, BuildingKind::University) {
+            points.add(Class::Scientist, 100);
+        }
+        if city_building(game, city, BuildingKind::Factory) {
+            points.add(Class::Engineer, 100);
+        }
+    }
+    if scottish_enlightenment && (campus || industrial_zone) {
         use crate::city_economy::HappinessLevel;
-        let happy = match crate::query::happiness(r, g, id) {
-            HappinessLevel::Ecstatic => 2,
-            HappinessLevel::Happy => 1,
+        let happy = match crate::query::happiness(rules, game, id) {
+            HappinessLevel::Ecstatic => 200,
+            HappinessLevel::Happy => 100,
             _ => 0,
         };
-        if (class == Class::Scientist
-            && c.districts
-                .iter()
-                .filter_map(|id| g.districts.get(*id))
-                .any(|d| {
-                    crate::production::district_operational(d)
-                        && family(r, d.kind) == DistrictKind::Campus
-                }))
-            || (class == Class::Engineer
-                && c.districts
-                    .iter()
-                    .filter_map(|id| g.districts.get(*id))
-                    .any(|d| {
-                        crate::production::district_operational(d)
-                            && family(r, d.kind) == DistrictKind::IndustrialZone
-                    }))
-        {
-            n += happy * 100;
+        if campus {
+            points.add(Class::Scientist, happy);
+        }
+        if industrial_zone {
+            points.add(Class::Engineer, happy);
         }
     }
-    if c.districts
-        .iter()
-        .filter_map(|id| g.districts.get(*id))
-        .any(|d| crate::production::district_operational(d) && d.kind == DistrictKind::Lavra)
-    {
-        if class == Class::Writer && city_building(g, c, BuildingKind::Shrine) {
-            n += 100;
+    if lavra {
+        if city_building(game, city, BuildingKind::Shrine) {
+            points.add(Class::Writer, 100);
         }
-        if class == Class::Artist && city_building(g, c, BuildingKind::Temple) {
-            n += 100;
+        if city_building(game, city, BuildingKind::Temple) {
+            points.add(Class::Artist, 100);
         }
-        if class == Class::Musician
-            && c.districts
-                .iter()
-                .filter_map(|id| g.districts.get(*id))
-                .any(|d| d.operating_buildings().any(|k| is_worship(k)))
-        {
-            n += 100;
+        if districts().any(|d| d.operating_buildings().any(is_worship)) {
+            points.add(Class::Musician, 100);
         }
     }
-    n
+    points
 }
 
 pub fn can_earn_person(r: &Ruleset, p: &Player, class: Class) -> bool {

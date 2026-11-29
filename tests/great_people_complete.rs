@@ -1420,6 +1420,135 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
 }
 
 #[test]
+fn great_person_point_forecasts_preserve_zero_and_missing_classes() {
+    use c6_sim::ordinary_content::PolicyEffect;
+
+    let (mut rules, mut game, city) = fixture();
+    let missing_city = CityId(u32::MAX);
+    let missing_player = PlayerId(u32::MAX);
+    let no_cities = PlayerId(1);
+    assert_eq!(
+        culture::city_great_people_points(&rules, &game, city)
+            .into_keys()
+            .collect::<Vec<_>>(),
+        Class::ALL
+    );
+    assert!(culture::city_great_people_points(&rules, &game, missing_city).is_empty());
+    assert!(culture::great_people_points_per_turn(&rules, &game, missing_player).is_empty());
+    assert!(culture::great_people_points_per_turn(&rules, &game, no_cities).is_empty());
+    game.players
+        .get_mut(no_cities)
+        .unwrap()
+        .cities
+        .push(missing_city);
+
+    let policy = PolicyKind::UrbanPlanning;
+    rules.policies.get_mut(policy).unwrap().effects = vec![PolicyEffect::GreatPeople {
+        class: Class::Artist,
+        flat: 0,
+        building: None,
+    }];
+    let policy_owner = game.players.get_mut(no_cities).unwrap();
+    policy_owner.civics.insert(CivicId::CodeOfLaws);
+    policy_owner.policies.insert(policy);
+    configuration_fixture::neutral_government(&mut rules, &mut game, no_cities, [0, 1, 0, 0]);
+    assert_eq!(
+        culture::great_people_points_per_turn(&rules, &game, no_cities),
+        [(Class::Artist, 0)].into()
+    );
+}
+
+#[test]
+fn bologna_and_civilization_points_follow_each_districts_operational_rules() {
+    use c6_sim::civilization::complete::gp_city_points;
+    use c6_sim::diplomacy::{
+        CityState, CityStateCategory, CityStateIdentity, citystate_great_people_bonus,
+    };
+    use c6_sim::production::ConstructionStatus;
+
+    let (rules, mut game, city) = fixture();
+    let actor = PlayerId(0);
+    let bologna = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    game.systems.diplomacy.city_states.clear();
+    game.systems.diplomacy.city_states.insert(
+        bologna,
+        CityState {
+            identity: CityStateIdentity::Bologna,
+            category: CityStateCategory::Scientific,
+            quests: Default::default(),
+        },
+    );
+    let owner = game.players.get_mut(actor).unwrap();
+    owner.envoys.insert(bologna, 3);
+    owner.civilization = Some(PlayerCivilization::Major(CivilizationKind::Scotland));
+    owner.leader = Some(LeaderKind::RobertTheBruce);
+    game.cities.get_mut(city).unwrap().amenities_bonus = 20;
+
+    let academy = district(&game, city, DistrictKind::Campus);
+    let lavra = district(&game, city, DistrictKind::HolySite);
+    let theater = district(&game, city, DistrictKind::TheaterSquare);
+    let industrial_zone = district(&game, city, DistrictKind::IndustrialZone);
+    game.districts
+        .get_mut(academy)
+        .unwrap()
+        .buildings
+        .install(BuildingKind::Library);
+    game.districts.get_mut(lavra).unwrap().kind = DistrictKind::Lavra;
+    game.districts.get_mut(lavra).unwrap().buildings.extend([
+        BuildingKind::Shrine,
+        BuildingKind::Temple,
+        BuildingKind::MeetingHouse,
+    ]);
+    game.districts.get_mut(theater).unwrap().kind = DistrictKind::Acropolis;
+    game.districts.get_mut(theater).unwrap().buildings.extend([
+        BuildingKind::Amphitheater,
+        BuildingKind::ArtMuseum,
+        BuildingKind::ArchaeologicalMuseum,
+        BuildingKind::BroadcastCenter,
+    ]);
+
+    let bologna_points = |game: &Game, class| citystate_great_people_bonus(game, city, class);
+    let civilization_points = |game: &Game, class| gp_city_points(&rules, game, city, class);
+    let local_points =
+        |game: &Game, class| culture::city_great_people_points(&rules, game, city)[&class];
+    for (class, bologna, civilization) in [
+        (Class::Scientist, 200, 200),
+        (Class::Engineer, 100, 200),
+        (Class::Prophet, 400, 0),
+        (Class::Writer, 200, 100),
+        (Class::Artist, 200, 100),
+        (Class::Musician, 100, 100),
+    ] {
+        assert_eq!(bologna_points(&game, class), bologna, "{class:?}");
+        assert_eq!(civilization_points(&game, class), civilization, "{class:?}");
+    }
+    assert_eq!(local_points(&game, Class::Scientist), 600);
+    assert_eq!(local_points(&game, Class::Engineer), 400);
+    assert_eq!(local_points(&game, Class::Writer), 700);
+
+    game.districts
+        .get_mut(industrial_zone)
+        .unwrap()
+        .construction = ConstructionStatus::Placed;
+    game.districts.get_mut(theater).unwrap().construction = ConstructionStatus::Placed;
+    game.districts.get_mut(lavra).unwrap().pillaged = true;
+    assert_eq!(bologna_points(&game, Class::Engineer), 100);
+    assert_eq!(civilization_points(&game, Class::Engineer), 0);
+    assert_eq!(bologna_points(&game, Class::Writer), 100);
+    assert_eq!(bologna_points(&game, Class::Artist), 0);
+    assert_eq!(bologna_points(&game, Class::Musician), 0);
+    assert_eq!(civilization_points(&game, Class::Writer), 0);
+    assert_eq!(civilization_points(&game, Class::Artist), 0);
+    assert_eq!(civilization_points(&game, Class::Musician), 0);
+    assert_eq!(local_points(&game, Class::Writer), 100);
+    assert_eq!(local_points(&game, Class::Prophet), 200);
+}
+
+#[test]
 fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer() {
     use c6_sim::{
         modifier::{GreatPersonPointModifier, GreatPersonPointRecipient, Operation, Value},

@@ -1,5 +1,6 @@
 //! Ordinary Gathering Storm city-state roster. Scenario/replaced identities are marked.
 use super::*;
+use crate::culture::{Class, GreatPersonPointRates};
 use crate::model::BuildingKind;
 use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
@@ -526,71 +527,62 @@ pub(super) fn interrupted_envoy_levy(
             .map(|index| (index, former))
     })
 }
-pub fn citystate_great_people_bonus(
-    game: &Game,
-    city: CityId,
-    class: crate::culture::Class,
-) -> i32 {
+pub fn citystate_great_people_bonus(game: &Game, city: CityId, class: Class) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
     if !has_suzerain_ability(game, c.owner, SuzerainAbility::Bologna) {
         return 0;
     }
-    use crate::culture::Class;
-    let kind = match class {
-        Class::Scientist => DistrictKind::Campus,
-        Class::Engineer => DistrictKind::IndustrialZone,
-        Class::Merchant => DistrictKind::CommercialHub,
-        Class::Prophet => DistrictKind::HolySite,
-        Class::General => DistrictKind::Encampment,
-        Class::Admiral => DistrictKind::Harbor,
-        Class::Writer | Class::Artist | Class::Musician => DistrictKind::TheaterSquare,
-    };
-    c.districts
+    bologna_great_person_points(game, c).amount(class)
+}
+
+pub(crate) fn bologna_great_person_points(game: &Game, city: &City) -> GreatPersonPointRates {
+    use DistrictKind::*;
+
+    let mut points = GreatPersonPointRates::default();
+    // The District itself supplies points as long as it is unpillaged.
+    // Its Buildings require a completed and operating District.
+    for district in city
+        .districts
         .iter()
         .filter_map(|&id| game.districts.get(id))
-        .filter(|d| {
-            !d.pillaged
-                && (d.kind == kind
-                    || matches!(
-                        (kind, d.kind),
-                        (
-                            DistrictKind::Campus,
-                            DistrictKind::Seowon | DistrictKind::Observatory
-                        ) | (
-                            DistrictKind::IndustrialZone,
-                            DistrictKind::Hansa | DistrictKind::Oppidum
-                        ) | (DistrictKind::CommercialHub, DistrictKind::Suguba)
-                            | (DistrictKind::HolySite, DistrictKind::Lavra)
-                            | (
-                                DistrictKind::Encampment,
-                                DistrictKind::Ikanda | DistrictKind::Thanh
-                            )
-                            | (
-                                DistrictKind::Harbor,
-                                DistrictKind::RoyalNavyDockyard | DistrictKind::Cothon
-                            )
-                            | (DistrictKind::TheaterSquare, DistrictKind::Acropolis)
-                    ))
-        })
-        .map(|d| {
-            if kind != DistrictKind::TheaterSquare {
-                return 100 * (1 + d.operating_buildings().count() as i32);
+    {
+        if district.pillaged {
+            continue;
+        }
+        let class = match district.kind {
+            Campus | Seowon | Observatory => Class::Scientist,
+            IndustrialZone | Hansa | Oppidum => Class::Engineer,
+            CommercialHub | Suguba => Class::Merchant,
+            HolySite | Lavra => Class::Prophet,
+            Encampment | Ikanda | Thanh => Class::General,
+            Harbor | RoyalNavyDockyard | Cothon => Class::Admiral,
+            TheaterSquare | Acropolis => {
+                points.add(Class::Writer, 100);
+                for building in district.operating_buildings() {
+                    let class = match building {
+                        BuildingKind::Amphitheater => Class::Writer,
+                        BuildingKind::ArtMuseum | BuildingKind::ArchaeologicalMuseum => {
+                            Class::Artist
+                        }
+                        BuildingKind::BroadcastCenter => Class::Musician,
+                        _ => continue,
+                    };
+                    points.add(class, 100);
+                }
+                continue;
             }
-            let buildings: &[BuildingKind] = match class {
-                Class::Writer => &[BuildingKind::Amphitheater],
-                Class::Artist => &[BuildingKind::ArtMuseum, BuildingKind::ArchaeologicalMuseum],
-                Class::Musician => &[BuildingKind::BroadcastCenter],
-                _ => &[],
-            };
-            100 * (i32::from(class == Class::Writer)
-                + d.operating_buildings()
-                    .filter(|b| buildings.contains(b))
-                    .count() as i32)
-        })
-        .sum()
+            _ => continue,
+        };
+        points.add(
+            class,
+            100 * (1 + district.operating_buildings().count() as i32),
+        );
+    }
+    points
 }
+
 pub fn citystate_production_percent(game: &Game, city: CityId, production: &Production) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;

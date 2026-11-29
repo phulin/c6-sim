@@ -41,10 +41,11 @@ pub(crate) fn settle_great_people_points(rules: &Ruleset, game: &mut Game, actor
     if !earns_great_people_points(game, actor) {
         return;
     }
-    let mut points = great_people_points_per_turn(rules, game, actor);
-    points.retain(|_, amount| *amount > 0);
-    for (&class, &amount) in &points {
+    let rates = super::people::player_great_person_point_rates(rules, game, actor);
+    let mut points = BTreeMap::new();
+    for (class, amount) in rates.iter().filter(|&(_, amount)| amount > 0) {
         credit_person_points(rules, game, actor, class, amount);
+        points.insert(class, amount);
     }
     let earned = &mut game
         .systems

@@ -2,6 +2,7 @@
 use super::*;
 use crate::MovementPoints;
 use crate::civilization::{self, ContentKind};
+use crate::diplomacy::{SuzerainAbility, has_suzerain_ability};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
@@ -4415,6 +4416,36 @@ pub fn building_active(game: &Game, id: DistrictId, key: BuildingKind) -> bool {
         .get(id)
         .is_some_and(|d| d.building_operational(key))
 }
+/// A transient rate for each class, with presence tracked separately for policy-only forecasts.
+#[derive(Default)]
+pub(crate) struct GreatPersonPointRates {
+    amounts: [i32; Class::ALL.len()],
+    present: u16,
+}
+
+impl GreatPersonPointRates {
+    const ALL_CLASSES: u16 = u16::MAX >> (u16::BITS as usize - Class::ALL.len());
+
+    fn entry(&mut self, class: Class) -> &mut i32 {
+        self.present |= 1 << class as usize;
+        &mut self.amounts[class as usize]
+    }
+
+    pub(crate) fn add(&mut self, class: Class, amount: i32) {
+        *self.entry(class) += amount;
+    }
+
+    pub(crate) fn amount(&self, class: Class) -> i32 {
+        self.amounts[class as usize]
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (Class, i32)> + '_ {
+        Class::ALL.into_iter().filter_map(|class| {
+            (self.present & (1 << class as usize) != 0).then(|| (class, self.amount(class)))
+        })
+    }
+}
+
 /// Local sources receive local modifiers before the empire-wide class multiplier.
 pub fn city_great_people_points(
     rules: &Ruleset,
@@ -4424,9 +4455,30 @@ pub fn city_great_people_points(
     let Some(c) = game.cities.get(city) else {
         return BTreeMap::new();
     };
-    let mut points = BTreeMap::<Class, i32>::new();
+    city_point_rates(
+        rules,
+        game,
+        city,
+        c,
+        has_suzerain_ability(game, c.owner, SuzerainAbility::Bologna),
+    )
+    .iter()
+    .collect()
+}
+
+fn city_point_rates(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    c: &City,
+    has_bologna: bool,
+) -> GreatPersonPointRates {
+    let mut points = GreatPersonPointRates {
+        present: GreatPersonPointRates::ALL_CLASSES,
+        ..Default::default()
+    };
     for (class, amount) in crate::modifier::wonder_great_person_points(rules, game, city) {
-        *points.entry(class).or_default() += amount;
+        points.add(class, amount);
     }
     let mut oracle = 0;
     for (_, id, effect) in crate::ordinary_content::wonder_effects(rules, game, c.owner) {
@@ -4444,21 +4496,29 @@ pub fn city_great_people_points(
             && let Some(def) = rules.districts.get(d.kind)
         {
             for (class, n) in &def.great_people_points {
-                *points.entry(*class).or_default() += n + oracle;
+                points.add(*class, n + oracle);
             }
         }
         for key in d.intact_buildings() {
             if let Some(def) = rules.buildings.get(key) {
                 for (class, n) in &def.great_people_points {
-                    *points.entry(*class).or_default() += n;
+                    points.add(*class, *n);
                 }
             }
         }
     }
-    for class in Class::ALL {
-        *points.entry(class).or_default() +=
-            crate::diplomacy::citystate_great_people_bonus(game, city, class)
-                + crate::civilization::complete::gp_city_points(rules, game, city, class);
+    let bologna = has_bologna
+        .then(|| crate::diplomacy::bologna_great_person_points(game, c))
+        .unwrap_or_default();
+    let civilization =
+        crate::civilization::complete::city_great_person_bonuses(rules, game, city, c);
+    for ((total, bologna), civilization) in points
+        .amounts
+        .iter_mut()
+        .zip(bologna.amounts)
+        .zip(civilization.amounts)
+    {
+        *total += bologna + civilization;
     }
     if game.systems.culture.corporations.enabled {
         let industries = c
@@ -4471,14 +4531,14 @@ pub fn city_great_people_points(
                     .is_some_and(|i| i.kind == ImprovementKind::Industry && !i.pillaged)
             })
             .count();
-        *points.entry(Class::Merchant).or_default() += industries as i32 * 100;
+        points.add(Class::Merchant, industries as i32 * 100);
     }
     for (class, amount) in crate::religion::great_person_points(rules, game, city) {
-        let total = points.entry(class).or_default();
+        let total = points.entry(class);
         *total = total.saturating_add(amount);
     }
     let percent = 100 + crate::diplomacy::great_people_percent(game, city);
-    for n in points.values_mut() {
+    for n in &mut points.amounts {
         *n = n.saturating_mul(percent) / 100;
     }
     points
@@ -4489,13 +4549,35 @@ pub fn great_people_points_per_turn(
     game: &Game,
     actor: PlayerId,
 ) -> BTreeMap<Class, i32> {
+    player_great_person_point_rates(rules, game, actor)
+        .iter()
+        .collect()
+}
+
+pub(super) fn player_great_person_point_rates(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> GreatPersonPointRates {
+    let mut points = GreatPersonPointRates::default();
     let Some(p) = game.players.get(actor) else {
-        return BTreeMap::new();
+        return points;
     };
-    let mut points = BTreeMap::<Class, i32>::new();
-    for city in &p.cities {
-        for (class, n) in city_great_people_points(rules, game, *city) {
-            *points.entry(class).or_default() += n;
+    let has_bologna =
+        std::cell::LazyCell::new(|| has_suzerain_ability(game, actor, SuzerainAbility::Bologna));
+    for &city in &p.cities {
+        let Some(c) = game.cities.get(city) else {
+            continue;
+        };
+        let bologna = if c.owner == actor {
+            *has_bologna
+        } else {
+            has_suzerain_ability(game, c.owner, SuzerainAbility::Bologna)
+        };
+        let local = city_point_rates(rules, game, city, c, bologna);
+        points.present |= local.present;
+        for (total, amount) in points.amounts.iter_mut().zip(local.amounts) {
+            *total += amount;
         }
     }
     let mut percent = 100
@@ -4504,17 +4586,21 @@ pub fn great_people_points_per_turn(
         rules,
         game,
         actor,
-        &mut points,
+        |class, amount| points.add(class, amount),
         &mut percent,
     );
-    for (class, n) in &mut points {
-        if crate::congress::great_person_points_blocked(game, *class) {
+    for class in Class::ALL {
+        if points.present & (1 << class as usize) == 0 {
+            continue;
+        }
+        let n = &mut points.amounts[class as usize];
+        if crate::congress::great_person_points_blocked(game, class) {
             *n = 0;
             continue;
         }
         let class_percent =
-            percent + crate::civilization::complete::gp_points_percent(game, actor, *class) - 100
-                + crate::congress::great_person_percent(game, *class);
+            percent + crate::civilization::complete::gp_points_percent(game, actor, class) - 100
+                + crate::congress::great_person_percent(game, class);
         *n = n.saturating_mul(class_percent.max(0)) / 100;
     }
     points
