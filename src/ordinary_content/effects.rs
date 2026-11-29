@@ -5,12 +5,13 @@ use crate::model::WonderKind;
 use crate::{
     diplomacy::CityStateCategory,
     modifier::{
-        CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, NationalYieldPercent, Recipient,
+        CityModifierFacts, CityPolicyEffect, LiveSuzerainties, NationalYieldPercent, Recipient,
         RecipientKind, RecipientLocation, SpyOperationRecipient, TourismPolicyScope,
         UnitAcquisitionSource, WonderChannel, city_modifiers, city_policy_effects,
         live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
-        plot_policy_modifiers_with_sources, policy_tourism_percents, regional_building_amenities,
-        spy_policy_adjustment, wonder_modifiers_in_channel, wonder_plot_amenities,
+        plot_policy_modifiers_with_sources, policy_tourism_percents,
+        recipient::ProductionOrderSelector, regional_building_amenities, spy_policy_adjustment,
+        wonder_modifiers_in_channel, wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -560,7 +561,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Pro
     }
     policy_production_percents(rules, game, city, item).sum::<i32>()
         + infrastructure_production_percent(rules, game, city, item)
-        + wonder_infrastructure_production_percent(rules, game, city, item)
+        + wonder_item_production_percent(rules, game, city, item)
 }
 
 pub(crate) fn policy_production_percents<'a>(
@@ -569,68 +570,13 @@ pub(crate) fn policy_production_percents<'a>(
     city: CityId,
     item: &'a Production,
 ) -> impl Iterator<Item = i32> + 'a {
-    game.cities.get(city).into_iter().flat_map(move |c| {
-        active_policy_effects(rules, game, c.owner).filter_map(move |effect| match effect {
-            PolicyEffect::Production(selector, percent)
-                if non_unit_production_matches(rules, game, city, item, selector) =>
-            {
-                Some(*percent)
-            }
-            PolicyEffect::ItemProduction(modifier) if modifier.selector.matches(rules, item) => {
-                modifier.percent()
-            }
-            PolicyEffect::WonderProduction(modifier)
-                if wonder_production_matches(rules, item, modifier.from, modifier.through) =>
-            {
-                modifier.percent()
-            }
-            _ => None,
-        })
+    game.cities.get(city).into_iter().flat_map(move |state| {
+        let facts = CityModifierFacts::new(rules, game, city, state.owner);
+        active_policy_definitions(rules, game, state.owner)
+            .flat_map(|(_, policy)| &policy.modifiers)
+            .filter_map(|modifier| modifier.production_order())
+            .filter_map(move |modifier| facts.percent(modifier, None, item, None))
     })
-}
-
-fn non_unit_production_matches(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    item: &Production,
-    s: &ProductionSelector,
-) -> bool {
-    use crate::modifier::ItemProductionSelector as ItemSelector;
-    use ProductionSelector::*;
-    match s {
-        Unit(_)
-        | Classes(..)
-        | ClassesBetween(..)
-        | Military
-        | Naval(_)
-        | AircraftAndCarriers
-        | AllUnitsExceptRockBands => false,
-        DefensiveBuildings => ItemSelector::DefensiveBuildings.matches(rules, item),
-        DistrictsAndBuildings(keys) => ItemSelector::districts_match(rules, item, keys, true),
-        Districts(keys) => ItemSelector::districts_match(rules, item, keys, false),
-        NonSpecialtyDistricts => ItemSelector::NonSpecialtyDistricts.matches(rules, item),
-        Wonders(from, through) => wonder_production_matches(rules, item, *from, *through),
-        Projects => ItemSelector::Projects.matches(rules, item),
-        SpaceProjectsWithInfrastructure => {
-            matches!(
-                item,
-                Production::Project(key) if crate::space_race::SpaceProject::from_kind(*key).is_some()
-            ) && city_condition(
-                rules,
-                game,
-                city,
-                &CityCondition::BuildingEither(
-                    BuildingKind::MilitaryAcademy,
-                    BuildingKind::Seaport,
-                ),
-            )
-        }
-        Nuclear => ItemSelector::NuclearProjects.matches(rules, item),
-    }
-}
-fn wonder_production_matches(rules: &Ruleset, item: &Production, from: Era, through: Era) -> bool {
-    crate::modifier::ItemProductionSelector::Wonders { from, through }.matches(rules, item)
 }
 
 pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
@@ -1275,36 +1221,24 @@ pub fn kilwa_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerI
     clamp_percent(percent)
 }
 
-pub(crate) fn wonder_infrastructure_production_percent(
+pub(crate) fn wonder_item_production_percent(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     item: &Production,
 ) -> i32 {
-    if !matches!(
-        item,
-        Production::Building(_) | Production::District { .. } | Production::Wonder { .. }
-    ) {
-        return 0;
-    }
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let (local, empire) = legacy_suzerainty_percents(rules, game, c.owner, Some(city));
     let mut percent = 0;
-    if local != 0 || empire != 0 {
-        let count = legacy_suzerain_count(game, c.owner, CityStateCategory::Industrial);
-        percent += local * i64::from(count >= 1) + empire * i64::from(count >= 2);
-    }
-    let suzerainties = LiveSuzerainties::new(game, c.owner);
+    let facts = CityModifierFacts::new(rules, game, city, c.owner);
     for (_, source, wonder) in owned_wonder_definitions(rules, game, c.owner) {
-        for rule in &wonder.modifier_rules {
-            percent += rule.sum_owner_scoped_percents(
-                rule.item_production_percents(ItemProductionTarget::Infrastructure),
-                source == city,
-                |category| suzerainties.count(category),
-            );
-        }
+        percent += wonder
+            .production_modifiers
+            .iter()
+            .filter_map(|modifier| facts.percent(modifier, Some(source), item, None))
+            .map(i64::from)
+            .sum::<i64>();
     }
     clamp_percent(percent)
 }
@@ -1314,7 +1248,7 @@ pub(crate) fn kilwa_production_q8(
     game: &Game,
     city: CityId,
     owner: PlayerId,
-    unit: bool,
+    order: &Production,
 ) -> i64 {
     let Some(source) = game
         .world
@@ -1327,29 +1261,26 @@ pub(crate) fn kilwa_production_q8(
         return 0;
     };
     use crate::production::percent_q8;
-    let (category, target) = if unit {
-        (CityStateCategory::Militaristic, ItemProductionTarget::Units)
-    } else {
-        (
-            CityStateCategory::Industrial,
-            ItemProductionTarget::Infrastructure,
+    let repair = matches!(
+        order,
+        Production::Repair(
+            crate::tactics::RepairTarget::Building { .. } | crate::tactics::RepairTarget::Wonder(_),
         )
-    };
+    );
     let mut total = 0;
-    for effect in &wonder.effects {
-        if let WonderEffect::SuzerainYieldPercent(percent) = *effect {
-            let count = legacy_suzerain_count(game, owner, category);
-            let layers = i64::from(source == city && count >= 1) + i64::from(count >= 2);
-            total += percent_q8(i64::from(percent)) * layers;
+    let facts = CityModifierFacts::new(rules, game, city, owner);
+    for modifier in &wonder.production_modifiers {
+        // Kilwa historically applies infrastructure rates to building and wonder repairs.
+        let percent = if repair && modifier.selector == ProductionOrderSelector::Infrastructure {
+            facts
+                .matches(&modifier.conditions, Some(source))
+                .then_some(modifier.rate.0)
+        } else {
+            facts.percent(modifier, Some(source), order, None)
+        };
+        if let Some(percent) = percent {
+            total += percent_q8(i64::from(percent));
         }
-    }
-    let suzerainties = LiveSuzerainties::new(game, owner);
-    for rule in &wonder.modifier_rules {
-        total += percent_q8(rule.sum_owner_scoped_percents(
-            rule.item_production_percents(target),
-            source == city,
-            |category| suzerainties.count(category),
-        ));
     }
     total
 }

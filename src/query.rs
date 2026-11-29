@@ -1543,16 +1543,14 @@ fn typed_city_production_percent(
         return 0;
     };
     let unit = matches!(order, Production::Unit(_));
-    let mut raw = match order {
-        Production::Unit(_)
-        | Production::Building(_)
-        | Production::Wonder { .. }
-        | Production::District { .. }
-        | Production::Repair(
-            crate::tactics::RepairTarget::Building { .. } | crate::tactics::RepairTarget::Wonder(_),
-        ) => crate::ordinary_content::kilwa_production_q8(rules, game, city, state.owner, unit),
-        _ => 0,
-    };
+    let installed_repair = installation_repaired_by_order(game, city, order);
+    let mut raw = crate::ordinary_content::kilwa_production_q8(
+        rules,
+        game,
+        city,
+        state.owner,
+        installed_repair.as_ref().unwrap_or(order),
+    );
     if unit {
         if has(rules, player, Trait::SongsOfJeli) {
             raw += percent_q8(-30);
@@ -3265,14 +3263,13 @@ fn district_adjacency_with_modifiers<'a>(
         return Yields::ZERO;
     };
     let family = rules.district_base(kind);
-    let host = match site {
+    let district = match site {
         DistrictAdjacencySite::Plot(..) => tile
             .district
             .and_then(|id| game.districts.get(id))
             .filter(|district| district.kind == kind),
         DistrictAdjacencySite::Hosted(district) => Some(district),
     };
-    let district = host;
     if district.is_some_and(|d| {
         d.pillaged
             || !matches!(mode, DistrictAdjacencyMode::Placed)
@@ -3310,7 +3307,7 @@ fn district_adjacency_with_modifiers<'a>(
     let mut base = def
         .adjacency
         .scale_percent(sources.amount.saturating_add(sources.contribution));
-    if with_yield_modifiers && let Some(d) = host {
+    if with_yield_modifiers && let Some(d) = district {
         base = base.scale_percent(
             100 + crate::diplomacy::citystate_adjacency_percent(game, d.city, family),
         );
@@ -3331,7 +3328,7 @@ fn district_adjacency_with_modifiers<'a>(
         Some(sources),
     );
     if with_yield_modifiers && adjacency != Yields::ZERO {
-        let city = host.map(|district| district.city);
+        let city = district.map(|district| district.city);
         let standalone =
             LazyCell::new(|| DistrictAdjacencyModifiers::new(rules, game, owner, city, policies));
         let applicable = prepared
@@ -3957,17 +3954,13 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
     })
 }
 
-fn item_production_terms(
-    rules: &Ruleset,
+fn installation_repaired_by_order(
     game: &Game,
     city: CityId,
-) -> Option<ItemProductionTerms> {
+    order: &Production,
+) -> Option<Production> {
     use crate::tactics::RepairTarget;
-    let c = game.cities.get(city)?;
-    let selected = c.production.as_ref()?;
-    let player = game.players.get(c.owner)?;
-
-    let installed = match selected {
+    match order {
         Production::Repair(target) => match target {
             RepairTarget::Building { building, .. } => Some(Production::Building(*building)),
             RepairTarget::Wonder(plot) => crate::production::pillaged_wonder_at(game, city, *plot)
@@ -3981,7 +3974,20 @@ fn item_production_terms(
             RepairTarget::District(_) => None,
         },
         _ => None,
-    };
+    }
+}
+
+fn item_production_terms(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> Option<ItemProductionTerms> {
+    use crate::tactics::RepairTarget;
+    let c = game.cities.get(city)?;
+    let selected = c.production.as_ref()?;
+    let player = game.players.get(c.owner)?;
+
+    let installed = installation_repaired_by_order(game, city, selected);
     let p = installed.as_ref().unwrap_or(selected);
     let construction_plot = match p {
         Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
@@ -4082,18 +4088,15 @@ fn item_production_terms(
         }
     }
     let wonder_percent =
-        crate::ordinary_content::wonder_infrastructure_production_percent(rules, game, city, p);
+        crate::ordinary_content::wonder_item_production_percent(rules, game, city, p);
     let mut extra_category_q8 = {
         use crate::production::percent_q8;
-        percent_q8(i64::from(wonder_percent))
-            - match p {
-                Production::District { .. }
-                | Production::Building(_)
-                | Production::Wonder { .. } => {
-                    crate::ordinary_content::kilwa_production_q8(rules, game, city, c.owner, false)
-                }
-                _ => 0,
-            }
+        let kilwa = if matches!(p, Production::Repair(_)) {
+            0
+        } else {
+            crate::ordinary_content::kilwa_production_q8(rules, game, city, c.owner, p)
+        };
+        percent_q8(i64::from(wonder_percent)) - kilwa
     };
     if let Production::District { kind, .. } = p {
         // City-targeted sources follow the recipient plot even for duplicate or detached cities.
@@ -6707,12 +6710,7 @@ mod tests {
         detached.owner = other_owner;
         check(&game, local, &detached, &[2, 8]);
         game.board.get_mut(local_plot).unwrap().city = None;
-        check(
-            &game,
-            local,
-            game.cities.get(local).unwrap(),
-            &[1, 2, 3, 4, 5],
-        );
+        check(&game, local, game.cities.get(local).unwrap(), &[1, 2, 4, 5]);
         check(
             &game,
             same_plot,

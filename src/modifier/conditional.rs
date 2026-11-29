@@ -1,7 +1,8 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
 use super::{
-    CityItemProductionModifier, Condition, Context, DistrictAdjacencyYieldCopy,
-    PillageRewardChannel, UnitAcquisitionSource, UpgradeCostChannel,
+    Condition, Context, DistrictAdjacencyYieldCopy, PillageRewardChannel, UnitAcquisitionSource,
+    UpgradeCostChannel,
+    recipient::{CityCondition as OrderCityCondition, PlayerCondition, ProductionOrderModifier},
 };
 use crate::model::BuildingKind;
 use crate::model::ImprovementKind;
@@ -262,11 +263,6 @@ impl LandTraining {
 pub enum Value {
     Food(i32),
     Production(i32),
-    /// Percentage points applied to eligible orders at the item production stage.
-    ItemProduction {
-        target: ItemProductionTarget,
-        percent: i32,
-    },
     Gold(i32),
     /// Gold in hundredths deducted once per unit after formation scaling and surcharges.
     UnitGoldMaintenanceReduction(i32),
@@ -341,13 +337,6 @@ pub enum Value {
     SpyRank(i32),
     /// Percentage points applied to a spy mission's start-time clock.
     SpyMissionDuration(i32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ItemProductionTarget {
-    Units,
-    /// Buildings, districts, and wonders.
-    Infrastructure,
 }
 
 pub(crate) struct LiveSuzerainties<'a> {
@@ -502,7 +491,6 @@ impl WonderChannel {
                     | Value::Tourism { .. }
                     | Value::RenewablePower(_)
                     | Value::DistrictAdjacencyYieldCopy(_)
-                    | Value::ItemProduction { .. }
                     | Value::UnitGoldMaintenanceReduction(_)
                     | Value::UnitGoldMaintenanceSurcharge(_)
                     | Value::PillageReward { .. }
@@ -614,21 +602,6 @@ impl Rule {
                 {
                     Some(*percent)
                 }
-                _ => None,
-            })
-    }
-
-    pub(crate) fn item_production_percents(
-        &self,
-        target: ItemProductionTarget,
-    ) -> impl Iterator<Item = i32> + '_ {
-        self.operations
-            .iter()
-            .filter_map(move |operation| match *operation {
-                Operation::AddPercent(Value::ItemProduction {
-                    target: item,
-                    percent,
-                }) if target == item && self.recipient == RecipientKind::City => Some(percent),
                 _ => None,
             })
     }
@@ -923,7 +896,6 @@ impl Values {
             | Value::DistrictAdjacencyYieldCopy(_)
             | Value::UnitGoldMaintenanceReduction(_)
             | Value::UnitGoldMaintenanceSurcharge(_)
-            | Value::ItemProduction { .. }
             | Value::PillageReward { .. }
             | Value::UpgradeCostDiscount { .. }
             | Value::TilePurchaseGoldDiscount(_)
@@ -1529,39 +1501,115 @@ pub(crate) fn pantheon_plot_yields(
     total.yields
 }
 
-pub(crate) fn city_item_production_percent(
-    rules: &Ruleset,
-    game: &Game,
+/// Facts shared by live modifiers that affect one city.
+pub(crate) struct CityModifierFacts<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
     city: CityId,
-    item: &Production,
-    modifiers: &[CityItemProductionModifier],
-    prerequisite_free_wonder_era: Option<Era>,
-) -> i32 {
-    let facts = LazyCell::new(|| RecipientFacts::resolve(rules, game, Recipient::City(city)));
-    modifiers
-        .iter()
-        .filter_map(|modifier| {
-            let percent = modifier.item.percent()?;
-            if !modifier.item.selector.matches_with_wonder_era_default(
-                rules,
-                item,
-                prerequisite_free_wonder_era,
-            ) {
-                return None;
+    recipient: OnceCell<Option<RecipientFacts<'a>>>,
+    suzerainties: LiveSuzerainties<'a>,
+}
+
+impl<'a> CityModifierFacts<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, city: CityId, owner: PlayerId) -> Self {
+        Self {
+            rules,
+            game,
+            city,
+            recipient: OnceCell::new(),
+            suzerainties: LiveSuzerainties::new(game, owner),
+        }
+    }
+
+    pub(crate) fn percent(
+        &self,
+        modifier: &ProductionOrderModifier,
+        source: Option<CityId>,
+        order: &Production,
+        prerequisite_free_wonder_era: Option<Era>,
+    ) -> Option<i32> {
+        (modifier.selector.matches_with_wonder_era_default(
+            self.rules,
+            order,
+            prerequisite_free_wonder_era,
+        ) && self.matches(&modifier.conditions, source))
+        .then_some(modifier.rate.0)
+    }
+
+    pub(crate) fn matches(
+        &self,
+        conditions: &[OrderCityCondition],
+        source: Option<CityId>,
+    ) -> bool {
+        conditions
+            .iter()
+            .all(|&condition| self.matches_condition(condition, source))
+    }
+
+    pub(crate) fn matches_condition(
+        &self,
+        condition: OrderCityCondition,
+        source: Option<CityId>,
+    ) -> bool {
+        let Some(facts) = self
+            .recipient
+            .get_or_init(|| {
+                RecipientFacts::resolve(self.rules, self.game, Recipient::City(self.city))
+            })
+            .as_ref()
+        else {
+            return false;
+        };
+        let game = self.game;
+        match condition {
+            OrderCityCondition::Owner(PlayerCondition::HasTechnology(key)) => game
+                .players
+                .get(facts.city.owner)
+                .is_some_and(|player| player.technologies.contains(&key)),
+            OrderCityCondition::Owner(PlayerCondition::HasCivic(key)) => game
+                .players
+                .get(facts.city.owner)
+                .is_some_and(|player| player.civics.contains(&key)),
+            OrderCityCondition::Owner(PlayerCondition::AtWar) => facts.context(game).at_war,
+            OrderCityCondition::Owner(PlayerCondition::SuzeraintiesAtLeast {
+                category,
+                minimum,
+            }) => minimum > 0 && self.suzerainties.count(category) >= minimum,
+            OrderCityCondition::City(fact) => facts.matches_city(game, &fact),
+            OrderCityCondition::SameCity => source == Some(self.city),
+            OrderCityCondition::SourceCityPowered => source.is_some_and(|city| {
+                ActorPowerLookup::new(self.rules, game, facts.city.owner).is_powered(city)
+            }),
+            OrderCityCondition::WithinSourceRadius(radius) => source
+                .and_then(|city| game.cities.get(city))
+                .is_some_and(|city| {
+                    facts
+                        .location
+                        .within_radius_with_bonus(&game.board, city.plot, radius, || 0)
+                }),
+            OrderCityCondition::OperatingDistrictOnRiver(kind) => {
+                facts.operating_district_on_river(game, kind)
             }
-            modifier
-                .conditions
-                .iter()
-                .all(|condition| {
-                    facts.as_ref().is_some_and(|facts| {
-                        facts.matches(game, None, facts.city.owner, || None, 0, condition)
-                    })
-                })
-                .then_some(percent)
-        })
-        .map(i64::from)
-        .sum::<i64>()
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+            OrderCityCondition::PlacedSpecialtyDistrictsAtLeast(minimum) => {
+                facts.placed_specialty_districts_at_least(game, minimum)
+            }
+            OrderCityCondition::LoyaltyAtLeast(minimum) => facts.loyalty_at_least(minimum),
+            OrderCityCondition::NoCompletedSpecialtyDistrict => {
+                facts.has_no_completed_specialty_district(game)
+            }
+            OrderCityCondition::Terrain(terrain) => {
+                facts.plot.is_some_and(|plot| plot.terrain == terrain)
+            }
+            OrderCityCondition::ForeignContinentFromOriginalCapital => {
+                facts.foreign_continent_from_original_capital(game)
+            }
+            OrderCityCondition::TerritoryTerrain {
+                terrain,
+                radius,
+                minimum,
+            } => facts.territory_terrain_at_least(game, terrain, radius, minimum),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1663,6 +1711,96 @@ impl<'a> RecipientFacts<'a> {
         })
     }
 
+    fn loyalty_at_least(&self, minimum: i32) -> bool {
+        self.city.loyalty_units() >= minimum.saturating_mul(City::LOYALTY_SCALE)
+    }
+
+    fn foreign_continent_from_original_capital(&self, game: &Game) -> bool {
+        crate::geography::continent(game, self.city.plot)
+            .zip(crate::geography::original_capital_continent(
+                game,
+                self.city.owner,
+            ))
+            .is_some_and(|(city, home)| city != home)
+    }
+
+    fn operating_district_on_river(&self, game: &Game, kind: DistrictKind) -> bool {
+        self.kind == RecipientKind::City
+            && self.rules.is_some_and(|rules| {
+                self.city
+                    .districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .any(|district| {
+                        crate::production::district_operational(district)
+                            && crate::civilization::is_district(rules, district.kind, kind)
+                            && game.board.get(district.plot).is_some_and(|plot| plot.river)
+                    })
+            })
+    }
+
+    fn placed_specialty_districts_at_least(&self, game: &Game, minimum: u32) -> bool {
+        self.kind == RecipientKind::City
+            && self.rules.is_some_and(|rules| {
+                let minimum = minimum as usize;
+                self.city
+                    .districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .filter(|district| {
+                        rules
+                            .districts
+                            .get(district.kind)
+                            .is_some_and(|def| def.specialty)
+                    })
+                    .take(minimum)
+                    .count()
+                    == minimum
+            })
+    }
+
+    fn has_no_completed_specialty_district(&self, game: &Game) -> bool {
+        self.kind == RecipientKind::City
+            && self.rules.is_some_and(|rules| {
+                !self
+                    .city
+                    .districts
+                    .iter()
+                    .filter_map(|&id| game.districts.get(id))
+                    .any(|district| {
+                        crate::production::district_completed(district)
+                            && rules
+                                .districts
+                                .get(district.kind)
+                                .is_some_and(|definition| definition.specialty)
+                    })
+            })
+    }
+
+    fn territory_terrain_at_least(
+        &self,
+        game: &Game,
+        terrain: Terrain,
+        radius: u32,
+        minimum: u32,
+    ) -> bool {
+        self.kind == RecipientKind::City
+            && self
+                .city
+                .territory
+                .iter()
+                .filter(|&&plot| {
+                    game.board.get(plot).is_some_and(|p| p.terrain == terrain)
+                        && game
+                            .board
+                            .distance(self.city.plot, plot)
+                            .is_some_and(|distance| distance <= radius)
+                })
+                .take(minimum as usize)
+                .count()
+                == minimum as usize
+    }
+
     pub(super) fn matches(
         &self,
         game: &'a Game,
@@ -1705,89 +1843,25 @@ impl<'a> RecipientFacts<'a> {
         match condition {
             RecipientCondition::SameCity => source_city == Some(self.city_id),
             RecipientCondition::OtherCity => source_city.is_some_and(|city| city != self.city_id),
-            RecipientCondition::LoyaltyAtLeast(minimum) => {
-                self.city.loyalty_units() >= minimum.saturating_mul(City::LOYALTY_SCALE)
-            }
+            RecipientCondition::LoyaltyAtLeast(minimum) => self.loyalty_at_least(*minimum),
             RecipientCondition::ForeignContinentFromOriginalCapital => {
-                crate::geography::continent(game, self.city.plot)
-                    .zip(crate::geography::original_capital_continent(
-                        game,
-                        self.city.owner,
-                    ))
-                    .is_some_and(|(city, home)| city != home)
+                self.foreign_continent_from_original_capital(game)
             }
             RecipientCondition::City(condition) => self.matches_city(game, condition),
             RecipientCondition::CityOperatingDistrictOnRiver(kind) => {
-                self.kind == RecipientKind::City
-                    && self.rules.is_some_and(|rules| {
-                        self.city
-                            .districts
-                            .iter()
-                            .filter_map(|id| game.districts.get(*id))
-                            .any(|district| {
-                                crate::production::district_operational(district)
-                                    && crate::civilization::is_district(rules, district.kind, *kind)
-                                    && game.board.get(district.plot).is_some_and(|plot| plot.river)
-                            })
-                    })
+                self.operating_district_on_river(game, *kind)
             }
             RecipientCondition::CityPlacedSpecialtyDistricts(minimum) => {
-                self.kind == RecipientKind::City
-                    && self.rules.is_some_and(|rules| {
-                        let minimum = *minimum as usize;
-                        self.city
-                            .districts
-                            .iter()
-                            .filter_map(|id| game.districts.get(*id))
-                            .filter(|district| {
-                                rules
-                                    .districts
-                                    .get(district.kind)
-                                    .is_some_and(|def| def.specialty)
-                            })
-                            .take(minimum)
-                            .count()
-                            == minimum
-                    })
+                self.placed_specialty_districts_at_least(game, *minimum)
             }
             RecipientCondition::NoCompletedSpecialtyDistrict => {
-                self.kind == RecipientKind::City
-                    && self.rules.is_some_and(|rules| {
-                        !self
-                            .city
-                            .districts
-                            .iter()
-                            .filter_map(|&id| game.districts.get(id))
-                            .any(|district| {
-                                crate::production::district_completed(district)
-                                    && rules
-                                        .districts
-                                        .get(district.kind)
-                                        .is_some_and(|definition| definition.specialty)
-                            })
-                    })
+                self.has_no_completed_specialty_district(game)
             }
             RecipientCondition::CityTerritoryTerrain {
                 terrain,
                 radius,
                 minimum,
-            } => {
-                self.kind == RecipientKind::City
-                    && self
-                        .city
-                        .territory
-                        .iter()
-                        .filter(|&&plot| {
-                            game.board.get(plot).is_some_and(|p| p.terrain == *terrain)
-                                && game
-                                    .board
-                                    .distance(self.city.plot, plot)
-                                    .is_some_and(|distance| distance <= *radius)
-                        })
-                        .take(*minimum as usize)
-                        .count()
-                        == *minimum as usize
-            }
+            } => self.territory_terrain_at_least(game, *terrain, *radius, *minimum),
             RecipientCondition::Fact(Condition::Capital) => {
                 crate::capital::is_current(game, self.city_id)
             }

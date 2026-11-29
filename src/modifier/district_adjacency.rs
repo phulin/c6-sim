@@ -1,5 +1,5 @@
 use super::{
-    LiveSuzerainties, Operation, Recipient, RecipientCondition, RecipientFacts, Value, Values,
+    CityModifierFacts, LiveSuzerainties, Operation, Value, Values,
     recipient::{
         self, CityCondition, DistrictAdjacencyAdjustment, DistrictCondition, DistrictModifier,
         PlayerCondition,
@@ -210,7 +210,7 @@ pub(crate) struct DistrictAdjacencyFacts<'a> {
     at_war: OnceCell<bool>,
     appeal: OnceCell<i16>,
     suzerainties: LiveSuzerainties<'a>,
-    city_facts: OnceCell<Option<RecipientFacts<'a>>>,
+    city_facts: OnceCell<Option<CityModifierFacts<'a>>>,
 }
 
 impl<'a> DistrictAdjacencyFacts<'a> {
@@ -271,27 +271,13 @@ impl<'a> DistrictAdjacencyFacts<'a> {
     }
 
     fn city_matches(&self, condition: CityCondition) -> bool {
-        let condition = match condition {
-            CityCondition::City(fact) => RecipientCondition::City(fact),
-            CityCondition::OperatingDistrictOnRiver(kind) => {
-                RecipientCondition::CityOperatingDistrictOnRiver(kind)
-            }
-            CityCondition::PlacedSpecialtyDistrictsAtLeast(minimum) => {
-                RecipientCondition::CityPlacedSpecialtyDistricts(minimum)
-            }
-            CityCondition::LoyaltyAtLeast(minimum) => RecipientCondition::LoyaltyAtLeast(minimum),
-            // Policy grants have an owner but no individual source city.
-            CityCondition::Owner(_)
-            | CityCondition::SameCity
-            | CityCondition::SourceCityPowered
-            | CityCondition::WithinSourceRadius(_) => return false,
-        };
         self.city_facts
             .get_or_init(|| {
-                RecipientFacts::resolve(self.rules, self.game, Recipient::City(self.city?))
+                self.city
+                    .map(|city| CityModifierFacts::new(self.rules, self.game, city, self.owner))
             })
             .as_ref()
-            .is_some_and(|facts| facts.matches(self.game, None, self.owner, || None, 0, &condition))
+            .is_some_and(|facts| facts.matches_condition(condition, None))
     }
 }
 
@@ -307,20 +293,7 @@ pub(crate) fn valid_adjacency_adjustment(
                 .districts
                 .keys()
                 .any(|kind| rules.district_family(kind) == *family),
-            DistrictCondition::City(CityCondition::OperatingDistrictOnRiver(kind)) => {
-                rules.districts.contains_key(*kind)
-            }
-            DistrictCondition::City(CityCondition::City(fact)) => {
-                crate::ordinary_content::city_condition_references_valid(rules, fact)
-            }
-            DistrictCondition::City(CityCondition::Owner(condition)) => {
-                condition.references_valid(rules)
-            }
-            DistrictCondition::City(
-                CityCondition::SameCity
-                | CityCondition::SourceCityPowered
-                | CityCondition::WithinSourceRadius(_),
-            ) => false,
+            DistrictCondition::City(condition) => condition.is_valid(rules, false),
             _ => true,
         })
 }

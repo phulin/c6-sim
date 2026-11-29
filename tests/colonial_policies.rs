@@ -2,8 +2,13 @@
 use c6_sim::city_economy::FoodBank;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ProjectKind;
-use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 use c6_sim::model::UnitKind;
+use c6_sim::modifier::ItemProductionSelector;
+use c6_sim::modifier::recipient::{
+    CityModifier::ProductionOrderPercent, Modifier as RecipientModifier, OrderProductionRate,
+    ProductionOrderModifier, ProductionOrderSelector,
+};
+use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod policy_configuration;
 
@@ -15,8 +20,7 @@ use c6_sim::{
     ids::*,
     model::{OriginalVegetation, Production, Terrain, Unit},
     modifier::{Condition, Effect, Modifier, Target, city_policy_modifiers},
-    ordinary_content::{self, PolicyEffect, ProductionSelector},
-    production, query,
+    ordinary_content, production, query,
     rules::{PolicyDef, PolicySlot, ProjectDef, ProjectProcess, Ruleset},
     setup::{GameConfig, new_game},
     visibility,
@@ -63,7 +67,13 @@ fn fixture() -> (Simulator, [CityId; 3]) {
         PolicyKind::Aesthetics,
         PolicyDef {
             slot: PolicySlot::Economic,
-            effects: vec![PolicyEffect::Production(ProductionSelector::Projects, 50)],
+            modifiers: vec![RecipientModifier::City(ProductionOrderPercent(
+                ProductionOrderModifier {
+                    conditions: Vec::new(),
+                    selector: ProductionOrderSelector::Items(ItemProductionSelector::Projects),
+                    rate: OrderProductionRate(50),
+                },
+            ))],
             ..Default::default()
         },
     );

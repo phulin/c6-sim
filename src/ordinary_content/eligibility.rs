@@ -42,27 +42,11 @@ pub(crate) fn validate_policy_definition(
     }
     let district = |key: &DistrictKind| rules.districts.contains_key(*key);
     let building = |key: &crate::model::BuildingKind| rules.buildings.contains_key(*key);
-    let selector_valid = |selector: &ProductionSelector| match selector {
-        ProductionSelector::Unit(key) => rules.units.contains_key(*key),
-        ProductionSelector::Classes(classes, _) => !classes.is_empty(),
-        ProductionSelector::ClassesBetween(classes, from, through) => {
-            !classes.is_empty() && from <= through
-        }
-        ProductionSelector::Districts(keys) | ProductionSelector::DistrictsAndBuildings(keys) => {
-            !keys.is_empty() && keys.iter().all(district)
-        }
-        ProductionSelector::Wonders(from, through) => from <= through,
-        _ => true,
-    };
     if policy.effects.iter().any(|effect| !match effect {
         PolicyEffect::UpgradeGoldDiscount(percent)
         | PolicyEffect::UpgradeResourceDiscount(percent) => (0..=100).contains(percent),
         PolicyEffect::UpgradeCostModifier(modifier) => modifier.discount().is_some(),
         PolicyEffect::TilePurchaseCostModifier(modifier) => modifier.discount().is_some(),
-        PolicyEffect::Production(selector, _) => selector_valid(selector),
-        PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
-        PolicyEffect::WonderProduction(modifier) => modifier.is_valid(),
-        PolicyEffect::ItemProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
         PolicyEffect::SpyOperationModifier(modifier) => modifier.is_valid(),
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),

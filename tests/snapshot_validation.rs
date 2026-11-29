@@ -2,6 +2,11 @@ use c6_sim::action_space::resolves;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::modifier::recipient::{
+    CityModifier::ProductionOrderPercent, Modifier as RecipientModifier, OrderProductionRate,
+    ProductionOrderModifier, ProductionOrderSelector,
+};
+use c6_sim::production_rules::UnitSelector;
 use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     Simulator,
@@ -433,14 +438,19 @@ fn invalid_rules_fail_at_constructor_boundary() {
         .policies
         .get_mut(PolicyKind::Colonization)
         .unwrap()
-        .effects = vec![c6_sim::ordinary_content::PolicyEffect::Production(
-        c6_sim::ordinary_content::ProductionSelector::Unit(UnitKind::GreatScientist),
-        50,
-    )];
+        .modifiers = vec![RecipientModifier::City(ProductionOrderPercent(
+        ProductionOrderModifier {
+            conditions: Vec::new(),
+            selector: ProductionOrderSelector::Units(UnitSelector::Key(UnitKind::GreatScientist)),
+            rate: OrderProductionRate(50),
+        },
+    ))];
     assert!(
         Simulator::new(Arc::new(rules), sim.game.clone())
             .err()
-            .is_some_and(|error| error.to_string().contains("invalid policy effect"))
+            .is_some_and(|error| error
+                .to_string()
+                .contains("invalid or unsupported recipient modifier"))
     );
     let mut rules = (*sim.rules).clone();
     rules.buildings.values_mut().next().unwrap().district = DistrictKind::Aqueduct;

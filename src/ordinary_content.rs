@@ -49,24 +49,6 @@ pub enum CityCondition {
     BuildingEither(BuildingKind, BuildingKind),
     ForeignContinent,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ProductionSelector {
-    Unit(crate::model::UnitKind),
-    Classes(Vec<UnitClass>, Era),
-    ClassesBetween(Vec<UnitClass>, Era, Era),
-    Military,
-    Naval(Era),
-    AircraftAndCarriers,
-    DefensiveBuildings,
-    DistrictsAndBuildings(Vec<DistrictKind>),
-    Districts(Vec<DistrictKind>),
-    NonSpecialtyDistricts,
-    Wonders(Era, Era),
-    Projects,
-    SpaceProjectsWithInfrastructure,
-    Nuclear,
-    AllUnitsExceptRockBands,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CombatCondition {
     MeleeAttack,
@@ -125,10 +107,6 @@ pub enum PolicyEffect {
     Amenities(CityCondition, i32),
     Loyalty(CityCondition, i32),
     Growth(CityCondition, i32),
-    Production(ProductionSelector, i32),
-    UnitProduction(crate::production_rules::UnitProductionModifier),
-    WonderProduction(crate::modifier::WonderProductionModifier),
-    ItemProduction(crate::modifier::ItemProductionModifier),
     BuildingYields(Vec<BuildingKind>, Yields),
     /// Legacy serialized additive yields for an operating improvement.
     ImprovementYields(ImprovementKind, Yields),
@@ -396,11 +374,6 @@ pub enum WonderEffect {
     CityTradeDestinationDomesticFaith(i32),
     WonderProduction(i32),
     /// Legacy unit production rate serialized by earlier rulesets.
-    UnitProduction {
-        class: UnitClass,
-        percent: i32,
-    },
-    UnitProductionModifier(crate::production_rules::UnitProductionModifier),
     ReligiousStrength(i32),
     NoReligiousTourismPenalty,
     ArchaeologistBorders,

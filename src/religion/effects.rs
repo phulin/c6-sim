@@ -71,10 +71,12 @@ pub fn production_bonus(
     city: CityId,
     production: &Production,
 ) -> i32 {
+    let Some(state) = game.cities.get(city) else {
+        return 0;
+    };
     let Some(key) = game
-        .cities
-        .get(city)
-        .and_then(|city| game.players.get(city.owner))
+        .players
+        .get(state.owner)
         .and_then(|player| player.pantheon)
     else {
         return 0;
@@ -91,14 +93,13 @@ pub fn production_bonus(
         installed
     };
     // Pantheon production historically assigns Ancient to installed wonders without research prerequisites.
-    crate::modifier::city_item_production_percent(
-        rules,
-        game,
-        city,
-        production,
-        modifiers,
-        Some(Era::Ancient),
-    )
+    let facts = crate::modifier::CityModifierFacts::new(rules, game, city, state.owner);
+    modifiers
+        .iter()
+        .filter_map(|modifier| facts.percent(modifier, None, production, Some(Era::Ancient)))
+        .map(i64::from)
+        .sum::<i64>()
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 /// Territorial beliefs use the military unit's current plot, including an aircraft's
 /// base or patrol position. Defender of the Faith uses ordinary friendly territory.

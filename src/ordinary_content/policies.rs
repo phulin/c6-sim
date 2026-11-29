@@ -9,14 +9,17 @@ use crate::{
     culture::Class,
     modifier::{
         CityStateCount, CombatRecipientCondition, Condition, GreatPersonPointRecipient,
-        ItemProductionModifier, ItemProductionSelector, NationalYieldModifier, Operation,
-        PillageRewardChannel, RecipientCondition, RecipientKind, Rule, SpyOperationRecipient,
-        StrategicResourceSource, TilePurchaseCostRecipient, TourismPolicyModifier,
-        TourismPolicyScope, TradeRouteCondition, TradeRouteResourceSelector, UnitAcquisitionSource,
-        UpgradeCostChannel, UpgradeCostRecipient, Value,
-        recipient::{self, Adjustment, DistrictCondition, DistrictModifier},
+        ItemProductionSelector, NationalYieldModifier, Operation, PillageRewardChannel,
+        RecipientCondition, RecipientKind, Rule, SpyOperationRecipient, StrategicResourceSource,
+        TilePurchaseCostRecipient, TourismPolicyModifier, TourismPolicyScope, TradeRouteCondition,
+        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel,
+        UpgradeCostRecipient, Value,
+        recipient::{
+            self, Adjustment, CityModifier, DistrictCondition, DistrictModifier,
+            OrderProductionRate, ProductionOrderModifier, ProductionOrderSelector,
+        },
     },
-    production_rules::{UnitProductionModifier, UnitSelector},
+    production_rules::UnitSelector,
 };
 use CityCondition::*;
 use CombatRecipientCondition::*;
@@ -177,15 +180,6 @@ fn movement_modifier(condition: RecipientCondition, value: Value) -> PolicyEffec
     })
 }
 
-fn unit_production(selector: UnitSelector, percent: i32) -> PolicyEffect {
-    UnitProduction(UnitProductionModifier {
-        selector,
-        operation: Operation::AddPercent(Value::Production(percent)),
-        requires: None,
-        scale: None,
-    })
-}
-
 struct PolicyRule {
     key: PolicyKind,
     name: &'static str,
@@ -254,15 +248,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FeudalContract],
-            effects: vec![UnitProduction(UnitProductionModifier {
-                selector: UnitSelector::Classes {
-                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    through: Era::Classical,
-                },
-                operation: Operation::AddPercent(Value::Production(50)),
-                requires: None,
-                scale: None,
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::AutomatedWorkforce,
@@ -279,10 +265,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                ItemProduction(ItemProductionModifier {
-                    selector: ItemProductionSelector::Projects,
-                    operation: Operation::AddPercent(Value::Production(20)),
-                }),
                 city_modifier(CityCondition::All, vec![Add(Value::Amenities(-1))]),
                 city_modifier(CityCondition::All, vec![Add(Value::Loyalty(-5))]),
             ],
@@ -359,13 +341,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LightningWarfare],
-            effects: vec![unit_production(
-                UnitSelector::Classes {
-                    classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
-                    through: Era::Industrial,
-                },
-                50,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CivilPrestige,
@@ -505,7 +481,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Expropriation],
-            effects: vec![unit_production(UnitSelector::Key(UnitKind::Settler), 50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CommunicationsOffice,
@@ -573,13 +549,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::GothicArchitecture, PolicyKind::Skyscrapers],
-            effects: vec![ItemProduction(ItemProductionModifier {
-                selector: ItemProductionSelector::Wonders {
-                    from: Era::Ancient,
-                    through: Era::Classical,
-                },
-                operation: Operation::AddPercent(Value::Production(15)),
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Craftsmen,
@@ -636,14 +606,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                CulturePerSpecialtyDistrict(100),
-                ItemProduction(ItemProductionModifier {
-                    selector: ItemProductionSelector::NonSpecialtyDistricts,
-                    operation: Operation::AddPercent(Value::Production(25)),
-                }),
-                FaithEntertainmentPurchase,
-            ],
+            effects: vec![CulturePerSpecialtyDistrict(100), FaithEntertainmentPurchase],
         },
         PolicyRule {
             key: PolicyKind::CyberWarfare,
@@ -697,17 +660,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                HomeWarWearinessImmune,
-                unit_production(
-                    UnitSelector::ClassesBetween {
-                        classes: vec![UnitClass::Support],
-                        from: Era::Modern,
-                        through: Era::Information,
-                    },
-                    100,
-                ),
-            ],
+            effects: vec![HomeWarWearinessImmune],
         },
         PolicyRule {
             key: PolicyKind::DespoticPaternalism,
@@ -928,10 +881,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                unit_production(UnitSelector::Key(UnitKind::Settler), 50),
-                tile_purchase_discount(20),
-            ],
+            effects: vec![tile_purchase_discount(20)],
         },
         PolicyRule {
             key: PolicyKind::FeudalContract,
@@ -947,13 +897,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::GrandeArmee],
-            effects: vec![unit_production(
-                UnitSelector::Classes {
-                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    through: Era::Renaissance,
-                },
-                50,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FinestHour,
@@ -1196,19 +1140,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                movement_modifier(
-                    RecipientCondition::UnitInEnemyTerritory,
-                    Value::ActivationMovement(1),
-                ),
-                unit_production(
-                    UnitSelector::Classes {
-                        classes: vec![UnitClass::GiantDeathRobot],
-                        through: Era::Future,
-                    },
-                    50,
-                ),
-            ],
+            effects: vec![movement_modifier(
+                RecipientCondition::UnitInEnemyTerritory,
+                Value::ActivationMovement(1),
+            )],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryScience,
@@ -1266,13 +1201,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Skyscrapers],
-            effects: vec![ItemProduction(ItemProductionModifier {
-                selector: ItemProductionSelector::Wonders {
-                    from: Era::Ancient,
-                    through: Era::Renaissance,
-                },
-                operation: Operation::AddPercent(Value::Production(15)),
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovAutocracy,
@@ -1491,13 +1420,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MilitaryFirst],
-            effects: vec![unit_production(
-                UnitSelector::Classes {
-                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    through: Era::Industrial,
-                },
-                50,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GunboatDiplomacy,
@@ -1529,16 +1452,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                ItemProduction(ItemProductionModifier {
-                    selector: ItemProductionSelector::Wonders {
-                        from: Era::Industrial,
-                        through: Era::Future,
-                    },
-                    operation: Operation::AddPercent(Value::Production(10)),
-                }),
-                CampusAdjacencyProduction,
-            ],
+            effects: vec![CampusAdjacencyProduction],
         },
         PolicyRule {
             key: PolicyKind::HeritageTourism,
@@ -1570,7 +1484,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Serfdom],
-            effects: vec![unit_production(UnitSelector::Key(UnitKind::Builder), 30)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Inquisition,
@@ -1637,10 +1551,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(
-                ProductionSelector::SpaceProjectsWithInfrastructure,
-                15,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::InternationalSpaceAgency,
@@ -1675,12 +1586,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![unit_production(
-                UnitSelector::Naval {
-                    through: Era::Future,
-                },
-                100,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Invention,
@@ -1814,13 +1720,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![unit_production(
-                UnitSelector::Classes {
-                    classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
-                    through: Era::Future,
-                },
-                50,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Limes,
@@ -1836,10 +1736,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LightningWarfare],
-            effects: vec![ItemProduction(ItemProductionModifier {
-                selector: ItemProductionSelector::DefensiveBuildings,
-                operation: Operation::AddPercent(Value::Production(100)),
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Limitanei,
@@ -1906,13 +1803,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                unit_production(UnitSelector::Key(UnitKind::Spy), 50),
-                SpyOperationModifier(crate::modifier::SpyOperationModifier {
+            effects: vec![SpyOperationModifier(
+                crate::modifier::SpyOperationModifier {
                     recipient: SpyOperationRecipient::MissionDuration,
                     operation: AddPercent(Value::SpyMissionDuration(-25)),
-                }),
-            ],
+                },
+            )],
         },
         PolicyRule {
             key: PolicyKind::MandalaState,
@@ -1950,13 +1846,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Chivalry, PolicyKind::LightningWarfare],
-            effects: vec![unit_production(
-                UnitSelector::Classes {
-                    classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
-                    through: Era::Classical,
-                },
-                50,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MaritimeIndustries,
@@ -1972,12 +1862,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::PressGangs, PolicyKind::InternationalWaters],
-            effects: vec![unit_production(
-                UnitSelector::Naval {
-                    through: Era::Classical,
-                },
-                100,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MarketEconomy,
@@ -2100,13 +1985,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![unit_production(
-                UnitSelector::Classes {
-                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    through: Era::Future,
-                },
-                50,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MilitaryIndustrialComplex,
@@ -2496,12 +2375,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::InternationalWaters],
-            effects: vec![unit_production(
-                UnitSelector::Naval {
-                    through: Era::Industrial,
-                },
-                100,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ProfessionalArmy,
@@ -2569,10 +2443,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                unit_production(UnitSelector::Key(UnitKind::Builder), 30),
-                new_builder_charges(2),
-            ],
+            effects: vec![new_builder_charges(2)],
         },
         PolicyRule {
             key: PolicyKind::Raid,
@@ -2778,13 +2649,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                ItemProduction(ItemProductionModifier {
-                    selector: ItemProductionSelector::NuclearProjects,
-                    operation: Operation::AddPercent(Value::Production(50)),
-                }),
-                NoInfluence,
-            ],
+            effects: vec![NoInfluence],
         },
         PolicyRule {
             key: PolicyKind::Sakdina,
@@ -2918,22 +2783,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                ItemProduction(ItemProductionModifier {
-                    selector: ItemProductionSelector::Districts(vec![
-                        DistrictKind::Spaceport,
-                        DistrictKind::Aerodrome,
-                    ]),
-                    operation: Operation::AddPercent(Value::Production(30)),
-                }),
-                city_modifier(
-                    District(DistrictKind::Spaceport),
-                    vec![
-                        AddPercent(Value::Production(15)),
-                        AddPercent(Value::Science(15)),
-                    ],
-                ),
-            ],
+            effects: vec![city_modifier(
+                District(DistrictKind::Spaceport),
+                vec![
+                    AddPercent(Value::Production(15)),
+                    AddPercent(Value::Science(15)),
+                ],
+            )],
         },
         PolicyRule {
             key: PolicyKind::Skyscrapers,
@@ -2949,13 +2805,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ItemProduction(ItemProductionModifier {
-                selector: ItemProductionSelector::Wonders {
-                    from: Era::Ancient,
-                    through: Era::Future,
-                },
-                operation: Operation::AddPercent(Value::Production(15)),
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SoftTargets,
@@ -3031,7 +2881,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![unit_production(UnitSelector::AircraftAndCarriers, 50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Strategos,
@@ -3141,13 +2991,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                Experience {
-                    class: None,
-                    percent: 50,
-                },
-                unit_production(UnitSelector::CombatStrength, 15),
-            ],
+            effects: vec![Experience {
+                class: None,
+                percent: 50,
+            }],
         },
         PolicyRule {
             key: PolicyKind::TotalWar,
@@ -3280,13 +3127,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ItemProduction(ItemProductionModifier {
-                selector: ItemProductionSelector::DistrictsAndBuildings(vec![
-                    DistrictKind::Encampment,
-                    DistrictKind::Harbor,
-                ]),
-                operation: Operation::AddPercent(Value::Production(30)),
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::WarsOfReligion,
@@ -3464,13 +3305,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         dramatic_age_only: false,
         obsolete_by: &[],
         effects: vec![
-            unit_production(
-                UnitSelector::Classes {
-                    classes: vec![UnitClass::NavalRaider],
-                    through: Era::Future,
-                },
-                100,
-            ),
             movement_modifier(
                 RecipientCondition::UnitClass(UnitClass::NavalRaider),
                 Value::Movement(2),
@@ -3484,6 +3318,172 @@ fn build_policy_rules() -> Vec<PolicyRule> {
     });
     rules
 }
+fn stock_production_modifier(key: PolicyKind) -> Option<recipient::Modifier> {
+    let order = |selector, percent| ProductionOrderModifier {
+        conditions: Vec::new(),
+        selector,
+        rate: OrderProductionRate(percent),
+    };
+    let units = |selector, percent| order(ProductionOrderSelector::Units(selector), percent);
+    let items = |selector, percent| order(ProductionOrderSelector::Items(selector), percent);
+    let modifier = match key {
+        PolicyKind::Agoge => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                through: Era::Classical,
+            },
+            50,
+        ),
+        PolicyKind::AutomatedWorkforce => items(ItemProductionSelector::Projects, 20),
+        PolicyKind::Chivalry => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
+                through: Era::Industrial,
+            },
+            50,
+        ),
+        PolicyKind::Colonization => units(UnitSelector::Key(UnitKind::Settler), 50),
+        PolicyKind::Corvee => items(
+            ItemProductionSelector::Wonders {
+                from: Era::Ancient,
+                through: Era::Classical,
+            },
+            15,
+        ),
+        PolicyKind::CultureIndustry => items(ItemProductionSelector::NonSpecialtyDistricts, 25),
+        PolicyKind::DefenseOfMotherland => units(
+            UnitSelector::ClassesBetween {
+                classes: vec![UnitClass::Support],
+                from: Era::Modern,
+                through: Era::Information,
+            },
+            100,
+        ),
+        PolicyKind::Expropriation => units(UnitSelector::Key(UnitKind::Settler), 50),
+        PolicyKind::FeudalContract => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                through: Era::Renaissance,
+            },
+            50,
+        ),
+        PolicyKind::FutureVictoryDomination => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::GiantDeathRobot],
+                through: Era::Future,
+            },
+            50,
+        ),
+        PolicyKind::GothicArchitecture => items(
+            ItemProductionSelector::Wonders {
+                from: Era::Ancient,
+                through: Era::Renaissance,
+            },
+            15,
+        ),
+        PolicyKind::GrandeArmee => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                through: Era::Industrial,
+            },
+            50,
+        ),
+        PolicyKind::HeartbeatOfSteam => items(
+            ItemProductionSelector::Wonders {
+                from: Era::Industrial,
+                through: Era::Future,
+            },
+            10,
+        ),
+        PolicyKind::Ilkum => units(UnitSelector::Key(UnitKind::Builder), 30),
+        PolicyKind::IntegratedSpaceCell => ProductionOrderModifier {
+            conditions: vec![recipient::CityCondition::City(BuildingEither(
+                BuildingKind::MilitaryAcademy,
+                BuildingKind::Seaport,
+            ))],
+            selector: ProductionOrderSelector::Items(ItemProductionSelector::SpaceProjects),
+            rate: OrderProductionRate(15),
+        },
+        PolicyKind::InternationalWaters => units(
+            UnitSelector::Naval {
+                through: Era::Future,
+            },
+            100,
+        ),
+        PolicyKind::LightningWarfare => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
+                through: Era::Future,
+            },
+            50,
+        ),
+        PolicyKind::Limes => items(ItemProductionSelector::DefensiveBuildings, 100),
+        PolicyKind::Machiavellianism => units(UnitSelector::Key(UnitKind::Spy), 50),
+        PolicyKind::Maneuver => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
+                through: Era::Classical,
+            },
+            50,
+        ),
+        PolicyKind::MaritimeIndustries => units(
+            UnitSelector::Naval {
+                through: Era::Classical,
+            },
+            100,
+        ),
+        PolicyKind::MilitaryFirst => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                through: Era::Future,
+            },
+            50,
+        ),
+        PolicyKind::PressGangs => units(
+            UnitSelector::Naval {
+                through: Era::Industrial,
+            },
+            100,
+        ),
+        PolicyKind::PublicWorks => units(UnitSelector::Key(UnitKind::Builder), 30),
+        PolicyKind::RogueState => items(ItemProductionSelector::NuclearProjects, 50),
+        PolicyKind::SkyAndStars => items(
+            ItemProductionSelector::Districts(vec![
+                DistrictKind::Spaceport,
+                DistrictKind::Aerodrome,
+            ]),
+            30,
+        ),
+        PolicyKind::Skyscrapers => items(
+            ItemProductionSelector::Wonders {
+                from: Era::Ancient,
+                through: Era::Future,
+            },
+            15,
+        ),
+        PolicyKind::StrategicAirForce => units(UnitSelector::AircraftAndCarriers, 50),
+        PolicyKind::ToArms => units(UnitSelector::CombatStrength, 15),
+        PolicyKind::Veterancy => items(
+            ItemProductionSelector::DistrictsAndBuildings(vec![
+                DistrictKind::Encampment,
+                DistrictKind::Harbor,
+            ]),
+            30,
+        ),
+        PolicyKind::LettersOfMarque => units(
+            UnitSelector::Classes {
+                classes: vec![UnitClass::NavalRaider],
+                through: Era::Future,
+            },
+            100,
+        ),
+        _ => return None,
+    };
+    Some(recipient::Modifier::City(
+        CityModifier::ProductionOrderPercent(modifier),
+    ))
+}
+
 fn stock_adjacency_modifiers(key: PolicyKind) -> impl Iterator<Item = recipient::Modifier> {
     use DistrictFamily::*;
     let families: &[DistrictFamily] = match key {
@@ -3509,7 +3509,10 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, YieldChannel};
     use recipient::{BuildingModifier, Modifier, PlayerModifier, UnitCondition, UnitModifier};
 
-    let mut modifiers: Vec<_> = stock_adjacency_modifiers(key).collect();
+    let mut modifiers: Vec<_> = stock_production_modifier(key)
+        .into_iter()
+        .chain(stock_adjacency_modifiers(key))
+        .collect();
     let building_yield = match key {
         PolicyKind::FreeMarket => Some((DistrictFamily::CommercialHub, YieldChannel::Gold)),
         PolicyKind::GrandOpera => Some((DistrictFamily::TheaterSquare, YieldChannel::Culture)),

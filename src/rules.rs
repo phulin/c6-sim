@@ -1,8 +1,8 @@
 use crate::{
     model::{Era, Feature, Plot, Terrain},
     modifier::{
-        CityItemProductionModifier, DistrictAdjacencyYieldModifier, FounderYieldModifier, Modifier,
-        Rule,
+        DistrictAdjacencyYieldModifier, FounderYieldModifier, Modifier, Rule,
+        recipient::ProductionOrderModifier,
     },
     research::{
         ResearchKey,
@@ -1002,6 +1002,9 @@ pub struct WonderDef {
     pub grants: Vec<crate::ordinary_content::WonderGrant>,
     #[serde(default)]
     pub modifier_rules: Vec<crate::modifier::Rule>,
+    /// Production rates granted by this installed wonder to cities of its current owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub production_modifiers: Vec<ProductionOrderModifier>,
     /// Legacy flat yields for a custom wonder's own city.
     pub yields: Yields,
     pub housing: i32,
@@ -1097,7 +1100,7 @@ pub struct BeliefDef {
     /// Order-scoped Production percentages for a catalog Pantheon.
     /// An empty list retains the stock order rules for older definitions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub item_production_modifiers: Vec<CityItemProductionModifier>,
+    pub item_production_modifiers: Vec<ProductionOrderModifier>,
     /// Catalog Pantheon yields from adjacent plots, before adjacency multipliers.
     /// An empty list uses any stock adjacency effect for this Pantheon.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

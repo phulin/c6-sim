@@ -5,9 +5,9 @@
 
 use super::{
     AdjacentPlotCondition, BuildingYieldCondition, CombatRecipientCondition,
-    DistrictAdjacencyYieldCopy, FounderYieldScope, ItemProductionSelector, LandTraining, Operation,
+    DistrictAdjacencyYieldCopy, FounderYieldScope, ItemProductionSelector, LandTraining,
     StrategicResourceSource, TradeRouteCondition, TradeRouteEndpoint, TradeRouteResourceSelector,
-    UnitAcquisitionSource, UpgradeCostChannel, Value, YieldChannel,
+    UnitAcquisitionSource, UpgradeCostChannel, YieldChannel,
 };
 use crate::{
     culture::Class,
@@ -35,6 +35,15 @@ pub enum Modifier {
     Unit(UnitModifier),
     Plot(PlotModifier),
     TradeRoute(TradeRouteModifier),
+}
+
+impl Modifier {
+    pub(crate) fn production_order(&self) -> Option<&ProductionOrderModifier> {
+        match self {
+            Self::City(CityModifier::ProductionOrderPercent(modifier)) => Some(modifier),
+            _ => None,
+        }
+    }
 }
 
 /// One typed effect, applied once when every listed condition matches.
@@ -155,6 +164,33 @@ pub enum CityCondition {
     OperatingDistrictOnRiver(DistrictKind),
     PlacedSpecialtyDistrictsAtLeast(u32),
     LoyaltyAtLeast(i32),
+    NoCompletedSpecialtyDistrict,
+    Terrain(Terrain),
+    ForeignContinentFromOriginalCapital,
+    TerritoryTerrain {
+        terrain: Terrain,
+        radius: u32,
+        minimum: u32,
+    },
+}
+
+impl CityCondition {
+    pub(crate) fn is_valid(self, rules: &Ruleset, has_source_city: bool) -> bool {
+        match self {
+            Self::City(fact) => {
+                crate::ordinary_content::city_condition_references_valid(rules, &fact)
+            }
+            Self::Owner(PlayerCondition::SuzeraintiesAtLeast { minimum, .. })
+            | Self::TerritoryTerrain { minimum, .. } => minimum > 0,
+            Self::Owner(condition) => condition.references_valid(rules),
+            Self::OperatingDistrictOnRiver(kind) => rules.districts.contains_key(kind),
+            Self::LoyaltyAtLeast(minimum) => (0..=100).contains(&minimum),
+            Self::SameCity | Self::SourceCityPowered | Self::WithinSourceRadius(_) => {
+                has_source_city
+            }
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,27 +247,32 @@ pub enum CityModifier {
     /// Positive defense reduces the foreign Spy's effective rank.
     ForeignSpyDefense(Adjustment<CityCondition, i32>),
     /// Applies after city Production is calculated, to the matched order's progress only.
-    ProductionOrderPercent {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        conditions: Vec<CityCondition>,
-        selector: ProductionOrderSelector,
-        rate: OrderProductionRate,
-    },
+    ProductionOrderPercent(ProductionOrderModifier),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductionOrderModifier {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<CityCondition>,
+    pub selector: ProductionOrderSelector,
+    pub rate: OrderProductionRate,
+}
+
+impl ProductionOrderModifier {
+    pub(crate) fn is_valid(&self, rules: &Ruleset, has_source_city: bool) -> bool {
+        self.selector.is_valid(rules)
+            && self
+                .conditions
+                .iter()
+                .all(|condition| condition.is_valid(rules, has_source_city))
+    }
 }
 
 /// Percentage points applied to production work on an order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OrderProductionRate(pub i32);
-
-impl OrderProductionRate {
-    pub(crate) fn from_operation(operation: Operation) -> Option<Self> {
-        match operation {
-            Operation::AddPercent(Value::Production(percent)) => Some(Self(percent)),
-            _ => None,
-        }
-    }
-}
 
 /// Selects from a city's production orders. The caller resolves any repair or conversion context.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,14 +284,37 @@ pub enum ProductionOrderSelector {
 }
 
 impl ProductionOrderSelector {
+    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
+        match self {
+            Self::Units(selector) => selector.is_valid(rules),
+            Self::Items(selector) => selector.is_valid(rules),
+            Self::Infrastructure => true,
+        }
+    }
+
     pub fn matches(&self, rules: &Ruleset, order: &Production) -> bool {
+        self.matches_with_wonder_era_default(rules, order, None)
+    }
+
+    pub(crate) fn matches_unit(&self, key: UnitKind, definition: &crate::rules::UnitDef) -> bool {
+        matches!(self, Self::Units(selector) if selector.matches(key, definition))
+    }
+
+    pub(crate) fn matches_with_wonder_era_default(
+        &self,
+        rules: &Ruleset,
+        order: &Production,
+        prerequisite_free_wonder_era: Option<crate::model::Era>,
+    ) -> bool {
         match (self, order) {
             (Self::Units(selector), Production::Unit(order)) => rules
                 .units
                 .get(order.kind)
                 .is_some_and(|definition| selector.matches(order.kind, definition)),
             (Self::Units(_), _) => false,
-            (Self::Items(selector), _) => selector.matches(rules, order),
+            (Self::Items(selector), _) => {
+                selector.matches_with_wonder_era_default(rules, order, prerequisite_free_wonder_era)
+            }
             (Self::Infrastructure, _) => matches!(
                 order,
                 Production::Building(_) | Production::District { .. } | Production::Wonder { .. }
@@ -487,13 +551,15 @@ mod tests {
     #[test]
     fn representations_keep_order_production_separate_from_city_and_building_yields() {
         let declarations = [
-            Modifier::City(CityModifier::ProductionOrderPercent {
-                conditions: vec![CityCondition::City(CityFact::Capital)],
-                selector: ProductionOrderSelector::Items(ItemProductionSelector::Buildings(vec![
-                    BuildingKind::Library,
-                ])),
-                rate: OrderProductionRate(30),
-            }),
+            Modifier::City(CityModifier::ProductionOrderPercent(
+                ProductionOrderModifier {
+                    conditions: vec![CityCondition::City(CityFact::Capital)],
+                    selector: ProductionOrderSelector::Items(ItemProductionSelector::Buildings(
+                        vec![BuildingKind::Library],
+                    )),
+                    rate: OrderProductionRate(30),
+                },
+            )),
             Modifier::City(CityModifier::YieldPercent(Adjustment {
                 conditions: vec![],
                 value: Yields {
@@ -530,20 +596,6 @@ mod tests {
             }}}),
         ] {
             assert!(serde_json::from_value::<Modifier>(json).is_err());
-        }
-    }
-
-    #[test]
-    fn production_rate_decoder_rejects_flat_yields_and_other_percentages() {
-        assert_eq!(
-            OrderProductionRate::from_operation(Operation::AddPercent(Value::Production(-50))),
-            Some(OrderProductionRate(-50)),
-        );
-        for operation in [
-            Operation::Add(Value::Production(30)),
-            Operation::AddPercent(Value::Science(30)),
-        ] {
-            assert_eq!(OrderProductionRate::from_operation(operation), None);
         }
     }
 }

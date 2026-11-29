@@ -4,14 +4,12 @@
 //! The adapter resolves world facts.
 use crate::model::{CivilizationKind, GovernmentKind, LeaderKind, UnitKind};
 use crate::{
-    diplomacy::CityStateCategory,
     ids::PlotId,
     model::{City, DistrictKind, Era, Key, Player, ResourceKind, WonderKind},
     modifier::{
-        Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target,
-        recipient::OrderProductionRate,
+        Condition, Context, Effect, Modifier, Target,
+        recipient::{CityCondition, ProductionOrderModifier},
     },
-    ordinary_content::{PolicyEffect, ProductionSelector},
     production::{government_factor_q8, mul_q8, percent_q8},
     rules::{Domain, FormationClass, Ruleset, UnitClass, UnitDef},
 };
@@ -73,7 +71,7 @@ pub enum UnitSelector {
     Any(Vec<UnitSelector>),
 }
 impl UnitSelector {
-    fn is_valid(&self, rules: &Ruleset) -> bool {
+    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
         match self {
             Self::Key(key) => rules.units.contains_key(*key),
             Self::Classes { classes, .. } => !classes.is_empty(),
@@ -144,35 +142,12 @@ pub enum ProductionFactKind {
     PersistentNavalRaiderProductionGrant,
     MilitaristicSuzerains,
     MultipleMilitaristicSuzerains,
-    LiveSuzerainties(CityStateCategory),
     FewerThanTenCombatUnits,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ProductionFact {
     pub kind: ProductionFactKind,
     pub value: i32,
-}
-/// A definition-owned modifier on an eligible unit order's production rate.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UnitProductionModifier {
-    pub selector: UnitSelector,
-    pub operation: Operation,
-    /// An optional fact that must be positive.
-    #[serde(default)]
-    pub requires: Option<ProductionFactKind>,
-    /// An optional fact that multiplies the declared percentage.
-    #[serde(default)]
-    pub scale: Option<ProductionFactKind>,
-}
-impl UnitProductionModifier {
-    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
-        self.percent().is_some() && self.selector.is_valid(rules)
-    }
-
-    fn percent(&self) -> Option<i32> {
-        OrderProductionRate::from_operation(self.operation).map(|rate| rate.0)
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitProductionRule {
@@ -206,6 +181,8 @@ pub struct ProductionContext<'a> {
     pub facts: &'a [ProductionFact],
     pub modifiers: &'a [&'a Modifier],
     pub modifier_context: Context<'a>,
+    /// Resolve city conditions against the recipient and, when present, the source wonder.
+    pub order_conditions: &'a dyn Fn(&[CityCondition], Option<WonderKind>) -> bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProductionContribution {
@@ -318,22 +295,14 @@ impl ProductionContext<'_> {
             .saturating_mul(scale.map_or(1, fact))
     }
 
-    fn modifier_percent(
-        &self,
-        modifier: &UnitProductionModifier,
-        quantity: i32,
-        fact: &impl Fn(ProductionFactKind) -> i32,
-    ) -> i32 {
-        modifier.percent().map_or(0, |percent| {
-            self.declared_percent(
-                &modifier.selector,
-                modifier.requires,
-                modifier.scale,
-                quantity,
-                percent,
-                fact,
-            )
-        })
+    fn order_percent(&self, modifier: &ProductionOrderModifier, source: Option<WonderKind>) -> i32 {
+        if modifier.selector.matches_unit(self.unit_key, self.unit)
+            && (self.order_conditions)(&modifier.conditions, source)
+        {
+            modifier.rate.0
+        } else {
+            0
+        }
     }
 
     fn quantity(&self, rule: &UnitProductionRule) -> i32 {
@@ -361,21 +330,6 @@ impl ProductionContext<'_> {
                 .map(|a| a.quantity)
                 .sum(),
         }
-    }
-}
-fn policy_selector_matches(selector: &ProductionSelector, key: UnitKind, unit: &UnitDef) -> bool {
-    use ProductionSelector::*;
-    match selector {
-        Unit(kind) => key == *kind,
-        Classes(classes, through) => UnitSelector::classes_match(unit, classes, ..=*through),
-        ClassesBetween(classes, from, through) => {
-            UnitSelector::classes_match(unit, classes, *from..=*through)
-        }
-        Military => UnitSelector::CombatStrength.matches(key, unit),
-        Naval(through) => UnitSelector::Naval { through: *through }.matches(key, unit),
-        AircraftAndCarriers => UnitSelector::AircraftAndCarriers.matches(key, unit),
-        AllUnitsExceptRockBands => key != UnitKind::RockBand,
-        _ => false,
     }
 }
 /// All eligible percentages stack additively. Multiply once, truncate toward zero
@@ -413,18 +367,11 @@ fn total_percent(
     }
     for &key in context.eligible_policies {
         if let Some(policy) = context.rules.policies.get(key) {
-            for (index, effect) in policy.effects.iter().enumerate() {
-                let percent = match effect {
-                    PolicyEffect::Production(selector, percent)
-                        if policy_selector_matches(selector, context.unit_key, context.unit) =>
-                    {
-                        *percent
-                    }
-                    PolicyEffect::UnitProduction(modifier) => {
-                        context.modifier_percent(modifier, 1, &fact)
-                    }
-                    _ => continue,
+            for (index, modifier) in policy.modifiers.iter().enumerate() {
+                let Some(modifier) = modifier.production_order() else {
+                    continue;
                 };
+                let percent = context.order_percent(modifier, None);
                 if percent != 0 {
                     total.add(percent, || {
                         (
@@ -443,55 +390,14 @@ fn total_percent(
         let Some(wonder) = context.rules.wonders.get(*key) else {
             continue;
         };
-        for (index, effect) in wonder.effects.iter().enumerate() {
-            use crate::ordinary_content::WonderEffect;
-            let percent = match effect {
-                WonderEffect::UnitProductionModifier(modifier) => {
-                    context.modifier_percent(modifier, activated.quantity, &fact)
-                }
-                WonderEffect::UnitProduction { class, percent }
-                    if UnitSelector::classes_match(
-                        context.unit,
-                        std::slice::from_ref(class),
-                        ..,
-                    ) =>
-                {
-                    percent.saturating_mul(activated.quantity)
-                }
-                WonderEffect::SuzerainYieldPercent(percent) if *percent != 0 => {
-                    let local = activated.city_plot == context.city.plot
-                        && fact(ProductionFactKind::MilitaristicSuzerains) > 0;
-                    let empire = fact(ProductionFactKind::MultipleMilitaristicSuzerains) > 0;
-                    percent
-                        .saturating_mul(i32::from(local) + i32::from(empire))
-                        .saturating_mul(activated.quantity)
-                }
-                _ => continue,
-            };
-            if percent != 0 {
-                let describe = || (format!("wonder:{key}:{index}"), activated.source.clone());
-                if *key == WonderKind::KilwaKisiwani
-                    && matches!(effect, WonderEffect::SuzerainYieldPercent(_))
-                {
-                    total.describe(percent, describe);
-                } else {
-                    total.add(percent, describe);
-                }
-            }
-        }
-        for (index, rule) in wonder.modifier_rules.iter().enumerate() {
-            let percent = rule.sum_owner_scoped_percents(
-                rule.item_production_percents(ItemProductionTarget::Units),
-                activated.city_plot == context.city.plot,
-                |category| fact(ProductionFactKind::LiveSuzerainties(category)).max(0) as u32,
-            );
-            let percent = percent
-                .saturating_mul(i64::from(activated.quantity))
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        for (index, modifier) in wonder.production_modifiers.iter().enumerate() {
+            let percent = context
+                .order_percent(modifier, Some(*key))
+                .saturating_mul(activated.quantity);
             if percent != 0 {
                 let describe = || {
                     (
-                        format!("wonder:{key}:modifier:{index}"),
+                        format!("wonder:{key}:production:{index}"),
                         activated.source.clone(),
                     )
                 };

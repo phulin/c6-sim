@@ -5,6 +5,11 @@ use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::ResourceKind;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::modifier::ItemProductionSelector;
+use c6_sim::modifier::recipient::{
+    CityModifier::ProductionOrderPercent, Modifier as RecipientModifier, OrderProductionRate,
+    ProductionOrderModifier, ProductionOrderSelector,
+};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -307,10 +312,13 @@ fn projects_add_with_existing_bonuses_and_never_boost_other_orders() {
     rules.policies.insert(
         PolicyKind::IntegratedSpaceCell,
         c6_sim::rules::PolicyDef {
-            effects: vec![ordinary_content::PolicyEffect::Production(
-                ordinary_content::ProductionSelector::Projects,
-                25,
-            )],
+            modifiers: vec![RecipientModifier::City(ProductionOrderPercent(
+                ProductionOrderModifier {
+                    conditions: Vec::new(),
+                    selector: ProductionOrderSelector::Items(ItemProductionSelector::Projects),
+                    rate: OrderProductionRate(25),
+                },
+            ))],
             ..Default::default()
         },
     );

@@ -1,11 +1,11 @@
 //! Domain integration checks for the approximate simulator, not native parity.
-use c6_sim::model::UnitKind;
 use super::owner_activation::next_activation;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::ProjectKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::{DistrictKind, WonderKind};
 use c6_sim::religion::BeliefId;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
@@ -17,14 +17,16 @@ use c6_sim::{
         WonderLayout,
     },
     modifier::{
-        Condition, Context, Effect, ItemProductionModifier, ItemProductionSelector, Modifier,
-        Operation, Target, Value,
+        Condition, Context, Effect, ItemProductionSelector, Modifier, Target,
+        recipient::{
+            self, CityModifier, OrderProductionRate, ProductionOrderModifier,
+            ProductionOrderSelector,
+        },
     },
-    ordinary_content::{self, PolicyEffect, ProductionSelector, WonderEffect},
+    ordinary_content::{self, WonderEffect},
     production_rules::{
         self, ActivatedSource, ProductionContext, ProductionFact, ProductionFactKind as Fact,
-        ProductionRuleSource as Source, ProductionScope, UnitProductionModifier,
-        UnitProductionRule, UnitSelector,
+        ProductionRuleSource as Source, ProductionScope, UnitProductionRule, UnitSelector,
         adapter::{
             unit_order_production_breakdown, unit_order_production_rate, unit_production_rate,
         },
@@ -101,27 +103,36 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
     (rules, sim.game, city)
 }
 
+fn unit_policy_modifier(selector: UnitSelector, rate: i32) -> recipient::Modifier {
+    recipient::Modifier::City(CityModifier::ProductionOrderPercent(
+        ProductionOrderModifier {
+            conditions: Vec::new(),
+            selector: ProductionOrderSelector::Units(selector),
+            rate: OrderProductionRate(rate),
+        },
+    ))
+}
+
 #[test]
 fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     let rules = Ruleset {
         policies: [(
             PolicyKind::Survey,
             PolicyDef {
-                effects: vec![PolicyEffect::UnitProduction(UnitProductionModifier {
-                    selector: UnitSelector::CombatStrength,
-                    operation: Operation::AddPercent(Value::Production(5)),
-                    requires: Some(Fact::TrainingFormation),
-                    scale: Some(Fact::PersistentMilitaryProductionGrant),
-                })],
+                modifiers: vec![unit_policy_modifier(UnitSelector::CombatStrength, 25)],
                 ..Default::default()
             },
         )]
         .into(),
-        unit_production_rules: vec![declaration(
-            "civilization",
-            Source::Civilization(CivilizationKind::Rome),
-            25,
-        )],
+        unit_production_rules: vec![UnitProductionRule {
+            requires: Some(Fact::TrainingFormation),
+            scale: Some(Fact::PersistentMilitaryProductionGrant),
+            ..declaration(
+                "civilization",
+                Source::Civilization(CivilizationKind::Rome),
+                5,
+            )
+        }],
         ..Default::default()
     };
     let player = Player {
@@ -147,6 +158,7 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         facts: &[],
         modifiers: &[],
         modifier_context: Context::default(),
+        order_conditions: &|conditions, _| conditions.is_empty(),
     };
     let scale = ProductionFact {
         kind: Fact::PersistentMilitaryProductionGrant,
@@ -256,7 +268,7 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
             ),
             ("policy:agoge:0", Source::Policy(PolicyKind::Agoge), 50),
             (
-                "wonder:statue_of_zeus:0",
+                "wonder:statue_of_zeus:production:0",
                 Source::Wonder(WonderKind::StatueOfZeus),
                 50
             ),
@@ -311,6 +323,7 @@ fn selectors_respect_class_era_and_city_source_scope() {
         facts: &[],
         modifiers: &[],
         modifier_context: Context::default(),
+        order_conditions: &|conditions, _| conditions.is_empty(),
     };
     assert_eq!(production_rules::evaluate(&context, 100).amount, 100);
     let local = [ActivatedSource {
@@ -344,8 +357,8 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
         key,
         PolicyDef {
             name: "Custom Colonization".into(),
-            effects: vec![PolicyEffect::Production(
-                ProductionSelector::Unit(UnitKind::Warrior),
+            modifiers: vec![unit_policy_modifier(
+                UnitSelector::Key(UnitKind::Warrior),
                 33,
             )],
             ..Default::default()
@@ -387,8 +400,8 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
         c6_sim::production::progress(&replay.game, city) - before,
         q8_amount(base, &[33])
     );
-    restored.policies.get_mut(key).unwrap().effects = vec![PolicyEffect::Production(
-        ProductionSelector::Unit(UnitKind::Warrior),
+    restored.policies.get_mut(key).unwrap().modifiers = vec![unit_policy_modifier(
+        UnitSelector::Key(UnitKind::Warrior),
         75,
     )];
     assert_eq!(
@@ -406,8 +419,8 @@ fn owner_activation_accrues_using_installed_policy_effects() {
     rules.policies.insert(
         key,
         PolicyDef {
-            effects: vec![PolicyEffect::Production(
-                ProductionSelector::Unit(UnitKind::Warrior),
+            modifiers: vec![unit_policy_modifier(
+                UnitSelector::Key(UnitKind::Warrior),
                 75,
             )],
             ..Default::default()
@@ -508,21 +521,25 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
         .unwrap()
         .military_slots = 0;
     assert_eq!(query::production_yield(&blocked, &game, city, 103), 103);
-    let [PolicyEffect::UnitProduction(modifier)] = restored
+    let [recipient::Modifier::City(CityModifier::ProductionOrderPercent(modifier))] = restored
         .policies
         .get_mut(PolicyKind::Agoge)
         .unwrap()
-        .effects
+        .modifiers
         .as_mut_slice()
     else {
-        panic!("Agoge must declare exactly one unit production operation");
+        panic!("Agoge must declare exactly one unit production modifier");
     };
-    assert_eq!(
-        modifier.operation,
-        Operation::AddPercent(Value::Production(50))
-    );
-    modifier.operation = Operation::AddPercent(Value::Production(75));
+    assert_eq!(modifier.rate, OrderProductionRate(50));
+    modifier.rate = OrderProductionRate(75);
+    let current_population = game.cities.get(city).unwrap().population;
+    modifier.conditions = vec![recipient::CityCondition::City(
+        ordinary_content::CityCondition::PopulationAtMost(current_population),
+    )];
     assert_eq!(query::production_yield(&restored, &game, city, 103), 180);
+    game.cities.get_mut(city).unwrap().population += 1;
+    assert_eq!(query::production_yield(&restored, &game, city, 103), 103);
+    game.cities.get_mut(city).unwrap().population = current_population;
 
     let mut sim = Simulator::new(Arc::new(restored), game).unwrap();
     let before = c6_sim::production::progress(&sim.game, city);
@@ -657,17 +674,17 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         CityStateIdentity::Valletta,
         CityStateCategory::Militaristic,
     );
-    let mut legacy_rules = rules.clone();
-    let legacy = legacy_rules
+    check_rates(&rules, &mut game, host, 130, 115);
+    check_rates(&rules, &mut game, other_city, 115, 100);
+
+    let mut custom_rules = rules.clone();
+    let custom_wonder = custom_rules
         .wonders
         .get_mut(WonderKind::KilwaKisiwani)
         .unwrap();
-    legacy.modifier_rules.clear();
-    legacy.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
-    for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 130, 115);
-        check_rates(definition, &mut game, other_city, 115, 100);
-    }
+    custom_wonder.production_modifiers.clear();
+    custom_wonder.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
+    check_rates(&custom_rules, &mut game, host, 100, 100);
     let rate = production_rules::adapter::unit_production_breakdown(
         &rules,
         &game,
@@ -678,8 +695,8 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     .unwrap();
     assert_eq!(
         rate.contributions,
-        [10, 11].map(|index| production_rules::ProductionContribution {
-            rule: format!("wonder:kilwa_kisiwani:modifier:{index}"),
+        [2, 3].map(|index| production_rules::ProductionContribution {
+            rule: format!("wonder:kilwa_kisiwani:production:{index}"),
             source: Source::Wonder(WonderKind::KilwaKisiwani),
             percent: 15,
         })
@@ -687,29 +704,28 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
 
     let rival_envoys = &mut game.players.get_mut(rival).unwrap().envoys;
     rival_envoys.insert(valletta, 3);
-    for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 115, 115);
-        check_rates(definition, &mut game, other_city, 100, 100);
-    }
+    check_rates(&rules, &mut game, host, 115, 115);
+    check_rates(&rules, &mut game, other_city, 100, 100);
     game.players.get_mut(rival).unwrap().envoys.insert(kabul, 4);
-    for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 100, 115);
-    }
+    check_rates(&rules, &mut game, host, 100, 115);
 
     add_suzerainty(
         &mut game,
         CityStateIdentity::Cardiff,
         CityStateCategory::Industrial,
     );
-    for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 100, 130);
-        check_rates(definition, &mut game, other_city, 100, 115);
-    }
+    check_rates(&rules, &mut game, host, 100, 130);
+    check_rates(&rules, &mut game, other_city, 100, 115);
 
+    game.world
+        .pillaged_wonders
+        .insert(WonderKind::KilwaKisiwani);
+    check_rates(&rules, &mut game, host, 100, 100);
+    game.world
+        .pillaged_wonders
+        .remove(&WonderKind::KilwaKisiwani);
     game.cities.get_mut(host).unwrap().owner = rival;
-    for definition in [&rules, &legacy_rules] {
-        check_rates(definition, &mut game, host, 115, 100);
-    }
+    check_rates(&rules, &mut game, host, 115, 100);
 }
 
 fn wonder_order(kind: WonderKind, plot: PlotId) -> Production {
@@ -777,22 +793,20 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
 #[test]
 fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     use c6_sim::{
-        modifier::{CityItemProductionModifier, RecipientCondition},
-        ordinary_content::CityCondition,
-        religion,
-        systems::SystemCommand,
+        modifier::recipient::CityCondition as OrderCityCondition, ordinary_content::CityCondition,
+        religion, systems::SystemCommand,
     };
 
     let (mut rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;
     let plot = game.cities.get(city).unwrap().plot;
     let displayed = query::city_yields(&rules, &game, city).production;
-    let rule = CityItemProductionModifier {
-        conditions: vec![RecipientCondition::City(CityCondition::PopulationAtMost(1))],
-        item: ItemProductionModifier {
-            selector: ItemProductionSelector::Buildings(vec![BuildingKind::Monument]),
-            operation: Operation::AddPercent(Value::Production(35)),
-        },
+    let rule = ProductionOrderModifier {
+        conditions: vec![OrderCityCondition::City(CityCondition::PopulationAtMost(1))],
+        selector: ProductionOrderSelector::Items(ItemProductionSelector::Buildings(vec![
+            BuildingKind::Monument,
+        ])),
+        rate: OrderProductionRate(35),
     };
     rules
         .beliefs
@@ -854,39 +868,23 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
 }
 
 #[test]
-fn pantheon_item_production_validation_rejects_unsupported_operations_and_conditions() {
-    use c6_sim::{
-        modifier::RecipientCondition, ordinary_content::CityCondition, validation::validate_game,
-    };
+fn pantheon_item_production_validation_rejects_invalid_selectors_and_conditions() {
+    use c6_sim::{modifier::recipient::CityCondition, validation::validate_game};
 
     let (rules, game, _) = fixture(Ruleset::stock());
     let stock = &rules.beliefs[BeliefId::CityPatronGoddess].item_production_modifiers[0];
-    for (selector, operation, conditions, expected_error) in [
+    for (selector, conditions) in [
         (
-            ItemProductionSelector::Districts(vec![]),
-            stock.item.operation,
+            ProductionOrderSelector::Items(ItemProductionSelector::Districts(vec![])),
             stock.conditions.clone(),
-            "valid item selector",
         ),
         (
-            stock.item.selector.clone(),
-            Operation::AddPercent(Value::Gold(25)),
+            ProductionOrderSelector::Units(UnitSelector::All),
             stock.conditions.clone(),
-            "Production percentage",
         ),
         (
-            stock.item.selector.clone(),
-            stock.item.operation,
-            vec![RecipientCondition::NoImprovement],
-            "unsupported Pantheon item production city condition",
-        ),
-        (
-            stock.item.selector.clone(),
-            stock.item.operation,
-            vec![RecipientCondition::City(CityCondition::Building(
-                BuildingKind::Palace,
-            ))],
-            "known district and building keys",
+            stock.selector.clone(),
+            vec![CityCondition::SourceCityPowered],
         ),
     ] {
         let mut invalid = rules.clone();
@@ -895,11 +893,13 @@ fn pantheon_item_production_validation_rejects_unsupported_operations_and_condit
             .get_mut(BeliefId::CityPatronGoddess)
             .unwrap()
             .item_production_modifiers[0];
-        modifier.item.selector = selector;
-        modifier.item.operation = operation;
+        modifier.selector = selector;
         modifier.conditions = conditions;
         let error = validate_game(&invalid, &game).unwrap_err();
-        assert!(error.contains(expected_error), "{error}");
+        assert!(
+            error.contains("valid item selector and supported city conditions"),
+            "{error}"
+        );
     }
     let mut invalid = rules.clone();
     invalid

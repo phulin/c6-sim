@@ -3,6 +3,11 @@ use c6_sim::model::BuildingKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::PolicyKind;
 use c6_sim::model::UnitKind;
+use c6_sim::modifier::recipient::{
+    CityModifier::ProductionOrderPercent, Modifier as RecipientModifier, OrderProductionRate,
+    ProductionOrderModifier, ProductionOrderSelector,
+};
+use c6_sim::production_rules::UnitSelector;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -13,7 +18,7 @@ use c6_sim::{
         BuildingYieldCondition, YieldChannel,
         recipient::{BuildingModifier, Modifier},
     },
-    ordinary_content::{self, PolicyEffect, ProductionSelector},
+    ordinary_content::{self, PolicyEffect},
     production::ConstructionStatus,
     production_rules::{ProductionRuleSource, adapter::unit_production_breakdown},
     query,
@@ -145,10 +150,15 @@ fn naval_declaration_stacks_once_and_does_not_discount_purchase() {
     Arc::make_mut(&mut sim.rules).policies.insert(
         PolicyKind::PressGangs,
         PolicyDef {
-            effects: vec![PolicyEffect::Production(
-                ProductionSelector::Naval(c6_sim::model::Era::Future),
-                100,
-            )],
+            modifiers: vec![RecipientModifier::City(ProductionOrderPercent(
+                ProductionOrderModifier {
+                    conditions: Vec::new(),
+                    selector: ProductionOrderSelector::Units(UnitSelector::Naval {
+                        through: c6_sim::model::Era::Future,
+                    }),
+                    rate: OrderProductionRate(100),
+                },
+            ))],
             ..Default::default()
         },
     );

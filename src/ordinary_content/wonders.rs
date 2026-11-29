@@ -9,12 +9,16 @@ use crate::{
     culture::Class,
     diplomacy::CityStateCategory,
     modifier::{
-        Condition, ItemProductionTarget, Operation,
+        Condition, Operation,
         Operation::{Add, AddPercent},
         RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
         TradeRouteResourceSelector, Value,
+        recipient::{
+            CityCondition as OrderCityCondition, OrderProductionRate, PlayerCondition,
+            ProductionOrderModifier, ProductionOrderSelector,
+        },
     },
-    production_rules::{UnitProductionModifier, UnitSelector},
+    production_rules::UnitSelector,
 };
 use WonderEffect::*;
 use WonderGrant::*;
@@ -41,27 +45,13 @@ fn local_city_modifier(operations: Vec<Operation>) -> Rule {
 }
 
 fn kilwa_modifiers() -> Vec<Rule> {
-    use CityStateCategory::{Cultural, Industrial, Militaristic, Religious, Scientific, Trade};
+    use CityStateCategory::{Cultural, Religious, Scientific, Trade};
     use RecipientCondition::{OwnerSuzerainties, SameCity, SameOwner};
     [
         (Scientific, Value::Science(15)),
         (Cultural, Value::Culture(15)),
         (Religious, Value::Faith(15)),
         (Trade, Value::Gold(15)),
-        (
-            Industrial,
-            Value::ItemProduction {
-                target: ItemProductionTarget::Infrastructure,
-                percent: 15,
-            },
-        ),
-        (
-            Militaristic,
-            Value::ItemProduction {
-                target: ItemProductionTarget::Units,
-                percent: 15,
-            },
-        ),
     ]
     .into_iter()
     .flat_map(|(category, value)| {
@@ -82,6 +72,52 @@ fn kilwa_modifiers() -> Vec<Rule> {
         ]
     })
     .collect()
+}
+
+fn stock_production_modifiers(key: WonderKind) -> Vec<ProductionOrderModifier> {
+    match key {
+        WonderKind::KilwaKisiwani => {
+            use CityStateCategory::{Industrial, Militaristic};
+            [
+                (Industrial, ProductionOrderSelector::Infrastructure),
+                (
+                    Militaristic,
+                    ProductionOrderSelector::Units(UnitSelector::All),
+                ),
+            ]
+            .into_iter()
+            .flat_map(|(category, selector)| {
+                let suzerainties = |minimum| {
+                    OrderCityCondition::Owner(PlayerCondition::SuzeraintiesAtLeast {
+                        category,
+                        minimum,
+                    })
+                };
+                [
+                    ProductionOrderModifier {
+                        conditions: vec![OrderCityCondition::SameCity, suzerainties(1)],
+                        selector: selector.clone(),
+                        rate: OrderProductionRate(15),
+                    },
+                    ProductionOrderModifier {
+                        conditions: vec![suzerainties(2)],
+                        selector,
+                        rate: OrderProductionRate(15),
+                    },
+                ]
+            })
+            .collect()
+        }
+        WonderKind::StatueOfZeus => vec![ProductionOrderModifier {
+            conditions: Vec::new(),
+            selector: ProductionOrderSelector::Units(UnitSelector::Classes {
+                classes: vec![UnitClass::AntiCavalry],
+                through: Era::Future,
+            }),
+            rate: OrderProductionRate(50),
+        }],
+        _ => Vec::new(),
+    }
 }
 
 fn local_great_person_points(points: &[(Class, i32)]) -> Rule {
@@ -1018,17 +1054,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: Some(CivicId::MilitaryTraining),
             placement: vec![Land, Flat, AdjacentBuilding(BuildingKind::Barracks)],
             amenities: 0,
-            effects: vec![WonderEffect::UnitProductionModifier(
-                UnitProductionModifier {
-                    selector: UnitSelector::Classes {
-                        classes: vec![UnitClass::AntiCavalry],
-                        through: Era::Future,
-                    },
-                    operation: AddPercent(Value::Production(50)),
-                    requires: None,
-                    scale: None,
-                },
-            )],
+            effects: vec![],
             modifier_rules: vec![local_city_modifier(vec![Add(Value::Gold(300))])],
             grants: vec![
                 WonderGrant::Unit(UnitKind::Archer.into(), 3),
@@ -1218,6 +1244,7 @@ pub(super) fn install(rules: &mut Ruleset) {
                 effects: w.effects,
                 grants: w.grants,
                 modifier_rules: w.modifier_rules,
+                production_modifiers: stock_production_modifiers(w.key),
                 yields: Yields::ZERO,
                 housing: 0,
                 amenities: w.amenities,

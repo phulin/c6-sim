@@ -1,10 +1,10 @@
-use crate::model::UnitKind;
 use super::{
-    Condition, Effect, ItemProductionModifier, ItemProductionSelector, Modifier, Operation, Target,
-    Value,
+    Condition, Effect, ItemProductionSelector, Modifier, Target,
+    recipient::{OrderProductionRate, ProductionOrderModifier, ProductionOrderSelector},
 };
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
+use crate::model::UnitKind;
 use crate::{
     diplomacy::CityStateCategory,
     model::{Player, PlayerKind, Production},
@@ -21,8 +21,8 @@ mod tests;
 pub(crate) struct CityStateProduction {
     pub(crate) city: Modifier,
     pub(crate) units: [UnitProductionRule; 2],
-    items: [ItemProductionModifier; 2],
-    favored_districts: [(CityStateCategory, ItemProductionModifier); 6],
+    items: [ProductionOrderModifier; 2],
+    favored_districts: [(CityStateCategory, ProductionOrderModifier); 6],
 }
 
 // Ordinary stock City-States share a default leader. The stock snapshot stores
@@ -37,9 +37,10 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
         requires,
         scale: None,
     };
-    let district = |key: DistrictKind| ItemProductionModifier {
-        selector: ItemProductionSelector::ExactDistricts(vec![key]),
-        operation: Operation::AddPercent(Value::Production(500)),
+    let district = |key: DistrictKind| ProductionOrderModifier {
+        conditions: Vec::new(),
+        selector: ProductionOrderSelector::Items(ItemProductionSelector::ExactDistricts(vec![key])),
+        rate: OrderProductionRate(500),
     };
     use CityStateCategory::*;
     CityStateProduction {
@@ -62,16 +63,17 @@ static DEFAULT_LEADER: LazyLock<CityStateProduction> = LazyLock::new(|| {
         ],
         items: [
             district(DistrictKind::Harbor),
-            ItemProductionModifier {
-                selector: ItemProductionSelector::ExactBuildings(
+            ProductionOrderModifier {
+                conditions: Vec::new(),
+                selector: ProductionOrderSelector::Items(ItemProductionSelector::ExactBuildings(
                     [
                         BuildingKind::AncientWalls,
                         BuildingKind::MedievalWalls,
                         BuildingKind::RenaissanceWalls,
                     ]
                     .to_vec(),
-                ),
-                operation: Operation::AddPercent(Value::Production(200)),
+                )),
+                rate: OrderProductionRate(200),
             },
         ],
         favored_districts: [
@@ -106,6 +108,6 @@ impl CityStateProduction {
                     }),
             )
             .filter(move |modifier| modifier.selector.matches(rules, item))
-            .filter_map(ItemProductionModifier::percent)
+            .map(|modifier| modifier.rate.0)
     }
 }

@@ -35,17 +35,17 @@ pub use combat::{
 pub(crate) use conditional::PoweredBuildingAmenities;
 pub(crate) use conditional::pantheon_plot_yields;
 pub use conditional::{
-    Adjustments, BuildingModifier, ItemProductionTarget, LandTraining, Operation, PolicyModifier,
-    Recipient, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
+    Adjustments, BuildingModifier, LandTraining, Operation, PolicyModifier, Recipient,
+    RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
     TradeRouteResourceClass, TradeRouteResourceConnection, TradeRouteResourceSelector, Value,
     Values, WonderModifier, YieldChannel, city_building_modifiers, city_policy_modifiers,
     plot_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
-    CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties, PlotBuildingEffect, RecipientFacts,
-    RecipientLocation, RegionalBuildingAmenities, TradeRouteContext, WonderChannel,
-    building_training_experience_sources, city_building_modifiers_without_power,
-    city_item_production_percent, city_modifiers, city_policy_defense_strength,
+    CityModifierFacts, CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties,
+    PlotBuildingEffect, RecipientFacts, RecipientLocation, RegionalBuildingAmenities,
+    TradeRouteContext, WonderChannel, building_training_experience_sources,
+    city_building_modifiers_without_power, city_modifiers, city_policy_defense_strength,
     city_policy_effects, city_policy_effects_with_loyalty_facts,
     city_policy_ranged_strike_strength, installed_wonder_plot_appeal, plot_building_effects,
     plot_modifiers, plot_policy_modifiers_with_sources, powered_building_amenities,
@@ -103,33 +103,8 @@ pub enum ItemProductionSelector {
     NonSpecialtyDistricts,
     Wonders { from: Era, through: Era },
     Projects,
+    SpaceProjects,
     NuclearProjects,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ItemProductionModifier {
-    pub selector: ItemProductionSelector,
-    pub operation: Operation,
-}
-
-/// City conditions and an item adjustment evaluated only at the order production stage.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CityItemProductionModifier {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditions: Vec<RecipientCondition>,
-    pub item: ItemProductionModifier,
-}
-
-impl ItemProductionModifier {
-    pub(crate) fn is_valid(&self, rules: &crate::rules::Ruleset) -> bool {
-        self.selector.is_valid(rules) && self.percent().is_some()
-    }
-
-    pub(crate) fn percent(&self) -> Option<i32> {
-        recipient::OrderProductionRate::from_operation(self.operation).map(|rate| rate.0)
-    }
 }
 
 impl ItemProductionSelector {
@@ -148,16 +123,9 @@ impl ItemProductionSelector {
             | Self::AllDistricts
             | Self::NonSpecialtyDistricts
             | Self::Projects
+            | Self::SpaceProjects
             | Self::NuclearProjects => true,
         }
-    }
-
-    pub(crate) fn matches(
-        &self,
-        rules: &crate::rules::Ruleset,
-        item: &crate::model::Production,
-    ) -> bool {
-        self.matches_with_wonder_era_default(rules, item, None)
     }
 
     pub(crate) fn matches_with_wonder_era_default(
@@ -197,6 +165,9 @@ impl ItemProductionSelector {
                 })
                 .is_some_and(|era| (*from..=*through).contains(&era)),
             (Self::Projects, Production::Project(_)) => true,
+            (Self::SpaceProjects, Production::Project(key)) => {
+                crate::space_race::SpaceProject::from_kind(*key).is_some()
+            }
             (Self::NuclearProjects, Production::Project(key)) => key.is_nuclear(),
             _ => false,
         }
@@ -217,25 +188,6 @@ impl ItemProductionSelector {
             _ => None,
         };
         district.is_some_and(|kind| keys.iter().any(|&base| is_district(rules, kind, base)))
-    }
-}
-
-/// A definition-owned production rate modifier on wonder orders within an inclusive era range.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WonderProductionModifier {
-    pub from: Era,
-    pub through: Era,
-    pub operation: Operation,
-}
-
-impl WonderProductionModifier {
-    pub(crate) fn is_valid(&self) -> bool {
-        self.from <= self.through && self.percent().is_some()
-    }
-
-    pub(crate) fn percent(&self) -> Option<i32> {
-        recipient::OrderProductionRate::from_operation(self.operation).map(|rate| rate.0)
     }
 }
 

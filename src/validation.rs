@@ -4,8 +4,8 @@ use crate::{
     ids::*,
     model::*,
     modifier::{
-        CityItemProductionModifier, Condition, Effect, Modifier, Operation, RecipientCondition,
-        RecipientKind, Rule, Target, TradeRouteCondition, TradeRouteEndpoint, Value,
+        Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
+        TradeRouteCondition, TradeRouteEndpoint, Value,
     },
     rules::{Domain, Requirements, Ruleset},
     yields::Yields,
@@ -1335,36 +1335,14 @@ fn validate_pantheon_plot_condition(
 
 fn validate_pantheon_item_production_modifier(
     rules: &Ruleset,
-    modifier: &CityItemProductionModifier,
+    modifier: &crate::modifier::recipient::ProductionOrderModifier,
 ) -> Result<(), String> {
+    use crate::modifier::recipient::ProductionOrderSelector;
     require(
-        modifier.item.is_valid(rules),
-        "Pantheon item production modifier requires a valid item selector and a Production percentage",
-    )?;
-    for condition in &modifier.conditions {
-        require(
-            matches!(
-                condition,
-                RecipientCondition::City(_)
-                    | RecipientCondition::NoCompletedSpecialtyDistrict
-                    | RecipientCondition::LoyaltyAtLeast(_)
-                    | RecipientCondition::ForeignContinentFromOriginalCapital
-                    | RecipientCondition::CityTerritoryTerrain { .. }
-                    | RecipientCondition::Fact(
-                        Condition::Always
-                            | Condition::Terrain(_)
-                            | Condition::HasTechnology(_)
-                            | Condition::HasCivic(_)
-                            | Condition::AtWar
-                            | Condition::Capital
-                            | Condition::PopulationAtLeast(_)
-                    )
-            ),
-            "unsupported Pantheon item production city condition",
-        )?;
-        validate_city_or_plot_condition(rules, RecipientKind::City, condition)?;
-    }
-    Ok(())
+        !matches!(modifier.selector, ProductionOrderSelector::Units(_))
+            && modifier.is_valid(rules, false),
+        "Pantheon item production requires a valid item selector and supported city conditions",
+    )
 }
 
 fn validate_pantheon_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
@@ -1455,25 +1433,6 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
                         && (!counts_resources || matches!(value, Value::Gold(_))))
                 }),
             "wonder Trade Route modifier requires a destination source with additive yields (international for origin payouts), or an origin source with additive Gold per resource",
-        );
-    }
-    if rule.operations.iter().any(|operation| {
-        matches!(
-            operation,
-            Operation::Add(Value::ItemProduction { .. })
-                | Operation::AddPercent(Value::ItemProduction { .. })
-        )
-    }) {
-        return require(
-            rule.recipient == RecipientKind::City
-                && rule.matches_owner_scope(true, |_| u32::MAX)
-                && rule.operations.iter().all(|operation| {
-                    matches!(
-                        operation,
-                        Operation::AddPercent(Value::ItemProduction { .. })
-                    )
-                }),
-            "wonder item Production modifier requires a scoped city and percentage ItemProduction operations",
         );
     }
     if rule.has_suzerainty_condition() && rule.recipient == RecipientKind::City {
@@ -1914,10 +1873,13 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_requirements(rules, &policy.requirements)?;
         for (index, modifier) in policy.modifiers.iter().enumerate() {
             use crate::modifier::recipient::{
-                BuildingModifier, DistrictModifier, Modifier as RecipientModifier, PlayerModifier,
-                UnitCondition, UnitDefinitionCondition, UnitModifier,
+                BuildingModifier, CityModifier, DistrictModifier, Modifier as RecipientModifier,
+                PlayerModifier, UnitCondition, UnitDefinitionCondition, UnitModifier,
             };
             let valid = match modifier {
+                RecipientModifier::City(CityModifier::ProductionOrderPercent(modifier)) => {
+                    modifier.is_valid(rules, false)
+                }
                 RecipientModifier::District(DistrictModifier::AdjacencyPercent(adjustment)) => {
                     crate::modifier::valid_adjacency_adjustment(rules, adjustment)
                 }
@@ -1978,6 +1940,12 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         for modifier in &d.modifier_rules {
             validate_wonder_modifier(rules, modifier)?;
         }
+        require(
+            d.production_modifiers
+                .iter()
+                .all(|modifier| modifier.is_valid(rules, true)),
+            "invalid wonder production modifier selector or condition",
+        )?;
         use crate::ordinary_content::{
             WonderEffect, WonderGrant, WonderPlacement, city_condition_references_valid,
         };
@@ -2000,7 +1968,6 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         for effect in &d.effects {
             let valid = match effect {
-                WonderEffect::UnitProductionModifier(modifier) => modifier.is_valid(rules),
                 WonderEffect::ReligiousUnitPurchaseDiscount(key, _) => {
                     rules.units.contains_key(*key)
                 }

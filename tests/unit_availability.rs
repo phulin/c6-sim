@@ -1,11 +1,16 @@
 //! Independent approximate public-reference availability; no native parity claim.
 use c6_sim::diplomacy::{GovernorKind, Promotion};
-use c6_sim::model::UnitKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
 use c6_sim::model::GovernmentKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::model::UnitKind;
+use c6_sim::modifier::recipient::{
+    CityModifier::ProductionOrderPercent, Modifier as RecipientModifier, OrderProductionRate,
+    ProductionOrderModifier, ProductionOrderSelector,
+};
+use c6_sim::production_rules::UnitSelector;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -857,7 +862,11 @@ fn civil_engineering_reconciles_battering_ram_and_siege_tower_production() {
             &[TechnologyId::Machinery][..],
             Some(UnitKind::BatteringRam),
         ),
-        (UnitKind::BatteringRam, &[TechnologyId::Sanitation][..], None),
+        (
+            UnitKind::BatteringRam,
+            &[TechnologyId::Sanitation][..],
+            None,
+        ),
     ] {
         let (mut s, actor, city, _) = fixture();
         unlock(&mut s, actor, kind);
@@ -958,11 +967,14 @@ fn owner_activation_carries_observation_balloon_production_to_drone() {
         .policies
         .get_mut(policy)
         .unwrap()
-        .effects
-        .push(c6_sim::ordinary_content::PolicyEffect::Production(
-            c6_sim::ordinary_content::ProductionSelector::Unit(UnitKind::Drone),
-            50,
-        ));
+        .modifiers
+        .push(RecipientModifier::City(ProductionOrderPercent(
+            ProductionOrderModifier {
+                conditions: Vec::new(),
+                selector: ProductionOrderSelector::Units(UnitSelector::Key(UnitKind::Drone)),
+                rate: OrderProductionRate(50),
+            },
+        )));
     let player = s.game.players.get_mut(actor).unwrap();
     player.technologies.insert(TechnologyId::Computers);
     player.research.selected = Some(ResearchKey::Technology(TechnologyId::Pottery));

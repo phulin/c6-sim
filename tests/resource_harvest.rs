@@ -1,6 +1,4 @@
 //! Resource harvest yields and the external-policy contract.
-use c6_sim::model::UnitKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::action_space::resolves;
 use c6_sim::city_economy::FoodBank;
 use c6_sim::diplomacy::GovernorKind;
@@ -9,7 +7,14 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::model::UnitKind;
 use c6_sim::model::WonderKind;
+use c6_sim::modifier::recipient::{
+    CityModifier::ProductionOrderPercent, Modifier as RecipientModifier, OrderProductionRate,
+    ProductionOrderModifier, ProductionOrderSelector,
+};
+use c6_sim::production_rules::UnitSelector;
 use c6_sim::research::membership::TechnologyId;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
@@ -260,10 +265,15 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
         rules.policies.insert(
             PolicyKind::UrbanPlanning,
             c6_sim::rules::PolicyDef {
-                effects: vec![c6_sim::ordinary_content::PolicyEffect::Production(
-                    c6_sim::ordinary_content::ProductionSelector::Unit(UnitKind::Scout),
-                    100,
-                )],
+                modifiers: vec![RecipientModifier::City(ProductionOrderPercent(
+                    ProductionOrderModifier {
+                        conditions: Vec::new(),
+                        selector: ProductionOrderSelector::Units(UnitSelector::Key(
+                            UnitKind::Scout,
+                        )),
+                        rate: OrderProductionRate(100),
+                    },
+                ))],
                 ..Default::default()
             },
         );

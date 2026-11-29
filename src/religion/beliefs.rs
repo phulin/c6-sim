@@ -8,11 +8,15 @@ use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::modifier::{
-    AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
-    DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, DistrictYieldModifier,
-    DistrictYieldOperation, DistrictYieldRecipient, ItemProductionModifier, ItemProductionSelector,
-    Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule,
-    TradeRouteCondition, TradeRouteContext, Value, Values, YieldChannel, city_district_yields,
+    AdjacentPlotCondition, Adjustments, DistrictAdjacencyRecipient, DistrictAdjacencyYieldCopy,
+    DistrictAdjacencyYieldModifier, DistrictYieldModifier, DistrictYieldOperation,
+    DistrictYieldRecipient, ItemProductionSelector, Operation, Recipient, RecipientCondition,
+    RecipientFacts, RecipientKind, Rule, TradeRouteCondition, TradeRouteContext, Value, Values,
+    YieldChannel, city_district_yields,
+    recipient::{
+        CityCondition as OrderCityCondition, OrderProductionRate, ProductionOrderModifier,
+        ProductionOrderSelector,
+    },
 };
 use crate::ordinary_content::{CityCondition, operating_building_definitions};
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
@@ -291,25 +295,21 @@ fn stock_trade_route_belief_rules(id: BeliefId) -> &'static [Rule] {
 
 pub(super) fn stock_pantheon_production_modifier(
     id: BeliefId,
-) -> Option<&'static CityItemProductionModifier> {
-    static CITY_PATRON_GODDESS: LazyLock<CityItemProductionModifier> =
-        LazyLock::new(|| CityItemProductionModifier {
-            conditions: vec![RecipientCondition::NoCompletedSpecialtyDistrict],
-            item: ItemProductionModifier {
-                selector: ItemProductionSelector::AllDistricts,
-                operation: Operation::AddPercent(Value::Production(25)),
-            },
+) -> Option<&'static ProductionOrderModifier> {
+    static CITY_PATRON_GODDESS: LazyLock<ProductionOrderModifier> =
+        LazyLock::new(|| ProductionOrderModifier {
+            conditions: vec![OrderCityCondition::NoCompletedSpecialtyDistrict],
+            selector: ProductionOrderSelector::Items(ItemProductionSelector::AllDistricts),
+            rate: OrderProductionRate(25),
         });
-    static MONUMENT_TO_THE_GODS: LazyLock<CityItemProductionModifier> =
-        LazyLock::new(|| CityItemProductionModifier {
+    static MONUMENT_TO_THE_GODS: LazyLock<ProductionOrderModifier> =
+        LazyLock::new(|| ProductionOrderModifier {
             conditions: vec![],
-            item: ItemProductionModifier {
-                selector: ItemProductionSelector::Wonders {
-                    from: Era::Ancient,
-                    through: Era::Classical,
-                },
-                operation: Operation::AddPercent(Value::Production(15)),
-            },
+            selector: ProductionOrderSelector::Items(ItemProductionSelector::Wonders {
+                from: Era::Ancient,
+                through: Era::Classical,
+            }),
+            rate: OrderProductionRate(15),
         });
     match id {
         BeliefId::CityPatronGoddess => Some(&CITY_PATRON_GODDESS),

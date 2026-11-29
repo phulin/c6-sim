@@ -313,6 +313,13 @@ fn unit_production_total(
     modifier_context.unit_class = Some(unit.class);
     let eligible_policies =
         crate::ordinary_content::active_policy_keys(rules, game, c.owner).collect();
+    let order_facts = crate::modifier::CityModifierFacts::new(rules, game, city, c.owner);
+    let order_conditions = |conditions: &[_], wonder: Option<WonderKind>| {
+        order_facts.matches(
+            conditions,
+            wonder.and_then(|key| game.world.operational_wonder(key)),
+        )
+    };
     let context = ProductionContext {
         rules,
         player,
@@ -324,18 +331,14 @@ fn unit_production_total(
         facts: &facts,
         modifiers: &modifiers,
         modifier_context,
+        order_conditions: &order_conditions,
     };
     // Rank envoys only if an eligible effect asks for one of these thresholds.
     let militaristic_suzerains = OnceCell::new();
-    let live_suzerainties = crate::modifier::LiveSuzerainties::new(game, c.owner);
     let fact = |kind| {
         let threshold = match kind {
             Fact::MilitaristicSuzerains => 1,
             Fact::MultipleMilitaristicSuzerains => 2,
-            Fact::LiveSuzerainties(category) => {
-                let count = live_suzerainties.count(category);
-                return i32::try_from(count).unwrap_or(i32::MAX);
-            }
             Fact::FewerThanTenCombatUnits => {
                 return i32::from(fewer_than_ten_combat_units(rules, game, c.owner));
             }
