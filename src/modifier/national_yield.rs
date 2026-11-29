@@ -4,7 +4,7 @@ use crate::{
     diplomacy::suzerain,
     ids::PlayerId,
     model::{Game, PlayerKind},
-    ordinary_content::{PolicyEffect, active_policy_effects},
+    ordinary_content::{ActivePolicySources, PolicyEffect, active_policy_effects},
     rules::Ruleset,
     yields::Yields,
 };
@@ -65,17 +65,15 @@ pub(crate) fn live_suzerain_count(game: &Game, actor: PlayerId) -> i32 {
 
 /// Legacy effects supply the same operations for their national channels. Their
 /// remaining local channels still belong to the city yield stage.
-fn visit_policy_operations(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
+fn visit_policy_operations<'a>(
+    effects: impl Iterator<Item = &'a PolicyEffect>,
     mut visit: impl FnMut(CityStateCount, Operation),
 ) {
     use CityStateCount::{AssignedEnvoys, Suzerainties};
     use Operation::{Add, AddPercent};
     use Value::{Culture, Faith, Gold, Science};
 
-    for effect in active_policy_effects(rules, game, actor) {
+    for effect in effects {
         match effect {
             PolicyEffect::NationalYieldModifier(modifier) if modifier.is_valid() => {
                 for &operation in &modifier.operations {
@@ -102,7 +100,12 @@ fn visit_policy_operations(
     }
 }
 
-pub(crate) fn national_policy_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {
+pub(crate) fn national_policy_yields(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    policies: Option<&ActivePolicySources<'_>>,
+) -> Yields {
     let Some(player) = game
         .players
         .get(actor)
@@ -123,7 +126,8 @@ pub(crate) fn national_policy_yields(rules: &Ruleset, game: &Game, actor: Player
             .fold(0i64, |sum, (_, n)| sum.saturating_add(i64::from(*n)))
     });
     let (mut gold, mut science, mut culture, mut faith) = (0i64, 0i64, 0i64, 0i64);
-    visit_policy_operations(rules, game, actor, |count, operation| {
+    let effects = ActivePolicySources::effects(rules, game, actor, policies);
+    visit_policy_operations(effects, |count, operation| {
         let (total, rate) = match operation {
             Operation::Add(Value::Gold(rate)) => (&mut gold, rate),
             Operation::Add(Value::Science(rate)) => (&mut science, rate),
@@ -162,7 +166,8 @@ pub(crate) fn national_policy_yield_percent(
     channel: NationalYieldPercent,
 ) -> i32 {
     let mut rate = 0i64;
-    visit_policy_operations(rules, game, actor, |count, operation| {
+    let effects = active_policy_effects(rules, game, actor);
+    visit_policy_operations(effects, |count, operation| {
         let amount = match (&channel, count, operation) {
             (
                 NationalYieldPercent::Science,

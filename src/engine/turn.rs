@@ -873,6 +873,7 @@ impl<'r> OwnerIncome<'r> {
         improvements: Option<&'r crate::rules::compiled_improvements::CompiledImprovements>,
     ) -> Self {
         let player = game.players.get(actor).unwrap();
+        let policies = crate::ordinary_content::ActivePolicySources::new(rules, game, actor);
 
         let mut income = Self {
             city_gold: 0,
@@ -881,7 +882,7 @@ impl<'r> OwnerIncome<'r> {
             stock_city_faith_q8: 0,
             city_science: 0,
             city_culture: 0,
-            policy: crate::ordinary_content::policy_recurring_yields(rules, game, actor),
+            policy: crate::modifier::national_policy_yields(rules, game, actor, Some(&policies)),
             founder: crate::modifier::founder_recurring_income(rules, game, actor),
             cities: CitySettlements {
                 opening: Vec::with_capacity(player.cities.len()),
@@ -889,10 +890,11 @@ impl<'r> OwnerIncome<'r> {
                 queries: query::CitySettlementQueries::new(actor, improvements),
             },
         };
-        for (id, facts) in income
-            .cities
-            .queries
-            .opening_yields(rules, game, &player.cities)
+        for (id, facts) in
+            income
+                .cities
+                .queries
+                .opening_yields(rules, game, &player.cities, &policies)
         {
             let yields = facts.yields;
             income.city_gold = income.city_gold.saturating_add(yields.gold);

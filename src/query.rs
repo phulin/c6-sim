@@ -36,6 +36,7 @@ use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
     Target, WonderChannel, city_modifiers, city_state_production,
 };
+use crate::ordinary_content::ActivePolicySources;
 use crate::production::{BuildProduction, ProductionWork};
 use crate::resources::ResourceBalances;
 use crate::rules::compiled_improvements::CompiledImprovements;
@@ -209,11 +210,20 @@ fn amenities_with_base_adjustment(
         return 0;
     };
     let context = CityAmenities::new(rules, game, c.owner);
-    city_amenities_with_luxuries(rules, game, city, c, &context, None, |powered, inputs| {
-        let mut balance = non_luxury_amenities(rules, game, city, c, powered, inputs);
-        balance.base = balance.base.saturating_add(adjustment);
-        balance
-    })
+    city_amenities_with_luxuries(
+        rules,
+        game,
+        city,
+        c,
+        &context,
+        None,
+        None,
+        |powered, inputs| {
+            let mut balance = non_luxury_amenities(rules, game, city, c, powered, inputs, None);
+            balance.base = balance.base.saturating_add(adjustment);
+            balance
+        },
+    )
 }
 
 pub fn happiness(rules: &Ruleset, game: &Game, city: CityId) -> HappinessLevel {
@@ -250,10 +260,11 @@ impl AmenityBalance {
     }
 }
 
-struct CityAmenityModifiers {
+struct CityAmenityModifiers<'a> {
     wonders: Adjustments,
     modifier_amenities: i32,
     inputs: CityAmenityInputs,
+    policies: Option<&'a ActivePolicySources<'a>>,
 }
 
 struct CityAmenityInputs {
@@ -268,17 +279,25 @@ fn non_luxury_amenities(
     city: &City,
     powered: &PoweredBuildingAmenities<'_>,
     inputs: CityAmenityInputs,
+    policies: Option<&ActivePolicySources<'_>>,
 ) -> AmenityBalance {
     let context = city_context(game, city);
-    let modifier_amenities = modifiers(rules, game, city.owner, Some(city))
-        .into_iter()
-        .filter_map(|m| match m.effect {
-            Effect::Amenities(v) if m.target == Target::City && m.condition.matches(&context) => {
-                Some(v)
-            }
-            _ => None,
-        })
-        .sum();
+    let modifier_amenities = collect_modifiers(
+        rules,
+        game,
+        city.owner,
+        Some(city),
+        ModifierScope::All,
+        policies,
+    )
+    .into_iter()
+    .filter_map(|m| match m.effect {
+        Effect::Amenities(v) if m.target == Target::City && m.condition.matches(&context) => {
+            Some(v)
+        }
+        _ => None,
+    })
+    .sum();
     non_luxury_amenities_with_modifiers(
         rules,
         game,
@@ -289,6 +308,7 @@ fn non_luxury_amenities(
             wonders: city_modifiers(rules, game, city_id, WonderChannel::Amenities),
             modifier_amenities,
             inputs,
+            policies,
         },
     )
 }
@@ -303,7 +323,7 @@ fn non_luxury_amenities_with_modifiers(
     city_id: CityId,
     city: &City,
     powered: &PoweredBuildingAmenities<'_>,
-    modifiers: CityAmenityModifiers,
+    modifiers: CityAmenityModifiers<'_>,
 ) -> AmenityBalance {
     let mut total = city.amenities_bonus + palace_amenities(game, city_id);
     for id in &city.districts {
@@ -344,6 +364,7 @@ fn non_luxury_amenities_with_modifiers(
             game,
             city_id,
             modifiers.inputs.regional_buildings,
+            modifiers.policies,
         )
         + crate::diplomacy::citystate_amenities(game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
@@ -498,6 +519,7 @@ struct PlotYieldOwner<'a> {
 
 #[derive(Default)]
 struct PlotYieldContext<'a, 'g> {
+    policies: Option<&'a ActivePolicySources<'g>>,
     improvements: Option<&'a CompiledImprovements>,
     owner: Option<&'a PlotYieldOwner<'g>>,
     scope: PlotYieldScope<'a, 'g>,
@@ -758,14 +780,18 @@ pub(crate) fn city_build_base_yields(
 ) -> Option<CityBuildBaseYields> {
     let city = game.cities.get(id)?;
     let snapshot = WorkedPlotYieldSnapshot::default();
-    let compose = worked_plot_yields_for_city(rules, game, id, city, None);
+    let policies = ActivePolicySources::new(rules, game, city.owner);
+    let compose = worked_plot_yields_with_sources(rules, game, id, city, None, Some(&policies));
     let plot_yields = |plot| snapshot.read_or_compose(plot, &compose);
     let mut inputs = city_yield_inputs(
         rules,
         game,
         id,
         city,
-        CityYieldContext::default(),
+        CityYieldContext {
+            policies: Some(&policies),
+            ..CityYieldContext::default()
+        },
         CityYieldScope::All,
         &plot_yields,
     );
@@ -829,6 +855,7 @@ impl<'r> CitySettlementQueries<'r> {
         cities: &[CityId],
         city: &City,
         amenities: Option<&'a CityAmenities<'g>>,
+        policies: Option<&'a ActivePolicySources<'g>>,
     ) -> CityYieldContext<'a, 'g>
     where
         'r: 'g,
@@ -837,6 +864,7 @@ impl<'r> CitySettlementQueries<'r> {
         CityYieldContext {
             improvements: self.improvements,
             amenities: amenities.filter(|_| owner_amenities),
+            policies: policies.filter(|_| owner_amenities),
             luxuries: owner_amenities.then_some(&self.luxuries),
             trade_routes: (cities.len() > 1).then(|| {
                 self.trade_routes
@@ -851,8 +879,9 @@ impl<'r> CitySettlementQueries<'r> {
         rules: &'a Ruleset,
         game: &'a Game,
         cities: &'a [CityId],
+        policies: &'a ActivePolicySources<'a>,
     ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
-        owner_city_yield_facts_inner(rules, game, cities, self)
+        owner_city_yield_facts_inner(rules, game, cities, self, policies)
     }
 
     /// Read current yields before Production.
@@ -865,7 +894,7 @@ impl<'r> CitySettlementQueries<'r> {
         snapshot: &WorkedPlotYieldSnapshot,
     ) -> (Yields, BuildProduction, BorderCulture) {
         let city = game.cities.get(id).expect("settling city exists");
-        let context = self.context(game, cities, city, None);
+        let context = self.context(game, cities, city, None, None);
         let facts = city_yields_inner(rules, game, id, city, context, Some(snapshot));
         let border_culture = facts.border_culture(rules);
         (facts.yields, facts.build_production, border_culture)
@@ -881,7 +910,7 @@ impl<'r> CitySettlementQueries<'r> {
         snapshot: &WorkedPlotYieldSnapshot,
     ) -> i32 {
         let city = game.cities.get(id).expect("settling city exists");
-        let context = self.context(game, cities, city, None);
+        let context = self.context(game, cities, city, None, None);
         city_food_inner(rules, game, id, city, context, Some(snapshot))
     }
 
@@ -895,13 +924,14 @@ impl<'r> CitySettlementQueries<'r> {
         snapshot: &WorkedPlotYieldSnapshot,
     ) -> BorderCulture {
         let city = game.cities.get(id).expect("settling city exists");
-        let context = self.context(game, cities, city, None);
+        let context = self.context(game, cities, city, None, None);
         city_yields_inner(rules, game, id, city, context, Some(snapshot)).border_culture(rules)
     }
 }
 
 #[derive(Default)]
 struct CityYieldContext<'a, 'g> {
+    policies: Option<&'a ActivePolicySources<'g>>,
     improvements: Option<&'g CompiledImprovements>,
     amenities: Option<&'a CityAmenities<'g>>,
     luxuries: Option<&'a OnceCell<LuxuryAllocation>>,
@@ -961,7 +991,13 @@ pub(crate) fn owner_city_yield_facts<'a>(
     owner: PlayerId,
     cities: &'a [CityId],
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
-    owner_city_yield_facts_inner(rules, game, cities, CitySettlementQueries::new(owner, None))
+    owner_city_yield_facts_inner(
+        rules,
+        game,
+        cities,
+        CitySettlementQueries::new(owner, None),
+        ActivePolicySources::new(rules, game, owner),
+    )
 }
 
 fn owner_city_yield_facts_inner<'a>(
@@ -969,13 +1005,18 @@ fn owner_city_yield_facts_inner<'a>(
     game: &'a Game,
     cities: &'a [CityId],
     queries: impl Borrow<CitySettlementQueries<'a>> + 'a,
+    policies: impl Borrow<ActivePolicySources<'a>> + 'a,
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
     let owner_amenities = CityAmenities::new(rules, game, queries.borrow().owner);
     cities.iter().copied().filter_map(move |id| {
         let city = game.cities.get(id)?;
-        let context = queries
-            .borrow()
-            .context(game, cities, city, Some(&owner_amenities));
+        let context = queries.borrow().context(
+            game,
+            cities,
+            city,
+            Some(&owner_amenities),
+            Some(policies.borrow()),
+        );
         Some((id, city_yields_inner(rules, game, id, city, context, None)))
     })
 }
@@ -990,7 +1031,14 @@ fn city_yields_inner<'a>(
 ) -> CityYieldFacts {
     let projected = WorkedPlotYieldSnapshot::default();
     let snapshot = snapshot.or_else(|| c.workforce.is_none().then_some(&projected));
-    let compose = worked_plot_yields_for_city(rules, game, id, c, context.improvements);
+    let standalone_policies = LazyCell::new(|| ActivePolicySources::new(rules, game, c.owner));
+    let policies = context.policies.unwrap_or_else(|| &*standalone_policies);
+    let context = CityYieldContext {
+        policies: Some(policies),
+        ..context
+    };
+    let compose =
+        worked_plot_yields_with_sources(rules, game, id, c, context.improvements, context.policies);
     let plot_yields = |plot| match snapshot {
         Some(snapshot) => snapshot.read_or_compose(plot, &compose),
         None => compose(plot),
@@ -1029,7 +1077,20 @@ fn city_food_inner<'a>(
 ) -> i32 {
     let projected = WorkedPlotYieldSnapshot::default();
     let snapshot = snapshot.or_else(|| city.workforce.is_none().then_some(&projected));
-    let compose = worked_plot_yields_for_city(rules, game, id, city, context.improvements);
+    let standalone_policies = LazyCell::new(|| ActivePolicySources::new(rules, game, city.owner));
+    let policies = context.policies.unwrap_or_else(|| &*standalone_policies);
+    let context = CityYieldContext {
+        policies: Some(policies),
+        ..context
+    };
+    let compose = worked_plot_yields_with_sources(
+        rules,
+        game,
+        id,
+        city,
+        context.improvements,
+        context.policies,
+    );
     let plot_yields = |plot| match snapshot {
         Some(snapshot) => snapshot.read_or_compose(plot, &compose),
         None => compose(plot),
@@ -1409,7 +1470,13 @@ impl<'a> CityYieldInputs<'a> {
         )
     }
 }
-fn typed_city_production_percent(rules: &Ruleset, game: &Game, city: CityId, state: &City) -> i32 {
+fn typed_city_production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    state: &City,
+    policies: Option<&ActivePolicySources<'_>>,
+) -> i32 {
     use crate::civilization::traits::{Trait, has};
     use crate::production::percent_q8;
     let Some(order) = &state.production else {
@@ -1434,7 +1501,12 @@ fn typed_city_production_percent(rules: &Ruleset, game: &Game, city: CityId, sta
             raw += percent_q8(-30);
         }
         raw += percent_q8(i64::from(
-            crate::ordinary_content::flower_power_production_percent(rules, game, state.owner),
+            crate::ordinary_content::flower_power_production_percent(
+                rules,
+                game,
+                state.owner,
+                policies,
+            ),
         ));
     }
     if matches!(order, Production::District { .. }) {
@@ -1465,7 +1537,8 @@ fn city_yield_inputs<'a>(
     };
 
     let owner_traits = CityYieldTraits::new(rules, game, id, c);
-    let yield_modifiers = CityYieldModifiers::new(rules, game, id, c);
+    let policies = query_context.policies;
+    let yield_modifiers = CityYieldModifiers::new(rules, game, id, c, policies);
     let project = match &c.production {
         Some(Production::Project(key)) => rules.projects.get(*key),
         _ => None,
@@ -1538,9 +1611,13 @@ fn city_yield_inputs<'a>(
                 d.kind,
                 mode,
                 Some(&yield_modifiers),
+                policies,
             );
         }
         let family = rules.district_base(d.kind);
+        let building_percent = LazyCell::new(|| {
+            crate::modifier::building_yield_percents(rules, game, d.city, family, policies)
+        });
         for b in d.intact_buildings() {
             if let Some(def) = rules.buildings.get(b) {
                 if operational && let Some(district) = district {
@@ -1553,8 +1630,7 @@ fn city_yield_inputs<'a>(
                 {
                     continue;
                 }
-                let percent =
-                    crate::ordinary_content::building_yield_percent(rules, game, d.city, family);
+                let percent = *building_percent;
                 let mut yields = apply_yield_percent(def.yields, percent);
                 if stock_yields {
                     let raw = |base, modifier| {
@@ -1597,7 +1673,7 @@ fn city_yield_inputs<'a>(
         additions += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
     }
     additions += crate::religion::city_yields(rules, game, id);
-    additions += crate::ordinary_content::city_yields_without_modifiers(rules, game, id);
+    additions += crate::ordinary_content::city_yields_without_modifiers(rules, game, id, policies);
     if all_yields {
         additions += Yields {
             culture: crate::government::city_culture(rules, game, id),
@@ -1620,7 +1696,9 @@ fn city_yield_inputs<'a>(
     let mut percent = owner_traits
         .as_ref()
         .map_or(Yields::ZERO, city_yield_percent_by_type_with_traits)
-        + crate::ordinary_content::city_yield_percent_without_wonder_modifiers(rules, game, id)
+        + crate::ordinary_content::city_yield_percent_without_wonder_modifiers(
+            rules, game, id, policies,
+        )
         + wonder_modifiers.percent.yields;
     if needs_production {
         percent.production += crate::government::city_production_percent(rules, game, id);
@@ -1684,6 +1762,7 @@ fn city_yield_inputs<'a>(
             c,
             yield_amenities,
             query_context.luxuries,
+            policies,
             |powered, inputs| {
                 non_luxury_amenities_with_modifiers(
                     rules,
@@ -1695,6 +1774,7 @@ fn city_yield_inputs<'a>(
                         wonders: wonder_modifiers,
                         modifier_amenities,
                         inputs,
+                        policies,
                     },
                 )
             },
@@ -1750,7 +1830,7 @@ fn city_yield_inputs<'a>(
         wonder_modifiers,
         project,
         typed_production_percent: if stock_yields {
-            typed_city_production_percent(rules, game, id, c)
+            typed_city_production_percent(rules, game, id, c, policies)
         } else {
             0
         },
@@ -3062,6 +3142,7 @@ pub fn district_adjacency(
         kind,
         DistrictAdjacencyMode::Current,
         None,
+        None,
     )
 }
 
@@ -3077,6 +3158,7 @@ pub(crate) fn placed_district_adjacency(
         district.plot,
         district.kind,
         DistrictAdjacencyMode::Placed,
+        None,
         None,
     )
 }
@@ -3096,6 +3178,7 @@ pub fn starting_district_adjacency(
         kind,
         DistrictAdjacencyMode::Starting,
         None,
+        None,
     )
 }
 
@@ -3113,6 +3196,7 @@ fn district_adjacency_with_modifiers(
     kind: DistrictKind,
     mode: DistrictAdjacencyMode,
     prepared: Option<&CityYieldModifiers<'_>>,
+    policies: Option<&ActivePolicySources<'_>>,
 ) -> Yields {
     let with_yield_modifiers = !matches!(mode, DistrictAdjacencyMode::Starting);
     let (Some(def), Some(tile)) = (rules.districts.get(kind), game.board.get(plot)) else {
@@ -3200,13 +3284,21 @@ fn district_adjacency_with_modifiers(
             context
         });
         let standalone = LazyCell::new(|| {
-            collect_modifiers(rules, game, owner, city, ModifierScope::City(None))
+            collect_modifiers(
+                rules,
+                game,
+                owner,
+                city,
+                ModifierScope::City(None),
+                policies,
+            )
         });
         let applicable = prepared
             .filter(|prepared| prepared.owner == owner && district_city == Some(prepared.id))
             .map_or_else(|| standalone.as_slice(), |prepared| &prepared.modifiers);
-        let mut percent =
-            crate::ordinary_content::district_adjacency_percent(rules, game, owner, family);
+        let mut percent = crate::modifier::policy_district_adjacency_percent(
+            rules, game, owner, family, policies,
+        );
         for modifier in applicable {
             if let Effect::DistrictAdjacencyPercent {
                 district,
@@ -3219,8 +3311,9 @@ fn district_adjacency_with_modifiers(
             }
         }
         adjacency = adjacency.scale_percent(100 + percent);
-        adjacency +=
-            crate::ordinary_content::adjacency_conversion(rules, game, owner, family, adjacency);
+        adjacency += crate::ordinary_content::adjacency_conversion_with_sources(
+            rules, game, owner, family, adjacency, policies,
+        );
     }
     adjacency
 }
@@ -3389,7 +3482,13 @@ struct CityYieldModifiers<'a> {
 }
 
 impl<'a> CityYieldModifiers<'a> {
-    fn new(rules: &'a Ruleset, game: &'a Game, id: CityId, city: &'a City) -> Self {
+    fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        id: CityId,
+        city: &'a City,
+        policies: Option<&ActivePolicySources<'a>>,
+    ) -> Self {
         let local = game
             .board
             .get(city.plot)
@@ -3404,6 +3503,7 @@ impl<'a> CityYieldModifiers<'a> {
                 city.owner,
                 Some(city),
                 ModifierScope::City(local),
+                policies,
             ),
         }
     }
@@ -3420,7 +3520,7 @@ pub(crate) fn modifiers<'a>(
     owner: PlayerId,
     city: Option<&'a City>,
 ) -> Vec<&'a Modifier> {
-    collect_modifiers(rules, game, owner, city, ModifierScope::All)
+    collect_modifiers(rules, game, owner, city, ModifierScope::All, None)
 }
 
 fn collect_modifiers<'a>(
@@ -3429,6 +3529,7 @@ fn collect_modifiers<'a>(
     owner: PlayerId,
     city: Option<&'a City>,
     scope: ModifierScope,
+    policies: Option<&ActivePolicySources<'a>>,
 ) -> Vec<&'a Modifier> {
     let Some(player) = game.players.get(owner) else {
         return Vec::new();
@@ -3450,10 +3551,8 @@ fn collect_modifiers<'a>(
     {
         result.extend(government.modifiers.iter().filter(target));
     }
-    for policy in crate::ordinary_content::active_policy_keys(rules, game, owner) {
-        if let Some(p) = rules.policies.get(policy) {
-            result.extend(p.modifiers.iter().filter(target));
-        }
+    for (_, policy) in ActivePolicySources::definitions(rules, game, owner, policies) {
+        result.extend(policy.modifiers.iter().filter(target));
     }
     // Empire effects apply once per source; local effects stay with their owning city.
     let relevant = |source: &City, m: &&Modifier| {
@@ -4197,6 +4296,17 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
     city: &'a City,
     improvements: Option<&'a CompiledImprovements>,
 ) -> impl Fn(PlotId) -> Yields + 'a {
+    worked_plot_yields_with_sources(rules, game, id, city, improvements, None)
+}
+
+fn worked_plot_yields_with_sources<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    id: CityId,
+    city: &'a City,
+    improvements: Option<&'a CompiledImprovements>,
+    policies: Option<&'a ActivePolicySources<'a>>,
+) -> impl Fn(PlotId) -> Yields + 'a {
     let owner = LazyCell::new(|| {
         let player = game.players.get(city.owner)?;
         let abilities = civilization::ability_sources(rules, player);
@@ -4220,6 +4330,7 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
             false,
             PlotYieldContext {
                 improvements,
+                policies,
                 owner: owner.as_ref(),
                 scope: PlotYieldScope::City {
                     wonders: &wonders,
@@ -4280,6 +4391,7 @@ fn composed_plot_yields_in_city<'a>(
     if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
+    let policies = context.policies;
     let buildings = match context.scope {
         PlotYieldScope::City { buildings, .. } => Some(buildings),
         _ => None,
@@ -4294,21 +4406,16 @@ fn composed_plot_yields_in_city<'a>(
         context,
     ) + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
-    crate::ordinary_content::plot_yields_from_base(
-        rules,
-        game,
-        city,
-        plot,
-        base,
-        || match buildings {
+    crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base, policies, || {
+        match buildings {
             Some(buildings) => buildings
                 .get_or_init(|| {
                     crate::ordinary_content::PreparedPlotBuildingYields::new(rules, game, city)
                 })
                 .for_plot(plot, tile),
             None => crate::ordinary_content::ordinary_building_plot_yields(rules, game, city, plot),
-        },
-    )
+        }
+    })
 }
 
 /// Civilization restrictions on a potential route; action validation adds trader,
@@ -5023,7 +5130,9 @@ pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         game,
         requested.owner,
         &amenities.regional,
-        |id, city, inputs| non_luxury_amenities(rules, game, id, city, &amenities.powered, inputs),
+        |id, city, inputs| {
+            non_luxury_amenities(rules, game, id, city, &amenities.powered, inputs, None)
+        },
     );
     let allocated = allocation
         .cities
@@ -5054,6 +5163,7 @@ fn city_amenities_with_luxuries(
     city: &City,
     amenities: &CityAmenities<'_>,
     luxuries: Option<&OnceCell<LuxuryAllocation>>,
+    policies: Option<&ActivePolicySources<'_>>,
     balance: impl Fn(&PoweredBuildingAmenities<'_>, CityAmenityInputs) -> AmenityBalance,
 ) -> i32 {
     let powered = &amenities.powered;
@@ -5080,7 +5190,7 @@ fn city_amenities_with_luxuries(
                 if candidate == id {
                     balance(powered, inputs)
                 } else {
-                    non_luxury_amenities(rules, game, candidate, city, powered, inputs)
+                    non_luxury_amenities(rules, game, candidate, city, powered, inputs, policies)
                 }
             },
         )
@@ -5402,6 +5512,7 @@ fn luxury_rank(
             war_weariness: crate::diplomacy::war_weariness_city_amenities(game, id),
             regional_buildings: Some(amenities.regional.for_city(id, city.plot)),
         },
+        None,
     );
     i64::from(balance.with_luxuries(0)) - i64::from(balance.local_luxuries)
 }
@@ -6113,7 +6224,12 @@ mod tests {
         let queries = CitySettlementQueries::new(owner, None);
         let opening = |game: &Game| {
             queries
-                .opening_yields(&rules, game, &[city, other_city])
+                .opening_yields(
+                    &rules,
+                    game,
+                    &[city, other_city],
+                    &ActivePolicySources::new(&rules, game, owner),
+                )
                 .map(|(_, facts)| facts.yields)
                 .collect::<Vec<_>>()
         };
@@ -6148,7 +6264,7 @@ mod tests {
             .modifiers
             .extend([research, gold]);
         let local = game.cities.get(city).unwrap();
-        let prepared = CityYieldModifiers::new(&rules, &game, city, local);
+        let prepared = CityYieldModifiers::new(&rules, &game, city, local, None);
         assert_eq!(
             prepared.modifiers,
             modifiers(&rules, &game, owner, Some(local))
@@ -6164,7 +6280,7 @@ mod tests {
             2 * base.science,
         );
         let other = game.cities.get(other_city).unwrap();
-        let other_modifiers = CityYieldModifiers::new(&rules, &game, other_city, other);
+        let other_modifiers = CityYieldModifiers::new(&rules, &game, other_city, other, None);
         assert_eq!(
             district_adjacency_with_modifiers(
                 &rules,
@@ -6173,12 +6289,140 @@ mod tests {
                 DistrictKind::Campus,
                 DistrictAdjacencyMode::Current,
                 Some(&other_modifiers),
+                None,
             )
             .science,
             2 * base.science,
         );
         assert_eq!(after[0].science - before[0].science, base.science);
         assert_eq!(after[1].science, before[1].science);
+    }
+
+    #[test]
+    fn opening_income_shares_eligible_policy_sources_across_recipients() {
+        use crate::modifier::{
+            BuildingYieldCondition, BuildingYieldModifier, Condition, Operation, Value,
+        };
+        use crate::ordinary_content::{CityCondition, PolicyEffect};
+        use crate::production::ConstructionStatus;
+
+        let food = |food| Yields {
+            food,
+            ..Yields::ZERO
+        };
+        let large_city = CityCondition::PopulationAtLeast(2);
+        let mut rules = Ruleset::stock();
+        rules
+            .buildings
+            .get_mut(BuildingKind::Library)
+            .unwrap()
+            .yields
+            .food = 100;
+        rules.policies.insert(
+            PolicyKind::UrbanPlanning,
+            PolicyDef {
+                slot: PolicySlot::Economic,
+                requirements: Requirements {
+                    technology: Some(TechnologyId::Pottery),
+                    ..Requirements::default()
+                },
+                effects: vec![
+                    PolicyEffect::CityYields(large_city, food(300)),
+                    PolicyEffect::CityYieldPercent(large_city, food(100)),
+                    PolicyEffect::ImprovementYields(ImprovementKind::Farm, food(700)),
+                    PolicyEffect::Adjacency(DistrictKind::Campus, 100),
+                    PolicyEffect::BuildingYieldModifier(BuildingYieldModifier {
+                        district: DistrictKind::Campus,
+                        condition: BuildingYieldCondition::City(large_city),
+                        operation: Operation::AddPercent(Value::Food(100)),
+                    }),
+                ],
+                modifiers: vec![Modifier {
+                    target: Target::City,
+                    condition: Condition::Always,
+                    effect: Effect::FlatYields(food(100)),
+                }],
+                ..PolicyDef::default()
+            },
+        );
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(5, 3, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        game.systems.environment.hazards.clear();
+        let owner = game.active_player;
+        let [center, campus, farm, other_center] = [5, 6, 10, 9].map(PlotId);
+        let mut add_city = |plot, population, territory| {
+            let id = game.cities.insert(City {
+                owner,
+                plot,
+                population,
+                territory,
+                loyalty: 100,
+                amenities_bonus: 1,
+                workforce: Some(crate::city_economy::Workforce::default()),
+                ..City::default()
+            });
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.city = Some(id);
+            tile.owner = Some(owner);
+            id
+        };
+        let city = add_city(center, 2, [center, campus, farm].into());
+        let other = add_city(other_center, 1, [other_center].into());
+        let district = game.districts.insert(District {
+            city,
+            plot: campus,
+            kind: DistrictKind::Campus,
+            construction: ConstructionStatus::Complete,
+            buildings: [BuildingKind::Library].into(),
+            ..District::default()
+        });
+        let local = game.cities.get_mut(city).unwrap();
+        local.districts.push(district);
+        local.worked_plots.insert(farm);
+        let tile = game.board.get_mut(campus).unwrap();
+        tile.owner = Some(owner);
+        tile.district = Some(district);
+        game.board.get_mut(PlotId(7)).unwrap().feature = Some(Feature::Geothermal);
+        let tile = game.board.get_mut(farm).unwrap();
+        tile.owner = Some(owner);
+        tile.improvement = Some(Improvement {
+            kind: ImprovementKind::Farm,
+            pillaged: false,
+        });
+        let player = game.players.get_mut(owner).unwrap();
+        player.cities = vec![city, other];
+        player.civilization = None;
+        player.leader = None;
+        player.policies.clear();
+
+        let yields = |game: &Game| {
+            let policies = ActivePolicySources::new(&rules, game, owner);
+            CitySettlementQueries::new(owner, None)
+                .opening_yields(&rules, game, &[city, other], &policies)
+                .map(|(id, facts)| {
+                    assert_eq!(facts.yields, city_yields(&rules, game, id));
+                    assert_eq!(facts.yields.food, city_food(&rules, game, id));
+                    facts.yields
+                })
+                .collect::<Vec<_>>()
+        };
+        let baseline = yields(&game);
+        let adjacent_science =
+            district_adjacency(&rules, &game, campus, DistrictKind::Campus).science;
+        let player = game.players.get_mut(owner).unwrap();
+        player.policies.insert(PolicyKind::UrbanPlanning);
+        assert_eq!(yields(&game), baseline);
+
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .technologies
+            .insert(TechnologyId::Pottery);
+        let active = yields(&game);
+        assert_eq!(active[0].food, 2 * (baseline[0].food + 1200));
+        assert_eq!(active[0].science, baseline[0].science + adjacent_science);
+        assert_eq!(active[1], baseline[1] + food(100));
     }
 
     #[test]

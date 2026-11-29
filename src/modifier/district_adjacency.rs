@@ -3,7 +3,7 @@ use crate::model::DistrictKind;
 use crate::{
     ids::PlayerId,
     model::{Feature, Game, Plot, Terrain},
-    ordinary_content::{PolicyEffect, active_policy_effects},
+    ordinary_content::{ActivePolicySources, PolicyEffect},
     rules::Ruleset,
     yields::Yields,
 };
@@ -101,8 +101,9 @@ pub(crate) fn policy_district_adjacency_percent(
     game: &Game,
     owner: PlayerId,
     family: DistrictKind,
+    policies: Option<&ActivePolicySources<'_>>,
 ) -> i32 {
-    active_policy_effects(rules, game, owner)
+    ActivePolicySources::effects(rules, game, owner, policies)
         .filter_map(|effect| match effect {
             PolicyEffect::DistrictAdjacencyModifier(modifier) => modifier.term(),
             PolicyEffect::Adjacency(family, percent) => Some((*family, *percent)),

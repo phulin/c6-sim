@@ -1136,13 +1136,69 @@ pub(super) fn eligible_policy_definitions<'a>(
         })
 }
 
+/// Eligible policy sources shared by recipients evaluated against one immutable game.
+pub(crate) struct ActivePolicySources<'a> {
+    owner: PlayerId,
+    definitions: Vec<(PolicyKind, &'a PolicyDef)>,
+}
+
+enum PolicyDefinitions<Live, Prepared> {
+    Live(Live),
+    Prepared(Prepared),
+}
+
+impl<Live, Prepared> Iterator for PolicyDefinitions<Live, Prepared>
+where
+    Live: Iterator,
+    Prepared: Iterator<Item = Live::Item>,
+{
+    type Item = Live::Item;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Live(definitions) => definitions.next(),
+            Self::Prepared(definitions) => definitions.next(),
+        }
+    }
+}
+
+impl<'a> ActivePolicySources<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, owner: PlayerId) -> Self {
+        Self {
+            owner,
+            definitions: eligible_policy_definitions(rules, game, owner).collect(),
+        }
+    }
+
+    pub(crate) fn definitions<'r: 'p, 'p>(
+        rules: &'r Ruleset,
+        game: &'r Game,
+        owner: PlayerId,
+        prepared: Option<&'p ActivePolicySources<'r>>,
+    ) -> impl Iterator<Item = (PolicyKind, &'r PolicyDef)> + 'p {
+        if let Some(sources) = prepared.filter(|sources| sources.owner == owner) {
+            PolicyDefinitions::Prepared(sources.definitions.iter().copied())
+        } else {
+            PolicyDefinitions::Live(eligible_policy_definitions(rules, game, owner))
+        }
+    }
+
+    pub(crate) fn effects<'r>(
+        rules: &'r Ruleset,
+        game: &'r Game,
+        owner: PlayerId,
+        prepared: Option<&'r ActivePolicySources<'r>>,
+    ) -> impl Iterator<Item = &'r PolicyEffect> + 'r {
+        Self::definitions(rules, game, owner, prepared)
+            .flat_map(|(_, policy)| policy.effects.iter())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::ResourceKind;
-    use crate::{
-        setup::{GameConfig, new_game},
-    };
+    use crate::setup::{GameConfig, new_game};
 
     fn compile<'r>(rules: &'r Ruleset) -> DecisionRules<'r> {
         DecisionRules::new(rules)

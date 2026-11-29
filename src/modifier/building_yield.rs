@@ -6,7 +6,7 @@ use crate::{
     ids::CityId,
     model::Game,
     ordinary_content::{
-        CityCondition, PolicyEffect, active_policy_effects, city_condition,
+        ActivePolicySources, CityCondition, PolicyEffect, city_condition,
         city_condition_references_valid,
     },
     production::district_operational,
@@ -72,6 +72,7 @@ pub(crate) fn building_yield_percents(
     game: &Game,
     city: CityId,
     district: DistrictKind,
+    policies: Option<&ActivePolicySources<'_>>,
 ) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
@@ -108,7 +109,7 @@ pub(crate) fn building_yield_percents(
     };
 
     let mut total = Values::default();
-    for effect in active_policy_effects(rules, game, c.owner) {
+    for effect in ActivePolicySources::effects(rules, game, c.owner, policies) {
         match effect {
             PolicyEffect::BuildingYieldModifier(modifier)
                 if modifier.district == district

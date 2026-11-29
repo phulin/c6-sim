@@ -13,12 +13,12 @@ use crate::{
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{
-        City, District, DistrictKind, Era, Feature, Game, PermanentUnitAbility, PlayerKind,
-        Plot, Production, Terrain,
+        City, District, DistrictKind, Era, Feature, Game, PermanentUnitAbility, PlayerKind, Plot,
+        Production, Terrain,
     },
     ordinary_content::{
-        BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS, PolicyEffect, TourismSource,
-        WonderEffect, active_policy_definitions, city_condition, intact_building_definitions,
+        ActivePolicySources, BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS,
+        PolicyEffect, TourismSource, WonderEffect, city_condition, intact_building_definitions,
         operating_building_definitions, public_transportation_yield_rules,
     },
     rules::{
@@ -2343,14 +2343,17 @@ fn active_indexed_policy_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
+    policies: Option<&'a ActivePolicySources<'a>>,
 ) -> impl Iterator<Item = (crate::model::PolicyKind, usize, &'a PolicyEffect)> + 'a {
-    active_policy_definitions(rules, game, owner).flat_map(|(policy, definition)| {
-        definition
-            .effects
-            .iter()
-            .enumerate()
-            .map(move |(index, effect)| (policy, index, effect))
-    })
+    ActivePolicySources::definitions(rules, game, owner, policies).flat_map(
+        |(policy, definition)| {
+            definition
+                .effects
+                .iter()
+                .enumerate()
+                .map(move |(index, effect)| (policy, index, effect))
+        },
+    )
 }
 
 /// Resolve additive plot adjustments in active policy key and effect order.
@@ -2359,6 +2362,16 @@ pub fn plot_policy_modifiers<'a>(
     game: &'a Game,
     city: CityId,
     plot: PlotId,
+) -> impl Iterator<Item = PolicyModifier> + 'a {
+    plot_policy_modifiers_with_sources(rules, game, city, plot, None)
+}
+
+pub(crate) fn plot_policy_modifiers_with_sources<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    plot: PlotId,
+    policies: Option<&'a ActivePolicySources<'a>>,
 ) -> impl Iterator<Item = PolicyModifier> + 'a {
     let recipient = game
         .board
@@ -2370,7 +2383,7 @@ pub fn plot_policy_modifiers<'a>(
         });
     recipient.into_iter().flat_map(move |(facts, improvement)| {
         let owner = facts.location.owner;
-        active_indexed_policy_effects(rules, game, owner).filter_map(
+        active_indexed_policy_effects(rules, game, owner, policies).filter_map(
             move |(policy, effect_index, effect)| {
                 let adjustments = match effect {
                     PolicyEffect::PlotModifier(rule) => {
@@ -2405,7 +2418,7 @@ pub fn city_policy_modifiers<'a>(
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = PolicyModifier> + 'a {
-    city_policy_effects(rules, game, city, |_| true).filter_map(CityPolicyEffect::modifier)
+    city_policy_effects(rules, game, city, |_| true, None).filter_map(CityPolicyEffect::modifier)
 }
 
 pub(crate) fn city_policy_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
@@ -2428,26 +2441,10 @@ fn city_policy_strength(
     city: CityId,
     strength: impl Fn(&Values) -> i32 + Copy,
 ) -> i32 {
-    city_policy_effects(rules, game, city, |a| strength(&a.add) != 0)
+    city_policy_effects(rules, game, city, |a| strength(&a.add) != 0, None)
         .filter_map(CityPolicyEffect::modifier)
         .map(|modifier| strength(&modifier.adjustments.add))
         .sum()
-}
-
-/// A city query supplies its adjustment channel so unrelated rules skip condition checks.
-pub(crate) fn city_policy_effects<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    city: CityId,
-    include: impl Fn(&Adjustments) -> bool + Copy + 'a,
-) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
-    city_policy_effects_with_loyalty_facts(
-        rules,
-        game,
-        city,
-        CityPolicyLoyaltyFacts::default(),
-        include,
-    )
 }
 
 pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
@@ -2456,6 +2453,35 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
     city: CityId,
     loyalty_facts: CityPolicyLoyaltyFacts,
     include: impl Fn(&Adjustments) -> bool + Copy + 'a,
+) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
+    city_policy_effects_inner(rules, game, city, loyalty_facts, include, None)
+}
+
+/// A city query supplies its adjustment channel so unrelated rules skip condition checks.
+pub(crate) fn city_policy_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    include: impl Fn(&Adjustments) -> bool + Copy + 'a,
+    policies: Option<&'a ActivePolicySources<'a>>,
+) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
+    city_policy_effects_inner(
+        rules,
+        game,
+        city,
+        CityPolicyLoyaltyFacts::default(),
+        include,
+        policies,
+    )
+}
+
+fn city_policy_effects_inner<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    loyalty_facts: CityPolicyLoyaltyFacts,
+    include: impl Fn(&Adjustments) -> bool + Copy + 'a,
+    policies: Option<&'a ActivePolicySources<'a>>,
 ) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
     RecipientFacts::resolve(rules, game, Recipient::City(city))
         .into_iter()
@@ -2474,7 +2500,7 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
                         .collect::<Vec<_>>()
                 }
             });
-            active_indexed_policy_effects(rules, game, owner).filter_map(
+            active_indexed_policy_effects(rules, game, owner, policies).filter_map(
                 move |(policy, effect_index, effect)| {
                     let district_adjustments = |rules: &[Rule]| {
                         rules

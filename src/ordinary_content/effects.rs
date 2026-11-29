@@ -9,7 +9,7 @@ use crate::{
         RecipientKind, RecipientLocation, SpyOperationRecipient, TourismPolicyScope,
         UnitAcquisitionSource, WonderChannel, city_modifiers, city_policy_effects,
         live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
-        plot_policy_modifiers, policy_tourism_percents, regional_building_amenities,
+        plot_policy_modifiers_with_sources, policy_tourism_percents, regional_building_amenities,
         spy_policy_adjustment, wonder_modifiers_in_channel, wonder_plot_amenities,
     },
 };
@@ -147,17 +147,28 @@ pub fn specialty_district_count(rules: &Ruleset, game: &Game, city: CityId) -> u
         .count() as u32
 }
 pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
-    city_yields_without_modifiers(rules, game, city)
+    city_yields_without_modifiers(rules, game, city, None)
         + city_modifiers(rules, game, city, WonderChannel::FlatYields)
             .add
             .yields
 }
-pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+pub(crate) fn city_yields_without_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    policies: Option<&ActivePolicySources<'_>>,
+) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in city_policy_effects(rules, game, city, |a| a.add.yields != Yields::ZERO) {
+    for effect in city_policy_effects(
+        rules,
+        game,
+        city,
+        |a| a.add.yields != Yields::ZERO,
+        policies,
+    ) {
         let effect = match effect {
             CityPolicyEffect::Modifier(modifier) => {
                 out += modifier.adjustments.add.yields;
@@ -255,7 +266,7 @@ pub fn regional_wonder(
 }
 /// City yield percentages from ordinary policies and wonders.
 pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
-    city_yield_percent_without_wonder_modifiers(rules, game, city)
+    city_yield_percent_without_wonder_modifiers(rules, game, city, None)
         + city_modifiers(rules, game, city, WonderChannel::YieldPercent)
             .percent
             .yields
@@ -264,12 +275,19 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
+    policies: Option<&ActivePolicySources<'_>>,
 ) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in city_policy_effects(rules, game, city, |a| a.percent.yields != Yields::ZERO) {
+    for effect in city_policy_effects(
+        rules,
+        game,
+        city,
+        |a| a.percent.yields != Yields::ZERO,
+        policies,
+    ) {
         let effect = match effect {
             CityPolicyEffect::Modifier(modifier) => {
                 out += modifier.adjustments.percent.yields;
@@ -323,9 +341,13 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
 }
 pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
     use crate::query::housing::{HousingEffect, HousingSource};
-    for effect in city_policy_effects(evaluation.rules, evaluation.game, evaluation.city_id, |a| {
-        a.add.housing != 0
-    }) {
+    for effect in city_policy_effects(
+        evaluation.rules,
+        evaluation.game,
+        evaluation.city_id,
+        |a| a.add.housing != 0,
+        None,
+    ) {
         match effect {
             CityPolicyEffect::Modifier(modifier) => evaluation.add(
                 HousingSource::Policy(modifier.policy),
@@ -392,7 +414,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let wonder = city_modifiers(rules, game, city, WonderChannel::Amenities);
     crate::query::apply_percent(
-        amenities_without_luxuries_or_modifiers(rules, game, city, None)
+        amenities_without_luxuries_or_modifiers(rules, game, city, None, None)
             .saturating_add(local_luxury_amenities(rules, game, city))
             .saturating_add(wonder.add.amenities),
         wonder.percent.amenities,
@@ -403,6 +425,7 @@ pub(crate) fn amenities_without_luxuries_or_modifiers(
     game: &Game,
     city: CityId,
     regional_buildings: Option<i32>,
+    policies: Option<&ActivePolicySources<'_>>,
 ) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
@@ -415,7 +438,7 @@ pub(crate) fn amenities_without_luxuries_or_modifiers(
         }
     });
     let mut n = government
-        + city_policy_effects(rules, game, city, |a| a.add.amenities != 0)
+        + city_policy_effects(rules, game, city, |a| a.add.amenities != 0, policies)
             .filter_map(CityPolicyEffect::modifier)
             .map(|modifier| modifier.adjustments.add.amenities)
             .sum::<i32>();
@@ -487,7 +510,7 @@ pub fn district_adjacency_percent(
     actor: PlayerId,
     family: DistrictKind,
 ) -> i32 {
-    crate::modifier::policy_district_adjacency_percent(rules, game, actor, family)
+    crate::modifier::policy_district_adjacency_percent(rules, game, actor, family, None)
 }
 pub fn unit_maintenance_reduction(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     use crate::modifier::{Operation, Value};
@@ -620,7 +643,7 @@ fn wonder_production_matches(rules: &Ruleset, item: &Production, from: Era, thro
 }
 
 pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
-    plot_yields_from_base(rules, game, city, plot, Yields::ZERO, || {
+    plot_yields_from_base(rules, game, city, plot, Yields::ZERO, None, || {
         ordinary_building_plot_yields(rules, game, city, plot)
     })
 }
@@ -630,12 +653,13 @@ pub(crate) fn plot_yields_from_base(
     city: CityId,
     plot: PlotId,
     base: Yields,
+    policies: Option<&ActivePolicySources<'_>>,
     building_yields: impl FnOnce() -> Yields,
 ) -> Yields {
     if game.cities.get(city).is_none() || game.board.get(plot).is_none() {
         return Yields::ZERO;
     }
-    let policy = plot_policy_modifiers(rules, game, city, plot)
+    let policy = plot_policy_modifiers_with_sources(rules, game, city, plot, policies)
         .fold(Yields::ZERO, |total, modifier| {
             total + modifier.adjustments.add.yields
         });
@@ -656,7 +680,7 @@ pub fn building_yield_percent(
     city: CityId,
     district: DistrictKind,
 ) -> Yields {
-    crate::modifier::building_yield_percents(rules, game, city, district)
+    crate::modifier::building_yield_percents(rules, game, city, district, None)
 }
 pub fn extra_district_adjacency(
     rules: &Ruleset,
@@ -722,7 +746,7 @@ pub(crate) fn growth_bonuses<'a>(
         WonderChannel::GrowthPercent,
     )
     .map(|modifier| modifier.adjustments.percent.growth);
-    city_policy_effects(rules, game, city, |a| a.percent.growth != 0)
+    city_policy_effects(rules, game, city, |a| a.percent.growth != 0, None)
         .filter_map(CityPolicyEffect::modifier)
         .map(|modifier| modifier.adjustments.percent.growth)
         .chain(legacy_wonders)
@@ -732,7 +756,7 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let ordinary = city_policy_effects(rules, game, city, |a| a.add.loyalty != 0)
+    let ordinary = city_policy_effects(rules, game, city, |a| a.add.loyalty != 0, None)
         .map(|effect| match effect {
             CityPolicyEffect::Modifier(modifier) => modifier.adjustments.add.loyalty,
             CityPolicyEffect::Other {
@@ -1014,8 +1038,19 @@ pub fn adjacency_conversion(
     kind: DistrictKind,
     adjacency: Yields,
 ) -> Yields {
+    adjacency_conversion_with_sources(rules, game, actor, kind, adjacency, None)
+}
+
+pub(crate) fn adjacency_conversion_with_sources(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: DistrictKind,
+    adjacency: Yields,
+    policies: Option<&ActivePolicySources<'_>>,
+) -> Yields {
     let mut out = Yields::ZERO;
-    for e in active_policy_effects(rules, game, actor) {
+    for e in ActivePolicySources::effects(rules, game, actor, policies) {
         match e {
             PolicyEffect::IndustrialAdjacencyFood if kind == DistrictKind::IndustrialZone => {
                 out.food += adjacency.production
@@ -1431,11 +1466,12 @@ pub(crate) fn flower_power_production_percent(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
+    policies: Option<&ActivePolicySources<'_>>,
 ) -> i32 {
     if !super::policy_has_active_bit(game, actor, PolicyKind::FlowerPower) {
         return 0;
     }
-    super::active_policy_definitions(rules, game, actor)
+    ActivePolicySources::definitions(rules, game, actor, policies)
         .filter(|(key, _)| *key == PolicyKind::FlowerPower)
         .flat_map(|(_, policy)| &policy.effects)
         .filter_map(unit_cost_effect)
@@ -1461,7 +1497,7 @@ pub fn turn_start_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> 
 
 /// Fixed national recurring policy Gold, Science, Culture, and Faith.
 pub fn policy_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {
-    national_policy_yields(rules, game, actor)
+    national_policy_yields(rules, game, actor, None)
 }
 
 /// Installed policy effects whose Science contribution is empire-scoped.
