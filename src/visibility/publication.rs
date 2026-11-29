@@ -189,7 +189,9 @@ impl ObserverPlan {
             );
             let mut rebuild_observers = sharing_changes.roster;
             for (id, player) in game.players.iter() {
-                if !coverage.uses_visible(id, &player.visible) {
+                // Cold publication rebuilds the roster and base sight. An observer
+                // that lost all sources can still have its previous coverage cached.
+                if sharing_changes.roster || !coverage.uses_visible(id, &player.visible) {
                     candidates.insert(id);
                     rebuild_observers = true;
                 }

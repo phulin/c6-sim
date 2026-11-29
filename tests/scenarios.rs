@@ -324,6 +324,7 @@ fn melee_capture_updates_city_ownership_and_capital_references() {
     );
     assert!(!defender.alive);
     assert!(defender.units.is_empty());
+    assert!(defender.visible.is_empty());
     for p in &sim.game.cities.get(city).unwrap().territory {
         assert_eq!(sim.game.board.get(*p).unwrap().owner, Some(attacker_owner));
     }
