@@ -18,7 +18,7 @@ use c6_sim::{
         BuildingYieldCondition, YieldChannel,
         recipient::{BuildingModifier, Modifier},
     },
-    ordinary_content::{self, PolicyEffect},
+    ordinary_content,
     production::ConstructionStatus,
     production_rules::{ProductionRuleSource, adapter::unit_production_breakdown},
     query,
