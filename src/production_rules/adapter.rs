@@ -339,6 +339,9 @@ fn unit_production_total(
         let threshold = match kind {
             Fact::MilitaristicSuzerains => 1,
             Fact::MultipleMilitaristicSuzerains => 2,
+            Fact::LiveSuzerainties(category) => {
+                return i32::try_from(order_facts.suzerainty_count(category)).unwrap_or(i32::MAX);
+            }
             Fact::FewerThanTenCombatUnits => {
                 return i32::from(fewer_than_ten_combat_units(rules, game, c.owner));
             }

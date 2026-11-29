@@ -649,7 +649,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     );
     check_rates(&rules, &mut game, host, 100, 100);
     let mut custom_rules = rules.clone();
-    let fact = Fact::MilitaristicSuzerains;
+    let fact = Fact::LiveSuzerainties(CityStateCategory::Militaristic);
     let mut custom_rule = declaration("custom_suzerainty", Source::Mechanic(fact), 20);
     custom_rule.requires = Some(fact);
     custom_rules.unit_production_rules.push(custom_rule);

@@ -4,6 +4,7 @@
 //! The adapter resolves world facts.
 use crate::model::{CivilizationKind, GovernmentKind, LeaderKind, UnitKind};
 use crate::{
+    diplomacy::CityStateCategory,
     ids::PlotId,
     model::{City, DistrictKind, Era, Key, Player, ResourceKind, WonderKind},
     modifier::{
@@ -142,6 +143,7 @@ pub enum ProductionFactKind {
     PersistentNavalRaiderProductionGrant,
     MilitaristicSuzerains,
     MultipleMilitaristicSuzerains,
+    LiveSuzerainties(CityStateCategory),
     FewerThanTenCombatUnits,
 }
 #[derive(Clone, Copy, Debug)]

@@ -1546,6 +1546,10 @@ impl<'a> CityModifierFacts<'a> {
             .all(|&condition| self.matches_condition(condition, source))
     }
 
+    pub(crate) fn suzerainty_count(&self, category: CityStateCategory) -> u32 {
+        self.suzerainties.count(category)
+    }
+
     pub(crate) fn matches_condition(
         &self,
         condition: OrderCityCondition,
@@ -1574,7 +1578,7 @@ impl<'a> CityModifierFacts<'a> {
             OrderCityCondition::Owner(PlayerCondition::SuzeraintiesAtLeast {
                 category,
                 minimum,
-            }) => minimum > 0 && self.suzerainties.count(category) >= minimum,
+            }) => minimum > 0 && self.suzerainty_count(category) >= minimum,
             OrderCityCondition::City(fact) => facts.matches_city(game, &fact),
             OrderCityCondition::SameCity => source == Some(self.city),
             OrderCityCondition::SourceCityPowered => source.is_some_and(|city| {
