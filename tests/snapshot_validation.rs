@@ -462,7 +462,7 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
         .policies
         .get_mut(PolicyKind::Colonization)
         .unwrap()
-        .modifiers = vec![
+        .modifiers = [
         modifier(Target::Player, Condition::Always, Effect::TradeCapacity(-1)),
         modifier(
             Target::Player,
@@ -520,7 +520,10 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
                 percent: 25,
             },
         ),
-    ];
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
     rules
         .wonders
         .get_mut(WonderKind::Pyramids)
