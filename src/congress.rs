@@ -905,17 +905,18 @@ fn refund_favor(
         } else if ballot.target != outcome.target {
             ballot.cost / 2
         } else if outcome.resolution == Resolution::DiplomaticVictory && outcome.side == Side::B {
-            let percent: i32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
-                .filter_map(|effect| {
-                    if let crate::ordinary_content::PolicyEffect::CongressRefundPercent(n) = effect
-                    {
-                        Some(n)
-                    } else {
-                        None
-                    }
-                })
-                .sum();
-            (i64::from(ballot.cost) * i64::from(percent.clamp(0, 100)) / 100) as i32
+            use crate::modifier::recipient::PlayerModifier;
+
+            let percent: i64 =
+                crate::ordinary_content::active_player_policy_modifiers(rules, game, actor)
+                    .filter_map(|modifier| match modifier {
+                        PlayerModifier::DiplomaticVictoryOppositionFavorRefundPercent(percent) => {
+                            Some(i64::from(*percent))
+                        }
+                        _ => None,
+                    })
+                    .sum();
+            (i64::from(ballot.cost) * percent.clamp(0, 100) / 100) as i32
         } else {
             0
         };

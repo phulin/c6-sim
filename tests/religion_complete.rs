@@ -1,4 +1,3 @@
-use c6_sim::tactics::PromotionId;
 use c6_sim::diplomacy::{GovernorKind, Promotion};
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
@@ -6,6 +5,7 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::{DistrictKind, WonderKind};
+use c6_sim::tactics::PromotionId;
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
@@ -1203,6 +1203,31 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     g.systems.environment.eras.get_mut(&actor).unwrap().age = c6_sim::environment::Age::Dark;
     configuration_fixture::neutral_government(&mut r, &mut g, actor, [0, 0, 0, 1]);
     assert!(religion::validate(&r, &g, actor, &cmd).is_ok());
+
+    use c6_sim::modifier::recipient::{Modifier, PlayerModifier};
+    let mut custom = r.clone();
+    let policy = custom.policies.get_mut(PolicyKind::Inquisition).unwrap();
+    policy.modifiers.retain(|modifier| {
+        !matches!(
+            modifier,
+            Modifier::Player(PlayerModifier::InquisitionLaunchChargeCost(_))
+        )
+    });
+    let four_charges = Modifier::Player(PlayerModifier::InquisitionLaunchChargeCost(4));
+    policy.modifiers.push(four_charges);
+    let launch_with_reserve = Command::LaunchInquisition { apostle: reserve };
+    assert!(religion::validate(&custom, &g, actor, &launch_with_reserve).is_err());
+    custom
+        .policies
+        .get_mut(PolicyKind::Inquisition)
+        .unwrap()
+        .modifiers
+        .push(Modifier::Player(
+            PlayerModifier::InquisitionLaunchChargeCost(2),
+        ));
+    assert!(religion::validate(&custom, &g, actor, &cmd).is_err());
+    assert!(religion::validate(&custom, &g, actor, &launch_with_reserve).is_ok());
+
     let mut sim = Simulator {
         rules: Arc::new(r),
         game: g,

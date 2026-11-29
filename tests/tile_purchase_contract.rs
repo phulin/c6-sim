@@ -169,3 +169,46 @@ fn last_best_west_halves_each_cold_terrain_quote_after_the_policy() {
         assert_quick_purchase(&mut sim, actor, city, plot, 100 - retained);
     }
 }
+
+#[test]
+fn border_purchase_discount_checks_the_buying_city() {
+    use c6_sim::modifier::recipient::{CityCondition, CityModifier, Modifier};
+
+    let (mut sim, actor, city, plot) = fixture(GameSpeed::Quick);
+    let policy = Arc::make_mut(&mut sim.rules)
+        .policies
+        .get_mut(PolicyKind::LandSurveyors)
+        .unwrap();
+    let discount = policy
+        .modifiers
+        .iter_mut()
+        .find_map(|modifier| match modifier {
+            Modifier::City(CityModifier::BorderTileGoldDiscountPercent(adjustment)) => {
+                Some(adjustment)
+            }
+            _ => None,
+        });
+    discount.unwrap().conditions.push(CityCondition::City(
+        c6_sim::ordinary_content::CityCondition::PopulationAtLeast(3),
+    ));
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert(CivicId::EarlyEmpire);
+    let regular_cost = economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .policies
+        .insert(PolicyKind::LandSurveyors);
+    configuration_fixture::repair(&mut sim, actor);
+    assert_eq!(
+        economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
+        regular_cost
+    );
+    sim.game.cities.get_mut(city).unwrap().population = 3;
+    assert_quick_purchase(&mut sim, actor, city, plot, 20);
+}

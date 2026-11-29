@@ -3,7 +3,7 @@ use super::*;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
-use crate::modifier::{PillageRewardChannel, pillage_reward_percent};
+use crate::modifier::tile_pillage_reward_percent;
 pub use crate::rules::Plunder;
 use crate::yields::Yields;
 /// The district or improvement a pillage damages.
@@ -149,7 +149,7 @@ pub fn scaled_pillage_amount(rules: &Ruleset, game: &Game, actor: PlayerId, base
 }
 
 fn with_reward_policy(rules: &Ruleset, game: &Game, actor: PlayerId, amount: i128) -> i128 {
-    let modifier = pillage_reward_percent(rules, game, actor, PillageRewardChannel::TilePillage);
+    let modifier = tile_pillage_reward_percent(rules, game, actor);
     amount.saturating_mul((100 + modifier).max(0)) / 100
 }
 

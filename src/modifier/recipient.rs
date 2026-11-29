@@ -160,6 +160,7 @@ pub enum PlayerModifier {
     InquisitionLaunchChargeCost(u32),
     FaithCivilianPurchase,
     FaithEntertainmentPurchase,
+    DiplomaticVictoryOppositionFavorRefundPercent(i32),
     NuclearMaintenanceDiscountPercent(Adjustment<PlayerCondition, i32>),
     FounderYields {
         scope: FounderYieldScope,
@@ -600,6 +601,10 @@ pub enum UnitModifier {
     Healing(Adjustment<UnitCondition, i32>),
     HealingRequiresFriendlyTerritory,
     TraderPlunderImmune,
+    /// Percentage applied to infrastructure pillage and Coastal Raid yields.
+    TilePillageYieldPercent(i32),
+    /// Gold based on the strength of a defeated unit from an earlier era.
+    EarlierEraKillGoldPercent(i32),
     /// Positive values lower the Builder's purchase price in either currency.
     BuilderPurchaseDiscountPercent(i32),
     /// Applies at the purchase percentage stage, excluding Rock Bands.
@@ -703,6 +708,8 @@ pub enum TradeRouteModifier {
     },
     /// Scales the origin's route yields after flat bonuses.
     YieldPercent { scope: TradeScope, percent: i32 },
+    /// Applies when the policy owner plunders a Trade Route.
+    PlunderYieldPercent(i32),
     OriginGoldPerResource {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         conditions: Vec<TradeRouteCondition>,
@@ -728,7 +735,7 @@ impl TradeRouteModifier {
         };
         match self {
             Self::FlatYields { adjustment, .. } => valid_conditions(&adjustment.conditions),
-            Self::YieldPercent { .. } => true,
+            Self::YieldPercent { .. } | Self::PlunderYieldPercent(_) => true,
             Self::OriginGoldPerResource { conditions, .. } => valid_conditions(conditions),
             Self::OriginGoldPerInfrastructure {
                 conditions,

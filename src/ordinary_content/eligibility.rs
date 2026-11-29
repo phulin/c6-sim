@@ -40,12 +40,6 @@ pub(crate) fn validate_policy_definition(
     {
         return Err(format!("invalid policy eligibility: {key}"));
     }
-    if policy.effects.iter().any(|effect| !match effect {
-        PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
-        _ => true,
-    }) {
-        return Err(format!("invalid policy effect: {key}"));
-    }
     Ok(())
 }
 

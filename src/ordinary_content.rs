@@ -64,28 +64,6 @@ pub enum TourismSource {
     Religious,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PolicyEffect {
-    /// Legacy Trade Route-only percentage, also used by Letters of Marque.
-    TradePlunderYieldPercent(i32),
-    /// Legacy serialized tile pillage percentage, optionally also applied to Trade Routes.
-    PillageYieldPercent {
-        percent: i32,
-        trade_routes: bool,
-    },
-    KillEarlierEraGoldPercent(i32),
-    CongressRefundPercent(i32),
-    GovernorForeignPressure(i32),
-    ProjectBuildingGreatPeoplePercent(i32),
-    ProjectCitizenPressure(i32),
-    WonderForeignPressure {
-        radius: u32,
-        amount: i32,
-    },
-    FavorFromAlliancesAndSuzerainty(i32),
-    /// A percentage adjustment to yields for a specified pillage or plunder reward.
-    PillageRewardModifier(crate::modifier::Operation),
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {
     FoundedReligion,
     FeatureEither(Feature, Feature),
@@ -274,14 +252,6 @@ pub fn install_rules(rules: &mut Ruleset) {
     policies::install(rules);
     wonders::install(rules);
     infrastructure::install(rules);
-}
-
-pub fn active_policy_effects<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    actor: PlayerId,
-) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
-    active_policy_definitions(rules, game, actor).flat_map(|(_, policy)| policy.effects.iter())
 }
 
 pub(crate) fn active_player_policy_modifiers<'a>(

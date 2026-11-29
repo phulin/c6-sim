@@ -8,9 +8,9 @@ use crate::rules::DistrictFamily;
 use crate::{
     culture::Class,
     modifier::{
-        CombatRecipientCondition, ItemProductionSelector, Operation, PillageRewardChannel,
-        StrategicResourceSource, TradeRouteCondition, TradeRouteEndpoint,
-        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel, Value,
+        CombatRecipientCondition, ItemProductionSelector, StrategicResourceSource,
+        TradeRouteCondition, TradeRouteEndpoint, TradeRouteResourceSelector, UnitAcquisitionSource,
+        UpgradeCostChannel,
         recipient::{
             self, Adjustment, CityModifier, CityStateYield, DistrictCondition, DistrictModifier,
             Modifier, NationalYield, OrderProductionRate, PlayerModifier, ProductionOrderModifier,
@@ -21,8 +21,6 @@ use crate::{
 };
 use CityCondition::*;
 use CombatRecipientCondition::*;
-use Operation::AddPercent;
-use PolicyEffect::*;
 const fn y(
     food: i32,
     production: i32,
@@ -55,7 +53,6 @@ struct PolicyRule {
     dramatic_age_only: bool,
     unsupported_reason: Option<&'static str>,
     obsolete_by: &'static [PolicyKind],
-    effects: Vec<PolicyEffect>,
 }
 
 fn build_policy_rules() -> Vec<PolicyRule> {
@@ -74,7 +71,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::SportsMedia],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::AfterActionReports,
@@ -90,7 +86,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Agoge,
@@ -106,7 +101,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FeudalContract],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::AutomatedWorkforce,
@@ -122,7 +116,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Bastions,
@@ -138,7 +131,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::PublicWorks],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Caravansaries,
@@ -154,7 +146,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::TriangularTrade],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CharismaticLeader,
@@ -170,7 +161,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::GunboatDiplomacy],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Chivalry,
@@ -186,7 +176,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LightningWarfare],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CivilPrestige,
@@ -202,7 +191,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CollectiveActivism,
@@ -218,7 +206,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Collectivism,
@@ -234,7 +221,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Collectivization,
@@ -250,7 +236,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ColonialOffices,
@@ -266,7 +251,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ColonialTaxes,
@@ -282,7 +266,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Colonization,
@@ -298,7 +281,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Expropriation],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CommunicationsOffice,
@@ -314,7 +296,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Conscription,
@@ -330,7 +311,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LeveeEnMasse],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Containment,
@@ -346,7 +326,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Corvee,
@@ -362,7 +341,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::GothicArchitecture, PolicyKind::Skyscrapers],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Craftsmen,
@@ -378,7 +356,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FiveYearPlan],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Cryptography,
@@ -394,7 +371,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CultureIndustry,
@@ -410,7 +386,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::CyberWarfare,
@@ -426,7 +401,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Decentralization,
@@ -442,7 +416,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DefenseOfMotherland,
@@ -458,7 +431,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DespoticPaternalism,
@@ -474,7 +446,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DiplomaticLeague,
@@ -490,7 +461,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Discipline,
@@ -506,7 +476,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NativeConquest],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DisinformationCampaign,
@@ -522,7 +491,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DrillManuals,
@@ -538,7 +506,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Ecommerce,
@@ -554,7 +521,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::EconomicUnion,
@@ -570,7 +536,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::EliteForces,
@@ -586,7 +551,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::EquestrianOrders,
@@ -602,7 +566,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ExodusOfTheEvangelists,
@@ -618,7 +581,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Expropriation,
@@ -634,7 +596,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FeudalContract,
@@ -650,7 +611,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::GrandeArmee],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FinestHour,
@@ -666,7 +626,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FiveYearPlan,
@@ -682,7 +641,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FlowerPower,
@@ -698,7 +656,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ForceModernization,
@@ -714,7 +671,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FreeEnquiry,
@@ -730,7 +686,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FreeMarket,
@@ -746,7 +701,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Frescoes,
@@ -762,7 +716,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterCulture,
@@ -778,7 +731,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterDiplomatic,
@@ -794,7 +746,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![CongressRefundPercent(50)],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterDomination,
@@ -810,7 +761,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterScience,
@@ -826,7 +776,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryCulture,
@@ -842,7 +791,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryDiplomatic,
@@ -858,7 +806,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryDomination,
@@ -874,7 +821,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryScience,
@@ -890,7 +836,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GodKing,
@@ -906,7 +851,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Scripture],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GothicArchitecture,
@@ -922,7 +866,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Skyscrapers],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovAutocracy,
@@ -938,7 +881,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovClassicalRepublic,
@@ -954,7 +896,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovCommunism,
@@ -970,7 +911,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovDemocracy,
@@ -986,7 +926,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovFascism,
@@ -1002,7 +941,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovMerchantRepublic,
@@ -1018,7 +956,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovMonarchy,
@@ -1034,7 +971,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovOligarchy,
@@ -1050,7 +986,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovTheocracy,
@@ -1066,7 +1001,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GrandOpera,
@@ -1082,7 +1016,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         // This legacy key remains distinct for existing clients of the stock catalog.
         PolicyRule {
@@ -1099,7 +1032,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GrandeArmee,
@@ -1115,7 +1047,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MilitaryFirst],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GunboatDiplomacy,
@@ -1131,7 +1062,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::HeartbeatOfSteam,
@@ -1147,7 +1077,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::HeritageTourism,
@@ -1163,7 +1092,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Ilkum,
@@ -1179,7 +1107,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Serfdom],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Inquisition,
@@ -1195,7 +1122,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Inspiration,
@@ -1211,7 +1137,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NobelPrize],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Insulae,
@@ -1227,7 +1152,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MedinaQuarter],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::IntegratedSpaceCell,
@@ -1243,7 +1167,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::InternationalSpaceAgency,
@@ -1259,7 +1182,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::InternationalWaters,
@@ -1275,7 +1197,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Invention,
@@ -1291,7 +1212,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Isolationism,
@@ -1307,7 +1227,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LaissezFaire,
@@ -1323,7 +1242,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LandSurveyors,
@@ -1339,7 +1257,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Expropriation],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LeveeEnMasse,
@@ -1355,7 +1272,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Liberalism,
@@ -1371,7 +1287,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LightningWarfare,
@@ -1387,7 +1302,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Limes,
@@ -1403,7 +1317,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LightningWarfare],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Limitanei,
@@ -1419,7 +1332,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LiteraryTradition,
@@ -1435,7 +1347,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Logistics,
@@ -1451,7 +1362,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Machiavellianism,
@@ -1467,7 +1377,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MandalaState,
@@ -1483,10 +1392,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![WonderForeignPressure {
-                radius: 9,
-                amount: 2,
-            }],
         },
         PolicyRule {
             key: PolicyKind::Maneuver,
@@ -1502,7 +1407,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Chivalry, PolicyKind::LightningWarfare],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MaritimeIndustries,
@@ -1518,7 +1422,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::PressGangs, PolicyKind::InternationalWaters],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MarketEconomy,
@@ -1534,7 +1437,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MartialLaw,
@@ -1550,7 +1452,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MedinaQuarter,
@@ -1566,7 +1467,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NewDeal],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MerchantConfederation,
@@ -1582,7 +1482,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Meritocracy,
@@ -1600,7 +1499,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MilitaryFirst,
@@ -1616,7 +1514,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MilitaryIndustrialComplex,
@@ -1632,7 +1529,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MilitaryOrganization,
@@ -1648,7 +1544,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MilitaryResearch,
@@ -1664,7 +1559,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::IntegratedSpaceCell],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Monasticism,
@@ -1680,7 +1574,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Monumentality,
@@ -1696,7 +1589,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MusicCensorship,
@@ -1712,7 +1604,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NationalIdentity,
@@ -1728,7 +1619,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NativeConquest,
@@ -1744,7 +1634,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![KillEarlierEraGoldPercent(50)],
         },
         PolicyRule {
             key: PolicyKind::NaturalPhilosophy,
@@ -1760,7 +1649,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FiveYearPlan],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NavalInfrastructure,
@@ -1776,7 +1664,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::EconomicUnion],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Navigation,
@@ -1792,7 +1679,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NewDeal,
@@ -1808,7 +1694,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NobelPrize,
@@ -1824,7 +1709,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NuclearEspionage,
@@ -1840,7 +1724,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::OnlineCommunities,
@@ -1856,7 +1739,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PopularFront,
@@ -1872,7 +1754,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![FavorFromAlliancesAndSuzerainty(100)],
         },
         PolicyRule {
             key: PolicyKind::PraetorianGuard,
@@ -1888,7 +1769,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Praetorium,
@@ -1904,7 +1784,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::CommunicationsOffice],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PressGangs,
@@ -1920,7 +1799,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::InternationalWaters],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ProfessionalArmy,
@@ -1936,7 +1814,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::ForceModernization],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Propaganda,
@@ -1952,7 +1829,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PublicTransport,
@@ -1968,7 +1844,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PublicWorks,
@@ -1984,7 +1859,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Raid,
@@ -2000,10 +1874,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::TotalWar],
-            effects: vec![PillageRewardModifier(AddPercent(Value::PillageReward {
-                channel: PillageRewardChannel::TilePillage,
-                percent: 50,
-            }))],
         },
         PolicyRule {
             key: PolicyKind::Raj,
@@ -2019,7 +1889,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Rationalism,
@@ -2035,7 +1904,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ReformTheCoinage,
@@ -2051,7 +1919,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ReligiousOrders,
@@ -2067,7 +1934,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ResourceManagement,
@@ -2083,7 +1949,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Retainers,
@@ -2099,7 +1964,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Propaganda],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Retinues,
@@ -2115,7 +1979,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::ForceModernization],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Revelation,
@@ -2131,7 +1994,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Invention],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::RobberBarons,
@@ -2147,7 +2009,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::RogueState,
@@ -2163,7 +2024,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Sakdina,
@@ -2179,10 +2039,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                ProjectCitizenPressure(50),
-                ProjectBuildingGreatPeoplePercent(10),
-            ],
         },
         PolicyRule {
             key: PolicyKind::Samoderzhaviye,
@@ -2198,7 +2054,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SatelliteBroadcasts,
@@ -2214,7 +2069,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Scripture,
@@ -2230,7 +2084,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SecondStrikeCapability,
@@ -2246,7 +2099,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Serfdom,
@@ -2262,7 +2114,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::PublicWorks],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Simultaneum,
@@ -2278,7 +2129,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SkyAndStars,
@@ -2294,7 +2144,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Skyscrapers,
@@ -2310,7 +2159,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SoftTargets,
@@ -2326,7 +2174,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Soldarity,
@@ -2342,7 +2189,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![GovernorForeignPressure(2)],
         },
         PolicyRule {
             key: PolicyKind::SportsMedia,
@@ -2358,7 +2204,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::StrategicAirForce,
@@ -2374,7 +2219,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Strategos,
@@ -2390,7 +2234,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MilitaryOrganization],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Survey,
@@ -2406,7 +2249,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NativeConquest],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Symphonies,
@@ -2422,7 +2264,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ThirdAlternative,
@@ -2438,7 +2279,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ToArms,
@@ -2454,7 +2294,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TotalWar,
@@ -2470,16 +2309,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                PillageRewardModifier(AddPercent(Value::PillageReward {
-                    channel: PillageRewardChannel::TilePillage,
-                    percent: 50,
-                })),
-                PillageRewardModifier(AddPercent(Value::PillageReward {
-                    channel: PillageRewardChannel::TradeRoutePlunder,
-                    percent: 50,
-                })),
-            ],
         },
         PolicyRule {
             key: PolicyKind::TownCharters,
@@ -2495,7 +2324,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::EconomicUnion],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TradeConfederation,
@@ -2511,7 +2339,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MarketEconomy],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TravelingMerchants,
@@ -2527,7 +2354,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LaissezFaire],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TriangularTrade,
@@ -2543,7 +2369,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Ecommerce],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::UrbanPlanning,
@@ -2559,7 +2384,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Rationalism],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Veterancy,
@@ -2575,7 +2399,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::WarsOfReligion,
@@ -2591,7 +2414,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::WishYouWereHere,
@@ -2607,7 +2429,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Wisselbanken,
@@ -2623,7 +2444,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![],
         },
     ];
     for card in &mut rules {
@@ -2654,7 +2474,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         unsupported_reason: None,
         dramatic_age_only: false,
         obsolete_by: &[],
-        effects: vec![],
     });
     rules.push(PolicyRule {
         key: PolicyKind::LettersOfMarque,
@@ -2670,7 +2489,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         unsupported_reason: None,
         dramatic_age_only: false,
         obsolete_by: &[],
-        effects: vec![TradePlunderYieldPercent(100)],
     });
     rules
 }
@@ -3656,6 +3474,25 @@ fn stock_purchase_and_production_modifiers(key: PolicyKind) -> Vec<Modifier> {
     }
 }
 
+fn stock_triggered_reward_modifiers(key: PolicyKind) -> Vec<Modifier> {
+    use recipient::UnitModifier;
+
+    let pillage = |percent| Modifier::Unit(UnitModifier::TilePillageYieldPercent(percent));
+    let plunder = |percent| Modifier::TradeRoute(TradeRouteModifier::PlunderYieldPercent(percent));
+    match key {
+        PolicyKind::FutureCounterDiplomatic => vec![Modifier::Player(
+            PlayerModifier::DiplomaticVictoryOppositionFavorRefundPercent(50),
+        )],
+        PolicyKind::NativeConquest => {
+            vec![Modifier::Unit(UnitModifier::EarlierEraKillGoldPercent(50))]
+        }
+        PolicyKind::Raid => vec![pillage(50)],
+        PolicyKind::TotalWar => vec![pillage(50), plunder(50)],
+        PolicyKind::LettersOfMarque => vec![plunder(100)],
+        _ => vec![],
+    }
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3678,6 +3515,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_tourism_modifiers(key))
         .chain(stock_permission_modifiers(key))
         .chain(stock_purchase_and_production_modifiers(key))
+        .chain(stock_triggered_reward_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};
@@ -3825,7 +3663,6 @@ pub(super) fn install(rules: &mut Ruleset) {
                     },
                     legacy_government: p.legacy_government,
                 },
-                effects: p.effects,
                 modifiers,
             },
         );

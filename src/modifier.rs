@@ -73,8 +73,7 @@ pub(crate) use movement::{
 pub(crate) use national_yield::{
     NationalYieldPercent, national_policy_yield_percent, national_policy_yields,
 };
-pub use pillage_reward::PillageRewardChannel;
-pub(crate) use pillage_reward::pillage_reward_percent;
+pub(crate) use pillage_reward::{tile_pillage_reward_percent, trade_route_plunder_reward_percent};
 pub use strategic_resource_income::StrategicResourceSource;
 pub(crate) use strategic_resource_income::{
     strategic_resource_policy_income, valid_strategic_resources,

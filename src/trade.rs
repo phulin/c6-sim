@@ -903,12 +903,7 @@ pub fn plunder(
 }
 
 fn plunder_reward_percent(rules: &Ruleset, game: &Game, actor: PlayerId, unit: UnitId) -> i128 {
-    let mut percent = crate::modifier::pillage_reward_percent(
-        rules,
-        game,
-        actor,
-        crate::modifier::PillageRewardChannel::TradeRoutePlunder,
-    );
+    let mut percent = crate::modifier::trade_route_plunder_reward_percent(rules, game, actor);
     if let Some(definition) = game.units.get(unit).and_then(|u| rules.units.get(u.kind)) {
         if definition.domain == Domain::Sea
             && game.players.get(actor).is_some_and(|p| {

@@ -953,7 +953,6 @@ pub struct PolicyDef {
     pub slot: PolicySlot,
     pub requirements: Requirements,
     pub eligibility: PolicyEligibility,
-    pub effects: Vec<crate::ordinary_content::PolicyEffect>,
     pub modifiers: Vec<crate::modifier::recipient::Modifier>,
 }
 

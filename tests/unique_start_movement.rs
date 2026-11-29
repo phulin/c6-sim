@@ -403,30 +403,13 @@ fn typed_policy_movement_separates_normal_allowance_from_activation() {
 }
 
 #[test]
-fn retired_policy_movement_formats_are_rejected() {
+fn typed_policy_movement_round_trips() {
     use c6_sim::rules::PolicyDef;
-    use serde_json::json;
 
     let logistics = &fixture().rules.policies[PolicyKind::Logistics];
     let encoded = serde_json::to_value(logistics).unwrap();
     let decoded: PolicyDef = serde_json::from_value(encoded.clone()).unwrap();
     assert_eq!(decoded.modifiers, logistics.modifiers);
-
-    for effect in [
-        json!({"MovementFriendly": 1}),
-        json!({"MovementEnemy": 1}),
-        json!({"MovementClass": ["Religious", 2]}),
-        json!({"MovementUnit": [UnitKind::Builder, 2]}),
-        json!({"UnitMovementModifier": {
-            "recipient": "Unit",
-            "conditions": ["SameOwner", {"UnitClass": "Religious"}],
-            "operations": [{"Add": {"Movement": 2}}],
-        }}),
-    ] {
-        let mut policy = encoded.clone();
-        policy["effects"] = json!([effect]);
-        assert!(serde_json::from_value::<PolicyDef>(policy).is_err());
-    }
 }
 
 #[test]

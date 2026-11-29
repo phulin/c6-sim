@@ -1281,9 +1281,9 @@ pub(crate) fn award_earlier_era_kill(
         return;
     }
     let actor = winner.owner;
-    let percent: i64 = active_policy_effects(rules, game, actor)
-        .filter_map(|effect| match effect {
-            PolicyEffect::KillEarlierEraGoldPercent(percent) => Some(i64::from(*percent)),
+    let percent: i64 = active_unit_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::EarlierEraKillGoldPercent(percent) => Some(i64::from(*percent)),
             _ => None,
         })
         .sum();

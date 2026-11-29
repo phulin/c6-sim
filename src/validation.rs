@@ -1933,7 +1933,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                         | PlayerModifier::OpenCityStateBorders
                         | PlayerModifier::ForeignRockBandsProhibited
                         | PlayerModifier::FaithCivilianPurchase
-                        | PlayerModifier::FaithEntertainmentPurchase,
+                        | PlayerModifier::FaithEntertainmentPurchase
+                        | PlayerModifier::DiplomaticVictoryOppositionFavorRefundPercent(_),
                 ) => true,
                 RecipientModifier::Player(PlayerModifier::InquisitionLaunchChargeCost(charges)) => {
                     *charges > 0
@@ -1978,7 +1979,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     | UnitModifier::AllRockBandPromotions
                     | UnitModifier::BuilderPurchaseDiscountPercent(_)
                     | UnitModifier::NonRockBandPurchaseSurchargePercent(_)
-                    | UnitModifier::LandProductionCostPercent(_),
+                    | UnitModifier::LandProductionCostPercent(_)
+                    | UnitModifier::TilePillageYieldPercent(_)
+                    | UnitModifier::EarlierEraKillGoldPercent(_),
                 ) => true,
                 RecipientModifier::Unit(UnitModifier::CombatStrength(adjustment)) => adjustment
                     .conditions

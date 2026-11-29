@@ -363,9 +363,9 @@ fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     let before = serde_json::to_vec(&s.game).unwrap();
     let retained_yields = query::city_yields(&s.rules, &s.game, city);
-    assert_eq!(
-        ordinary_content::active_policy_effects(&s.rules, &s.game, A).count(),
-        s.rules.policies[PolicyKind::Discipline].effects.len()
+    assert!(
+        !ordinary_content::active_policy_keys(&s.rules, &s.game, A)
+            .any(|key| key == PolicyKind::Meritocracy)
     );
     let loadout = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
     assert!(loadout.current.contains(&PolicyKind::Meritocracy));

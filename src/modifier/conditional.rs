@@ -1,6 +1,6 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
 use super::{
-    Condition, Context, DistrictAdjacencyYieldCopy, PillageRewardChannel,
+    Condition, Context, DistrictAdjacencyYieldCopy,
     recipient::{
         self, CityCondition as TypedCityCondition, PlayerCondition, ProductionOrderModifier,
     },
@@ -306,11 +306,6 @@ pub enum Value {
     RenewablePower(i32),
     /// Copies one live adjacency yield from an operating district to its city.
     DistrictAdjacencyYieldCopy(DistrictAdjacencyYieldCopy),
-    /// Percentage points added to a pillage or plunder yield reward.
-    PillageReward {
-        channel: PillageRewardChannel,
-        percent: i32,
-    },
 }
 
 pub(crate) struct LiveSuzerainties<'a> {
@@ -473,7 +468,6 @@ impl WonderChannel {
                     | Value::Tourism { .. }
                     | Value::RenewablePower(_)
                     | Value::DistrictAdjacencyYieldCopy(_)
-                    | Value::PillageReward { .. }
                     | Value::IntrinsicBuildingYield { .. }
             ),
             Self::Yields => value.is_yield(),
@@ -869,7 +863,6 @@ impl Values {
             | Value::Experience(_)
             | Value::RenewablePower(_)
             | Value::DistrictAdjacencyYieldCopy(_)
-            | Value::PillageReward { .. }
             | Value::IntrinsicBuildingYield { .. }
             | Value::Tourism { .. } => return,
         };
