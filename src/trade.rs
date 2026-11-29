@@ -1171,7 +1171,9 @@ pub fn preview(
     trader: UnitId,
     destination: CityId,
 ) -> Result<Preview, String> {
-    validate(
+    let Plan::Establish {
+        origin, itinerary, ..
+    } = prepare(
         rules,
         game,
         actor,
@@ -1179,9 +1181,10 @@ pub fn preview(
             trader,
             destination,
         },
-    )?;
-    let origin = origin(game, actor, trader)?;
-    let itinerary = find_itinerary(rules, game, actor, origin, destination).unwrap();
+    )?
+    else {
+        unreachable!("establish command produced an origin change");
+    };
     let route = TradeRoute {
         owner: actor,
         origin,
@@ -1196,12 +1199,13 @@ pub fn preview(
     };
     let (route_yields, yields_complete) =
         yields::route_yields_for_viewer(rules, game, &route, Some(actor));
+    let duration = remaining_turns(game, &route);
     Ok(Preview {
         origin,
         destination,
-        path: route.path.clone(),
-        path_domains: route.path_domains.clone(),
-        duration: remaining_turns(game, &route),
+        path: route.path,
+        path_domains: route.path_domains,
+        duration,
         yields: route_yields,
         yields_complete,
     })

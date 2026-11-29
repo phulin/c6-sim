@@ -1580,6 +1580,11 @@ fn quick_medieval_routes_scale_base_and_era_turns_separately() {
         }),
     )
     .unwrap();
+    let (_, launched) = sim.game.trade_routes.iter().next().unwrap();
+    assert_eq!(quote.origin, launched.origin);
+    assert_eq!(quote.destination, launched.destination);
+    assert_eq!(quote.path, launched.path);
+    assert_eq!(quote.path_domains, launched.path_domains);
     let start_turn = sim.game.turn;
     for offset in 1..20 {
         next_activation(&mut sim, actor);
