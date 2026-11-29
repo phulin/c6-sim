@@ -1334,7 +1334,7 @@ struct BorderScoring<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     city: &'a City,
-    wonders: CityPlotWonders<'a>,
+    wonders: CityPlotWonders,
     resource_visibility: [Option<bool>; ResourceKind::ALL.len()],
 }
 
@@ -1344,12 +1344,11 @@ impl<'a> BorderScoring<'a> {
             rules,
             game,
             city,
-            // A radius-five candidate can have a Natural Wonder neighbor on the fringe.
             wonders: CityPlotWonders::within_radius(
                 game,
                 geometry,
                 city.plot,
-                STOCK_BORDER_RADIUS as u32 + 1,
+                STOCK_BORDER_RADIUS as u32,
             ),
             resource_visibility: [None; ResourceKind::ALL.len()],
         }
@@ -1371,7 +1370,8 @@ impl<'a> BorderScoring<'a> {
         neighbors: &[PlotId],
     ) -> i64 {
         let resource = self.revealed_resource(tile);
-        let wonder = self.wonders.kind_at(plot);
+        let wonders = self.wonders.at(plot).copied();
+        let wonder = wonders.and_then(|entry| entry.kind);
         let mut score = 200 * i64::from(distance);
         if resource.is_some() {
             score -= 105 * i64::from(distance <= 3);
@@ -1385,7 +1385,6 @@ impl<'a> BorderScoring<'a> {
         score -= 5 * i64::from(improvement && !camp);
         score += 100 * i64::from(camp);
         score -= 105 * i64::from(wonder.is_some());
-        let mut has_wonder_neighbor = false;
         let mut nearby_wonder = false;
         for &neighbor in neighbors {
             let adjacent = self.game.board.get(neighbor).unwrap();
@@ -1393,7 +1392,6 @@ impl<'a> BorderScoring<'a> {
                 score -= i64::from(self.revealed_resource(adjacent).is_some());
             }
             if self.wonders.kind_at(neighbor).is_some() {
-                has_wonder_neighbor = true;
                 if adjacent.owner.is_none() {
                     score -= 1;
                     nearby_wonder |= self
@@ -1417,10 +1415,8 @@ impl<'a> BorderScoring<'a> {
                 tile,
                 resource,
                 BorderPlotFacts {
-                    sources: &self.wonders,
-                    kind: wonder,
+                    wonders: wonders.as_ref(),
                     neighbors,
-                    has_wonder_neighbor,
                 },
             )
         };

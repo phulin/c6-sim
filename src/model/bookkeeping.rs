@@ -36,17 +36,31 @@ impl NaturalWonderOccupancy {
         for (&id, wonder) in wonders {
             plots.extend(wonder.tiles.iter().map(|&plot| (plot, (id, wonder.kind))));
         }
-        // Preserve the first matching WonderId when fixture sites overlap.
+        // Point lookups use the first WonderId, while adjacency uses every footprint.
         plots.sort_unstable_by_key(|&(plot, (id, _))| (plot, id));
-        plots.dedup_by_key(|(plot, _)| *plot);
         Self {
             plots: plots.into_boxed_slice(),
         }
     }
 
     pub(crate) fn at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
-        let index = self.plots.binary_search_by_key(&plot, |site| site.0).ok()?;
+        let mut index = self.plots.binary_search_by_key(&plot, |site| site.0).ok()?;
+        while index > 0 && self.plots[index - 1].0 == plot {
+            index -= 1;
+        }
         Some(self.plots[index].1)
+    }
+
+    pub(crate) fn in_plot_range(
+        &self,
+        first: PlotId,
+        last: PlotId,
+    ) -> impl Iterator<Item = (PlotId, (WonderId, NaturalWonder))> + '_ {
+        let start = self.plots.partition_point(|site| site.0 < first);
+        self.plots[start..]
+            .iter()
+            .copied()
+            .take_while(move |site| site.0 <= last)
     }
 }
 
