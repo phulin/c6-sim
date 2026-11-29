@@ -51,6 +51,7 @@ pub(crate) use carbon::{
 };
 pub(crate) use deforestation::record_removed_feature;
 pub use hazards::HazardStore;
+use hazards::PlotEffects;
 pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
@@ -803,7 +804,11 @@ pub(crate) fn observed_hazard(game: &Game, plot: PlotId) -> Option<HazardMetadat
 }
 
 pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
-    let hazard = game.systems.environment.hazards.get(&plot);
+    let hazard = game
+        .systems
+        .environment
+        .hazards
+        .get_with_effect(plot, PlotEffects::YIELD);
     let faith = great_bath_faith(game, plot, game.board.get(plot));
     yield_adjustment(game, plot, hazard, faith, || {
         hazard.is_some_and(|hazard| coastal_flood_at(game, plot, hazard))
@@ -815,7 +820,11 @@ pub(crate) struct BorderPlotEnvironment<'a>(Option<&'a HazardMetadata>);
 
 impl<'a> BorderPlotEnvironment<'a> {
     pub(crate) fn read(game: &'a Game, plot: PlotId) -> Option<Self> {
-        let hazard = game.systems.environment.hazards.get(&plot);
+        let hazard = game
+            .systems
+            .environment
+            .hazards
+            .get_with_effect(plot, PlotEffects::YIELD);
         if hazard.is_some_and(|h| h.fallout_until > game.turn)
             || (!game.systems.air.fallout.is_empty() && crate::air::fallout_at(game, plot))
             || hazard.is_some_and(|h| coastal_flood_at(game, plot, h))

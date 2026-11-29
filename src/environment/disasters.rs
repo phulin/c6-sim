@@ -806,7 +806,7 @@ pub fn has_fallout(game: &Game, plot: PlotId) -> bool {
     game.systems
         .environment
         .hazards
-        .get(&plot)
+        .get_with_effect(plot, PlotEffects::FALLOUT)
         .is_some_and(|h| h.fallout_until > game.turn)
 }
 pub fn clear_fallout(game: &mut Game, plot: PlotId) {
@@ -867,7 +867,7 @@ pub fn flood_at(game: &Game, plot: PlotId) -> bool {
     game.systems
         .environment
         .hazards
-        .get(&plot)
+        .get_with_effect(plot, PlotEffects::COASTAL_FLOOD)
         .is_some_and(|hazard| coastal_flood_at(game, plot, hazard))
 }
 
