@@ -3280,17 +3280,31 @@ fn district_adjacency_with_modifiers<'a>(
     let owned_by = tile
         .owner
         .and_then(|id| game.players.get(id).map(|player| (id, player)));
+    let city = district.map(|district| district.city);
+    let standalone = LazyCell::new(|| {
+        owned_by
+            .map(|(owner, _)| DistrictAdjacencyModifiers::new(rules, game, owner, city, policies))
+    });
+    let applicable = || {
+        prepared
+            .filter(|prepared| {
+                owned_by.is_some_and(|(owner, _)| prepared.owner == owner)
+                    && city == Some(prepared.id)
+            })
+            .map(|prepared| prepared.adjacency(rules, game, policies))
+            .or_else(|| standalone.as_ref())
+    };
     let pantheon = owned_by.and_then(|(_, player)| player.pantheon);
     let pantheon_modifiers =
         || crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
-    // Food can come from the district's base channel, a pantheon adjacency
-    // grant, or an Industrial Zone adjacency conversion. The rest of the
-    // adjacency rules add other channels or scale channels already present.
+    let typed_family = rules.district_family(kind);
     if matches!(mode, DistrictAdjacencyMode::CurrentFood)
         && def.adjacency.food == 0
-        && family != DistrictKind::IndustrialZone
         && !pantheon_modifiers().any(|modifier| {
             matches!(modifier.operation, crate::modifier::Operation::Add(crate::modifier::Value::Food(n)) if n != 0)
+        })
+        && !applicable().is_some_and(|mods| {
+            mods.copies_into(typed_family, crate::modifier::YieldChannel::Food)
         })
     {
         return Yields::ZERO;
@@ -3328,20 +3342,12 @@ fn district_adjacency_with_modifiers<'a>(
         Some(sources),
     );
     if with_yield_modifiers && adjacency != Yields::ZERO {
-        let city = district.map(|district| district.city);
-        let standalone =
-            LazyCell::new(|| DistrictAdjacencyModifiers::new(rules, game, owner, city, policies));
-        let applicable = prepared
-            .filter(|prepared| prepared.owner == owner && city == Some(prepared.id))
-            .map_or_else(
-                || &*standalone,
-                |prepared| prepared.adjacency(rules, game, policies),
-            );
+        let Some(applicable) = applicable() else {
+            return adjacency;
+        };
         let facts = DistrictModifierFacts::new(rules, game, owner, city, plot, tile.terrain, kind);
         adjacency = adjacency.scale_percent(100_i32.saturating_add(applicable.percent(&facts)));
-        adjacency += crate::ordinary_content::adjacency_conversion_with_sources(
-            rules, game, owner, family, adjacency, policies,
-        );
+        adjacency += applicable.copied_yields(typed_family, adjacency);
     }
     adjacency
 }
@@ -6826,7 +6832,7 @@ mod tests {
                 DistrictModifier,
             },
         };
-        use crate::ordinary_content::{CityCondition, PolicyEffect};
+        use crate::ordinary_content::CityCondition;
         use crate::production::ConstructionStatus;
         use crate::rules::DistrictFamily;
 
@@ -6850,11 +6856,13 @@ mod tests {
                     technology: Some(TechnologyId::Pottery),
                     ..Requirements::default()
                 },
-                effects: vec![PolicyEffect::ImprovementYields(
-                    ImprovementKind::Farm,
-                    food(700),
-                )],
                 modifiers: vec![
+                    recipient::Modifier::Plot(recipient::PlotModifier::FlatYields(Adjustment {
+                        conditions: vec![recipient::PlotCondition::OperatingImprovement(
+                            ImprovementKind::Farm,
+                        )],
+                        value: food(700),
+                    })),
                     recipient::Modifier::City(CityModifier::FlatYields(Adjustment {
                         conditions: vec![recipient::CityCondition::City(large_city)],
                         value: food(300),
@@ -6877,6 +6885,13 @@ mod tests {
                         conditions: vec![DistrictCondition::Family(DistrictFamily::Campus)],
                         value: 100,
                     })),
+                    recipient::Modifier::District(DistrictModifier::CopyAdjacencyYield {
+                        family: DistrictFamily::Campus,
+                        copy: crate::modifier::DistrictAdjacencyYieldCopy {
+                            source: YieldChannel::Science,
+                            target: YieldChannel::Food,
+                        },
+                    }),
                 ],
                 ..PolicyDef::default()
             },
@@ -6956,7 +6971,10 @@ mod tests {
             .technologies
             .insert(TechnologyId::Pottery);
         let active = yields(&game);
-        assert_eq!(active[0].food, 2 * (baseline[0].food + 1200));
+        assert_eq!(
+            active[0].food,
+            2 * (baseline[0].food + 1200 + 2 * adjacent_science)
+        );
         assert_eq!(active[0].science, baseline[0].science + adjacent_science);
         assert_eq!(active[1], baseline[1] + food(100));
     }

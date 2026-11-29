@@ -310,8 +310,7 @@ fn loyalty_breakdown_with_facts(
         city,
         CityPolicyLoyaltyFacts {
             garrison,
-            assigned_governor: governor.is_some(),
-            governor_rank: Some(governor.map_or(0, |g| (g.promotions.len() + 1) as i32)),
+            assigned_governor_rank: Some(governor.map_or(0, |g| (g.promotions.len() + 1) as i32)),
         },
         |adjustments| adjustments.add.loyalty != 0,
     )

@@ -51,9 +51,6 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
         PolicyEffect::NationalYieldModifier(modifier) => modifier.is_valid(),
         PolicyEffect::BuilderAcquisitionModifier(rule) => rule.is_builder_acquisition_rule(),
-        PolicyEffect::PlotModifier(rule) => {
-            crate::validation::validate_plot_policy_rule(rules, rule).is_ok()
-        }
         PolicyEffect::TradeResourceModifier(rule) => {
             use crate::modifier::{
                 Operation, RecipientCondition, RecipientKind, TradeRouteCondition, Value,
@@ -83,7 +80,6 @@ pub(crate) fn validate_policy_definition(
             ..
         }
         | PolicyEffect::FavorPerBuilding(key, _) => building(key),
-        PolicyEffect::ImprovementYields(key, _) => rules.improvements.contains_key(*key),
         PolicyEffect::ResourceAccumulation(keys, _) => {
             !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(*key))
         }

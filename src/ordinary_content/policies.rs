@@ -106,14 +106,6 @@ fn new_builder_charges(amount: u32) -> PolicyEffect {
     })
 }
 
-fn improvement_modifier(kind: ImprovementKind, value: Value) -> PolicyEffect {
-    PlotModifier(Rule {
-        recipient: RecipientKind::PlotInCityContext,
-        conditions: vec![RecipientCondition::OperatingImprovement(kind.into())],
-        operations: vec![Add(value)],
-    })
-}
-
 fn improved_resource_income(resources: [ResourceKind; 2]) -> PolicyEffect {
     // The public card descriptions say improved resources, modeled here as deposits
     // with a working extracting improvement.
@@ -334,11 +326,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                improvement_modifier(ImprovementKind::Farm, Value::Production(100)),
-                IndustrialAdjacencyFood,
-                GreatPeoplePercent(-50),
-            ],
+            effects: vec![GreatPeoplePercent(-50)],
         },
         PolicyRule {
             key: PolicyKind::Collectivization,
@@ -894,7 +882,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![CommercialAdjacencyScience, CampusAdjacencyGold],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FreeMarket,
@@ -1333,7 +1321,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![CampusAdjacencyProduction],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::HeritageTourism,
@@ -2948,7 +2936,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     | PolicyKind::SoftTargets
             );
         match card.key {
-            PolicyKind::Monasticism | PolicyKind::RobberBarons => card.effects.clear(),
             PolicyKind::Isolationism => {
                 card.effects = vec![
                     TradeYields {
@@ -2976,12 +2963,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                         operations: vec![Add(Value::UnitGoldMaintenanceSurcharge(200))],
                     }),
                 ];
-            }
-            PolicyKind::Collectivism => {
-                card.effects = vec![
-                    improvement_modifier(ImprovementKind::Farm, Value::Food(100)),
-                    GreatPeoplePercent(-50),
-                ]
             }
             PolicyKind::AfterActionReports => {
                 card.effects = vec![Experience {
@@ -3302,7 +3283,15 @@ fn stock_city_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
                 2,
             ),
         ],
-        PolicyKind::Collectivism => vec![city_modifier(CityModifier::Housing, None, 2)],
+        PolicyKind::Collectivism => vec![
+            Modifier::Plot(recipient::PlotModifier::FlatYields(Adjustment {
+                conditions: vec![recipient::PlotCondition::OperatingImprovement(
+                    ImprovementKind::Farm,
+                )],
+                value: y(100, 0, 0, 0, 0, 0),
+            })),
+            city_modifier(CityModifier::Housing, None, 2),
+        ],
         PolicyKind::ColonialOffices => vec![
             city_modifier(
                 CityModifier::GrowthPercent,
@@ -3543,7 +3532,7 @@ fn stock_city_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
 }
 
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
-    use crate::modifier::{BuildingYieldCondition, YieldChannel};
+    use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
         ActivationMovementCondition, BuildingModifier, Modifier, PlayerModifier, UnitCondition,
         UnitDefinitionCondition, UnitModifier,
@@ -3554,6 +3543,23 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_adjacency_modifiers(key))
         .chain(stock_city_modifiers(key))
         .collect();
+    use DistrictFamily::{Campus, CommercialHub, Harbor};
+    use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};
+    let adjacency_copies: &[_] = match key {
+        PolicyKind::FreeEnquiry => &[
+            (CommercialHub, GoldYield, ScienceYield),
+            (Harbor, GoldYield, ScienceYield),
+            (Campus, ScienceYield, GoldYield),
+        ],
+        PolicyKind::HeartbeatOfSteam => &[(Campus, ScienceYield, ProductionYield)],
+        _ => &[],
+    };
+    modifiers.extend(adjacency_copies.iter().map(|&(family, source, target)| {
+        Modifier::District(DistrictModifier::CopyAdjacencyYield {
+            family,
+            copy: DistrictAdjacencyYieldCopy { source, target },
+        })
+    }));
     let building_yield = match key {
         PolicyKind::FreeMarket => Some((DistrictFamily::CommercialHub, YieldChannel::Gold)),
         PolicyKind::GrandOpera => Some((DistrictFamily::TheaterSquare, YieldChannel::Culture)),

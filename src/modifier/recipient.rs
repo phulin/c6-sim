@@ -348,6 +348,11 @@ pub type DistrictAdjacencyAdjustment = Adjustment<DistrictCondition, i32>;
 pub enum DistrictModifier {
     FlatYields(Adjustment<DistrictCondition, Yields>),
     AdjacencyPercent(DistrictAdjacencyAdjustment),
+    /// Adds a copy of the named adjacency yield after the district's percentages are applied.
+    CopyAdjacencyYield {
+        family: DistrictFamily,
+        copy: DistrictAdjacencyYieldCopy,
+    },
     /// Adds the stated yield for each neighboring plot that meets the condition.
     AdjacencyPerPlot {
         family: DistrictKind,
@@ -369,6 +374,7 @@ pub enum BuildingCondition {
 #[serde(deny_unknown_fields)]
 pub enum BuildingModifier {
     FlatYields(Adjustment<BuildingCondition, Yields>),
+    /// Local Palace and operating Government Plaza or Diplomatic Quarter buildings.
     FlatYieldsPerGovernmentBuilding(Yields),
     WallHousing {
         wall: BuildingKind,
@@ -483,6 +489,8 @@ pub enum UnitModifier {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlotCondition {
+    /// The plot belongs to the selected city and its current owner.
+    AssignedToCity,
     Owner(PlayerCondition),
     Terrain(Terrain),
     HasFeature(Feature),
@@ -497,6 +505,26 @@ pub enum PlotCondition {
     AppealAtLeast(i16),
     WithinSourceRadius(u32),
     AnyOf(Vec<Vec<PlotCondition>>),
+}
+
+impl PlotCondition {
+    pub(crate) fn is_valid_for_policy(&self, rules: &Ruleset) -> bool {
+        match self {
+            Self::OperatingImprovement(kind) => rules.improvements.contains_key(*kind),
+            Self::Owner(condition) => condition.references_valid(rules),
+            Self::AnyOf(alternatives) => {
+                !alternatives.is_empty()
+                    && alternatives.iter().all(|conditions| {
+                        !conditions.is_empty()
+                            && conditions
+                                .iter()
+                                .all(|condition| condition.is_valid_for_policy(rules))
+                    })
+            }
+            Self::WithinSourceRadius(_) | Self::NoImprovement => false,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

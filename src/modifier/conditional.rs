@@ -1305,7 +1305,9 @@ pub struct WonderModifier {
 pub struct PolicyModifier {
     pub policy: crate::model::PolicyKind,
     pub owner: PlayerId,
+    /// Position of the declaration within its policy definition.
     pub effect_index: usize,
+    /// Operating wall that supplies the Housing adjustment, when applicable.
     pub building: Option<BuildingKind>,
     pub adjustments: Adjustments,
 }
@@ -1321,6 +1323,7 @@ pub struct BuildingModifier {
     pub adjustments: Adjustments,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum CityPolicyEffect<'a> {
     Modifier(PolicyModifier),
     Other(&'a PolicyEffect),
@@ -1330,8 +1333,8 @@ pub(crate) enum CityPolicyEffect<'a> {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CityPolicyLoyaltyFacts {
     pub garrison: Option<bool>,
-    pub assigned_governor: bool,
-    pub governor_rank: Option<i32>,
+    /// Rank of the assigned governor, including an unestablished governor. Zero if absent.
+    pub assigned_governor_rank: Option<i32>,
 }
 
 impl<'a> CityPolicyEffect<'a> {
@@ -1634,7 +1637,6 @@ pub(crate) struct RecipientFacts<'a> {
     city: &'a City,
     location: RecipientLocation,
     plot: Option<&'a Plot>,
-    district: Option<(&'a District, OnceCell<i16>)>,
     context: OnceCell<Context<'a>>,
     policy_loyalty: CityPolicyLoyaltyFacts,
 }
@@ -1678,16 +1680,56 @@ impl<'a> RecipientFacts<'a> {
                 plot: plot_id,
             },
             plot,
-            district: None,
             context: OnceCell::new(),
             policy_loyalty: CityPolicyLoyaltyFacts::default(),
+        })
+    }
+
+    fn matches_typed_plot_condition(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        condition: &recipient::PlotCondition,
+    ) -> bool {
+        use recipient::PlotCondition::*;
+
+        let fact = match condition {
+            AssignedToCity => return self.kind == RecipientKind::Plot,
+            Owner(condition) => return condition.matches(game, self.location.owner),
+            Terrain(terrain) => RecipientCondition::Fact(Condition::Terrain(*terrain)),
+            HasFeature(feature) => RecipientCondition::HasFeature(*feature),
+            ExcludesFeature(feature) => RecipientCondition::ExcludesFeature(*feature),
+            Lake => RecipientCondition::Lake,
+            OperatingImprovement(kind) => RecipientCondition::OperatingImprovement(*kind),
+            NoImprovement => RecipientCondition::NoImprovement,
+            Freshwater => RecipientCondition::Freshwater,
+            ResourceClass(class) => RecipientCondition::ResourceClass(*class),
+            ExtractingResourceClass(class) => RecipientCondition::ExtractingResourceClass(*class),
+            VolcanicSoil => RecipientCondition::VolcanicSoil,
+            AppealAtLeast(minimum) => RecipientCondition::AppealAtLeast(*minimum),
+            WithinSourceRadius(_) => return false,
+            AnyOf(alternatives) => {
+                return alternatives.iter().any(|conditions| {
+                    conditions
+                        .iter()
+                        .all(|condition| self.matches_typed_plot_condition(rules, game, condition))
+                });
+            }
+        };
+        self.plot.is_some_and(|tile| {
+            self.location
+                .matches_pantheon_plot_condition(rules, game, tile, &fact)
         })
     }
 
     fn matches_city(&self, game: &Game, condition: &CityCondition) -> bool {
         let known = match condition {
             CityCondition::Garrison => self.policy_loyalty.garrison,
-            CityCondition::Governor if self.policy_loyalty.assigned_governor => Some(true),
+            CityCondition::Governor => self
+                .policy_loyalty
+                .assigned_governor_rank
+                .filter(|&rank| rank > 0)
+                .map(|_| true),
             _ => None,
         };
         self.kind == RecipientKind::City
@@ -1805,17 +1847,6 @@ impl<'a> RecipientFacts<'a> {
         condition: &RecipientCondition,
     ) -> bool {
         match condition {
-            RecipientCondition::Fact(Condition::District(kind))
-                if let Some((district, _)) = &self.district =>
-            {
-                return district.kind == *kind && crate::production::district_operational(district);
-            }
-            RecipientCondition::AppealAtLeast(minimum) => {
-                return self.district.as_ref().is_some_and(|(district, appeal)| {
-                    *appeal.get_or_init(|| crate::geography::appeal_value(game, district.plot))
-                        >= *minimum
-                });
-            }
             RecipientCondition::WithinRadius(radius) => {
                 return source_plot().is_some_and(|plot| {
                     self.location
@@ -2070,7 +2101,6 @@ impl<'a> AppealRecipient<'a> {
                     city,
                     location: self.location,
                     plot: Some(self.plot),
-                    district: None,
                     context: OnceCell::new(),
                     policy_loyalty: CityPolicyLoyaltyFacts::default(),
                 };
@@ -2409,23 +2439,6 @@ pub(crate) fn wonder_great_person_points<'a>(
     })
 }
 
-fn active_indexed_policy_effects<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    owner: PlayerId,
-    policies: Option<&'a ActivePolicySources<'a>>,
-) -> impl Iterator<Item = (crate::model::PolicyKind, usize, &'a PolicyEffect)> + 'a {
-    ActivePolicySources::definitions(rules, game, owner, policies).flat_map(
-        |(policy, definition)| {
-            definition
-                .effects
-                .iter()
-                .enumerate()
-                .map(move |(index, effect)| (policy, index, effect))
-        },
-    )
-}
-
 /// Resolve additive plot adjustments in active policy key and effect order.
 pub fn plot_policy_modifiers<'a>(
     rules: &'a Ruleset,
@@ -2446,30 +2459,34 @@ pub(crate) fn plot_policy_modifiers_with_sources<'a>(
     let recipient = game
         .board
         .get(plot)
-        .and_then(operating_improvement)
-        .and_then(|improvement| {
-            let facts = RecipientFacts::resolve(rules, game, Recipient::Plot { city, plot })?;
-            Some((facts, improvement))
-        });
-    recipient.into_iter().flat_map(move |(facts, improvement)| {
+        .filter(|plot| operating_improvement(plot).is_some())
+        .and_then(|_| RecipientFacts::resolve(rules, game, Recipient::Plot { city, plot }));
+    recipient.into_iter().flat_map(move |facts| {
         let owner = facts.location.owner;
-        active_indexed_policy_effects(rules, game, owner, policies).filter_map(
-            move |(policy, effect_index, effect)| {
-                let adjustments = match effect {
-                    PolicyEffect::PlotModifier(rule) => {
-                        facts.assess(game, None, owner, || None, rule)?
-                    }
-                    PolicyEffect::ImprovementYields(kind, yields) if *kind == improvement => {
-                        Adjustments {
-                            add: Values {
-                                yields: *yields,
-                                ..Values::default()
-                            },
-                            ..Adjustments::default()
-                        }
-                    }
-                    _ => return None,
-                };
+        ActivePolicySources::definitions(rules, game, owner, policies)
+            .flat_map(|(policy, definition)| {
+                definition.modifiers.iter().enumerate().filter_map(
+                    move |(effect_index, modifier)| {
+                        let recipient::Modifier::Plot(recipient::PlotModifier::FlatYields(
+                            adjustment,
+                        )) = modifier
+                        else {
+                            return None;
+                        };
+                        Some((policy, effect_index, adjustment))
+                    },
+                )
+            })
+            .filter_map(move |(policy, effect_index, adjustment)| {
+                if !adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| facts.matches_typed_plot_condition(rules, game, condition))
+                {
+                    return None;
+                }
+                let mut adjustments = Adjustments::default();
+                adjustments.add.yields = adjustment.value;
                 Some(PolicyModifier {
                     policy,
                     owner,
@@ -2477,8 +2494,7 @@ pub(crate) fn plot_policy_modifiers_with_sources<'a>(
                     building: None,
                     adjustments,
                 })
-            },
-        )
+            })
     })
 }
 
@@ -2603,94 +2619,16 @@ fn city_policy_effects_inner<'a>(
                 })
                 .filter_map(move |(policy, effect_index, grant)| {
                     let mut building = None;
+                    let mut occurrences = 1;
                     let adjustments = match grant {
-                        Ok(recipient::Modifier::City(modifier)) => {
-                            if let Some((conditions, adjustments)) =
-                                city_policy_adjustments(modifier)
-                            {
-                                if !include(&adjustments)
-                                    || !conditions.iter().all(|&condition| {
-                                        facts.matches_typed_city_condition(
-                                            rules,
-                                            game,
-                                            &suzerainties,
-                                            condition,
-                                            None,
-                                        )
-                                    })
-                                {
-                                    return None;
-                                }
-                                adjustments
-                            } else {
-                                use recipient::CityModifier::*;
-                                let mut adjustments = Adjustments::default();
-                                match modifier {
-                                    LoyaltyPerGovernorPromotion(amount) => {
-                                        adjustments.add.loyalty = *amount;
-                                        if !include(&adjustments) {
-                                            return None;
-                                        }
-                                        let rank =
-                                            loyalty_facts.governor_rank.unwrap_or_else(|| {
-                                                crate::diplomacy::established_governor(game, city)
-                                                    .map_or(0, |governor| {
-                                                        governor.promotions.len() as i32
-                                                    })
-                                            });
-                                        adjustments.add.loyalty = amount.saturating_mul(rank);
-                                    }
-                                    FlatYieldsPerCitizen(a) | FlatYieldsPerCompletedWonder(a) => {
-                                        adjustments.add.yields = a.value;
-                                        if !include(&adjustments)
-                                            || !a.conditions.iter().all(|&condition| {
-                                                facts.matches_typed_city_condition(
-                                                    rules,
-                                                    game,
-                                                    &suzerainties,
-                                                    condition,
-                                                    None,
-                                                )
-                                            })
-                                        {
-                                            return None;
-                                        }
-                                        let count = match modifier {
-                                            FlatYieldsPerCitizen(_) => facts.city.population as i32,
-                                            _ => game
-                                                .world
-                                                .wonders
-                                                .values()
-                                                .filter(|&&source| source == city)
-                                                .count()
-                                                as i32,
-                                        };
-                                        adjustments.add.yields =
-                                            a.value.scale_percent(count.saturating_mul(100));
-                                    }
-                                    RegionalBuildingAmenities {
-                                        building,
-                                        radius,
-                                        amount,
-                                    } => {
-                                        adjustments.add.amenities = *amount;
-                                        if !include(&adjustments)
-                                            || !regional_policy_building_in_range(
-                                                rules,
-                                                game,
-                                                facts.location,
-                                                *building,
-                                                *radius,
-                                            )
-                                        {
-                                            return None;
-                                        }
-                                    }
-                                    _ => return None,
-                                }
-                                adjustments
-                            }
-                        }
+                        Ok(recipient::Modifier::City(modifier)) => assess_city_policy_modifier(
+                            rules,
+                            game,
+                            &facts,
+                            &suzerainties,
+                            modifier,
+                            include,
+                        )?,
                         Ok(recipient::Modifier::District(
                             recipient::DistrictModifier::FlatYields(a),
                         )) => {
@@ -2732,7 +2670,7 @@ fn city_policy_effects_inner<'a>(
                                     if !include(&adjustments) {
                                         return None;
                                     }
-                                    let mut grants =
+                                    let grants =
                                         buildings.iter().filter(|&&(building, district)| {
                                             a.conditions.iter().all(|condition| match *condition {
                                                 BuildingCondition::Family(kind) => {
@@ -2750,10 +2688,7 @@ fn city_policy_effects_inner<'a>(
                                                 }
                                             })
                                         });
-                                    grants.next()?;
-                                    for _ in grants {
-                                        adjustments.add.yields += a.value;
-                                    }
+                                    occurrences = grants.count();
                                 }
                                 FlatYieldsPerGovernmentBuilding(value) => {
                                     adjustments.add.yields = *value;
@@ -2773,18 +2708,22 @@ fn city_policy_effects_inner<'a>(
                         Err(
                             effect @ (PolicyEffect::SuzerainYields(_)
                             | PolicyEffect::SuzerainYieldPercent(_)),
-                        ) => return Some(CityPolicyEffect::Other(effect)),
+                        ) => return Some((CityPolicyEffect::Other(effect), 1)),
                         Err(_) => return None,
                         Ok(_) => return None,
                     };
-                    Some(CityPolicyEffect::Modifier(PolicyModifier {
-                        policy,
-                        owner,
-                        effect_index,
-                        building,
-                        adjustments,
-                    }))
+                    Some((
+                        CityPolicyEffect::Modifier(PolicyModifier {
+                            policy,
+                            owner,
+                            effect_index,
+                            building,
+                            adjustments,
+                        }),
+                        occurrences,
+                    ))
                 })
+                .flat_map(|(effect, occurrences)| std::iter::repeat_n(effect, occurrences))
         })
 }
 
@@ -2807,13 +2746,18 @@ fn regional_policy_building_in_range(
         })
 }
 
-fn city_policy_adjustments(
+fn assess_city_policy_modifier<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    facts: &RecipientFacts<'a>,
+    suzerainties: &LiveSuzerainties<'_>,
     modifier: &recipient::CityModifier,
-) -> Option<(&[TypedCityCondition], Adjustments)> {
+    include: impl FnOnce(&Adjustments) -> bool,
+) -> Option<Adjustments> {
     use recipient::CityModifier::*;
     let mut adjustments = Adjustments::default();
-    let conditions = match modifier {
-        FlatYields(a) => {
+    let conditions: &[TypedCityCondition] = match modifier {
+        FlatYields(a) | FlatYieldsPerCitizen(a) | FlatYieldsPerCompletedWonder(a) => {
             adjustments.add.yields = a.value;
             &a.conditions
         }
@@ -2845,9 +2789,64 @@ fn city_policy_adjustments(
             adjustments.add.city_ranged_strike_strength = a.value;
             &a.conditions
         }
+        LoyaltyPerGovernorPromotion(amount) => {
+            adjustments.add.loyalty = *amount;
+            &[]
+        }
+        RegionalBuildingAmenities { amount, .. } => {
+            adjustments.add.amenities = *amount;
+            &[]
+        }
         _ => return None,
     };
-    Some((conditions, adjustments))
+    if !include(&adjustments)
+        || !conditions.iter().all(|&condition| {
+            facts.matches_typed_city_condition(rules, game, suzerainties, condition, None)
+        })
+    {
+        return None;
+    }
+
+    let city = facts.city_id;
+    match modifier {
+        FlatYieldsPerCitizen(_) => {
+            adjustments.add.yields = adjustments
+                .add
+                .yields
+                .scale_percent((facts.city.population as i32).saturating_mul(100));
+        }
+        FlatYieldsPerCompletedWonder(_) => {
+            let count = game
+                .world
+                .wonders
+                .values()
+                .filter(|&&source| source == city)
+                .count() as i32;
+            adjustments.add.yields = adjustments
+                .add
+                .yields
+                .scale_percent(count.saturating_mul(100));
+        }
+        LoyaltyPerGovernorPromotion(amount) => {
+            let rank = facts
+                .policy_loyalty
+                .assigned_governor_rank
+                .unwrap_or_else(|| {
+                    crate::diplomacy::established_governor(game, city)
+                        .map_or(0, |governor| governor.promotions.len() as i32)
+                });
+            adjustments.add.loyalty = amount.saturating_mul(rank);
+        }
+        RegionalBuildingAmenities {
+            building, radius, ..
+        } => {
+            if !regional_policy_building_in_range(rules, game, facts.location, *building, *radius) {
+                return None;
+            }
+        }
+        _ => {}
+    }
+    Some(adjustments)
 }
 
 struct TrainingRecipient<'a> {

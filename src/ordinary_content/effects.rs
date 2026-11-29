@@ -921,46 +921,6 @@ pub fn purchase_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Pr
 }
 
 /// Additional channels produced by a district's already computed adjacency.
-pub fn adjacency_conversion(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    kind: DistrictKind,
-    adjacency: Yields,
-) -> Yields {
-    adjacency_conversion_with_sources(rules, game, actor, kind, adjacency, None)
-}
-
-pub(crate) fn adjacency_conversion_with_sources(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    kind: DistrictKind,
-    adjacency: Yields,
-    policies: Option<&ActivePolicySources<'_>>,
-) -> Yields {
-    let mut out = Yields::ZERO;
-    for e in ActivePolicySources::effects(rules, game, actor, policies) {
-        match e {
-            PolicyEffect::IndustrialAdjacencyFood if kind == DistrictKind::IndustrialZone => {
-                out.food += adjacency.production
-            }
-            PolicyEffect::CampusAdjacencyProduction if kind == DistrictKind::Campus => {
-                out.production += adjacency.science
-            }
-            PolicyEffect::CommercialAdjacencyScience
-                if matches!(kind, DistrictKind::CommercialHub | DistrictKind::Harbor) =>
-            {
-                out.science += adjacency.gold
-            }
-            PolicyEffect::CampusAdjacencyGold if kind == DistrictKind::Campus => {
-                out.gold += adjacency.science
-            }
-            _ => {}
-        }
-    }
-    out
-}
 fn plot_purchase_discount_from_effects<'a>(effects: impl Iterator<Item = &'a PolicyEffect>) -> i32 {
     effects
         .filter_map(|effect| match *effect {

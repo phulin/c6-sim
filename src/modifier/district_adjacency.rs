@@ -1,5 +1,6 @@
 use super::{
-    CityModifierFacts, LiveSuzerainties, Operation, Value, Values,
+    CityModifierFacts, DistrictAdjacencyYieldCopy, LiveSuzerainties, Operation, Value, Values,
+    YieldChannel,
     recipient::{
         self, CityCondition, DistrictAdjacencyAdjustment, DistrictCondition, DistrictModifier,
         PlayerCondition,
@@ -80,10 +81,11 @@ impl DistrictAdjacencyYieldModifier {
     }
 }
 
-/// Percentage rules from the sources in one immutable city yield read.
+/// Adjacency adjustments from the sources in one immutable city yield read.
 pub(crate) struct DistrictAdjacencyModifiers<'a> {
     all: Vec<&'a DistrictAdjacencyAdjustment>,
     by_family: [Vec<&'a DistrictAdjacencyAdjustment>; DistrictFamily::COUNT],
+    copies: Vec<(DistrictFamily, DistrictAdjacencyYieldCopy)>,
 }
 
 impl Default for DistrictAdjacencyModifiers<'_> {
@@ -91,6 +93,7 @@ impl Default for DistrictAdjacencyModifiers<'_> {
         Self {
             all: Vec::new(),
             by_family: [const { Vec::new() }; DistrictFamily::COUNT],
+            copies: Vec::new(),
         }
     }
 }
@@ -124,17 +127,22 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
             result.extend(&definition.district_adjacency_modifiers);
         }
         for (_, definition) in ActivePolicySources::definitions(rules, game, owner, policies) {
-            result.extend(
-                definition
-                    .modifiers
-                    .iter()
-                    .filter_map(|modifier| match modifier {
-                        recipient::Modifier::District(DistrictModifier::AdjacencyPercent(
-                            adjustment,
-                        )) => Some(adjustment),
-                        _ => None,
-                    }),
-            );
+            for modifier in &definition.modifiers {
+                match modifier {
+                    recipient::Modifier::District(DistrictModifier::AdjacencyPercent(
+                        adjustment,
+                    )) => {
+                        result.extend([adjustment]);
+                    }
+                    recipient::Modifier::District(DistrictModifier::CopyAdjacencyYield {
+                        family,
+                        copy,
+                    }) => {
+                        result.copies.push((*family, *copy));
+                    }
+                    _ => {}
+                }
+            }
         }
         if let Some((id, city)) = city
             .and_then(|id| game.cities.get(id).map(|city| (id, city)))
@@ -181,6 +189,24 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
             }
             .push(adjustment);
         }
+    }
+
+    pub(crate) fn copies_into(&self, family: DistrictFamily, target: YieldChannel) -> bool {
+        self.copies
+            .iter()
+            .any(|&(candidate, copy)| candidate == family && copy.target == target)
+    }
+
+    pub(crate) fn copied_yields(&self, family: DistrictFamily, adjacency: Yields) -> Yields {
+        let mut copies = Values::default();
+        for &(_, copy) in self
+            .copies
+            .iter()
+            .filter(|&&(candidate, _)| candidate == family)
+        {
+            copies.add(copy.value(adjacency));
+        }
+        copies.yields
     }
 
     pub(crate) fn percent(&self, facts: &DistrictModifierFacts<'_>) -> i32 {

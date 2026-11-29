@@ -1058,42 +1058,6 @@ fn validate_city_or_plot_condition(
     }
 }
 
-fn validate_policy_modifier_source(rule: &Rule) -> Result<(), String> {
-    require(
-        !rule.conditions.iter().any(|condition| {
-            matches!(
-                condition,
-                RecipientCondition::DifferentOwner
-                    | RecipientCondition::SameCity
-                    | RecipientCondition::OtherCity
-                    | RecipientCondition::WithinRadius(_)
-            )
-        }),
-        "policy modifier conditions must match the policy owner's recipients without a source city or plot",
-    )
-}
-
-pub(crate) fn validate_plot_policy_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
-    validate_policy_modifier_source(rule)?;
-    require(
-        matches!(
-            rule.recipient,
-            RecipientKind::Plot | RecipientKind::PlotInCityContext
-        ),
-        "policy modifier requires a plot recipient",
-    )?;
-    require(
-        rule.conditions
-            .iter()
-            .filter(|condition| matches!(condition, RecipientCondition::OperatingImprovement(_)))
-            .count()
-            == 1
-            && !rule.conditions.contains(&RecipientCondition::NoImprovement),
-        "policy plot modifier requires exactly one operating improvement condition",
-    )?;
-    validate_additive_city_or_plot_yield_rule(rules, rule)
-}
-
 fn validate_additive_city_or_plot_yield_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
     require(
         matches!(
@@ -1824,8 +1788,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         for (index, modifier) in policy.modifiers.iter().enumerate() {
             use crate::modifier::recipient::{
                 ActivationMovementCondition, BuildingCondition, BuildingModifier, CityModifier,
-                DistrictModifier, Modifier as RecipientModifier, PlayerModifier, UnitCondition,
-                UnitDefinitionCondition, UnitModifier,
+                DistrictModifier, Modifier as RecipientModifier, PlayerModifier, PlotCondition,
+                PlotModifier, UnitCondition, UnitDefinitionCondition, UnitModifier,
             };
             let valid = match modifier {
                 RecipientModifier::City(CityModifier::ProductionOrderPercent(modifier)) => {
@@ -1886,6 +1850,13 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .conditions
                     .iter()
                     .all(|&condition| crate::modifier::valid_district_condition(rules, condition)),
+                RecipientModifier::District(DistrictModifier::CopyAdjacencyYield {
+                    family,
+                    ..
+                }) => rules
+                    .districts
+                    .keys()
+                    .any(|kind| rules.district_family(kind) == *family),
                 RecipientModifier::District(DistrictModifier::AdjacencyPercent(adjustment)) => {
                     crate::modifier::valid_adjacency_adjustment(rules, adjustment)
                 }
@@ -1894,6 +1865,20 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     condition,
                     ..
                 }) => crate::modifier::valid_building_yield_condition(rules, *district, *condition),
+                RecipientModifier::Plot(PlotModifier::FlatYields(adjustment)) => {
+                    adjustment
+                        .conditions
+                        .iter()
+                        .filter(|condition| {
+                            matches!(condition, PlotCondition::OperatingImprovement(_))
+                        })
+                        .count()
+                        == 1
+                        && adjustment
+                            .conditions
+                            .iter()
+                            .all(|condition| condition.is_valid_for_policy(rules))
+                }
                 RecipientModifier::Player(
                     PlayerModifier::RecurringSciencePercent(adjustment)
                     | PlayerModifier::RecurringCulturePercent(adjustment),

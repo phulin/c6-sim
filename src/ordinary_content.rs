@@ -94,8 +94,6 @@ pub enum PolicyEffect {
     KillEarlierEraGoldPercent(i32),
     /// Legacy serialized class filter for ordinary combat strength.
     ClassCombat(Vec<UnitClass>, i32),
-    /// Legacy serialized additive yields for an operating improvement.
-    ImprovementYields(ImprovementKind, Yields),
     TradeYields {
         scope: TradeScope,
         origin: Yields,
@@ -186,10 +184,6 @@ pub enum PolicyEffect {
     FaithCivilianPurchase,
     BuilderPurchaseDiscount(i32),
     FaithEntertainmentPurchase,
-    IndustrialAdjacencyFood,
-    CampusAdjacencyProduction,
-    CommercialAdjacencyScience,
-    CampusAdjacencyGold,
     ProjectBuildingGreatPeoplePercent(i32),
     ProjectCitizenPressure(i32),
     WonderForeignPressure {
@@ -201,8 +195,6 @@ pub enum PolicyEffect {
     CombatRange(i32),
     /// An ordinary combat strength adjustment for the owner's units.
     CombatModifier(crate::modifier::CombatModifier),
-    /// Conditional additive plot yields for an operating improvement.
-    PlotModifier(crate::modifier::Rule),
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
     PillageRewardModifier(crate::modifier::Operation),
     /// A flat stockpile bonus per eligible domestic Strategic Resource deposit.

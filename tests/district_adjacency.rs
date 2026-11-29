@@ -25,7 +25,7 @@ use c6_sim::{
             DistrictModifier, PlayerCondition,
         },
     },
-    ordinary_content::{CityCondition as CityFact, PolicyEffect},
+    ordinary_content::CityCondition as CityFact,
     production::{self, ConstructionStatus},
     query,
     rules::{DistrictAdjacencyRule, DistrictAdjacencySource, DistrictFamily, PolicyDef, Ruleset},
@@ -829,8 +829,16 @@ fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
         .policies
         .get_mut(PolicyKind::NavalInfrastructure)
         .unwrap()
-        .effects
-        .push(PolicyEffect::CommercialAdjacencyScience);
+        .modifiers
+        .push(recipient::Modifier::District(
+            DistrictModifier::CopyAdjacencyYield {
+                family: DistrictFamily::Harbor,
+                copy: c6_sim::modifier::DistrictAdjacencyYieldCopy {
+                    source: c6_sim::modifier::YieldChannel::Gold,
+                    target: c6_sim::modifier::YieldChannel::Science,
+                },
+            },
+        ));
     game.players
         .get_mut(OWNER)
         .unwrap()

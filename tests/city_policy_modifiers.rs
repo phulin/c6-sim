@@ -257,6 +257,18 @@ fn building_yields_saturate_at_each_grant_in_policy_order() {
     let production =
         |s: &Simulator| ordinary_content::city_yields(&s.rules, &s.game, city).production;
     assert_eq!(production(&s), i32::MAX - 10);
+
+    let modifiers = &mut Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut(PolicyKind::UrbanPlanning)
+        .unwrap()
+        .modifiers;
+    modifiers.remove(2);
+    let Modifier::Building(BuildingModifier::FlatYields(buildings)) = &mut modifiers[1] else {
+        panic!("expected a building grant");
+    };
+    buildings.conditions.clear();
+    assert_eq!(production(&s), i32::MAX - 10);
     s.game.districts.get_mut(holy_site).unwrap().pillaged = true;
     assert_eq!(production(&s), i32::MAX - 310);
 }

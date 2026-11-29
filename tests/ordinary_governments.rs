@@ -17,8 +17,11 @@ use c6_sim::{
     government::GovernmentPhase,
     ids::*,
     model::*,
-    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, plot_policy_modifiers},
-    ordinary_content::{self, PolicyEffect},
+    modifier::{
+        plot_policy_modifiers,
+        recipient::{Adjustment, Modifier, PlotCondition, PlotModifier},
+    },
+    ordinary_content,
     player_view::ConstructionMethod,
     production::ProductionWork,
     query,
@@ -178,10 +181,11 @@ fn slot_collectivism(s: &mut Simulator) {
 #[test]
 fn collectivism_plot_modifier_follows_operating_farms_and_the_city_owner() {
     let (mut s, city, plots) = fixture(Ruleset::stock());
-    assert!(matches!(
-        s.rules.policies[PolicyKind::Collectivism].effects[0],
-        PolicyEffect::PlotModifier(_)
-    ));
+    let index = s.rules.policies[PolicyKind::Collectivism]
+        .modifiers
+        .iter()
+        .position(|modifier| matches!(modifier, Modifier::Plot(PlotModifier::FlatYields(_))))
+        .unwrap();
     let (farm, mine) = (plots[0], plots[1]);
     for (plot, kind) in [(farm, ImprovementKind::Farm), (mine, ImprovementKind::Mine)] {
         s.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
@@ -204,7 +208,7 @@ fn collectivism_plot_modifier_follows_operating_farms_and_the_city_owner() {
     };
     assert_eq!(grant.policy, PolicyKind::Collectivism);
     assert_eq!(grant.owner, s.game.active_player);
-    assert_eq!(grant.effect_index, 0);
+    assert_eq!(grant.effect_index, index);
     assert_eq!(grant.adjustments.add.yields, bonus);
     assert_eq!(worked(&s, farm), base + bonus);
     assert_eq!(worked(&s, mine), mine_base);
@@ -237,29 +241,29 @@ fn collectivism_plot_modifier_follows_operating_farms_and_the_city_owner() {
 }
 
 #[test]
-fn serialized_legacy_and_typed_plot_modifiers_keep_effect_order() {
-    let legacy = |food| {
-        serde_json::from_value::<PolicyEffect>(serde_json::json!({
-            "ImprovementYields": ["farm", Yields { food, ..Yields::ZERO }]
+fn serialized_plot_modifiers_keep_declaration_order_and_city_context() {
+    let plot_grant = |food, assigned| {
+        let mut conditions = vec![PlotCondition::OperatingImprovement(ImprovementKind::Farm)];
+        if assigned {
+            conditions.push(PlotCondition::AssignedToCity);
+        }
+        Modifier::Plot(PlotModifier::FlatYields(Adjustment {
+            conditions,
+            value: Yields {
+                food,
+                ..Yields::ZERO
+            },
         }))
-        .unwrap()
     };
     let mut rules = Ruleset::stock();
-    rules
-        .policies
-        .get_mut(PolicyKind::Collectivism)
-        .unwrap()
-        .effects = vec![
-        legacy(i32::MAX - 40),
-        PolicyEffect::PlotModifier(Rule {
-            recipient: RecipientKind::Plot,
-            conditions: vec![RecipientCondition::OperatingImprovement(
-                ImprovementKind::Farm,
-            )],
-            operations: vec![Operation::Add(Value::Food(100))],
-        }),
-        legacy(-i32::MAX),
+    let policy = rules.policies.get_mut(PolicyKind::Collectivism).unwrap();
+    let modifiers = vec![
+        plot_grant(i32::MAX - 40, false),
+        plot_grant(100, true),
+        plot_grant(-i32::MAX, false),
     ];
+    let serialized = serde_json::to_vec(&modifiers).unwrap();
+    policy.modifiers = serde_json::from_slice(&serialized).unwrap();
     let (mut s, city, plots) = fixture(rules);
     let plot = plots[0];
     s.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
