@@ -327,6 +327,56 @@ fn art_theming_categories_creators_and_cooldown() {
     assert!(!culture::themed(&g, c, BuildingKind::ArtMuseum.into()));
 }
 #[test]
+fn city_policy_art_tourism_checks_the_current_host_city() {
+    use c6_sim::modifier::recipient::{CityCondition, CityModifier, Modifier};
+    use c6_sim::ordinary_content::CityCondition::PopulationAtLeast;
+
+    let (mut rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let museum = BuildingKind::ArtMuseum;
+    district(
+        &mut game,
+        city,
+        DistrictKind::TheaterSquare,
+        PlotId(102),
+        &[museum],
+    );
+    game.systems.culture.works.push(work(
+        city,
+        museum.into(),
+        0,
+        WorkKind::Art(ArtKind::Landscape),
+        "fixture",
+        actor,
+    ));
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 1, 0, 0]);
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert(CivicId::CulturalHeritage);
+    player.policies.insert(PolicyKind::HeritageTourism);
+
+    let tourism = |rules: &Ruleset, game: &Game| {
+        culture::tourism_sources_in_city(rules, game, actor, city).secular
+    };
+    assert_eq!(tourism(&rules, &game), 400);
+
+    let [Modifier::City(CityModifier::TourismPercent { adjustment, .. })] = rules
+        .policies
+        .get_mut(PolicyKind::HeritageTourism)
+        .unwrap()
+        .modifiers
+        .as_mut_slice()
+    else {
+        panic!("expected a City Tourism modifier");
+    };
+    adjustment
+        .conditions
+        .push(CityCondition::City(PopulationAtLeast(6)));
+    assert_eq!(tourism(&rules, &game), 200);
+    game.cities.get_mut(city).unwrap().population = 6;
+    assert_eq!(tourism(&rules, &game), 400);
+}
+
+#[test]
 fn art_museum_yields_use_physical_slot_order_and_live_theming() {
     let (rules, mut game, city, _) = fixture();
     let actor = PlayerId(0);

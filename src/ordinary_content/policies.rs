@@ -9,9 +9,9 @@ use crate::{
     culture::Class,
     modifier::{
         CombatRecipientCondition, ItemProductionSelector, Operation, PillageRewardChannel,
-        StrategicResourceSource, TilePurchaseCostRecipient, TourismPolicyModifier,
-        TourismPolicyScope, TradeRouteCondition, TradeRouteEndpoint, TradeRouteResourceSelector,
-        UnitAcquisitionSource, UpgradeCostChannel, Value,
+        StrategicResourceSource, TilePurchaseCostRecipient, TradeRouteCondition,
+        TradeRouteEndpoint, TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel,
+        Value,
         recipient::{
             self, Adjustment, CityModifier, CityStateYield, DistrictCondition, DistrictModifier,
             Modifier, NationalYield, OrderProductionRate, PlayerModifier, ProductionOrderModifier,
@@ -24,8 +24,6 @@ use CityCondition::*;
 use CombatRecipientCondition::*;
 use Operation::AddPercent;
 use PolicyEffect::*;
-use TourismPolicyScope::*;
-use TourismSource::*;
 const fn y(
     food: i32,
     production: i32,
@@ -48,17 +46,6 @@ fn tile_purchase_discount(percent: i32) -> PolicyEffect {
     TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier {
         recipient: TilePurchaseCostRecipient::OwnedCityBorderTilePurchase,
         operation: AddPercent(Value::TilePurchaseGoldDiscount(percent)),
-    })
-}
-
-fn tourism_modifier(
-    scope: TourismPolicyScope,
-    source: TourismSource,
-    percent: i32,
-) -> PolicyEffect {
-    TourismModifier(TourismPolicyModifier {
-        scope,
-        operation: AddPercent(Value::Tourism { source, percent }),
     })
 }
 
@@ -719,10 +706,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                tourism_modifier(PeacefulConcerts, ConcertsAtPeace, 100),
-                UnitProductionCostPercent(100),
-            ],
+            effects: vec![UnitProductionCostPercent(100)],
         },
         PolicyRule {
             key: PolicyKind::ForceModernization,
@@ -802,7 +786,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![tourism_modifier(IncomingFromRival, Incoming, -20)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterDiplomatic,
@@ -1187,7 +1171,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![tourism_modifier(SourceOutput, ArtAndArtifacts, 100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Ilkum,
@@ -1880,7 +1864,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![tourism_modifier(OutboundTradeRoute, TradePartners, 50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::PopularFront,
@@ -2238,7 +2222,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![tourism_modifier(SourceOutput, Music, 200)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Scripture,
@@ -2631,10 +2615,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                Tourism(NationalParks, 100),
-                Tourism(TourismSource::Wonders, 50),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Wisselbanken,
@@ -3593,6 +3574,40 @@ fn stock_diplomacy_and_arsenal_modifiers(key: PolicyKind) -> Option<Modifier> {
     Some(Modifier::Player(modifier))
 }
 
+fn stock_tourism_modifiers(key: PolicyKind) -> Vec<Modifier> {
+    use recipient::{CityTourismSource, PlayerTourismSource};
+
+    let city_tourism = |scope, value| {
+        Modifier::City(CityModifier::TourismPercent {
+            scope,
+            adjustment: Adjustment {
+                conditions: vec![],
+                value,
+            },
+        })
+    };
+    let empire_tourism =
+        |scope, percent| Modifier::Player(PlayerModifier::TourismPercent { scope, percent });
+    match key {
+        PolicyKind::FlowerPower => {
+            vec![empire_tourism(PlayerTourismSource::PeacefulConcerts, 100)]
+        }
+        PolicyKind::FutureCounterCulture => {
+            vec![empire_tourism(PlayerTourismSource::IncomingFromRivals, -20)]
+        }
+        PolicyKind::HeritageTourism => vec![city_tourism(CityTourismSource::ArtAndArtifacts, 100)],
+        PolicyKind::SatelliteBroadcasts => vec![city_tourism(CityTourismSource::Music, 200)],
+        PolicyKind::OnlineCommunities => {
+            vec![empire_tourism(PlayerTourismSource::TradePartners, 50)]
+        }
+        PolicyKind::WishYouWereHere => vec![
+            city_tourism(CityTourismSource::NationalParks, 100),
+            city_tourism(CityTourismSource::Wonders, 50),
+        ],
+        _ => vec![],
+    }
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3612,6 +3627,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_city_state_and_resource_modifiers(key))
         .chain(stock_great_person_modifiers(key))
         .chain(stock_diplomacy_and_arsenal_modifiers(key))
+        .chain(stock_tourism_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

@@ -128,6 +128,10 @@ pub enum PlayerTourismSource {
     SeasideResorts,
     PeacefulConcerts,
     IncomingFromRivals,
+    /// A rival connected by an operating Trade Route in either direction.
+    TradePartners,
+    /// A rival reached by the owner's operating Trade Route.
+    OutboundTradePartners,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +219,9 @@ pub enum CityAdjacencySource {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CityTourismSource {
+    ArtAndArtifacts,
+    Music,
+    Wonders,
     NationalParks,
     Improvements,
     Religious,

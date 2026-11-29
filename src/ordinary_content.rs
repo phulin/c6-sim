@@ -85,9 +85,6 @@ pub enum PolicyEffect {
     OpenCityStates,
     AllRockBandPromotions,
     BlockForeignRockBands,
-    /// Legacy serialized percentage, with its scope implied by the source.
-    Tourism(TourismSource, i32),
-    TourismModifier(crate::modifier::TourismPolicyModifier),
     CongressRefundPercent(i32),
     GovernorForeignPressure(i32),
     NoSettlers,

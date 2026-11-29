@@ -208,6 +208,36 @@ fn installed_trait_controls_identity_without_name_fallback() {
     assert_eq!(pressure(&r, &g, 1), 200);
 }
 #[test]
+fn online_communities_uses_an_inbound_trade_connection_once() {
+    use c6_sim::modifier::recipient::{Modifier, PlayerModifier, PlayerTourismSource};
+
+    let (mut rules, mut game, [origin, rival, _]) = fixture();
+    let actor = PlayerId(0);
+    let opponent = PlayerId(1);
+    writing(&mut game, origin);
+    route(&rules, &mut game, opponent, rival, origin);
+    let baseline = pressure(&rules, &game, opponent.0);
+    assert_eq!(baseline, 200);
+
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert(CivicId::SocialMedia);
+    player.policies.insert(PolicyKind::OnlineCommunities);
+    assert_eq!(pressure(&rules, &game, opponent.0), 300);
+
+    route(&rules, &mut game, actor, origin, rival);
+    assert_eq!(pressure(&rules, &game, opponent.0), 300);
+    let policy = rules
+        .policies
+        .get_mut(PolicyKind::OnlineCommunities)
+        .unwrap();
+    policy.modifiers = vec![Modifier::Player(PlayerModifier::TourismPercent {
+        scope: PlayerTourismSource::OutboundTradePartners,
+        percent: 25,
+    })];
+    assert_eq!(pressure(&rules, &game, opponent.0), 250);
+}
+
+#[test]
 fn stacks_with_government_merchant_policy_and_open_borders_once() {
     let (r, mut g, [a, b, _]) = fixture();
     writing(&mut g, a);

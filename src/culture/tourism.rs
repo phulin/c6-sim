@@ -6,11 +6,17 @@ use crate::model::ImprovementKind;
 
 use crate::hex::Board;
 use crate::model::DistrictKind;
-use crate::modifier::{TourismPolicyScope, policy_tourism_percents};
-use crate::ordinary_content::{
-    TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
+use crate::modifier::{
+    policy_city_tourism_percents, policy_player_tourism_percents,
+    recipient::{CityTourismSource, PlayerTourismSource},
 };
-use std::{borrow::Cow, cell::OnceCell};
+use crate::ordinary_content::{
+    ActivePolicySources, TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
+};
+use std::{
+    borrow::Cow,
+    cell::{LazyCell, OnceCell},
+};
 
 pub fn themed(game: &Game, city: CityId, building: SlotOwner) -> bool {
     if !work_building_present(game, city, building) {
@@ -365,16 +371,8 @@ fn tourism_sources_in(
         secular_by_city: matches!(scope, TourismScope::EmpireByCity { .. }).then(BTreeMap::new),
         ..TourismOutput::default()
     };
-    let (mut art_tourism, mut music_tourism) = (0, 0);
-    for (source, percent) in
-        policy_tourism_percents(rules, game, actor, TourismPolicyScope::SourceOutput)
-    {
-        match source {
-            TourismSource::ArtAndArtifacts => art_tourism += i64::from(percent),
-            TourismSource::Music => music_tourism += i64::from(percent),
-            _ => {}
-        }
-    }
+    let active_policies = LazyCell::new(|| ActivePolicySources::new(rules, game, actor));
+    let mut work_tourism_by_city = BTreeMap::new();
     let included = |city: CityId| !matches!(scope, TourismScope::City(id) if id != city);
     let mut city_bonuses = BTreeMap::<CityId, CityTourismBonuses>::new();
     let mut empire_seaside_percent = 100;
@@ -414,8 +412,27 @@ fn tourism_sources_in(
                 game, slot.city, kind,
             ));
         match kind {
-            WorkKind::Art(_) | WorkKind::Artifact => percent += art_tourism,
-            WorkKind::Music => percent += music_tourism,
+            WorkKind::Art(_) | WorkKind::Artifact | WorkKind::Music => {
+                let (art, music) = *work_tourism_by_city.entry(slot.city).or_insert_with(|| {
+                    let mut art = 0;
+                    let mut music = 0;
+                    for (source, rate) in policy_city_tourism_percents(
+                        rules,
+                        game,
+                        actor,
+                        slot.city,
+                        Some(&*active_policies),
+                    ) {
+                        match source {
+                            CityTourismSource::ArtAndArtifacts => art += i64::from(rate),
+                            CityTourismSource::Music => music += i64::from(rate),
+                            _ => {}
+                        }
+                    }
+                    (art, music)
+                });
+                percent += if kind == WorkKind::Music { music } else { art };
+            }
             WorkKind::Writing
                 if p.technologies
                     .contains(&crate::research::membership::TechnologyId::Printing) =>
@@ -820,9 +837,12 @@ fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: 
 
     // Stock Online Communities and the Great Merchants use the same connection as the base bonus.
     base + i64::from(empire_bonus(game, actor, EmpireBonusKind::TradeTourism))
-        + TourismPolicyScope::trade_route_percents(rules, game, actor, outgoing)
-            .map(|(_, percent)| i64::from(percent))
-            .sum::<i64>()
+        + policy_player_tourism_percents(rules, game, actor, |scope| {
+            scope == PlayerTourismSource::TradePartners
+                || (outgoing && scope == PlayerTourismSource::OutboundTradePartners)
+        })
+        .map(i64::from)
+        .sum::<i64>()
 }
 fn advanced_government(k: GovernmentKind) -> bool {
     matches!(
@@ -990,10 +1010,11 @@ pub(super) fn tourism_pressure(
     percent += trade_tourism_percent(rules, game, actor, target);
     // Space Tourism is a receiving-side adjustment to recurring rival pressure.
     if !q.policies.is_empty() {
-        percent +=
-            policy_tourism_percents(rules, game, target, TourismPolicyScope::IncomingFromRival)
-                .map(|(_, percent)| i64::from(percent))
-                .sum::<i64>();
+        percent += policy_player_tourism_percents(rules, game, target, |scope| {
+            scope == PlayerTourismSource::IncomingFromRivals
+        })
+        .map(i64::from)
+        .sum::<i64>();
     }
     let percent = percent.max(0);
     let qualifying_era = q.era >= Era::Modern;

@@ -6,10 +6,11 @@ use crate::{
     diplomacy::CityStateCategory,
     modifier::{
         CityModifierFacts, LiveSuzerainties, NationalYieldPercent, Recipient, RecipientKind,
-        RecipientLocation, TourismPolicyScope, UnitAcquisitionSource, WonderChannel,
-        city_modifiers, city_policy_effects, national_policy_yield_percent, national_policy_yields,
-        plot_modifiers, plot_policy_modifiers_with_sources, policy_tourism_percents,
-        recipient::{PlayerModifier, ProductionOrderSelector, UnitModifier},
+        RecipientLocation, UnitAcquisitionSource, WonderChannel, city_modifiers,
+        city_policy_effects, national_policy_yield_percent, national_policy_yields, plot_modifiers,
+        plot_policy_modifiers_with_sources, policy_city_tourism_percents,
+        policy_player_tourism_percents,
+        recipient::{PlayerModifier, PlayerTourismSource, ProductionOrderSelector, UnitModifier},
         regional_building_amenities, wonder_modifiers_in_channel, wonder_plot_amenities,
     },
 };
@@ -1054,10 +1055,30 @@ pub fn tourism_percent(
     city: CityId,
     source: TourismSource,
 ) -> i32 {
-    let policy =
-        policy_tourism_percents(rules, game, actor, TourismPolicyScope::for_source(source))
-            .filter_map(|(kind, percent)| (kind == source).then_some(percent))
-            .sum::<i32>();
+    let policy = match source {
+        TourismSource::ConcertsAtPeace | TourismSource::TradePartners | TourismSource::Incoming => {
+            policy_player_tourism_percents(rules, game, actor, |scope| {
+                matches!(
+                    (source, scope),
+                    (
+                        TourismSource::ConcertsAtPeace,
+                        PlayerTourismSource::PeacefulConcerts
+                    ) | (
+                        TourismSource::Incoming,
+                        PlayerTourismSource::IncomingFromRivals
+                    ) | (
+                        TourismSource::TradePartners,
+                        PlayerTourismSource::TradePartners
+                            | PlayerTourismSource::OutboundTradePartners
+                    )
+                )
+            })
+            .sum::<i32>()
+        }
+        _ => policy_city_tourism_percents(rules, game, actor, city, None)
+            .filter_map(|(kind, percent)| (TourismSource::from(kind) == source).then_some(percent))
+            .sum::<i32>(),
+    };
     wonder_tourism_effects(rules, game, actor)
         .filter(|(scope, kind, _)| {
             // Relics also receive bonuses defined for all Religious Tourism.

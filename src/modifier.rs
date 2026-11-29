@@ -80,8 +80,7 @@ pub(crate) use strategic_resource_income::{
     strategic_resource_policy_income, valid_strategic_resources,
 };
 pub use tile_purchase_cost::{TilePurchaseCostModifier, TilePurchaseCostRecipient};
-pub(crate) use tourism::policy_tourism_percents;
-pub use tourism::{TourismPolicyModifier, TourismPolicyScope};
+pub(crate) use tourism::{policy_city_tourism_percents, policy_player_tourism_percents};
 pub use upgrade_cost::UpgradeCostChannel;
 
 /// Selects a non-unit production order independently of its rate operation.

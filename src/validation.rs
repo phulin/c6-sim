@@ -1788,8 +1788,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         for (index, modifier) in policy.modifiers.iter().enumerate() {
             use crate::modifier::recipient::{
                 ActivationMovementCondition, BuildingCondition, BuildingModifier, CityModifier,
-                DistrictModifier, Modifier as RecipientModifier, PlayerModifier, PlotCondition,
-                PlotModifier, UnitCombatCondition, UnitModifier,
+                DistrictModifier, Modifier as RecipientModifier, PlayerModifier,
+                PlayerTourismSource, PlotCondition, PlotModifier, UnitCombatCondition,
+                UnitModifier,
             };
             let valid = match modifier {
                 RecipientModifier::City(CityModifier::ProductionOrderPercent(modifier)) => {
@@ -1814,7 +1815,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     | CityModifier::GrowthPercent(adjustment)
                     | CityModifier::DefenseStrength(adjustment)
                     | CityModifier::RangedStrikeStrength(adjustment)
-                    | CityModifier::ForeignSpyDefense(adjustment),
+                    | CityModifier::ForeignSpyDefense(adjustment)
+                    | CityModifier::TourismPercent { adjustment, .. },
                 ) => adjustment
                     .conditions
                     .iter()
@@ -1914,6 +1916,15 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                         | PlayerModifier::GreatPersonMovement { .. }
                         | PlayerModifier::HomeWarWearinessImmune,
                 ) => true,
+                RecipientModifier::Player(PlayerModifier::TourismPercent { scope, .. }) => {
+                    matches!(
+                        scope,
+                        PlayerTourismSource::TradePartners
+                            | PlayerTourismSource::OutboundTradePartners
+                            | PlayerTourismSource::IncomingFromRivals
+                            | PlayerTourismSource::PeacefulConcerts
+                    )
+                }
                 RecipientModifier::Player(PlayerModifier::StrategicResourceIncome {
                     resources,
                     ..
