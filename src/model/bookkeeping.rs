@@ -791,6 +791,7 @@ impl NearbyUnitSources {
 struct PresenceIndex {
     plots: Shared<UnitsByPlot>,
     nearby: Option<NearbyUnitSources>,
+    kind_edits: bool,
 }
 
 impl PresenceIndex {
@@ -825,8 +826,8 @@ impl PresenceIndex {
 #[derive(Clone, Debug, Default)]
 pub(super) struct UnitPresence {
     index: PresenceIndex,
-    // Raw mutable borrows can move units after returning from UnitStore. Remember
-    // their old positions and reconcile just those IDs before the next lookup.
+    // Raw mutable borrows can move or retype units after returning from UnitStore.
+    // Reconcile the touched IDs before their plot or registered-kind lookup.
     pending: Vec<(UnitId, PlotId)>,
     refreshed: OnceLock<PresenceIndex>,
 }
@@ -844,10 +845,11 @@ impl UnitPresence {
         }
     }
 
-    fn repair(&self, current: impl Fn(UnitId) -> PlotId) -> PresenceIndex {
+    fn repair(&self, current: impl Fn(UnitId) -> (PlotId, bool)) -> PresenceIndex {
         let mut index = self.index.clone();
         for &(id, before) in &self.pending {
-            let after = current(id);
+            let (after, kind_edited) = current(id);
+            index.kind_edits |= kind_edited;
             if before != after {
                 index.remove(id, before);
                 index.insert(id, after);
@@ -856,12 +858,17 @@ impl UnitPresence {
         index
     }
 
-    pub(super) fn synchronize(&mut self, current: impl Fn(UnitId) -> PlotId) {
+    pub(super) fn synchronize(&mut self, current: impl Fn(UnitId) -> (PlotId, bool)) -> bool {
         self.adopt_refreshed();
         if !self.pending.is_empty() {
             self.index = self.repair(current);
             self.pending.clear();
         }
+        self.index.kind_edits
+    }
+
+    pub(super) fn clear_kind_edits(&mut self) {
+        self.index.kind_edits = false;
     }
 
     pub(super) fn rebuild_nearby(&mut self, geometry: HexGeometry) {
@@ -873,8 +880,12 @@ impl UnitPresence {
             &self.index
         } else {
             self.refreshed
-                .get_or_init(|| self.repair(|id| units.get(id).unwrap().plot))
+                .get_or_init(|| self.repair(|id| units.store.get(id).unwrap().plot_and_kind_edit()))
         }
+    }
+
+    pub(super) fn has_kind_edits(&self, units: &UnitStore) -> bool {
+        self.index(units).kind_edits
     }
 
     pub(super) fn plots(&self, units: &UnitStore) -> &UnitsByPlot {

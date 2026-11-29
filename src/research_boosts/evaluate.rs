@@ -560,10 +560,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         // Stock count rows include delayed owner slots. Digital Democracy uses creation.
         Units(key) if *key != UnitKind::RockBand => {
             let kind = replacement_for(rules, p, ContentKind::Unit, *key);
-            game.units
-                .owner_roster(actor)
-                .filter(|(_, unit)| *unit.kind() == kind)
-                .count() as u32
+            game.units.owner_unit_kind_count(actor, kind)
         }
         Units(key) => evaluation
             .units()
