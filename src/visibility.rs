@@ -1043,12 +1043,29 @@ fn refresh(
         .keys()
         .any(|&unit| crate::npc::observes_unit_sight(game, unit));
     let sight_interests = (discoveries || scout_reports).then_some(&interests);
+    let tracks_passage = passage.is_some_and(|p| {
+        !p.waypoints.is_empty()
+            && (discoveries
+                || scout_reports
+                    && p.participants
+                        .iter()
+                        .any(|&unit| crate::npc::observes_unit_sight(game, unit)))
+    });
     let mut base_sight = if let Some(bases) = cached_bases.as_ref() {
         let mut current: Vec<_> = needed_bases
             .last()
             .map_or_else(Vec::new, |last| (0..=last.index()).map(|_| None).collect());
         for &owner in &needed_bases {
             let previous = &game.players.get(owner).unwrap().visible;
+            let follows_waypoint =
+                passage.is_some_and(|p| p.actor == owner && !p.waypoints.is_empty());
+            // A prior published view covered every unchanged own footprint.
+            // After a waypoint, stationary sight covers those same footprints,
+            // except participants whose final footprints are in moved sight.
+            // Without stationary sight, the final scan can report unchanged sources.
+            let changed_only = world_changes.is_some()
+                && coverage.uses_visible(owner, previous)
+                && (!follows_waypoint || tracks_passage);
             current[owner.index()] = Some(PublishedSight {
                 plots: bases.plots(owner),
                 additions: bases.additions(
@@ -1056,12 +1073,8 @@ fn refresh(
                     sites,
                     owner,
                     sight_interests,
-                    passage.is_none().then_some(&**previous),
-                    // A prior published view already covered every unchanged
-                    // own footprint, even if the current sharing has changed.
-                    passage.is_none()
-                        && world_changes.is_some()
-                        && coverage.uses_visible(owner, previous),
+                    (!follows_waypoint).then_some(&**previous),
+                    changed_only,
                 ),
             });
         }
@@ -1122,14 +1135,6 @@ fn refresh(
                 (!plots.is_empty()).then_some((observer, plots))
             },
         );
-    let tracks_passage = passage.is_some_and(|p| {
-        !waypoint_sight.is_empty()
-            && (discoveries
-                || scout_reports
-                    && p.participants
-                        .iter()
-                        .any(|&unit| crate::npc::observes_unit_sight(game, unit)))
-    });
     let stationary_sight = (tracks_passage || assault_reveals.is_some()).then(|| {
         let assault_bases;
         let bases = if tracks_passage {
@@ -2869,6 +2874,87 @@ mod tests {
         assert_eq!(
             serde_json::to_value(restored).unwrap(),
             serde_json::to_value(game).unwrap()
+        );
+    }
+
+    #[test]
+    fn scout_can_report_from_unchanged_sight_after_an_untracked_barbarian_passage() {
+        use crate::npc::{Camp, CampKind, CampTribeName, CampTribeNameVariant, CampUnit, Role};
+
+        let mut rules = crate::rules::Ruleset::stock();
+        rules.river_names = Some(Vec::new());
+        let mut game = sight_scenario(&rules, 0);
+        let victim = PlayerId(0);
+        let barbarian = game.players.insert(crate::model::Player {
+            kind: PlayerKind::Barbarian,
+            alive: true,
+            ..Default::default()
+        });
+        let (home, farm, center) = (PlotId(3), PlotId(6), PlotId(7));
+        game.world.camps.insert(home, Camp::default());
+        game.systems.npc.camp_history.push(home);
+        game.systems.npc.camp_tribe_names.insert(
+            0,
+            CampTribeName {
+                kind: CampKind::Land,
+                variant: CampTribeNameVariant::One,
+            },
+        );
+        let scout = add_sight_unit(&mut game, barbarian, PlotId(4), UnitKind::Scout);
+        let mover = add_sight_unit(&mut game, barbarian, PlotId(16), UnitKind::Warrior);
+        game.systems.npc.units.insert(
+            scout,
+            CampUnit {
+                home,
+                role: Role::Guardian,
+            },
+        );
+        let city = crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner: victim,
+                founder: victim,
+                plot: center,
+                territory: BTreeSet::from([farm, center]),
+                ..Default::default()
+            },
+        );
+        let tile = game.board.get_mut(farm).unwrap();
+        tile.owner = Some(victim);
+        tile.improvement = Some(crate::model::Improvement {
+            kind: ImprovementKind::Farm,
+            pillaged: false,
+        });
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        assert!(game.players.get(barbarian).unwrap().visible.contains(&farm));
+
+        game.systems.npc.units.get_mut(&scout).unwrap().role = Role::Scout { report: None };
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        assert_eq!(
+            game.systems.npc.units[&scout].role,
+            Role::Scout { report: None }
+        );
+        game.units.relocate(mover, PlotId(14)).unwrap();
+        let passage = PassageSight {
+            actor: barbarian,
+            participants: vec![mover],
+            waypoints: vec![crate::query::movement::TransitWaypoint {
+                plot: PlotId(15),
+                embarked: 0,
+            }],
+        };
+        let mut full = game.clone();
+        refresh_visibility_with_passage(&rules, &mut full, Some(&passage), &[mover]);
+        publish_incremental(&rules, &mut game, Some(&passage), None, &[mover], None);
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        assert_eq!(
+            game.systems.npc.units[&scout].role,
+            Role::Scout {
+                report: Some(crate::npc::RaidTarget { city, plot: center }),
+            }
         );
     }
 

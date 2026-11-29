@@ -77,6 +77,63 @@ fn river_names_follow_seats_unit_placement_and_sight_rings() {
 }
 
 #[test]
+fn incremental_river_discovery_uses_changed_unit_order_and_recovers_edited_visibility() {
+    let mut rules = crate::rules::Ruleset::stock();
+    let keys = ["Nile", "Po", "Seine"];
+    rules.river_names = Some(keys.map(|name| river_name(name, None)).to_vec());
+    let mut game = sight_scenario(&rules, 0);
+    let actor = PlayerId(0);
+    let first = add_sight_unit(&mut game, actor, PlotId(17), UnitKind::Warrior);
+    let second = add_sight_unit(&mut game, actor, PlotId(0), UnitKind::Warrior);
+    add_sight_unit(&mut game, actor, PlotId(9), UnitKind::Warrior);
+    publish_incremental(&rules, &mut game, None, None, &[], None);
+    for (bank, river) in [(12, 1), (5, 2), (9, 3)] {
+        assert!(
+            game.board
+                .set_river_id(PlotId(bank), PlotId(bank + 1), RiverId(river))
+        );
+    }
+
+    let check = |game: &mut Game| {
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
+        publish_incremental(&rules, game, None, None, &[], None);
+        assert_eq!(
+            serde_json::to_vec(game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+    };
+    game.rng.gameplay = crate::rng::Rng::stock_gameplay(58_302);
+    let mut expected_rng = game.rng.gameplay.clone();
+    let mut pool = keys.to_vec();
+    game.units.relocate(first, PlotId(13)).unwrap();
+    game.units.relocate(second, PlotId(5)).unwrap();
+    check(&mut game);
+    for id in [RiverId(1), RiverId(2)] {
+        let index = expected_rng.below(pool.len() as u32).unwrap() as usize;
+        assert_eq!(
+            game.systems.geography.river_names[&id].name_key(),
+            Some(pool.remove(index))
+        );
+    }
+    assert!(!game.systems.geography.river_names.contains_key(&RiverId(3)));
+    assert_eq!(game.rng.gameplay, expected_rng);
+
+    assert!(
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&PlotId(9))
+    );
+    check(&mut game);
+    assert_eq!(
+        game.systems.geography.river_names[&RiverId(3)].name_key(),
+        Some(pool[0])
+    );
+}
+
+#[test]
 fn river_names_follow_ordered_passage_and_a_return_from_fog() {
     let mut rules = crate::rules::Ruleset::stock();
     let keys = ["Nile", "Po", "Seine"];
@@ -98,6 +155,8 @@ fn river_names_follow_ordered_passage_and_a_return_from_fog() {
     assert_eq!(game.rng.gameplay, expected_rng);
     let mut stationary = game.clone();
     add_sight_unit(&mut stationary, actor, PlotId(1), UnitKind::Warrior);
+    publish_incremental(&rules, &mut stationary, None, None, &[], None);
+    publish_incremental(&rules, &mut game, None, None, &[], None);
     stationary.units.get_mut(mover).unwrap().plot = PlotId(14);
     game.units.get_mut(mover).unwrap().plot = PlotId(14);
     let passage = PassageSight {
@@ -112,7 +171,12 @@ fn river_names_follow_ordered_passage_and_a_return_from_fog() {
             .collect(),
     };
     check_incremental_sight(&rules, &mut game, Some(&passage), BTreeSet::from([actor]));
-    refresh_visibility_with_passage(&rules, &mut stationary, Some(&passage), &[]);
+    check_incremental_sight(
+        &rules,
+        &mut stationary,
+        Some(&passage),
+        BTreeSet::from([actor]),
+    );
     let mut pool = keys.to_vec();
     let names = &game.systems.geography.river_names;
     for river in [2, 3, 1] {
@@ -280,7 +344,7 @@ fn river_names_credit_a_mover_before_its_earlier_seat_military_ally() {
     let bank = PlotId(9);
     let river = RiverId(2);
     assert!(game.board.set_river_id(bank, PlotId(10), river));
-    refresh_visibility(&rules, &mut game);
+    publish_incremental(&rules, &mut game, None, None, &[], None);
     assert!(game.systems.geography.river_names.is_empty());
     game.units.get_mut(unit).unwrap().plot = PlotId(10);
     let passage = PassageSight {
