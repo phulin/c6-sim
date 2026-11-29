@@ -78,7 +78,7 @@ impl<'g> Choices<'g> {
                 // Current purchase permission is disclosed only for charted lots.
                 self.player.known_plots.contains_key(&plot)
                     && !self.owned.territory.contains(&plot)
-                    && tile_purchase_quote(self.rules, self.game, self.owned, plot)
+                    && tile_purchase_quote(self.rules, self.game, self.city, self.owned, plot)
                         .and_then(TilePurchaseQuote::affordable_cost)
                         .is_some()
             }
@@ -115,13 +115,13 @@ impl<'g> Choices<'g> {
         let city = self.city;
         let mut push =
             |command| commands.push(EngineCommand::System(SystemCommand::CityEconomy(command)));
-        let can_buy = TilePurchaseOwnerFacts::allows_kind(self.player.kind);
+        let can_buy = TilePurchaseFacts::allows_kind(self.player.kind);
         let can_swap = self.player.cities.len() >= 2;
         if can_buy || can_swap {
             let lots = self.claim_frontier();
             if can_buy {
                 let owner = std::cell::LazyCell::new(|| {
-                    TilePurchaseOwnerFacts::read(self.rules, self.game, self.owned.owner)
+                    TilePurchaseFacts::read(self.rules, self.game, self.city, self.owned.owner)
                 });
                 for &plot in &lots {
                     let Some((distance, tile)) =

@@ -399,9 +399,21 @@ fn isolationism_blocks_settler_recruitment_and_founding_until_removed() {
 
     slot(&mut sim, &[PolicyKind::Isolationism]);
     assert!(query::can_produce(&sim.rules, &sim.game, city, &item).is_err());
-    for command in [&select, &enqueue, &purchase, &found] {
-        assert!(sim.validate(actor, command).is_err(), "{command:?}");
+    let mut idle = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    idle.game.cities.get_mut(city).unwrap().production = None;
+    for command in [&select, &enqueue, &purchase] {
+        let error = idle.validate(actor, command).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("current policy forbids recruiting Settlers"),
+            "{command:?}: {error}"
+        );
     }
+    assert!(sim.validate(actor, &found).is_err());
     assert!(!c6_sim::engine::complete_city_production(
         &sim.rules,
         &mut sim.game,
