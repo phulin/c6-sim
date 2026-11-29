@@ -9,7 +9,7 @@ use crate::{
     model::{City, District, Era, Improvement, Production, Terrain, Unit},
     policy::{Policy, RandomPolicy},
     production::ConstructionStatus,
-    rules::ResearchDef,
+    rules::{DecisionRules, LeaderKind, ResearchDef},
     setup::{GameConfig, GameDifficulty, StartEra, new_game},
 };
 use std::collections::BTreeSet;
@@ -95,6 +95,7 @@ fn forecast_matches_uncached_prerequisites_and_serialized_order() {
         .technology = Some(TechnologyId::FutureTech);
     let mut game = game(&rules);
     let compiled = Compiled::new(&rules, &game);
+    let decision = DecisionRules::new(&rules);
     assert!(
         game.research_layout
             .technologies
@@ -126,7 +127,7 @@ fn forecast_matches_uncached_prerequisites_and_serialized_order() {
             expected.iter().copied().collect::<Vec<_>>()
         );
         let snapshots = snapshots.clone();
-        sample_research(&rules, &mut game, OWNER, Some(&compiled));
+        sample_research(&rules, &mut game, OWNER, Some((&compiled, &decision.units)));
         assert_eq!(game.systems.npc.city_state_assault_strategics, snapshots);
         let json = serde_json::to_string(&expected).unwrap();
         let loaded: Technologies = serde_json::from_str(&json).unwrap();
@@ -171,6 +172,7 @@ fn forecast_uses_seeded_future_prerequisites_and_owned_missing_parents() {
             .technology = Some(technology);
 
         let compiled = Compiled::new(&rules, &game);
+        let decision = DecisionRules::new(&rules);
         let forecast_contains = |game: &Game| {
             game.systems
                 .npc
@@ -185,8 +187,8 @@ fn forecast_uses_seeded_future_prerequisites_and_owned_missing_parents() {
             .extend(TechnologyId::ALL.iter().copied());
         player.technologies.remove(&technology);
         player.technologies.remove(&parent);
-        for graph in [None, Some(&compiled)] {
-            sample_research(&rules, &mut game, OWNER, graph);
+        for sources in [None, Some((&compiled, &decision.units))] {
+            sample_research(&rules, &mut game, OWNER, sources);
             assert!(!forecast_contains(&game));
         }
 
@@ -195,14 +197,81 @@ fn forecast_uses_seeded_future_prerequisites_and_owned_missing_parents() {
             .unwrap()
             .technologies
             .insert(parent);
-        for graph in [None, Some(&compiled)] {
-            sample_research(&rules, &mut game, OWNER, graph);
+        for sources in [None, Some((&compiled, &decision.units))] {
+            sample_research(&rules, &mut game, OWNER, sources);
             assert!(forecast_contains(&game));
         }
         finish_activation(&mut game, OWNER);
         let snapshot = &game.systems.npc.city_state_assault_strategics.0[&OWNER];
         assert!(snapshot.prior_research.contains(&technology));
         assert!(snapshot.pending_research.is_empty());
+    }
+}
+
+#[test]
+fn forecast_sources_follow_edited_definitions_and_live_replacements() {
+    let mut rules = Ruleset::stock();
+    let mut game = game(&rules);
+    let sword = rules.units[UnitKind::Swordsman].clone();
+    let technology = sword.requirements.technology.unwrap();
+    let replacement_technology = TechnologyId::AnimalHusbandry;
+    rules.units = [
+        (UnitKind::Swordsman, sword.clone()),
+        (
+            UnitKind::Legion,
+            crate::rules::UnitDef {
+                requirements: crate::rules::Requirements {
+                    technology: Some(replacement_technology),
+                    ..Default::default()
+                },
+                ..sword.clone()
+            },
+        ),
+        (
+            UnitKind::Archer,
+            crate::rules::UnitDef {
+                acquisition: UnitAcquisition::PurchaseOnly,
+                ..sword.clone()
+            },
+        ),
+    ]
+    .into();
+    let leader = LeaderKind::Trajan;
+    let legion = rules
+        .unique_content
+        .items
+        .get_mut(UnitKind::Legion)
+        .unwrap();
+    legion.civilization = None;
+    legion.leader = Some(leader);
+    assert_eq!(legion.replaces, Some(UnitKind::Swordsman));
+
+    let graph = Compiled::new(&rules, &game);
+    let decision = DecisionRules::new(&rules);
+    assert_eq!(
+        decision.units.strategic_research_sources(),
+        &[
+            (UnitKind::Legion, replacement_technology),
+            (UnitKind::Swordsman, technology)
+        ],
+    );
+    for (owner_leader, expected) in [(None, technology), (Some(leader), replacement_technology)] {
+        game.players.get_mut(OWNER).unwrap().leader = owner_leader;
+        for sources in [None, Some((&graph, &decision.units))] {
+            sample_research(&rules, &mut game, OWNER, sources);
+            let pending =
+                &game.systems.npc.city_state_assault_strategics.0[&OWNER].pending_research;
+            assert_eq!(pending.iter().copied().collect::<Vec<_>>(), [expected]);
+        }
+    }
+
+    // An owned replacement declaration suppresses its base even if the replacement has no definition.
+    rules.units.remove(UnitKind::Legion);
+    let graph = Compiled::new(&rules, &game);
+    let decision = DecisionRules::new(&rules);
+    for sources in [None, Some((&graph, &decision.units))] {
+        sample_research(&rules, &mut game, OWNER, sources);
+        assert!(game.systems.npc.city_state_assault_strategics.is_empty());
     }
 }
 

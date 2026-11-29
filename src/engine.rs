@@ -44,10 +44,7 @@ pub use commands::*;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
 
-type ActivationRules<'a, 'r> = (
-    &'a Compiled,
-    &'a crate::rules::compiled_improvements::CompiledImprovements,
-);
+type ActivationRules<'a, 'r> = (&'a Compiled, &'a DecisionRules<'r>);
 pub(crate) use turn::{
     initialize_first_activation, preflight_end_turn, stock_rest_healing_estimate,
 };
@@ -872,7 +869,7 @@ impl Simulator {
         };
         let resume_routes = routes::resolves_gate(rules, game, actor, &action);
         let activation_rules =
-            compiled.map(|(research, catalog)| (research, catalog.improvements()));
+            compiled.map(|(research, catalog)| (research, catalog.decision_rules()));
         let (mut events, movement) = match action {
             actions::PreparedAction::SwapUnits(plan) => {
                 let mut events = Vec::new();

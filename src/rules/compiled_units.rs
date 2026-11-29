@@ -1,12 +1,13 @@
 //! Stock unit identities and compiled recruitment rules.
 use super::{
-    Ruleset, UnitDef,
+    Ruleset, UnitAcquisition, UnitDef,
     compiled_construction::{CompiledConstruction, ResearchCompletions, ResearchPrerequisites},
     stock_kinds::{KindMap, stock_kind},
 };
 use crate::{
     civilization::{self, UniqueContent},
     model::Player,
+    research::membership::TechnologyId,
 };
 
 stock_kind!(
@@ -171,7 +172,16 @@ pub type UnitCatalog = KindMap<UnitKind, UnitDef>;
 pub(crate) struct CompiledUnits<'r> {
     entries: KindMap<UnitKind, UnitType<'r>>,
     research: Vec<Vec<UnitResearch>>,
+    strategic_research: Vec<(UnitKind, TechnologyId)>,
     missing_bases: KindMap<UnitKind, Vec<UnitReplacement<'r>>>,
+}
+
+pub(crate) fn strategic_research_technology(unit: &UnitDef) -> Option<TechnologyId> {
+    if unit.acquisition == UnitAcquisition::Trainable && unit.resource_cost.is_some() {
+        unit.requirements.technology
+    } else {
+        None
+    }
 }
 
 pub(crate) struct UnitType<'r> {
@@ -248,7 +258,11 @@ impl<'r> CompiledUnits<'r> {
                 .map(|_| Vec::new())
                 .collect();
         let mut entries = KindMap::new();
+        let mut strategic_research = Vec::new();
         for (kind, definition) in rules.units.iter() {
+            if let Some(technology) = strategic_research_technology(definition) {
+                strategic_research.push((kind, technology));
+            }
             let block = &mut research[kind.index() / u64::BITS as usize];
             let bit = kind.index() % u64::BITS as usize;
             let unlock = construction.compile_research(
@@ -304,6 +318,7 @@ impl<'r> CompiledUnits<'r> {
         Self {
             entries,
             research,
+            strategic_research,
             missing_bases,
         }
     }
@@ -322,6 +337,10 @@ impl<'r> CompiledUnits<'r> {
 
     pub(crate) fn get(&self, id: UnitKind) -> Option<&UnitType<'r>> {
         self.entries.get(id)
+    }
+
+    pub(crate) fn strategic_research_sources(&self) -> &[(UnitKind, TechnologyId)] {
+        &self.strategic_research
     }
 
     pub(super) fn eligible_with_research<'a>(
@@ -351,7 +370,7 @@ impl<'r> CompiledUnits<'r> {
 }
 
 impl UnitType<'_> {
-    pub(super) fn available_to(&self, id: UnitKind, player: &Player) -> bool {
+    pub(crate) fn available_to(&self, id: UnitKind, player: &Player) -> bool {
         self.unique
             .is_none_or(|unique| unique.constructible && civilization::owns(player, unique))
             && self.replacement_for(id, player) == id

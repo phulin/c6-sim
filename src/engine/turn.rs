@@ -384,7 +384,7 @@ fn begin_activation(
         rules,
         game,
         actor,
-        compiled.map(|(research, _)| research),
+        compiled.map(|(research, rules)| (research, &rules.units)),
     );
     // Military and CityBuild read the earlier Targets knowledge after owner
     // Production has delivered its completion notifications.
@@ -739,7 +739,7 @@ fn settle_owner_economy(
             rules,
             game,
             actor,
-            compiled.map(|(_, improvements)| improvements),
+            compiled.map(|(_, rules)| rules.improvements),
         )
         .cities;
     }
@@ -768,10 +768,8 @@ fn settle_owner_economy(
     crate::congress::sample_owner_favor(game, actor);
     if crate::diplomacy::advance_stock_governor_activation(rules, game, actor, events) {
         opening_cities.opening.clear();
-        opening_cities.queries = query::CitySettlementQueries::new(
-            actor,
-            compiled.map(|(_, improvements)| improvements),
-        );
+        opening_cities.queries =
+            query::CitySettlementQueries::new(actor, compiled.map(|(_, rules)| rules.improvements));
     }
     {
         crate::tactics::sample_stock_land_military_strength(rules, game, actor, pre_check_era);
@@ -1007,7 +1005,9 @@ fn settle_owner_income<'r>(
 ) -> (CitySettlements<'r>, Option<StockTreasuryIncomeQ8>) {
     // Credits and payments alone leave the income sources intact. A completed
     // Technology or Civic can change those sources before the next stage.
-    let (research, improvements) = compiled.unzip();
+    let (research, improvements) = compiled
+        .map(|(research, rules)| (research, rules.improvements))
+        .unzip();
     let mut income = OwnerIncome::read(rules, game, actor, improvements);
     let settles_research = game.players.get(actor).unwrap().kind != PlayerKind::Barbarian;
     if settles_research

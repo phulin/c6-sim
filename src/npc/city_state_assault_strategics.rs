@@ -8,9 +8,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     civilization::{ContentAccess, ContentKind},
     ids::PlayerId,
-    model::{Game, Player, PlayerKind, ProjectKind},
+    model::{Game, Player, PlayerKind, ProjectKind, UnitKind},
     research::{ResearchKey, ResearchKind, layout, planning::Compiled},
-    rules::{ResourceClass, Ruleset, UnitAcquisition},
+    rules::{
+        ResourceClass, Ruleset, UnitAcquisition,
+        compiled_units::{CompiledUnits, strategic_research_technology},
+    },
     unit_economy,
 };
 
@@ -91,32 +94,15 @@ fn in_research_forecast<'a>(
     reachable
 }
 
-/// Sample the Research analysis after this activation's technology and civic settlement.
-/// Military continues to read the previous analysis until owner deactivation.
-pub(crate) fn sample_research(
-    rules: &Ruleset,
-    game: &mut Game,
-    owner: PlayerId,
-    compiled: Option<&Compiled>,
-) {
-    let Some(player) = city_state(rules, game, owner) else {
-        return;
-    };
-    let prerequisites = |technology: TechnologyId| match compiled {
-        Some(compiled) => compiled.technology_prerequisites(technology),
-        None => layout::resolve(rules, game, ResearchKind::Technology, &technology.into())
-            .map(|node| node.prerequisites),
-    };
-    let content = ContentAccess::new(rules, player);
+fn forecast_unit_research<'a>(
+    player: &Player,
+    sources: impl Iterator<Item = (UnitKind, TechnologyId)>,
+    prerequisites: impl Fn(TechnologyId) -> Option<&'a [ResearchKey]> + Copy,
+    has_unit_identity: impl Fn(UnitKind) -> bool,
+) -> Technologies {
     let mut forecast = [[None; TechnologyId::ALL.len()]; FORECAST_LAYERS + 1];
     let mut research = Technologies::new();
-    for (kind, unit) in rules.units.iter() {
-        if unit.resource_cost.is_none() || unit.acquisition != UnitAcquisition::Trainable {
-            continue;
-        }
-        let Some(technology) = unit.requirements.technology else {
-            continue;
-        };
+    for (kind, technology) in sources {
         if !research.contains(&technology)
             && !player.technologies.contains(&technology)
             && in_research_forecast(
@@ -126,11 +112,47 @@ pub(crate) fn sample_research(
                 FORECAST_LAYERS,
                 &mut forecast,
             )
-            && content.available(ContentKind::Unit, kind)
+            && has_unit_identity(kind)
         {
             research.insert(technology);
         }
     }
+    research
+}
+
+/// Sample the Research analysis after this activation's technology and civic settlement.
+/// Military continues to read the previous analysis until owner deactivation.
+pub(crate) fn sample_research(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    compiled: Option<(&Compiled, &CompiledUnits<'_>)>,
+) {
+    let Some(player) = city_state(rules, game, owner) else {
+        return;
+    };
+    let research = if let Some((graph, units)) = compiled {
+        forecast_unit_research(
+            player,
+            units.strategic_research_sources().iter().copied(),
+            |technology| graph.technology_prerequisites(technology),
+            |kind| units.get(kind).unwrap().available_to(kind, player),
+        )
+    } else {
+        let sources = rules.units.iter().filter_map(|(kind, unit)| {
+            strategic_research_technology(unit).map(|technology| (kind, technology))
+        });
+        let content = ContentAccess::new(rules, player);
+        forecast_unit_research(
+            player,
+            sources,
+            |technology| {
+                layout::resolve(rules, game, ResearchKind::Technology, &technology.into())
+                    .map(|node| node.prerequisites)
+            },
+            |kind| content.available(ContentKind::Unit, kind),
+        )
+    };
     game.systems
         .npc
         .city_state_assault_strategics
