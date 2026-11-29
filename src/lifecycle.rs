@@ -237,7 +237,7 @@ fn remove_unit_core(
         if removed.kind == UnitKind::Spy {
             crate::espionage::unit_removed(game, unit);
         }
-        game.systems.air.unpair_aircraft(unit);
+        crate::air::unpair_aircraft(game, unit);
         unlink_unit_levies(game, unit);
         crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
         return Some(owner);
@@ -282,7 +282,7 @@ fn remove_unit_core(
             !units.is_empty()
         });
     // Authored cargo outside voluntary deletion is handled by the air checkpoint.
-    game.systems.air.unpair_aircraft(unit);
+    crate::air::unpair_aircraft(game, unit);
     crate::espionage::unit_removed(game, unit);
     Some(owner)
 }
@@ -429,7 +429,7 @@ fn remove_unplaced_owner_units(game: &mut Game, owner: PlayerId, delayed: bool) 
         {
             crate::espionage::unit_removed(game, id);
         }
-        game.systems.air.unpair_aircraft(id);
+        crate::air::unpair_aircraft(game, id);
         unlink_unit_levies(game, id);
         game.systems.npc.free_city_defenders.remove(&id);
     }

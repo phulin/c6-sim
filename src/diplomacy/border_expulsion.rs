@@ -447,8 +447,8 @@ fn relocate_stock_directional(
             let changed_plot = game.units.get(member).unwrap().plot != plot;
             let carrier = relocate_stock_unit(rules, game, member, plot, embarked);
             if changed_plot {
-                if peace && let Some(aircraft) = game.systems.air.aircraft.get_mut(&member) {
-                    aircraft.patrol = None;
+                if peace {
+                    crate::air::end_patrol(game, member);
                 }
                 crate::visibility::remember_forced_landing(rules, game, member);
                 moved_carrier |= carrier;

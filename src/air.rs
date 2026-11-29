@@ -81,7 +81,7 @@ pub struct State {
 }
 
 impl State {
-    pub(crate) fn pair_aircraft(&mut self, _rules: &Ruleset, id: UnitId, aircraft: Aircraft) {
+    fn pair_aircraft(&mut self, id: UnitId, aircraft: Aircraft) -> Option<Aircraft> {
         self.clear_failed_rebase_landing(id);
         let base = aircraft.base;
         let previous = self.aircraft.insert(id, aircraft);
@@ -91,9 +91,10 @@ impl State {
             }
             self.attachment_order.push(id);
         }
+        previous
     }
 
-    pub(crate) fn unpair_aircraft(&mut self, id: UnitId) -> Option<Aircraft> {
+    fn unpair_aircraft(&mut self, id: UnitId) -> Option<Aircraft> {
         let aircraft = self.aircraft.remove(&id)?;
         self.clear_failed_rebase_landing(id);
         self.attachment_order.retain(|&child| child != id);
@@ -122,6 +123,47 @@ impl State {
                     .iter()
                     .filter_map(|&id| self.aircraft.get(&id).map(|aircraft| (id, aircraft))),
             )
+    }
+}
+
+impl Aircraft {
+    pub(crate) fn onboard_carrier(&self) -> Option<UnitId> {
+        match self.base {
+            Base::Carrier(carrier) if self.patrol.is_none() => Some(carrier),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn pair_aircraft(game: &mut Game, id: UnitId, aircraft: Aircraft) {
+    let carrier = aircraft.onboard_carrier();
+    let previous = game.systems.air.pair_aircraft(id, aircraft);
+    if previous.as_ref() != game.systems.air.aircraft.get(&id) {
+        crate::visibility::aircraft_sight_changed(
+            game,
+            id,
+            [
+                previous.as_ref().and_then(Aircraft::onboard_carrier),
+                carrier,
+            ]
+            .into_iter()
+            .flatten(),
+        );
+    }
+}
+
+pub(crate) fn unpair_aircraft(game: &mut Game, id: UnitId) -> Option<Aircraft> {
+    let previous = game.systems.air.unpair_aircraft(id)?;
+    crate::visibility::aircraft_sight_changed(game, id, previous.onboard_carrier());
+    Some(previous)
+}
+
+pub(crate) fn end_patrol(game: &mut Game, id: UnitId) {
+    if let Some(aircraft) = game.systems.air.aircraft.get_mut(&id)
+        && aircraft.patrol.take().is_some()
+    {
+        let carrier = aircraft.onboard_carrier();
+        crate::visibility::aircraft_sight_changed(game, id, carrier);
     }
 }
 
@@ -830,9 +872,7 @@ pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -
             if spend_movement {
                 u.movement = crate::MovementPoints::ZERO;
             }
-            game.systems
-                .air
-                .pair_aircraft(rules, plan.unit, plan.aircraft);
+            pair_aircraft(game, plan.unit, plan.aircraft);
         }
     }
     complete_operation(rules, game, Vec::new())
@@ -845,7 +885,7 @@ fn settle_stock_rebase(
     plot: PlotId,
     aircraft: Aircraft,
 ) {
-    game.systems.air.pair_aircraft(rules, id, aircraft);
+    pair_aircraft(game, id, aircraft);
     if game.units.get(id).unwrap().plot != plot {
         if crate::diplomacy::border_expulsion::stock_aircraft_placement_valid(rules, game, id, plot)
         {
@@ -874,7 +914,7 @@ fn settle_plotless_stock_rebase(
     plot: PlotId,
     aircraft: Aircraft,
 ) {
-    game.systems.air.pair_aircraft(rules, id, aircraft);
+    pair_aircraft(game, id, aircraft);
     let unit = game.units.unplaced(id).unwrap();
     let owner = unit.owner;
     let readiness = unit.readiness.unwrap_or_else(|| UnplacedUnitReadiness {
@@ -917,7 +957,7 @@ pub(crate) fn relocate_annexed_aircraft(
         && let Some(plot) = game.units.get(*parent).filter(|u| u.hp > 0).map(|u| u.plot)
     {
         game.units.relocate(id, plot).unwrap().resume_attention();
-        game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
+        end_patrol(game, id);
         game.systems.air.clear_failed_rebase_landing(id);
     } else if let Some((base, plot)) = rebase::StockRebase::forced_from_position(rules, game, id) {
         settle_stock_rebase(rules, game, id, plot, Aircraft { base, patrol: None });
@@ -1468,7 +1508,7 @@ pub(crate) fn reconcile_with_changes(
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
         let Some(owner) = game.units.registered_owner(id) else {
-            game.systems.air.unpair_aircraft(id);
+            unpair_aircraft(game, id);
             changed = true;
             continue;
         };
@@ -1504,7 +1544,7 @@ pub(crate) fn reconcile_with_changes(
                     let u = game.units.relocate(id, p).unwrap();
                     u.recovery_eligible = Some(false);
                     u.mark_activity();
-                    game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
+                    end_patrol(game, id);
                     changed = true;
                 } else if a.patrol.is_none() {
                     if let Some(destination) = game.systems.air.failed_rebase_landing(id) {
@@ -1554,9 +1594,7 @@ pub(crate) fn reconcile_with_changes(
         if let Some(base) = bases(rules, game, owner).into_iter().find(|b| {
             base_info(rules, game, *b).is_some_and(|(_, p, n)| p == plot && occupancy(game, *b) < n)
         }) {
-            game.systems
-                .air
-                .pair_aircraft(rules, id, Aircraft { base, patrol: None });
+            pair_aircraft(game, id, Aircraft { base, patrol: None });
         } else {
             remove_unit(rules, game, id);
             events.push("unbased aircraft lost: no available air slot".into());

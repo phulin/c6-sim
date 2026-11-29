@@ -619,6 +619,9 @@ impl WorldChanges {
             .naval_sight_owners
             .append(&mut other.sight_support.naval_sight_owners);
         self.sight_support
+            .aircraft
+            .append(&mut other.sight_support.aircraft);
+        self.sight_support
             .resource_disclosures
             .append(&mut other.sight_support.resource_disclosures);
         self.districts.append(&mut other.districts);
@@ -652,6 +655,7 @@ impl WorldChanges {
 pub(crate) struct SightSupportChanges {
     cities: BTreeSet<CityId>,
     naval_sight_owners: BTreeSet<PlayerId>,
+    aircraft: BTreeSet<UnitId>,
     resource_disclosures: Vec<(PlayerId, ResourceDisclosure)>,
 }
 
@@ -698,6 +702,16 @@ pub(crate) fn naval_sight_changed(game: &mut Game, actor: PlayerId) {
         .sight_support_changes
         .naval_sight_owners
         .insert(actor);
+}
+
+pub(crate) fn aircraft_sight_changed(
+    game: &mut Game,
+    aircraft: UnitId,
+    carriers: impl IntoIterator<Item = UnitId>,
+) {
+    let changed = &mut game.bookkeeping.sight_support_changes.aircraft;
+    changed.insert(aircraft);
+    changed.extend(carriers);
 }
 
 pub(crate) fn invalidate_sight_sources(game: &mut Game) {
@@ -843,7 +857,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
         if managed_relationships {
             changes.relationships = relationships;
         }
-        sites.record_wonder_and_aircraft_changes(game, &mut changes);
+        sites.record_wonder_changes(game, &mut changes);
         sites.apply_changes(rules, game, &mut changes);
         let dirty = std::mem::take(&mut changes.plots);
         let refresh_all_cliffs = sites.scoped_cliff_changes(&game.board, &mut changes.cliff_edges);
@@ -870,7 +884,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
             city_sites_changed: true,
             ..Default::default()
         };
-        sites.record_wonder_and_aircraft_changes(game, &mut changes);
+        sites.record_wonder_changes(game, &mut changes);
         sites.apply_changes(rules, game, &mut changes);
         refresh(
             rules,
@@ -2858,6 +2872,107 @@ mod tests {
         }
         assert_eq!(snapshots[0], snapshots[1]);
         assert_eq!(snapshots[0], snapshots[2]);
+    }
+
+    #[test]
+    fn carrier_and_aircraft_changes_visit_only_affected_sources() {
+        use crate::air::{self, Aircraft, Base, Command};
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, rival) = (game.active_player, PlayerId(1));
+        let (left, right, reserve, patrol) = (PlotId(3), PlotId(8), PlotId(15), PlotId(5));
+        for plot in [left, right, reserve] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        let [first, second, third] = [left, right, reserve]
+            .map(|plot| add_sight_unit(&mut game, actor, plot, UnitKind::AircraftCarrier));
+        let jet = add_sight_unit(&mut game, actor, left, UnitKind::JetFighter);
+        let other = add_sight_unit(&mut game, actor, left, UnitKind::Biplane);
+        let reserve_plane = add_sight_unit(&mut game, actor, reserve, UnitKind::Biplane);
+        for (id, parent) in [(jet, first), (other, first), (reserve_plane, third)] {
+            air::pair_aircraft(
+                &mut game,
+                id,
+                Aircraft {
+                    base: Base::Carrier(parent),
+                    patrol: None,
+                },
+            );
+        }
+        let check = |game: &mut Game, visited| {
+            air::validate_state(&rules, game).unwrap();
+            let mut oracle = game.clone();
+            refresh_visibility(&rules, &mut oracle);
+            publish_incremental(&rules, game, None, None, &[], None);
+            assert_eq!(
+                game.bookkeeping
+                    .sight_sites
+                    .as_ref()
+                    .unwrap()
+                    .unit_sample_work,
+                visited
+            );
+            assert_eq!(
+                serde_json::to_value(&*game).unwrap(),
+                serde_json::to_value(oracle).unwrap()
+            );
+        };
+        let fly = |game: &mut Game, command| {
+            game.units.get_mut(jet).unwrap().movement = crate::MovementPoints::ONE;
+            let plan = air::prepare_flight(&rules, game, actor, &command).unwrap();
+            air::apply_flight(&rules, game, plan);
+        };
+        check(&mut game, 6);
+        check(&mut game, 0);
+        fly(
+            &mut game,
+            Command::Patrol {
+                unit: jet,
+                plot: patrol,
+            },
+        );
+        assert_eq!(game.systems.air.aircraft[&jet].patrol, Some(patrol));
+        check(&mut game, 2);
+        fly(
+            &mut game,
+            Command::Rebase {
+                unit: jet,
+                base: Base::Carrier(second),
+            },
+        );
+        assert_eq!(game.units.get(jet).unwrap().plot, right);
+        check(&mut game, 2);
+        fly(
+            &mut game,
+            Command::Rebase {
+                unit: jet,
+                base: Base::Carrier(first),
+            },
+        );
+        check(&mut game, 3);
+
+        game.units.get_mut(jet).unwrap().hp = 0;
+        check(&mut game, 2);
+        game.units.get_mut(jet).unwrap().hp = 100;
+        check(&mut game, 2);
+        assert!(game.board.set_cliff(left, PlotId(2), true));
+        check(&mut game, 0);
+        for id in [first, jet, other] {
+            crate::lifecycle::transfer_unit(
+                &rules,
+                &mut game,
+                id,
+                rival,
+                crate::lifecycle::UnitTransfer::Preserve,
+            )
+            .unwrap();
+        }
+        check(&mut game, 3);
+        crate::lifecycle::remove_unit(&rules, &mut game, jet);
+        check(&mut game, 2);
+        crate::lifecycle::remove_unit(&rules, &mut game, first);
+        check(&mut game, 2);
     }
 
     #[test]

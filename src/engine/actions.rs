@@ -1989,7 +1989,7 @@ fn apply_field_upgrade(
         })
         .collect();
     let failed_rebase_landing = game.systems.air.failed_rebase_landing(old_id);
-    let aircraft = game.systems.air.unpair_aircraft(old_id);
+    let aircraft = crate::air::unpair_aircraft(game, old_id);
     // Retain existing simulator bookkeeping for civilization effects and Fjord visits.
     let civilization = game.systems.civilization.units.get(&old_id).cloned();
     let gifts = game.systems.geography.unit_gifts.remove(&old_id);
@@ -2088,7 +2088,7 @@ fn apply_field_upgrade(
     if let Some(aircraft) = aircraft
         && definition.domain == Domain::Air
     {
-        game.systems.air.pair_aircraft(rules, id, aircraft);
+        crate::air::pair_aircraft(game, id, aircraft);
         if let Some(destination) = failed_rebase_landing
             && game.units.get(id).is_some_and(|unit| unit.plot == old.plot)
         {
@@ -3286,8 +3286,8 @@ pub(super) fn complete_production(
                     source.into(),
                 );
                 if let Some(base) = deployment.air_base {
-                    game.systems.air.pair_aircraft(
-                        rules,
+                    crate::air::pair_aircraft(
+                        game,
                         unit,
                         crate::air::Aircraft { base, patrol: None },
                     );
@@ -3319,8 +3319,8 @@ pub(super) fn complete_production(
                     crate::lifecycle::create_unplaced_unit(rules, game, actor, &k)
                 };
                 if let Some(base) = unplaced_air_base {
-                    game.systems.air.pair_aircraft(
-                        rules,
+                    crate::air::pair_aircraft(
+                        game,
                         id,
                         crate::air::Aircraft { base, patrol: None },
                     );

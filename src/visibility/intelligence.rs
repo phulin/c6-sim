@@ -368,9 +368,10 @@ pub(crate) struct Sites {
     wonder_revision: Option<crate::store::StoreRevision>,
     wonder_footprints:
         BTreeMap<crate::geography::WonderId, (crate::geography::NaturalWonder, BTreeSet<PlotId>)>,
-    aircraft: BTreeSet<UnitId>,
     #[cfg(test)]
     pub(crate) player_support_work: (usize, usize),
+    #[cfg(test)]
+    pub(super) unit_sample_work: usize,
     pub(super) observer_history: super::publication::ObserverHistory,
     unit_placements: BTreeMap<UnitId, UnitPlacement>,
     unit_samples: BTreeMap<UnitId, (PublicUnit, bool)>,
@@ -511,11 +512,7 @@ impl Sites {
         result
     }
 
-    pub(super) fn record_wonder_and_aircraft_changes(
-        &mut self,
-        game: &Game,
-        changes: &mut super::WorldChanges,
-    ) {
+    pub(super) fn record_wonder_changes(&mut self, game: &Game, changes: &mut super::WorldChanges) {
         let wonders = &game.systems.geography.wonders;
         let revision = wonders.revision();
         if self.wonder_revision != Some(revision) {
@@ -535,17 +532,6 @@ impl Sites {
             }
             self.wonder_footprints = wonders;
         }
-        // Aircraft can change patrol or carrier assignments through their
-        // operational records without a unit placement.
-        let mut aircraft = BTreeSet::new();
-        for (&id, state) in &game.systems.air.aircraft {
-            aircraft.insert(id);
-            if let crate::air::Base::Carrier(carrier) = state.base {
-                aircraft.insert(carrier);
-            }
-        }
-        changes.units.extend(self.aircraft.iter().chain(&aircraft));
-        self.aircraft = aircraft;
     }
 
     pub(super) fn apply_changes(
@@ -579,9 +565,26 @@ impl Sites {
                         }),
                 );
         }
+        let mut aircraft_sources = std::mem::take(&mut changes.sight_support.aircraft);
+        let aircraft = &game.systems.air.aircraft;
+        if !aircraft.is_empty() {
+            // Placed aircraft can also affect a carrier when their HP, ownership
+            // or promotion changes without changing their operational record.
+            aircraft_sources.extend(
+                changes
+                    .units
+                    .iter()
+                    .filter_map(|id| aircraft.get(id)?.onboard_carrier()),
+            );
+        }
+        changes.units.extend(aircraft_sources);
         // The mutation log can contain several writes to the same entity.
         changes.units.sort_unstable();
         changes.units.dedup();
+        #[cfg(test)]
+        {
+            self.unit_sample_work = changes.units.len();
+        }
         let dirty = &mut changes.plots;
         for &id in &changes.units {
             let next = game.units.get(id);
