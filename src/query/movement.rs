@@ -2235,7 +2235,7 @@ fn fact_member_landing<'a>(
     }) {
         return Landing::Blocked;
     }
-    let water = super::is_water(tile);
+    let water = edge.destination_movement.water();
     let bridge = edge.bridge();
     // Ordinary land entry only needs capabilities for an Archaeologist's
     // closed-border exception.
@@ -2507,6 +2507,12 @@ pub(crate) struct RouteEdge {
     pub tunnel: bool,
 }
 
+fn surfaces_can_differ(from: Option<TileMovement>, to: Option<TileMovement>) -> bool {
+    from.is_some_and(TileMovement::water) != to.is_some_and(TileMovement::water)
+        || from.is_some_and(TileMovement::bridge_site)
+        || to.is_some_and(TileMovement::bridge_site)
+}
+
 /// Disclosed terrain shared by the projected members traversing one route edge.
 pub(crate) struct RouteEdgeFacts<'a, 'r> {
     rules: &'r Ruleset,
@@ -2514,9 +2520,10 @@ pub(crate) struct RouteEdgeFacts<'a, 'r> {
     from: PlotId,
     to: PlotId,
     destination: &'a Plot,
+    destination_movement: TileMovement,
     actual_terrain: bool,
     operation_placement: bool,
-    source: OnceCell<Option<&'a Plot>>,
+    source: OnceCell<Option<(&'a Plot, TileMovement)>>,
     bridge: OnceCell<crate::bridges::Step>,
     visible: OnceCell<bool>,
     wonder: OnceCell<Option<NaturalWonder>>,
@@ -2537,6 +2544,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             from,
             to,
             destination,
+            destination_movement: TileMovement::new(destination),
             actual_terrain: false,
             operation_placement: false,
             source: OnceCell::new(),
@@ -2551,18 +2559,37 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
     /// checks live placement facts on revealed plots.
     pub(crate) fn with_actual_terrain(mut self, operation_placement: bool) -> Self {
         self.actual_terrain = true;
+        self.destination_movement = self
+            .facts
+            .game
+            .board
+            .movement_tile(self.to, self.destination);
         self.operation_placement = operation_placement;
         self
     }
 
-    fn source(&self) -> Option<&'a Plot> {
+    fn source_tile(&self) -> Option<(&'a Plot, TileMovement)> {
         *self.source.get_or_init(|| {
             if self.actual_terrain {
-                self.facts.game.board.get(self.from)
+                let board = &self.facts.game.board;
+                let tile = board.get(self.from)?;
+                Some((tile, board.movement_tile(self.from, tile)))
             } else {
-                self.facts.tile(self.from)
+                let tile = self.facts.tile(self.from)?;
+                Some((tile, TileMovement::new(tile)))
             }
         })
+    }
+
+    fn source(&self) -> Option<&'a Plot> {
+        self.source_tile().map(|(tile, _)| tile)
+    }
+
+    fn can_change_shore(&self) -> bool {
+        surfaces_can_differ(
+            self.source_tile().map(|(_, movement)| movement),
+            Some(self.destination_movement),
+        )
     }
 
     fn bridge(&self) -> crate::bridges::Step {
@@ -2595,8 +2622,8 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
         if self.actual_terrain {
             return truth_step_terrain(self.rules, self.facts.game, unit, self.to, domain).ok();
         }
-        let from = self.source()?;
-        let tiles = [TileMovement::new(from), TileMovement::new(self.destination)];
+        let (from, source_movement) = self.source_tile()?;
+        let tiles = [source_movement, self.destination_movement];
         let bridge = if profile.land_transition {
             self.bridge()
         } else {
@@ -2658,9 +2685,10 @@ impl<'r> RouteMemberFacts<'r> {
         let cliff = if edge.operation_placement {
             crate::cliffs::blocked_for(rules, facts.game, unit, to)
         } else {
-            facts.cliff_with(rules, unit, to, || {
-                (edge.source(), Some(edge.destination), edge.bridge())
-            })
+            edge.can_change_shore()
+                && facts.cliff_with(rules, unit, to, || {
+                    (edge.source(), Some(edge.destination), edge.bridge())
+                })
         };
         if cliff {
             return Landing::Blocked;
@@ -2705,7 +2733,7 @@ impl<'r> RouteMemberFacts<'r> {
         let embarked = self.domain() == Domain::Land
             && edge_facts
                 .bridge()
-                .land_arrives_embarked(unit.embarked, super::is_water(edge_facts.destination));
+                .land_arrives_embarked(unit.embarked, edge_facts.destination_movement.water());
         Some((cost, embarked))
     }
 }
@@ -2894,7 +2922,7 @@ impl<'a, 'r> PreparedStepMember<'a, 'r> {
             .or_else(|| edge.rules.units.get(self.unit.kind))?;
         Some(
             definition.domain == Domain::Land
-                && super::is_water(edge.destination)
+                && edge.destination_movement.water()
                 && edge
                     .bridge()
                     .land_arrives_embarked(self.unit.embarked, true),
@@ -2946,7 +2974,7 @@ struct StepQuery<'a, 'r> {
     published: bool,
     publication: OnceCell<Option<&'a PlayerEntityKnowledge>>,
     ready: OnceCell<bool>,
-    source: OnceCell<Option<&'a Plot>>,
+    source: OnceCell<Option<(&'a Plot, TileMovement)>>,
     source_visible: OnceCell<bool>,
     source_movement_bonus: OnceCell<i32>,
     group_has_moved: OnceCell<bool>,
@@ -3042,8 +3070,15 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         })
     }
 
+    fn source_tile(&self) -> Option<(&'a Plot, TileMovement)> {
+        *self.source.get_or_init(|| {
+            let tile = self.facts.tile(self.unit.plot)?;
+            Some((tile, TileMovement::new(tile)))
+        })
+    }
+
     fn source(&self) -> Option<&'a Plot> {
-        *self.source.get_or_init(|| self.facts.tile(self.unit.plot))
+        self.source_tile().map(|(tile, _)| tile)
     }
 
     fn tunnel_exits(&self) -> Vec<PlotId> {
@@ -3093,6 +3128,9 @@ impl<'a, 'r> StepQuery<'a, 'r> {
     }
 
     fn unknown_cliff_blocked(&self, to: PlotId) -> bool {
+        if !surfaces_can_differ(self.source_tile().map(|(_, movement)| movement), None) {
+            return false;
+        }
         let bridge = OnceCell::new();
         self.cliff_blocked(to, None, || {
             *bridge.get_or_init(|| {
@@ -3130,7 +3168,9 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                 StepAssessment::Conditional
             };
         };
-        if self.cliff_blocked(route.to, Some(edge.destination), || edge.bridge())
+        let occupants = OnceCell::new();
+        if edge.can_change_shore()
+            && self.cliff_blocked(route.to, Some(edge.destination), || edge.bridge())
             || self.members().any(|member| {
                 member.definition.is_none_or(|definition| {
                     !route.adjacent && definition.domain != Domain::Land
@@ -3139,15 +3179,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                             (member.id, member.unit, definition),
                             (|| self.publication(), RouteLanding::Move),
                             || member.capabilities(self.rules, self.facts),
-                            |test| {
-                                self.facts.units_at_with_disclosure(
-                                    self.rules,
-                                    route.to,
-                                    || edge.visible(),
-                                    || self.publication(),
-                                    test,
-                                )
-                            },
+                            |test| self.any_disclosed_occupant(&edge, &occupants, test),
                         )
                         .can_stop()
                 })
@@ -3158,10 +3190,42 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         self.step_affordability(route, &edge, quote_remaining)
     }
 
+    fn any_disclosed_occupant(
+        &self,
+        edge: &RouteEdgeFacts<'a, 'r>,
+        formation_occupants: &OnceCell<Vec<Occupant<'a>>>,
+        test: &mut OccupantTest<'a, '_>,
+    ) -> bool {
+        let visit = |predicate: &mut OccupantTest<'a, '_>| {
+            self.facts.units_at_with_disclosure(
+                self.rules,
+                edge.to,
+                || edge.visible(),
+                || self.publication(),
+                predicate,
+            )
+        };
+        if self.group.is_none() {
+            return visit(test);
+        }
+        formation_occupants
+            .get_or_init(|| {
+                let mut occupants = Vec::new();
+                visit(&mut |occupant| {
+                    occupants.push(occupant);
+                    false
+                });
+                occupants
+            })
+            .iter()
+            .copied()
+            .any(test)
+    }
+
     fn edge(&self, to: PlotId) -> Option<RouteEdgeFacts<'a, 'r>> {
         let destination = self.facts.tile(to)?;
         let mut edge = RouteEdgeFacts::new(self.rules, self.facts, self.unit.plot, to, destination);
-        edge.source = OnceCell::from(self.source());
+        edge.source = OnceCell::from(self.source_tile());
         Some(edge)
     }
 
@@ -3176,7 +3240,9 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                 StepAssessment::Conditional
             };
         };
-        if self.cliff_blocked(route.to, Some(edge.destination), || edge.bridge()) {
+        if edge.can_change_shore()
+            && self.cliff_blocked(route.to, Some(edge.destination), || edge.bridge())
+        {
             StepAssessment::Blocked
         } else {
             self.step_affordability(route, &edge, false)
