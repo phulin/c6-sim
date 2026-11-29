@@ -1072,10 +1072,8 @@ fn settle_cities(
         plot_yields.clear();
         let previous_order = c.production.clone();
         crate::fortifications::reconcile_recovery(rules, game, id);
-        let unavailable_repair = previous_order.as_ref().is_some_and(|item| {
-            crate::production::unavailable_building_repair(rules, game, id, item)
-        });
-        if unavailable_repair || crate::production::blocked_project_order(rules, game, id) {
+        let eligibility = crate::production::RecurringEligibility::check(rules, game, id);
+        if eligibility.is_none() {
             crate::production::retire_active(rules, game, id);
             events.push(format!("City {} production became unavailable", id.0));
         }
@@ -1113,8 +1111,14 @@ fn settle_cities(
             before
         };
         {
-            crate::production::add_recurring(rules, game, id, build_production)
-                .expect("valid production bank");
+            crate::production::add_recurring(
+                rules,
+                game,
+                id,
+                build_production,
+                eligibility.unwrap_or_default(),
+            )
+            .expect("valid production bank");
         }
         let resolution = super::resolve_city_production(rules, game, id, true, events);
         match resolution {

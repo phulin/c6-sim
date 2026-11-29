@@ -1,7 +1,7 @@
 use super::*;
+use crate::model::UnitKind;
 #[cfg(test)]
 use crate::research::{membership::CivicId, membership::TechnologyId};
-use crate::model::UnitKind;
 use crate::{
     civilization::{ContentKind, replacement_for},
     environment::{CarbonUsage, record_carbon_payment, record_carbon_use},
@@ -435,20 +435,24 @@ pub fn select(
     Ok(apply_direct_selection(rules, game, plan))
 }
 
-pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) -> bool {
-    game.cities.get(city).is_some_and(|c| {
-        c.production.as_ref().is_some_and(|item| {
-            matches!(item, Production::Project(key)
-                if !crate::congress::competition_project_allowed(game, c.owner, *key)
-                    || rules.projects.get(*key).is_some_and(|project| {
-                        project.district_economy.is_some()
-                            && !district_projects::can_continue(rules, game, city, project)
-                    })
-                    || ((crate::space_race::SpaceProject::from_kind(*key).is_some()
-                        || crate::congress::decommissioned_plant(*key).is_some())
-                        && crate::query::can_continue_production(rules, game, city, item).is_err()))
+fn blocked_project_order(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    owner: crate::ids::PlayerId,
+    item: &Production,
+) -> bool {
+    let Production::Project(key) = item else {
+        return false;
+    };
+    !crate::congress::competition_project_allowed(game, owner, *key)
+        || rules.projects.get(*key).is_some_and(|project| {
+            project.district_economy.is_some()
+                && !district_projects::can_continue(rules, game, city, project)
         })
-    })
+        || ((crate::space_race::SpaceProject::from_kind(*key).is_some()
+            || crate::congress::decommissioned_plant(*key).is_some())
+            && crate::query::can_continue_production(rules, game, city, item).is_err())
 }
 
 pub(crate) fn unavailable_building_repair(
@@ -469,7 +473,15 @@ pub(crate) fn unavailable_building_repair(
 
 /// Credit fixed work already expressed in the selected item's progress units.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
-    add_credit(rules, game, city, amount.into(), None).map(|_| ())
+    add_credit(
+        rules,
+        game,
+        city,
+        amount.into(),
+        None,
+        &RecurringEligibility::default(),
+    )
+    .map(|_| ())
 }
 
 #[derive(Clone, Copy)]
@@ -492,12 +504,47 @@ impl ModifiedCredit {
     }
 }
 
+/// The active order was checked immediately before city settlement. Work and
+/// conversion banks may be updated before credit; a newly selected front needs
+/// its own admission check.
+#[derive(Default)]
+pub(crate) struct RecurringEligibility {
+    checked_order: Option<(CityId, Production)>,
+}
+
+impl RecurringEligibility {
+    pub(crate) fn check(rules: &Ruleset, game: &Game, city: CityId) -> Option<Self> {
+        let c = game.cities.get(city)?;
+        let order = c.production.as_ref();
+        if order.is_some_and(|item| {
+            unavailable_building_repair(rules, game, city, item)
+                || blocked_project_order(rules, game, city, c.owner, item)
+        }) {
+            return None;
+        }
+        Some(Self {
+            checked_order: order
+                .filter(|item| matches!(item, Production::Project(_) | Production::Repair(_)))
+                .map(|item| (city, item.clone())),
+        })
+    }
+
+    fn checked(&self, city: CityId, order: &Production) -> bool {
+        self.checked_order
+            .as_ref()
+            .is_some_and(|(checked_city, checked_order)| {
+                *checked_city == city && checked_order == order
+            })
+    }
+}
+
 /// Recurring Production can carry over up to the city's generic Production.
 pub(crate) fn add_recurring(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
     production: BuildProduction,
+    eligibility: RecurringEligibility,
 ) -> Result<i32, String> {
     add_credit(
         rules,
@@ -507,6 +554,7 @@ pub(crate) fn add_recurring(
         Some(ModifiedCredit::live(
             production.generic.max(ProductionWork::ZERO),
         )),
+        &eligibility,
     )
 }
 
@@ -548,6 +596,7 @@ impl DirectCredit {
             city,
             self.work.overflow_eligible,
             Some(self.work),
+            &RecurringEligibility::default(),
         )
     }
 }
@@ -559,7 +608,11 @@ pub(crate) fn add_great_person(
     city: CityId,
     amount: i32,
 ) -> Result<(), String> {
-    if blocked_project_order(rules, game, city) {
+    if let Some(c) = game.cities.get(city)
+        && c.production
+            .as_ref()
+            .is_some_and(|item| blocked_project_order(rules, game, city, c.owner, item))
+    {
         return Ok(());
     }
     add_credit(
@@ -568,6 +621,7 @@ pub(crate) fn add_great_person(
         city,
         direct_input(rules, amount),
         Some(ModifiedCredit::live(ProductionWork::ZERO)),
+        &RecurringEligibility::default(),
     )
     .map(|_| ())
 }
@@ -578,6 +632,7 @@ fn add_credit(
     city: CityId,
     base: ProductionWork,
     mut work: Option<ModifiedCredit>,
+    eligibility: &RecurringEligibility,
 ) -> Result<i32, String> {
     if base < ProductionWork::ZERO {
         return Err("negative production credit".into());
@@ -588,7 +643,7 @@ fn add_credit(
         if matches!(item, Production::Building(_)) {
             crate::query::can_continue_production(rules, game, city, item).is_err()
         } else {
-            unavailable_building_repair(rules, game, city, item)
+            !eligibility.checked(city, item) && unavailable_building_repair(rules, game, city, item)
         }
     }) {
         // Preserve the supplied work, then apply the new front's production rate.
@@ -609,10 +664,11 @@ fn add_credit(
         return Ok(credited);
     }
     let c = game.cities.get(city).unwrap();
-    let selected = c
-        .production
-        .as_ref()
-        .filter(|item| !continuous(rules, item) && !blocked_project_order(rules, game, city));
+    let selected = c.production.as_ref().filter(|item| {
+        !continuous(rules, item)
+            && (eligibility.checked(city, item)
+                || !blocked_project_order(rules, game, city, c.owner, item))
+    });
     let priced_work = work.and_then(|work| {
         let cost = crate::query::production_cost_in_city(rules, game, city, selected?)?;
         Some((work, cost))
@@ -1460,6 +1516,59 @@ mod tests {
     };
 
     #[test]
+    fn recurring_preflight_is_limited_to_the_checked_city_and_order() {
+        let mut rules = Ruleset::stock();
+        let project = rules
+            .projects
+            .get_mut(ProjectKind::CampusResearchGrants)
+            .unwrap();
+        project.district = None;
+        project.requirements = Default::default();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let city = game.cities.insert(City {
+            owner: PlayerId(0),
+            ..Default::default()
+        });
+        let original = Production::Project(ProjectKind::CampusResearchGrants);
+        select(&rules, &mut game, city, original.clone()).unwrap();
+        let eligibility = RecurringEligibility::check(&rules, &game, city).unwrap();
+        assert!(eligibility.checked(city, &original));
+        assert!(!eligibility.checked(CityId(city.0 + 1), &original));
+        let work = BuildProduction::from_hundredths(300);
+        let mut live = game.clone();
+        let unsettled = add_recurring(
+            &rules,
+            &mut live,
+            city,
+            work,
+            RecurringEligibility::default(),
+        );
+        let checked = add_recurring(&rules, &mut game, city, work, eligibility);
+        assert_eq!(checked, unsettled);
+        assert!(progress(&game, city) > 0);
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&live).unwrap()
+        );
+
+        let eligibility = RecurringEligibility::check(&rules, &game, city).unwrap();
+        let new_order = Production::Project(ProjectKind::TheaterSquareFestival);
+        let c = game.cities.get_mut(city).unwrap();
+        c.production = Some(new_order);
+        // An order which loses its Theater Square remains blocked at credit.
+        add_recurring(&rules, &mut game, city, work, eligibility).unwrap();
+        assert_eq!(progress(&game, city), 0);
+        assert!(game.cities.get(city).unwrap().production_bank.overflow > ProductionWork::ZERO);
+    }
+
+    #[test]
     fn ilkum_credit_is_short_of_twenty_six_and_keeps_native_work_across_saves() {
         let rules = Ruleset::stock();
         let mut game = new_game(
@@ -1504,7 +1613,8 @@ mod tests {
                         &rules,
                         &mut game,
                         city,
-                        BuildProduction::from_hundredths(2_000)
+                        BuildProduction::from_hundredths(2_000),
+                        RecurringEligibility::default(),
                     ),
                     Ok(2_593)
                 );
@@ -1648,6 +1758,7 @@ mod tests {
                     category: ProductionWork::from_stock_source(125),
                     generic: ProductionWork::from_stock_source(100),
                 },
+                RecurringEligibility::default(),
             ),
             Ok(305)
         );
@@ -1671,6 +1782,7 @@ mod tests {
                     category: ProductionWork::from_stock_source(225),
                     generic: ProductionWork::from_raw_q8(538),
                 },
+                RecurringEligibility::default(),
             ),
             Ok(441)
         );
