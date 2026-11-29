@@ -233,8 +233,14 @@ fn scoped_border_scores_match_full_board_queries() {
                     let tile = game.board.get(plot).unwrap();
                     let expected = reference_score(&rules, &game, &city, plot, distance);
                     assert_eq!(
-                        scoring.tile_score(plot, tile, distance, &game.board.neighbors(plot)),
-                        expected,
+                        scoring.tile_score(
+                            plot,
+                            tile,
+                            distance,
+                            &game.board.neighbors(plot),
+                            expected,
+                        ),
+                        Some(expected),
                         "width={width} wrap={wrap} revealed={revealed} plot={plot:?}"
                     );
                     if expected < best {

@@ -1317,7 +1317,9 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
             }
             let scoring =
                 scoring.get_or_insert_with(|| BorderScoring::new(rules, game, city, geometry));
-            let score = scoring.tile_score(plot, tile, distance, adjacent);
+            let Some(score) = scoring.tile_score(plot, tile, distance, adjacent, best_score) else {
+                continue;
+            };
             if score < best_score {
                 best_score = score;
                 choices.clear();
@@ -1368,7 +1370,8 @@ impl<'a> BorderScoring<'a> {
         tile: &Plot,
         distance: u32,
         neighbors: &[PlotId],
-    ) -> i64 {
+        best_score: i64,
+    ) -> Option<i64> {
         let resource = self.revealed_resource(tile);
         let wonders = self.wonders.at(plot).copied();
         let wonder = wonders.and_then(|entry| entry.kind);
@@ -1385,24 +1388,6 @@ impl<'a> BorderScoring<'a> {
         score -= 5 * i64::from(improvement && !camp);
         score += 100 * i64::from(camp);
         score -= 105 * i64::from(wonder.is_some());
-        let mut nearby_wonder = false;
-        for &neighbor in neighbors {
-            let adjacent = self.game.board.get(neighbor).unwrap();
-            if adjacent.owner.is_none() {
-                score -= i64::from(self.revealed_resource(adjacent).is_some());
-            }
-            if self.wonders.kind_at(neighbor).is_some() {
-                if adjacent.owner.is_none() {
-                    score -= 1;
-                    nearby_wonder |= self
-                        .game
-                        .board
-                        .distance(self.city.plot, neighbor)
-                        .is_some_and(|distance| distance <= 3);
-                }
-            }
-        }
-        score -= i64::from(nearby_wonder);
         let yields = if tile.terrain == Terrain::Mountain
             || wonder.is_some_and(|kind| !geography::definition(kind).passable)
         {
@@ -1431,7 +1416,31 @@ impl<'a> BorderScoring<'a> {
         .into_iter()
         .map(|amount| i64::from(amount / 100))
         .sum();
-        score - yield_total
+        score -= yield_total;
+        // Each neighbor can contribute a resource and a wonder, with one extra
+        // discount if any adjacent wonder is near the city. Ties still qualify.
+        if score - (2 * neighbors.len() as i64 + 1) > best_score {
+            return None;
+        }
+        let mut nearby_wonder = false;
+        for &neighbor in neighbors {
+            let adjacent = self.game.board.get(neighbor).unwrap();
+            if adjacent.owner.is_none() {
+                score -= i64::from(self.revealed_resource(adjacent).is_some());
+            }
+            if self.wonders.kind_at(neighbor).is_some() {
+                if adjacent.owner.is_none() {
+                    score -= 1;
+                    nearby_wonder |= self
+                        .game
+                        .board
+                        .distance(self.city.plot, neighbor)
+                        .is_some_and(|distance| distance <= 3);
+                }
+            }
+        }
+        score -= i64::from(nearby_wonder);
+        Some(score)
     }
 }
 
