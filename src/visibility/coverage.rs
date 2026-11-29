@@ -30,6 +30,25 @@ impl PlotChanges {
     }
 }
 
+/// Keep plots whose contribution counts crossed zero an odd number of times.
+pub(super) fn retain_sight_crossings(plots: &mut Vec<PlotId>) {
+    plots.sort_unstable();
+    let mut start = 0;
+    let mut kept = 0;
+    while let Some(&plot) = plots.get(start) {
+        let mut end = start + 1;
+        while plots.get(end) == Some(&plot) {
+            end += 1;
+        }
+        if (end - start) % 2 != 0 {
+            plots[kept] = plot;
+            kept += 1;
+        }
+        start = end;
+    }
+    plots.truncate(kept);
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct SightCoverage(BTreeMap<PlayerId, Coverage>);
 
@@ -105,7 +124,7 @@ impl SightCoverage {
         plot_count: usize,
         previous: &Plots,
         sources: impl Iterator<Item = (Contributor, Plots)>,
-        mut touched: impl FnMut(Contributor, &Plots) -> Option<&'a BTreeSet<PlotId>>,
+        mut touched: impl FnMut(Contributor, &Plots) -> Option<&'a [PlotId]>,
     ) -> (Plots, PlotChanges) {
         let mut sources = sources.peekable();
         let first = sources.next();
@@ -147,7 +166,7 @@ impl SightCoverage {
         plot_count: usize,
         previous: &Plots,
         next: Sources,
-        touched: impl FnMut(Contributor, &Plots) -> Option<&'a BTreeSet<PlotId>>,
+        touched: impl FnMut(Contributor, &Plots) -> Option<&'a [PlotId]>,
     ) -> (Plots, PlotChanges) {
         let shared = || Coverage::Shared(Box::new(ObserverCoverage::new(plot_count)));
         let entry = self.0.entry(actor).or_insert_with(shared);
@@ -176,6 +195,7 @@ struct ObserverCoverage {
     counts: Vec<u32>,
     outside_board: BTreeMap<PlotId, u32>,
     visible: Plots,
+    touched: Vec<PlotId>,
 }
 
 impl ObserverCoverage {
@@ -185,15 +205,16 @@ impl ObserverCoverage {
             counts: vec![0; plot_count],
             outside_board: BTreeMap::new(),
             visible: Plots::default(),
+            touched: Vec::new(),
         }
     }
 
     fn replace_sources<'a>(
         &mut self,
         next: Sources,
-        mut base_touched: impl FnMut(Contributor, &Plots) -> Option<&'a BTreeSet<PlotId>>,
+        mut base_touched: impl FnMut(Contributor, &Plots) -> Option<&'a [PlotId]>,
     ) -> PlotChanges {
-        let mut touched = BTreeSet::new();
+        self.touched.clear();
         let previous = std::mem::take(&mut self.sources);
         for (&source, before) in &previous {
             if let Some(after) = next.get(&source) {
@@ -202,60 +223,61 @@ impl ObserverCoverage {
                 }
                 if let Some(changed) = base_touched(source, before) {
                     for &plot in changed {
-                        self.change_count(plot, after.contains(&plot), &mut touched);
+                        self.change_count(plot, after.contains(&plot));
                     }
                 } else {
                     for &plot in before.difference(after) {
-                        self.change_count(plot, false, &mut touched);
+                        self.change_count(plot, false);
                     }
                     for &plot in after.difference(before) {
-                        self.change_count(plot, true, &mut touched);
+                        self.change_count(plot, true);
                     }
                 }
             } else {
                 for &plot in before.iter() {
-                    self.change_count(plot, false, &mut touched);
+                    self.change_count(plot, false);
                 }
             }
         }
         for (source, after) in &next {
             if !previous.contains_key(source) {
                 for &plot in after.iter() {
-                    self.change_count(plot, true, &mut touched);
+                    self.change_count(plot, true);
                 }
             }
         }
         self.sources = next;
+        retain_sight_crossings(&mut self.touched);
         let mut changes = PlotChanges::default();
-        for plot in touched {
+        if self.touched.is_empty() {
+            return changes;
+        }
+        let visible: &mut BTreeSet<_> = &mut self.visible;
+        for &plot in &self.touched {
             let has_sight = self
                 .counts
                 .get(plot.index())
                 .or_else(|| self.outside_board.get(&plot))
                 .is_some_and(|&n| n != 0);
-            match (has_sight, self.visible.contains(&plot)) {
-                (true, false) => {
-                    self.visible.insert(plot);
-                    changes.gained.insert(plot);
-                }
-                (false, true) => {
-                    self.visible.remove(&plot);
-                    changes.lost.insert(plot);
-                }
-                _ => {}
+            if has_sight {
+                visible.insert(plot);
+                changes.gained.insert(plot);
+            } else {
+                visible.remove(&plot);
+                changes.lost.insert(plot);
             }
         }
         changes
     }
 
-    fn change_count(&mut self, plot: PlotId, add: bool, touched: &mut BTreeSet<PlotId>) {
-        let count = self
-            .counts
-            .get_mut(plot.index())
-            .unwrap_or_else(|| self.outside_board.entry(plot).or_default());
+    fn change_count(&mut self, plot: PlotId, add: bool) {
+        let (count, on_board) = match self.counts.get_mut(plot.index()) {
+            Some(count) => (count, true),
+            None => (self.outside_board.entry(plot).or_default(), false),
+        };
         if add {
             if *count == 0 {
-                touched.insert(plot);
+                self.touched.push(plot);
             }
             *count = count
                 .checked_add(1)
@@ -263,8 +285,10 @@ impl ObserverCoverage {
         } else {
             *count = count.checked_sub(1).expect("sight contributor is present");
             if *count == 0 {
-                self.outside_board.remove(&plot);
-                touched.insert(plot);
+                if !on_board {
+                    self.outside_board.remove(&plot);
+                }
+                self.touched.push(plot);
             }
         }
     }
@@ -283,7 +307,7 @@ mod tests {
         let [lost, kept, gained, foreign] = [1, 2, 100, 101].map(PlotId);
         let first: Plots = [lost, kept].into();
         let second: Plots = [kept, gained].into();
-        let base_delta = BTreeSet::from([lost, gained]);
+        let base_delta = [lost, gained];
         let other: Plots = [kept, foreign].into();
         let (initial, _) = coverage.publish_changes(
             actor,
@@ -370,5 +394,45 @@ mod tests {
         assert!(std::ptr::eq(&*before, &*after));
         let last = coverage.publish(actor, 10, &after, [(owner, own_plots)].into_iter());
         assert_eq!(last, [own, shared].into());
+    }
+
+    #[test]
+    fn contributor_replacement_preserves_the_view_when_final_membership_matches() {
+        let actor = PlayerId(0);
+        let owner = Contributor::Player(actor);
+        let teammate = Contributor::Player(PlayerId(1));
+        let replacement = Contributor::Player(PlayerId(2));
+        let local = PlotId(4);
+        let remote = PlotId(u32::MAX);
+        let personal: Plots = [local].into();
+        let shared: Plots = [remote].into();
+        let mut coverage = SightCoverage::default();
+        let initial = coverage.publish(
+            actor,
+            8,
+            &Plots::default(),
+            [(owner, personal.clone()), (teammate, shared.clone())].into_iter(),
+        );
+        let (unchanged, changes) = coverage.publish_changes(
+            actor,
+            8,
+            &initial,
+            [(owner, personal.clone()), (replacement, shared)].into_iter(),
+            |_, _| None,
+        );
+        assert!(std::ptr::eq(&*initial, &*unchanged));
+        assert!(changes.gained.is_empty());
+        assert!(changes.lost.is_empty());
+
+        let (final_view, changes) = coverage.publish_changes(
+            actor,
+            8,
+            &unchanged,
+            [(owner, personal)].into_iter(),
+            |_, _| None,
+        );
+        assert_eq!(*initial, BTreeSet::from([local, remote]));
+        assert_eq!(*final_view, BTreeSet::from([local]));
+        assert_eq!(changes.lost, BTreeSet::from([remote]));
     }
 }

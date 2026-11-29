@@ -120,7 +120,7 @@ struct OwnerCoverage {
     outside_board: BTreeMap<PlotId, usize>,
     plots: Plots,
     previous: Option<Plots>,
-    touched: BTreeSet<PlotId>,
+    touched: Vec<PlotId>,
 }
 
 impl OwnerCoverage {
@@ -130,26 +130,28 @@ impl OwnerCoverage {
             outside_board: BTreeMap::new(),
             plots: Plots::default(),
             previous: None,
-            touched: BTreeSet::new(),
+            touched: Vec::new(),
         }
     }
 
     fn update(&mut self, plots: impl IntoIterator<Item = PlotId>, add: bool) {
         for plot in plots {
-            let count = self
-                .counts
-                .get_mut(plot.index())
-                .unwrap_or_else(|| self.outside_board.entry(plot).or_default());
+            let (count, on_board) = match self.counts.get_mut(plot.index()) {
+                Some(count) => (count, true),
+                None => (self.outside_board.entry(plot).or_default(), false),
+            };
             if add {
                 if *count == 0 {
-                    self.touched.insert(plot);
+                    self.touched.push(plot);
                 }
                 *count += 1;
             } else {
                 *count = count.checked_sub(1).expect("present sight source");
                 if *count == 0 {
-                    self.touched.insert(plot);
-                    self.outside_board.remove(&plot);
+                    self.touched.push(plot);
+                    if !on_board {
+                        self.outside_board.remove(&plot);
+                    }
                 }
             }
         }
@@ -164,6 +166,7 @@ impl OwnerCoverage {
     }
 
     fn finish_changes(&mut self) {
+        coverage::retain_sight_crossings(&mut self.touched);
         let count_at = |plot: PlotId| {
             self.counts
                 .get(plot.index())
@@ -171,21 +174,14 @@ impl OwnerCoverage {
                 .copied()
                 .unwrap_or(0)
         };
-        self.touched
-            .retain(|&plot| (count_at(plot) > 0) != self.plots.contains(&plot));
         if !self.touched.is_empty() {
             self.previous = Some(self.plots.clone());
+            let plots: &mut BTreeSet<_> = &mut self.plots;
             for &plot in &self.touched {
-                if self
-                    .counts
-                    .get(plot.index())
-                    .copied()
-                    .unwrap_or_else(|| self.outside_board.get(&plot).copied().unwrap_or(0))
-                    > 0
-                {
-                    self.plots.insert(plot);
+                if count_at(plot) != 0 {
+                    plots.insert(plot);
                 } else {
-                    self.plots.remove(&plot);
+                    plots.remove(&plot);
                 }
             }
         } else {
@@ -262,13 +258,13 @@ impl Bases {
         self.changed_city_centers.iter().copied()
     }
 
-    pub(super) fn touched(&self, owner: PlayerId, previous: &Plots) -> Option<&BTreeSet<PlotId>> {
+    pub(super) fn touched(&self, owner: PlayerId, previous: &Plots) -> Option<&[PlotId]> {
         let coverage = self.owners.get(&owner)?;
         coverage
             .previous
             .as_ref()
             .is_some_and(|plots| std::ptr::eq(&**plots, &**previous))
-            .then_some(&coverage.touched)
+            .then_some(coverage.touched.as_slice())
     }
 
     pub(super) fn detector_changes(
@@ -518,5 +514,33 @@ impl Bases {
         for coverage in self.owners.values_mut() {
             coverage.finish_changes();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_deltas_are_ordered_and_exclude_canceled_count_changes() {
+        let [gained, kept, lost] = [1, 5, u32::MAX].map(PlotId);
+        let owner = PlayerId(1);
+        let mut bases = Bases::default();
+        let mut coverage = OwnerCoverage::new(8);
+        coverage.update([lost, kept], true);
+        coverage.finish_changes();
+        let initial = coverage.plots.clone();
+        coverage.touched.clear();
+
+        coverage.update([lost, kept], false);
+        coverage.update([gained, kept, gained], true);
+        coverage.update([gained], false);
+        coverage.finish_changes();
+        bases.owners.insert(owner, coverage);
+
+        assert_eq!(bases.changed_owners().collect::<Vec<_>>(), [owner]);
+        assert_eq!(bases.touched(owner, &initial), Some(&[gained, lost][..]));
+        assert_eq!(*initial, BTreeSet::from([kept, lost]));
+        assert_eq!(*bases.plots(owner), BTreeSet::from([gained, kept]));
     }
 }
