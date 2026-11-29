@@ -2649,18 +2649,21 @@ impl<'a> UnitSight<'a> {
             .is_some_and(|distance| distance <= 1 || self.reveals_concealed())
     }
 
-    /// Horizontal wrap can shorten the distance between columns but leaves row distance unchanged.
-    pub(crate) fn candidate_rows(&self) -> std::ops::RangeInclusive<PlotId> {
-        let width = self.game.board.width;
-        let Some(row) = self.source.plot.0.checked_div(width) else {
-            return PlotId(0)..=PlotId(u32::MAX);
-        };
-        let first = row.saturating_sub(self.range) * width;
-        let last = row
-            .saturating_add(self.range)
-            .saturating_mul(width)
-            .saturating_add(width - 1);
-        PlotId(first)..=PlotId(last)
+    /// Search within the observer's range before testing line of sight or detection.
+    pub(crate) fn any_candidate_span(
+        &self,
+        bounds: std::ops::RangeInclusive<PlotId>,
+        matches: impl FnMut(PlotId, PlotId) -> bool,
+    ) -> bool {
+        let board = &self.game.board;
+        if self.source.plot.index() >= board.plots.len() {
+            return false;
+        }
+        let (first, last) = bounds.into_inner();
+        let last = last.min(PlotId((board.plots.len() - 1) as u32));
+        board
+            .geometry()
+            .any_radius_row_span(self.source.plot, self.range, first..=last, matches)
     }
 
     pub(crate) fn spots(&self, target: UnitId) -> bool {
@@ -4244,7 +4247,7 @@ mod tests {
     }
 
     #[test]
-    fn sight_candidate_rows_include_wrapped_and_unwrapped_targets() {
+    fn sight_candidate_spans_match_wrapped_and_unwrapped_range() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
         for wrap in [false, true] {
@@ -4261,14 +4264,28 @@ mod tests {
                         },
                         range,
                     );
-                    let rows = sight.candidate_rows();
-                    for target in game.board.ids() {
-                        let row_distance =
-                            (from.0 / game.board.width).abs_diff(target.0 / game.board.width);
-                        assert_eq!(rows.contains(&target), row_distance <= range);
-                        if game.board.distance(from, target).unwrap() <= range {
-                            assert!(rows.contains(&target));
-                        }
+                    let bounds = PlotId(9)..=PlotId(u32::MAX);
+                    let expected: Vec<_> = game
+                        .board
+                        .ids()
+                        .filter(|&plot| {
+                            bounds.contains(&plot)
+                                && game.board.distance(from, plot).unwrap() <= range
+                        })
+                        .collect();
+                    let mut actual = Vec::new();
+                    assert!(!sight.any_candidate_span(bounds.clone(), |first, last| {
+                        actual.extend((first.0..=last.0).map(PlotId));
+                        false
+                    }));
+                    assert_eq!(actual, expected);
+                    if let Some(&target) = expected.first() {
+                        let mut spans = 0;
+                        assert!(sight.any_candidate_span(bounds, |first, last| {
+                            spans += 1;
+                            (first..=last).contains(&target)
+                        }));
+                        assert_eq!(spans, 1);
                     }
                 }
             }

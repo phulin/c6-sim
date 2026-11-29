@@ -327,8 +327,23 @@ impl HexGeometry {
         bounds: std::ops::RangeInclusive<PlotId>,
         mut visit: impl FnMut(PlotId, PlotId),
     ) {
+        self.any_radius_row_span(center, radius, bounds, |first, last| {
+            visit(first, last);
+            false
+        });
+    }
+
+    /// Test radius row spans in ascending plot order until one matches.
+    #[inline]
+    pub(crate) fn any_radius_row_span(
+        &self,
+        center: PlotId,
+        radius: u32,
+        bounds: std::ops::RangeInclusive<PlotId>,
+        mut matches: impl FnMut(PlotId, PlotId) -> bool,
+    ) -> bool {
         let Some(center) = self.hex(center) else {
-            return;
+            return false;
         };
         let (first, last) = bounds.into_inner();
         let width = i64::from(self.width);
@@ -341,9 +356,7 @@ impl HexGeometry {
             let mut span = |low, high| {
                 let low = PlotId((row_start + low) as u32).max(first);
                 let high = PlotId((row_start + high) as u32).min(last);
-                if low <= high {
-                    visit(low, high);
-                }
+                low <= high && matches(low, high)
             };
 
             // Intersect the axial q bound with the third cube coordinate's bound,
@@ -352,18 +365,20 @@ impl HexGeometry {
             let offset = i64::from(center.q) + row / 2;
             let low = offset + (-radius).max(-radius - dr);
             let high = offset + radius.min(radius - dr);
-            if self.wrap_x && high - low + 1 >= width {
-                span(0, width - 1);
+            let matched = if self.wrap_x && high - low + 1 >= width {
+                span(0, width - 1)
             } else if self.wrap_x && low < 0 {
-                span(0, high);
-                span(low + width, width - 1);
+                span(0, high) || span(low + width, width - 1)
             } else if self.wrap_x && high >= width {
-                span(0, high - width);
-                span(low, width - 1);
+                span(0, high - width) || span(low, width - 1)
             } else {
-                span(low.max(0), high.min(width - 1));
+                span(low.max(0), high.min(width - 1))
+            };
+            if matched {
+                return true;
             }
         }
+        false
     }
 
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {

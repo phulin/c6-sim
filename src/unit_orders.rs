@@ -700,15 +700,32 @@ fn spots_hostile(
     sight: &visibility::UnitSight<'_>,
     spots: impl Fn(UnitId, &Unit) -> bool,
 ) -> bool {
-    game.units
-        .units_by_plot()
-        .range(sight.candidate_rows())
-        .any(|(_, residents)| {
-            residents.iter().any(|&target| {
+    let occupied = game.units.units_by_plot();
+    let (Some((&first, _)), Some((&last, _))) =
+        (occupied.first_key_value(), occupied.last_key_value())
+    else {
+        return false;
+    };
+    let mut next_occupied = first;
+    sight.any_candidate_span(first..=last, |first, last| {
+        if next_occupied > last {
+            return false;
+        }
+        for (&plot, residents) in occupied.range(first.max(next_occupied)..) {
+            if plot > last {
+                // Empty spans before this plot can skip the occupancy lookup.
+                next_occupied = plot;
+                break;
+            }
+            if residents.iter().any(|&target| {
                 let enemy = game.units.get(target).unwrap();
                 crate::query::at_war(game, owner, enemy.owner) && spots(target, enemy)
-            })
-        })
+            }) {
+                return true;
+            }
+        }
+        false
+    })
 }
 
 fn alert_spots_hostile(
