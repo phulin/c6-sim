@@ -70,7 +70,6 @@ pub(crate) fn validate_policy_definition(
                     .iter()
                     .all(|operation| matches!(operation, Operation::Add(Value::Gold(_))))
         }
-        PolicyEffect::CombatModifier(modifier) => modifier.is_valid(),
         PolicyEffect::UnitGoldMaintenanceModifier(rule) => {
             rule.is_unit_gold_maintenance_rule(rules)
         }
@@ -84,7 +83,6 @@ pub(crate) fn validate_policy_definition(
             !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(*key))
         }
         PolicyEffect::StrategicResourceIncomeModifier(modifier) => modifier.is_valid(rules),
-        PolicyEffect::ClassCombat(classes, _) => !classes.is_empty(),
         _ => true,
     }) {
         return Err(format!("invalid policy effect: {key}"));

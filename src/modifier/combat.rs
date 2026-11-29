@@ -1,11 +1,10 @@
 //! Policy-owned combat strength evaluated from an immutable encounter.
-use super::{Operation, Value};
-use crate::model::UnitKind;
+use super::recipient::{Modifier, UnitCombatCondition, UnitModifier};
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::{Era, Game, Player, PlayerKind, Unit},
-    ordinary_content::{CombatCondition, PolicyEffect, active_policy_definitions},
-    rules::{Ruleset, UnitClass},
+    ordinary_content::active_policy_definitions,
+    rules::{Ruleset, UnitClass, UnitDef},
     tactics::{AttackMethod, CombatContext},
 };
 use serde::{Deserialize, Serialize};
@@ -28,29 +27,9 @@ pub enum CombatRecipientCondition {
     OpponentUnit,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CombatModifier {
-    /// All conditions must match the same unit and encounter.
-    #[serde(default)]
-    pub conditions: Vec<CombatRecipientCondition>,
-    pub operation: Operation,
-}
-
-impl CombatModifier {
+impl CombatRecipientCondition {
     pub(crate) fn is_valid(&self) -> bool {
-        self.strength().is_some()
-            && self.conditions.iter().all(|condition| match condition {
-                CombatRecipientCondition::UnitClasses(classes) => !classes.is_empty(),
-                _ => true,
-            })
-    }
-
-    fn strength(&self) -> Option<i32> {
-        match self.operation {
-            Operation::Add(Value::CombatStrength(n)) => Some(n),
-            _ => None,
-        }
+        !matches!(self, Self::UnitClasses(classes) if classes.is_empty())
     }
 }
 
@@ -59,7 +38,7 @@ struct CombatFacts<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     unit: &'a Unit,
-    class: UnitClass,
+    definition: &'a UnitDef,
     context: CombatContext,
 }
 
@@ -75,7 +54,7 @@ impl<'a> CombatFacts<'a> {
             rules,
             game,
             unit,
-            class: rules.units.get(unit.kind)?.class,
+            definition: rules.units.get(unit.kind)?,
             context,
         })
     }
@@ -104,13 +83,13 @@ impl<'a> CombatFacts<'a> {
     fn matches(&self, condition: &CombatRecipientCondition) -> bool {
         use CombatRecipientCondition::*;
         match condition {
-            UnitClasses(classes) => classes.contains(&self.class),
+            UnitClasses(classes) => classes.contains(&self.definition.class),
             ExcludesUnit(key) => self.unit.kind != *key,
             Attacking => self.context.attacking,
             MeleeOrReconRanged => {
                 self.context.method == AttackMethod::Melee
                     || (self.context.method == AttackMethod::Ranged
-                        && self.class == UnitClass::Recon)
+                        && self.definition.class == UnitClass::Recon)
             }
             FriendlyBattlePlot { include_adjacent } => {
                 let battle = self.context.to;
@@ -142,51 +121,6 @@ impl<'a> CombatFacts<'a> {
             OpponentUnit => self.context.unit().is_some(),
         }
     }
-
-    fn matches_legacy(&self, condition: CombatCondition) -> bool {
-        use CombatRecipientCondition::*;
-        let condition = match condition {
-            CombatCondition::All => return true,
-            CombatCondition::MeleeAttack => {
-                return self.matches(&Attacking)
-                    && self.matches(&MeleeOrReconRanged)
-                    && self.unit.kind != UnitKind::WarriorMonk;
-            }
-            CombatCondition::Barbarians => OpponentPlayerKind(PlayerKind::Barbarian),
-            CombatCondition::FriendlyTerritory => FriendlyBattlePlot {
-                include_adjacent: false,
-            },
-            CombatCondition::HomeOrAdjacent => FriendlyBattlePlot {
-                include_adjacent: true,
-            },
-            CombatCondition::OtherReligion => OpponentDifferentReligion,
-            CombatCondition::EnemyEraAtLeast(era) => OpponentUnitEraAtLeast(era),
-            CombatCondition::Cities => OpponentCity,
-            CombatCondition::Units => OpponentUnit,
-            // This legacy predicate belongs to the theological combat evaluator.
-        };
-        self.matches(&condition)
-    }
-
-    fn policy_strength(&self, effect: &PolicyEffect) -> Option<i32> {
-        match effect {
-            PolicyEffect::CombatModifier(modifier)
-                if modifier
-                    .conditions
-                    .iter()
-                    .all(|condition| self.matches(condition)) =>
-            {
-                modifier.strength()
-            }
-            PolicyEffect::Combat(condition, amount) if self.matches_legacy(*condition) => {
-                Some(*amount)
-            }
-            PolicyEffect::ClassCombat(classes, amount) if classes.contains(&self.class) => {
-                Some(*amount)
-            }
-            _ => None,
-        }
-    }
 }
 
 /// An applicable ordinary combat strength adjustment from the recipient unit's active policies.
@@ -198,7 +132,7 @@ pub struct CombatPolicyModifier {
     pub strength: i32,
 }
 
-/// Resolve contributions in active policy key order, then effect declaration order.
+/// Resolve contributions in active policy key order, then modifier declaration order.
 pub fn combat_policy_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -210,16 +144,31 @@ pub fn combat_policy_modifiers<'a>(
         .flat_map(move |facts| {
             let owner = facts.unit.owner;
             active_policy_definitions(rules, game, owner).flat_map(move |(policy, def)| {
-                def.effects
+                def.modifiers
                     .iter()
                     .enumerate()
-                    .filter_map(move |(effect_index, effect)| {
-                        Some(CombatPolicyModifier {
-                            policy,
-                            owner,
-                            effect_index,
-                            strength: facts.policy_strength(effect)?,
-                        })
+                    .filter_map(move |(effect_index, modifier)| {
+                        let Modifier::Unit(UnitModifier::CombatStrength(adjustment)) = modifier
+                        else {
+                            return None;
+                        };
+                        adjustment
+                            .conditions
+                            .iter()
+                            .all(|condition| match condition {
+                                UnitCombatCondition::Encounter(condition) => {
+                                    facts.matches(condition)
+                                }
+                                UnitCombatCondition::Unit(condition) => {
+                                    condition.matches_unit(game, facts.unit, facts.definition)
+                                }
+                            })
+                            .then_some(CombatPolicyModifier {
+                                policy,
+                                owner,
+                                effect_index,
+                                strength: adjustment.value,
+                            })
                     })
             })
         })

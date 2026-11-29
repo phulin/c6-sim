@@ -16,7 +16,7 @@ use crate::{
     ids::PlayerId,
     model::{
         BuildingKind, DistrictKind, Feature, Game, ImprovementKind, Production, ResourceKind,
-        Terrain, UnitKind,
+        Terrain, Unit, UnitKind,
     },
     ordinary_content::{CityCondition as CityFact, TradeScope},
     production_rules::UnitSelector,
@@ -417,6 +417,41 @@ pub enum UnitCondition {
 }
 
 impl UnitCondition {
+    pub(crate) fn matches_unit(
+        self,
+        game: &Game,
+        unit: &Unit,
+        definition: &crate::rules::UnitDef,
+    ) -> bool {
+        match self {
+            Self::Owner(condition) => condition.matches(game, unit.owner),
+            Self::Definition(condition) => condition.matches(unit.kind, definition),
+            Self::Terrain(terrain) => game
+                .board
+                .get(unit.plot)
+                .is_some_and(|plot| plot.terrain == terrain),
+            Self::InOwnedOrAlliedTerritory => game
+                .board
+                .get(unit.plot)
+                .and_then(|plot| plot.owner)
+                .is_some_and(|owner| {
+                    owner == unit.owner
+                        || game
+                            .diplomacy
+                            .relation(unit.owner, owner)
+                            .is_some_and(|relation| relation.alliance)
+                }),
+            Self::OtherThanSourceUnit | Self::WithinSourceRadius(_) => false,
+        }
+    }
+
+    pub(crate) fn valid_for_owned_unit_policy(self, rules: &Ruleset) -> bool {
+        match self {
+            Self::Terrain(_) | Self::InOwnedOrAlliedTerritory => true,
+            _ => self.valid_for_policy_movement(rules),
+        }
+    }
+
     pub(crate) fn valid_for_policy_movement(self, rules: &Ruleset) -> bool {
         match self {
             Self::Owner(condition) => condition.references_valid(rules),

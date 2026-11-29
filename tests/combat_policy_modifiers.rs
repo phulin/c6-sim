@@ -1,7 +1,7 @@
 use c6_sim::model::GovernmentKind;
 use c6_sim::model::PolicyKind;
-use c6_sim::research::membership::CivicId;
 use c6_sim::model::UnitKind;
+use c6_sim::research::membership::CivicId;
 use c6_sim::{
     GameConfig,
     engine::AttackTarget,
@@ -9,11 +9,10 @@ use c6_sim::{
     ids::{DistrictId, PlayerId, PlotId, ReligionId, UnitId},
     model::{City, Era, Game, PlayerKind, Unit},
     modifier::{
-        CombatModifier, CombatPolicyModifier, CombatRecipientCondition, Operation, Value,
-        combat_policy_modifiers,
+        CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
+        recipient::{Adjustment, Modifier, UnitCombatCondition, UnitModifier},
     },
-    ordinary_content::{CombatCondition, PolicyEffect},
-    rules::{Ruleset, UnitClass},
+    rules::Ruleset,
     setup::new_game,
     tactics::{AttackMethod, CombatContext, policy_combat_modifier},
     validation::validate_game,
@@ -44,49 +43,6 @@ fn unit(game: &mut Game, owner: PlayerId, kind: UnitKind, plot: PlotId) -> UnitI
     })
 }
 
-fn legacy_rules(rules: &Ruleset) -> Ruleset {
-    use CombatCondition::*;
-    use PolicyEffect::{ClassCombat, Combat};
-    let mut legacy = rules.clone();
-    for (key, index, effect) in [
-        (
-            PolicyKind::CyberWarfare,
-            0,
-            Combat(EnemyEraAtLeast(Era::Information), 10),
-        ),
-        (PolicyKind::Discipline, 0, Combat(Barbarians, 5)),
-        (PolicyKind::FinestHour, 0, Combat(HomeOrAdjacent, 5)),
-        (
-            PolicyKind::FutureCounterDomination,
-            0,
-            Combat(FriendlyTerritory, 7),
-        ),
-        (PolicyKind::GovFascism, 0, Combat(All, 5)),
-        (
-            PolicyKind::GovOligarchy,
-            0,
-            ClassCombat(
-                vec![
-                    UnitClass::Melee,
-                    UnitClass::AntiCavalry,
-                    UnitClass::NavalMelee,
-                ],
-                4,
-            ),
-        ),
-        (PolicyKind::MilitaryIndustrialComplex, 1, Combat(All, 5)),
-        (PolicyKind::SoftTargets, 0, Combat(Cities, 10)),
-        (PolicyKind::SoftTargets, 1, Combat(Units, -3)),
-        (PolicyKind::WarsOfReligion, 0, Combat(OtherReligion, 4)),
-        (PolicyKind::TwilightValor, 0, Combat(MeleeAttack, 5)),
-    ] {
-        let effects = &mut legacy.policies.get_mut(key).unwrap().effects;
-        assert!(matches!(effects[index], PolicyEffect::CombatModifier(_)));
-        effects[index] = effect;
-    }
-    legacy
-}
-
 fn slot(game: &mut Game, cards: &[PolicyKind], era: Era) {
     game.world.era = era;
     game.systems.environment.eras.entry(OWNER).or_default().age = Age::Dark;
@@ -106,7 +62,7 @@ fn slot(game: &mut Game, cards: &[PolicyKind], era: Era) {
 }
 
 #[test]
-fn stock_combat_policy_conditions_match_legacy_encounters() {
+fn stock_combat_policy_conditions_match_the_encounter() {
     use AttackMethod::*;
     let stock = Ruleset::stock();
     let mut rules = stock.clone();
@@ -117,7 +73,6 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
         .unwrap()
         .eligibility
         .dramatic_age_only = false;
-    let legacy = legacy_rules(&rules);
     let mut game = fixture(&rules);
     let battle = game.board.ids().next().unwrap();
     let adjacent = game.board.neighbors(battle)[0];
@@ -152,10 +107,6 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
         assert_eq!(
             policy_combat_modifier(&rules, game, unit, &context),
             expected
-        );
-        assert_eq!(
-            combat_policy_modifiers(&rules, game, unit, &context).collect::<Vec<_>>(),
-            combat_policy_modifiers(&legacy, game, unit, &context).collect::<Vec<_>>()
         );
     };
 
@@ -312,64 +263,47 @@ fn stock_combat_policy_conditions_match_legacy_encounters() {
 fn combat_policy_definitions_validate_and_round_trip() {
     let rules = Ruleset::stock();
     let game = fixture(&rules);
-    let legacy = legacy_rules(&rules);
-    for rules in [&rules, &legacy] {
-        let serialized = serde_json::to_string(rules).unwrap();
-        let admitted: Ruleset = serde_json::from_str(&serialized).unwrap();
-        validate_game(&admitted, &game).unwrap();
-        for key in [
-            PolicyKind::GovOligarchy,
-            PolicyKind::SoftTargets,
-            PolicyKind::TwilightValor,
-            PolicyKind::Inquisition,
-        ] {
-            assert_eq!(admitted.policies[key].effects, rules.policies[key].effects);
-        }
+    let serialized = serde_json::to_string(&rules).unwrap();
+    let admitted: Ruleset = serde_json::from_str(&serialized).unwrap();
+    validate_game(&admitted, &game).unwrap();
+    for key in [
+        PolicyKind::GovOligarchy,
+        PolicyKind::SoftTargets,
+        PolicyKind::TwilightValor,
+        PolicyKind::Inquisition,
+    ] {
+        assert_eq!(
+            admitted.policies[key].modifiers,
+            rules.policies[key].modifiers
+        );
     }
-    assert_eq!(
-        serde_json::from_str::<PolicyEffect>(r#"{"ClassCombat":[["Melee"],4]}"#).unwrap(),
-        PolicyEffect::ClassCombat(vec![UnitClass::Melee], 4)
-    );
-    assert_eq!(
-        serde_json::from_str::<PolicyEffect>(r#"{"Combat":["Units",-3]}"#).unwrap(),
-        PolicyEffect::Combat(CombatCondition::Units, -3)
-    );
 
+    let combat = |condition| {
+        Modifier::Unit(UnitModifier::CombatStrength(Adjustment {
+            conditions: vec![UnitCombatCondition::Encounter(condition)],
+            value: 5,
+        }))
+    };
     let mut custom = rules.clone();
     custom
         .policies
         .get_mut(PolicyKind::Discipline)
         .unwrap()
-        .effects = vec![PolicyEffect::CombatModifier(CombatModifier {
-        conditions: vec![CombatRecipientCondition::ExcludesUnit(
-                UnitKind::GreatScientist,
-            )],
-        operation: Operation::Add(Value::CombatStrength(5)),
-    })];
+        .modifiers = vec![combat(CombatRecipientCondition::ExcludesUnit(
+        UnitKind::GreatScientist,
+    ))];
     validate_game(&custom, &game).unwrap();
 
     assert!(serde_json::from_str::<CombatRecipientCondition>(r#"{"ExcludesUnit":""}"#).is_err());
 
-    for (conditions, operation) in [
-        (vec![], Operation::AddPercent(Value::CombatStrength(5))),
-        (vec![], Operation::Add(Value::ReligiousStrength(5))),
-        (
-            vec![CombatRecipientCondition::UnitClasses(vec![])],
-            Operation::Add(Value::CombatStrength(5)),
-        ),
-    ] {
-        let mut rules = rules.clone();
-        rules
-            .policies
-            .get_mut(PolicyKind::Discipline)
-            .unwrap()
-            .effects = vec![PolicyEffect::CombatModifier(CombatModifier {
-            conditions,
-            operation,
-        })];
-        assert_eq!(
-            validate_game(&rules, &game),
-            Err("invalid policy effect: discipline".into())
-        );
-    }
+    custom
+        .policies
+        .get_mut(PolicyKind::Discipline)
+        .unwrap()
+        .modifiers = vec![combat(CombatRecipientCondition::UnitClasses(vec![]))];
+    let error = validate_game(&custom, &game).unwrap_err();
+    assert!(
+        error.contains("invalid or unsupported recipient modifier"),
+        "{error}"
+    );
 }

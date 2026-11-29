@@ -29,9 +29,7 @@ mod upgrade_cost;
 pub use builder_charges::UnitAcquisitionSource;
 pub use building_yield::BuildingYieldCondition;
 pub(crate) use building_yield::{building_yield_percents, valid_building_yield_condition};
-pub use combat::{
-    CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
-};
+pub use combat::{CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers};
 pub(crate) use conditional::PoweredBuildingAmenities;
 pub(crate) use conditional::pantheon_plot_yields;
 pub use conditional::{

@@ -116,13 +116,6 @@ fn improved_resource_income(resources: [ResourceKind; 2]) -> PolicyEffect {
     })
 }
 
-fn combat_modifier(conditions: Vec<CombatRecipientCondition>, strength: i32) -> PolicyEffect {
-    CombatModifier(crate::modifier::CombatModifier {
-        conditions,
-        operation: Add(Value::CombatStrength(strength)),
-    })
-}
-
 struct PolicyRule {
     key: PolicyKind,
     name: &'static str,
@@ -535,10 +528,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                combat_modifier(vec![OpponentUnitEraAtLeast(Era::Information)], 10),
-                NoGrievanceDecay,
-            ],
+            effects: vec![NoGrievanceDecay],
         },
         PolicyRule {
             key: PolicyKind::Decentralization,
@@ -618,10 +608,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NativeConquest],
-            effects: vec![combat_modifier(
-                vec![OpponentPlayerKind(PlayerKind::Barbarian)],
-                5,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::DisinformationCampaign,
@@ -807,12 +794,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![combat_modifier(
-                vec![FriendlyBattlePlot {
-                    include_adjacent: true,
-                }],
-                5,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FiveYearPlan,
@@ -965,12 +947,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![combat_modifier(
-                vec![FriendlyBattlePlot {
-                    include_adjacent: false,
-                }],
-                7,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterScience,
@@ -1169,7 +1146,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![combat_modifier(vec![], 5), WarWeariness(-15)],
+            effects: vec![WarWeariness(-15)],
         },
         PolicyRule {
             key: PolicyKind::GovMerchantRepublic,
@@ -1217,14 +1194,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![combat_modifier(
-                vec![UnitClasses(vec![
-                    UnitClass::Melee,
-                    UnitClass::AntiCavalry,
-                    UnitClass::NavalMelee,
-                ])],
-                4,
-            )],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::GovTheocracy,
@@ -1861,7 +1831,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     ],
                     2,
                 ),
-                combat_modifier(vec![], 5),
                 CombatRange(1),
             ],
         },
@@ -2593,10 +2562,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                combat_modifier(vec![OpponentCity], 10),
-                combat_modifier(vec![OpponentUnit], -3),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Soldarity,
@@ -2881,7 +2847,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![combat_modifier(vec![OpponentDifferentReligion], 4)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::WishYouWereHere,
@@ -2987,17 +2953,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         unsupported_reason: None,
         dramatic_age_only: false,
         obsolete_by: &[],
-        effects: vec![
-            combat_modifier(
-                vec![
-                    Attacking,
-                    MeleeOrReconRanged,
-                    ExcludesUnit(UnitKind::WarriorMonk.into()),
-                ],
-                5,
-            ),
-            CannotHealOutsideTerritory,
-        ],
+        effects: vec![CannotHealOutsideTerritory],
     });
     rules.push(PolicyRule {
         key: PolicyKind::LettersOfMarque,
@@ -3531,6 +3487,62 @@ fn stock_city_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     }
 }
 
+fn stock_combat_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
+    use recipient::{Modifier, UnitCombatCondition, UnitModifier};
+
+    let combat = |conditions: Vec<_>, value| {
+        Modifier::Unit(UnitModifier::CombatStrength(Adjustment {
+            conditions: conditions
+                .into_iter()
+                .map(UnitCombatCondition::Encounter)
+                .collect(),
+            value,
+        }))
+    };
+    match key {
+        PolicyKind::CyberWarfare => {
+            vec![combat(vec![OpponentUnitEraAtLeast(Era::Information)], 10)]
+        }
+        PolicyKind::Discipline => vec![combat(vec![OpponentPlayerKind(PlayerKind::Barbarian)], 5)],
+        PolicyKind::FinestHour => vec![combat(
+            vec![FriendlyBattlePlot {
+                include_adjacent: true,
+            }],
+            5,
+        )],
+        PolicyKind::FutureCounterDomination => vec![combat(
+            vec![FriendlyBattlePlot {
+                include_adjacent: false,
+            }],
+            7,
+        )],
+        PolicyKind::GovFascism => vec![combat(vec![], 5)],
+        PolicyKind::GovOligarchy => vec![combat(
+            vec![UnitClasses(vec![
+                UnitClass::Melee,
+                UnitClass::AntiCavalry,
+                UnitClass::NavalMelee,
+            ])],
+            4,
+        )],
+        PolicyKind::MilitaryIndustrialComplex => vec![combat(vec![], 5)],
+        PolicyKind::SoftTargets => vec![
+            combat(vec![OpponentCity], 10),
+            combat(vec![OpponentUnit], -3),
+        ],
+        PolicyKind::WarsOfReligion => vec![combat(vec![OpponentDifferentReligion], 4)],
+        PolicyKind::TwilightValor => vec![combat(
+            vec![
+                Attacking,
+                MeleeOrReconRanged,
+                ExcludesUnit(UnitKind::WarriorMonk.into()),
+            ],
+            5,
+        )],
+        _ => vec![],
+    }
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3538,8 +3550,9 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         UnitDefinitionCondition, UnitModifier,
     };
 
-    let mut modifiers: Vec<_> = stock_production_modifier(key)
+    let mut modifiers: Vec<_> = stock_combat_modifiers(key)
         .into_iter()
+        .chain(stock_production_modifier(key))
         .chain(stock_adjacency_modifiers(key))
         .chain(stock_city_modifiers(key))
         .collect();

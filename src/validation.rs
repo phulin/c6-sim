@@ -1789,7 +1789,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             use crate::modifier::recipient::{
                 ActivationMovementCondition, BuildingCondition, BuildingModifier, CityModifier,
                 DistrictModifier, Modifier as RecipientModifier, PlayerModifier, PlotCondition,
-                PlotModifier, UnitCondition, UnitDefinitionCondition, UnitModifier,
+                PlotModifier, UnitCombatCondition, UnitModifier,
             };
             let valid = match modifier {
                 RecipientModifier::City(CityModifier::ProductionOrderPercent(modifier)) => {
@@ -1886,18 +1886,19 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .conditions
                     .iter()
                     .all(|condition| condition.references_valid(rules)),
-                RecipientModifier::Unit(UnitModifier::ReligiousStrength(adjustment)) => adjustment
+                RecipientModifier::Unit(UnitModifier::CombatStrength(adjustment)) => adjustment
                     .conditions
                     .iter()
                     .all(|condition| match condition {
-                        UnitCondition::Owner(condition) => condition.references_valid(rules),
-                        UnitCondition::Definition(UnitDefinitionCondition::Kind(kind)) => {
-                            rules.units.contains_key(*kind)
+                        UnitCombatCondition::Unit(condition) => {
+                            condition.valid_for_owned_unit_policy(rules)
                         }
-                        UnitCondition::OtherThanSourceUnit
-                        | UnitCondition::WithinSourceRadius(_) => false,
-                        _ => true,
+                        UnitCombatCondition::Encounter(condition) => condition.is_valid(),
                     }),
+                RecipientModifier::Unit(UnitModifier::ReligiousStrength(adjustment)) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| condition.valid_for_owned_unit_policy(rules)),
                 RecipientModifier::Unit(UnitModifier::Movement(adjustment)) => adjustment
                     .conditions
                     .iter()

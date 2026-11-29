@@ -49,18 +49,6 @@ pub enum CityCondition {
     ForeignContinent,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CombatCondition {
-    MeleeAttack,
-    All,
-    Barbarians,
-    FriendlyTerritory,
-    HomeOrAdjacent,
-    OtherReligion,
-    EnemyEraAtLeast(Era),
-    Cities,
-    Units,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TourismSource {
     Relics,
     SeasideResorts,
@@ -92,8 +80,6 @@ pub enum PolicyEffect {
     },
     NuclearMaintenanceDiscount(i32),
     KillEarlierEraGoldPercent(i32),
-    /// Legacy serialized class filter for ordinary combat strength.
-    ClassCombat(Vec<UnitClass>, i32),
     TradeYields {
         scope: TradeScope,
         origin: Yields,
@@ -123,8 +109,6 @@ pub enum PolicyEffect {
     /// Legacy serialized build-charge bonus for Production and Purchase.
     BuilderCharges(u32),
     BuilderAcquisitionModifier(crate::modifier::Rule),
-    /// Legacy serialized combat predicate, including theological combat.
-    Combat(CombatCondition, i32),
     Experience {
         class: Option<UnitClass>,
         percent: i32,
@@ -193,8 +177,6 @@ pub enum PolicyEffect {
     FavorFromAlliancesAndSuzerainty(i32),
     SpaceportResourcesAndPower,
     CombatRange(i32),
-    /// An ordinary combat strength adjustment for the owner's units.
-    CombatModifier(crate::modifier::CombatModifier),
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
     PillageRewardModifier(crate::modifier::Operation),
     /// A flat stockpile bonus per eligible domestic Strategic Resource deposit.
