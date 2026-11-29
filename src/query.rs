@@ -685,6 +685,12 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     city_yield_facts(rules, game, id).map_or(Yields::ZERO, |facts| facts.yields)
 }
 
+pub(crate) fn city_food(rules: &Ruleset, game: &Game, id: CityId) -> i32 {
+    game.cities.get(id).map_or(0, |city| {
+        city_food_inner(rules, game, id, city, CityYieldContext::default(), None)
+    })
+}
+
 pub(crate) struct CityYieldFacts {
     pub(crate) yields: Yields,
     pub(crate) happiness: HappinessLevel,
@@ -856,27 +862,7 @@ impl<'r> CitySettlementQueries<'r> {
     ) -> i32 {
         let city = game.cities.get(id).expect("settling city exists");
         let context = self.context(game, cities, city, None);
-        let compose = worked_plot_yields_for_city(rules, game, id, city, self.improvements);
-        let plot_yields = |plot| snapshot.read_or_compose(plot, &compose);
-        let inputs = city_yield_inputs(
-            rules,
-            game,
-            id,
-            city,
-            context,
-            CityYieldScope::Food,
-            &plot_yields,
-        );
-        let mut yields = inputs.initial;
-        crate::city_economy::add_citizen_yields(
-            rules,
-            game,
-            id,
-            &inputs,
-            &plot_yields,
-            &mut yields,
-        );
-        inputs.food_projection(rules, game, id)(yields.food, yields.production)
+        city_food_inner(rules, game, id, city, context, Some(snapshot))
     }
 
     /// Read current Culture after growth changes the workforce.
@@ -1011,6 +997,35 @@ fn city_yields_inner<'a>(
         happiness: inputs.happiness,
         wonder_modifiers: inputs.wonder_modifiers,
     }
+}
+
+fn city_food_inner<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    id: CityId,
+    city: &City,
+    context: CityYieldContext<'_, 'a>,
+    snapshot: Option<&WorkedPlotYieldSnapshot>,
+) -> i32 {
+    let projected = WorkedPlotYieldSnapshot::default();
+    let snapshot = snapshot.or_else(|| city.workforce.is_none().then_some(&projected));
+    let compose = worked_plot_yields_for_city(rules, game, id, city, context.improvements);
+    let plot_yields = |plot| match snapshot {
+        Some(snapshot) => snapshot.read_or_compose(plot, &compose),
+        None => compose(plot),
+    };
+    let inputs = city_yield_inputs(
+        rules,
+        game,
+        id,
+        city,
+        context,
+        CityYieldScope::Food,
+        &plot_yields,
+    );
+    let mut yields = inputs.initial;
+    crate::city_economy::add_citizen_yields(rules, game, id, &inputs, &plot_yields, &mut yields);
+    inputs.food_projection(rules, game, id)(yields.food, yields.production)
 }
 
 // Keep fixed yield sources in application order so that saturating addition has
@@ -5992,18 +6007,23 @@ mod tests {
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::China));
         player.leader = Some(LeaderKind::Yongle);
         let food = |game: &Game| {
-            let c = game.cities.get(city).unwrap();
-            let plot_yields = worked_plot_yields_for_city(&rules, game, city, c, None);
-            let inputs = CityYieldInputs::for_food(&rules, game, city, c, &plot_yields);
-            inputs.food_projection(&rules, game, city)(
-                inputs.initial.food,
-                inputs.initial.production,
-            )
+            let food = city_food(&rules, game, city);
+            assert_eq!(food, city_yields(&rules, game, city).food);
+            food
         };
         let ordinary_food = food(&game);
         game.cities.get_mut(city).unwrap().production =
             Some(Production::Project(ProjectKind::LijiaFood));
         let with_adjacency = food(&game);
+
+        game.cities.get_mut(city).unwrap().amenities_bonus += 20;
+        let ecstatic_food = food(&game);
+        assert!(ecstatic_food > with_adjacency);
+        game.players.get_mut(owner).unwrap().kind = PlayerKind::CityState;
+        assert!(food(&game) < ecstatic_food);
+
+        game.players.get_mut(owner).unwrap().kind = PlayerKind::Major;
+        game.cities.get_mut(city).unwrap().amenities_bonus -= 20;
         game.board
             .get_mut(PlotId(6))
             .unwrap()
@@ -6180,6 +6200,7 @@ mod tests {
             queries.city_food(&rules, &game, &[city], city, &snapshot),
             yields.food
         );
+        assert_eq!(city_food(&rules, &game, city), yields.food);
         assert_eq!(
             queries.city_border_culture(&rules, &game, &[city], city, &snapshot),
             culture

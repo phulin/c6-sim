@@ -1079,7 +1079,7 @@ pub(crate) fn settle_stock_city_state_growth_focus(
         if data.founder == actor && data.founded_turn == game.turn {
             continue;
         }
-        let food = crate::query::city_yields(rules, game, city).food;
+        let food = crate::query::city_food(rules, game, city);
         let surplus = FoodBalance::new(data.population, food);
         let favor_food = surplus.0 < FoodBank::UNITS_PER_FOOD
             && i64::from(crate::query::housing(rules, game, city)) > i64::from(data.population);
