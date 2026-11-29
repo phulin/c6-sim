@@ -45,6 +45,12 @@ impl SightCoverage {
         std::ptr::eq(&*coverage.visible, visible).then_some(&coverage.counts)
     }
 
+    pub(super) fn uses_visible(&self, actor: PlayerId, visible: &Plots) -> bool {
+        self.0
+            .get(&actor)
+            .is_some_and(|coverage| std::ptr::eq(&*coverage.visible, &**visible))
+    }
+
     pub(super) fn matches(
         &self,
         actor: PlayerId,

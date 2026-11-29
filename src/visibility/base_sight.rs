@@ -111,6 +111,7 @@ pub(super) struct Bases {
     owners: BTreeMap<PlayerId, OwnerCoverage>,
     obstructions: Vec<u8>,
     detector_changes: BTreeMap<PlayerId, BTreeSet<PlotId>>,
+    changed_city_centers: BTreeSet<CityId>,
 }
 
 struct OwnerCoverage {
@@ -241,6 +242,16 @@ impl Bases {
             .map(|source| source.shared_center.clone())
     }
 
+    pub(super) fn owner_changed(&self, owner: PlayerId) -> bool {
+        self.owners
+            .get(&owner)
+            .is_some_and(|coverage| !coverage.touched.is_empty())
+    }
+
+    pub(super) fn city_center_changed(&self, city: CityId) -> bool {
+        self.changed_city_centers.contains(&city)
+    }
+
     pub(super) fn touched(&self, owner: PlayerId, previous: &Plots) -> Option<&BTreeSet<PlotId>> {
         let coverage = self.owners.get(&owner)?;
         coverage
@@ -321,6 +332,7 @@ impl Bases {
         mut changes: Changes,
     ) {
         self.detector_changes.clear();
+        self.changed_city_centers.clear();
         let plot_count = game.board.plots.len();
         let new_coverage = || OwnerCoverage::new(plot_count);
         for owner in game.players.ids() {
@@ -415,6 +427,7 @@ impl Bases {
                 }
                 continue;
             }
+            self.changed_city_centers.insert(id);
             if let Some(prior) = self.cities.remove(&id) {
                 self.owners
                     .entry(prior.center.owner)

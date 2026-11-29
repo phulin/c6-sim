@@ -270,7 +270,7 @@ impl PlayerEntityKnowledge {
             sight_changed: false,
             lost: None,
             reconcile_roster: false,
-            changed_entities: None,
+            roster_changes: None,
             passage: None,
             detector_partners: &super::detector_partners(game, actor),
             detects_in_passage: false,
@@ -362,6 +362,7 @@ impl EntityKnowledge {
 pub(crate) struct Sites {
     pub(super) bases: Option<super::base_sight::Bases>,
     pub(super) pending: super::WorldChanges,
+    pub(super) sharing: Option<super::Sharing>,
     wonder_revision: Option<crate::store::StoreRevision>,
     wonder_footprints:
         BTreeMap<crate::geography::WonderId, (crate::geography::NaturalWonder, BTreeSet<PlotId>)>,
@@ -627,7 +628,12 @@ impl Sites {
                     .get(&id)
                     .is_none_or(|previous| previous.owner != unit.owner)
             {
-                changes.new_owners.insert(unit.owner);
+                changes
+                    .new_owners
+                    .entry(unit.owner)
+                    .or_default()
+                    .units
+                    .push(id);
             }
             if let Some(previous) = self.unit_placements.remove(&id)
                 && previous.kind != UnitKind::Spy
@@ -660,9 +666,10 @@ impl Sites {
             if let Some((owner, _)) = next
                 && previous.is_none_or(|(prior, _)| prior != owner)
             {
-                changes.new_owners.insert(owner);
+                changes.new_owners.entry(owner).or_default().cities.push(id);
             }
             if next != previous {
+                changes.city_sites_changed = true;
                 update_site(
                     &mut self.cities,
                     id,
@@ -695,7 +702,12 @@ impl Sites {
                 .map(|city| city.owner)
             {
                 if self.district_owners.insert(id, owner) != Some(owner) {
-                    changes.new_owners.insert(owner);
+                    changes
+                        .new_owners
+                        .entry(owner)
+                        .or_default()
+                        .districts
+                        .push(id);
                 }
             } else {
                 self.district_owners.remove(&id);
@@ -967,7 +979,7 @@ pub(super) struct Observer<'a> {
     pub sight_changed: bool,
     pub lost: Option<&'a BTreeSet<PlotId>>,
     pub reconcile_roster: bool,
-    pub changed_entities: Option<&'a super::WorldChanges>,
+    pub roster_changes: Option<&'a super::OwnershipChanges>,
     pub passage: Option<&'a PassageSight>,
     pub detector_partners: &'a [PlayerId],
     pub detects_in_passage: bool,
@@ -1074,7 +1086,7 @@ impl Observer<'_> {
                 }
             }
         }
-        if let Some(changes) = self.changed_entities {
+        if let Some(changes) = self.roster_changes {
             for &id in &changes.units {
                 if game
                     .units
@@ -1169,7 +1181,7 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
             sight_changed: false,
             lost: None,
             reconcile_roster: false,
-            changed_entities: None,
+            roster_changes: None,
             passage: None,
             detector_partners: &super::detector_partners(game, actor),
             detects_in_passage: false,

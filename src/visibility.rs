@@ -25,6 +25,7 @@ mod city_state_assault_reveals;
 mod coverage;
 pub mod intelligence;
 mod opening;
+mod sharing;
 mod stock_sight;
 mod unit_sight_events;
 pub mod world_rankings;
@@ -32,6 +33,7 @@ pub mod world_rankings;
 use coverage::Contributor;
 pub(crate) use coverage::SightCoverage;
 pub(crate) use opening::discover_opening_geography;
+use sharing::{ObserverSharing, Sharing};
 pub(crate) use stock_sight::ShortFootprints;
 use unit_sight_events::{UnitSightEvents, collect_moved_unit_sight};
 
@@ -547,8 +549,29 @@ struct WorldChanges {
     plots: BTreeSet<PlotId>,
     wonder_plots: BTreeSet<PlotId>,
     cliff_edges: BTreeSet<(PlotId, PlotId)>,
-    new_owners: BTreeSet<PlayerId>,
+    new_owners: BTreeMap<PlayerId, OwnershipChanges>,
+    city_sites_changed: bool,
+    refresh_sharing: bool,
     gift_units: BTreeSet<UnitId>,
+}
+
+#[derive(Clone, Default)]
+struct OwnershipChanges {
+    units: Vec<UnitId>,
+    cities: Vec<CityId>,
+    districts: Vec<DistrictId>,
+}
+
+fn merge_ownership(
+    into: &mut BTreeMap<PlayerId, OwnershipChanges>,
+    from: BTreeMap<PlayerId, OwnershipChanges>,
+) {
+    for (owner, mut changes) in from {
+        let roster = into.entry(owner).or_default();
+        roster.units.append(&mut changes.units);
+        roster.cities.append(&mut changes.cities);
+        roster.districts.append(&mut changes.districts);
+    }
 }
 
 impl WorldChanges {
@@ -559,7 +582,8 @@ impl WorldChanges {
         self.plots.append(&mut other.plots);
         self.wonder_plots.append(&mut other.wonder_plots);
         self.cliff_edges.append(&mut other.cliff_edges);
-        self.new_owners.append(&mut other.new_owners);
+        merge_ownership(&mut self.new_owners, other.new_owners);
+        self.city_sites_changed |= other.city_sites_changed;
         self.gift_units.append(&mut other.gift_units);
     }
 
@@ -587,6 +611,26 @@ pub(crate) fn publish_incremental(
     moved_units: &[UnitId],
     resource_reveals: Option<&ResourceRevealRequirements>,
 ) {
+    publish_incremental_with_sharing(
+        rules,
+        game,
+        passage,
+        owners,
+        moved_units,
+        resource_reveals,
+        false,
+    );
+}
+
+pub(crate) fn publish_incremental_with_sharing(
+    rules: &crate::rules::Ruleset,
+    game: &mut Game,
+    passage: Option<&PassageSight>,
+    owners: Option<&BTreeSet<PlayerId>>,
+    moved_units: &[UnitId],
+    resource_reveals: Option<&ResourceRevealRequirements>,
+    reuse_sharing: bool,
+) {
     let previous = game.bookkeeping.sight_sites.take();
     let mut sites =
         previous.unwrap_or_else(|| Box::new(intelligence::Sites::for_decision_session()));
@@ -600,6 +644,7 @@ pub(crate) fn publish_incremental(
         changes.merge(std::mem::take(&mut sites.pending));
         sites.record_support_changes(rules, game, &mut changes);
         let dirty = sites.apply_changes(rules, game, &mut changes);
+        changes.refresh_sharing = !reuse_sharing || changes.city_sites_changed;
         let refresh_all_cliffs = sites.scoped_cliff_changes(&game.board, &mut changes.cliff_edges);
         refresh(
             rules,
@@ -615,11 +660,14 @@ pub(crate) fn publish_incremental(
         );
     } else {
         sites.reconcile_for_publication(game);
+        sites.sharing = None;
         let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
         let mut changes = WorldChanges {
             units: game.units.ids().collect(),
             cities: game.cities.ids().collect(),
             districts: game.districts.ids().collect(),
+            refresh_sharing: true,
+            city_sites_changed: true,
             ..Default::default()
         };
         sites.record_support_changes(rules, game, &mut changes);
@@ -690,10 +738,9 @@ impl SightInterests {
     }
 }
 
-struct PlayerSight {
+struct PlayerSight<'a> {
     actor: PlayerId,
-    detector_partners: Vec<PlayerId>,
-    military_partners: Vec<PlayerId>,
+    sharing: &'a ObserverSharing,
     recalculate: bool,
     contributors: Option<Vec<(Contributor, Shared<BTreeSet<PlotId>>)>>,
 }
@@ -711,12 +758,9 @@ struct UnitSightAddition {
     plot: PlotId,
 }
 
-impl PlayerSight {
+impl PlayerSight<'_> {
     fn partners(&self) -> impl Iterator<Item = PlayerId> + Clone + '_ {
-        self.detector_partners
-            .iter()
-            .chain(&self.military_partners)
-            .copied()
+        self.sharing.partners()
     }
 }
 
@@ -876,6 +920,7 @@ fn refresh(
     let plot_count = game.board.plots.len();
     let mut short_sight = game.bookkeeping.short_sight.take();
     let mut cached_bases = sites.bases.take();
+    let cached_sharing = sites.sharing.take();
     let ground = sites.ground_sight();
     if let Some(ground) = ground.filter(|_| stock_sight::applies(game, 2)) {
         let changed = changed_entities.filter(|_| sites.tracks_plot_changes);
@@ -918,84 +963,61 @@ fn refresh(
     }
     let mut coverage = std::mem::take(&mut game.bookkeeping.sight_coverage);
     coverage.retain(|actor| game.players.contains(actor));
-    let mut military_partners = BTreeMap::<_, Vec<_>>::new();
-    for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
-        military_partners.entry(a).or_default().push(b);
-        military_partners.entry(b).or_default().push(a);
-    }
-    // Include a dirty city-state even when its last city was removed.
-    let mut suzerains: BTreeMap<_, _> = changed_owners
-        .into_iter()
-        .flatten()
-        .map(|&owner| (owner, suzerain_for_sight(game, owner)))
+    // Freeze sharing alongside the base footprints. First-contact effects can
+    // alter it for the next publication, after all current observers finish.
+    let sharing_update = (cached_sharing.as_ref().is_none_or(|sharing| {
+        sharing.turn != game.turn || sharing.observers.len() != game.players.len()
+    }) || world_changes.is_some_and(|changes| changes.refresh_sharing))
+    .then(|| {
+        Sharing::new(
+            game,
+            cached_sharing.as_ref(),
+            world_changes.is_some_and(|changes| changes.city_sites_changed),
+        )
+    });
+    let sharing = sharing_update.as_ref().or(cached_sharing.as_ref()).unwrap();
+    let mut sharing_valid = true;
+    let moved_owners: BTreeSet<_> = moved_units
+        .iter()
+        .filter_map(|&unit| game.units.get(unit).map(|unit| unit.owner))
         .collect();
-    let affected_suzerains: BTreeSet<_> = suzerains.values().flatten().copied().collect();
-    let mut suzerain_sources = BTreeMap::<_, Vec<_>>::new();
-    for (city_id, city) in game.cities.iter() {
-        if let Some(actor) = *suzerains
-            .entry(city.owner)
-            .or_insert_with(|| suzerain_for_sight(game, city.owner))
-        {
-            suzerain_sources
-                .entry(actor)
-                .or_default()
-                .push((city_id, city.plot));
-        }
-    }
-
     let observers: Vec<_> = game
         .players
-        .ids()
-        .map(|actor| {
-            let detector_partners = detector_partners(game, actor);
-            let military_partners = military_partners.remove(&actor).unwrap_or_default();
-            let recalculate = changed_owners.is_none_or(|owners| {
+        .iter()
+        .map(|(actor, player)| {
+            let observer = &sharing.observers[&actor];
+            let movement = moved_owners.contains(&actor)
+                || passage.is_some_and(|passage| passage.actor == actor);
+            let owner_changed = changed_owners.is_some_and(|owners| {
                 owners.contains(&actor)
-                    || detector_partners
+                    || observer.partners().any(|partner| owners.contains(&partner))
+                    || owners
                         .iter()
-                        .chain(&military_partners)
-                        .any(|partner| owners.contains(partner))
-                    || affected_suzerains.contains(&actor)
+                        .any(|owner| sharing.suzerains.get(owner) == Some(&actor))
             });
             let mut sight = PlayerSight {
                 actor,
-                detector_partners,
-                military_partners,
-                recalculate,
+                sharing: observer,
+                recalculate: changed_owners.is_none() || owner_changed,
                 contributors: None,
             };
-            if let Some(bases) = cached_bases
-                .as_ref()
-                .filter(|_| recalculate && world_changes.is_some())
-            {
-                let mut contributors: Vec<_> = std::iter::once(actor)
-                    .chain(
-                        sight
-                            .partners()
-                            .filter(|&partner| game.players.contains(partner)),
-                    )
-                    .map(|owner| (Contributor::Player(owner), bases.plots(owner)))
-                    .chain(
-                        suzerain_sources
-                            .get(&actor)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|&(city, _)| {
-                                Some((Contributor::SuzerainCity(city), bases.city_center(city)?))
-                            }),
-                    )
-                    .collect();
-                contributors.sort_unstable_by_key(|(source, _)| *source);
-                contributors.dedup_by_key(|(source, _)| *source);
-                sight.recalculate = !coverage.matches(
-                    actor,
-                    &game.players.get(actor).unwrap().visible,
-                    &contributors,
-                ) || passage.is_some_and(|passage| passage.actor == actor)
-                    || moved_units
-                        .iter()
-                        .any(|&unit| game.units.get(unit).is_some_and(|unit| unit.owner == actor));
-                sight.contributors = Some(contributors);
+            if let Some(bases) = cached_bases.as_ref().filter(|_| world_changes.is_some()) {
+                sight.recalculate = movement;
+                let sharing_changed = sharing_update.is_some()
+                    && cached_sharing
+                        .as_ref()
+                        .and_then(|old| old.observers.get(&actor))
+                        != Some(observer);
+                if movement
+                    || owner_changed
+                    || observer.source_changed(actor, bases)
+                    || !coverage.uses_visible(actor, &player.visible)
+                    || sharing_changed
+                {
+                    let contributors = observer.contributors(game, bases, actor);
+                    sight.recalculate |= !coverage.matches(actor, &player.visible, &contributors);
+                    sight.contributors = sight.recalculate.then_some(contributors);
+                }
             }
             sight
         })
@@ -1141,7 +1163,10 @@ fn refresh(
             if world_changes.is_some() && !tracks_passage && assault_reveals.is_none() {
                 return None;
             }
-            let centers = suzerain_sources.get(&sight.actor)?;
+            let centers = &sight.sharing.suzerain_cities;
+            if centers.is_empty() {
+                return None;
+            }
             let mut shared = SightPlots::new(plot_count);
             for &(_, center) in centers {
                 reveal_exploration(
@@ -1219,10 +1244,12 @@ fn refresh(
     let mut scoped_plot_knowledge =
         changed_entities.is_some() && !refresh_all_cliffs && sites.tracks_plot_changes;
     let mut contact_plots = BTreeSet::new();
+    let mut roster_changes =
+        world_changes.map_or_else(BTreeMap::new, |changes| changes.new_owners.clone());
     for mut sight in observers {
         let id = sight.actor;
         let detects_in_passage =
-            passage.is_some_and(|p| id == p.actor || sight.detector_partners.contains(&p.actor));
+            passage.is_some_and(|p| id == p.actor || sight.sharing.detectors.contains(&p.actor));
         let contributors = sight.contributors.take();
         let partners = sight.partners();
         let passage_for_player =
@@ -1335,15 +1362,17 @@ fn refresh(
         // A moved detector can change targetability on plots where sight itself
         // remains unchanged. Other observers only need new or changed locations.
         let changed_detector_sharing = world_changes.is_some()
+            && sharing_update.is_some()
             && sites
                 .detector_partners
-                .insert(id, sight.detector_partners.clone())
-                .is_some_and(|before| before != sight.detector_partners);
+                .insert(id, sight.sharing.detectors.clone())
+                .is_some_and(|before| before != sight.sharing.detectors);
         let moved_detector = world_changes.is_none()
             && changed_owners.is_some_and(|owners| {
                 owners.contains(&id)
                     || sight
-                        .detector_partners
+                        .sharing
+                        .detectors
                         .iter()
                         .any(|partner| owners.contains(partner))
             });
@@ -1372,7 +1401,7 @@ fn refresh(
                     && let Some(bases) = cached_bases.as_ref()
                 {
                     let detectors =
-                        std::iter::once(id).chain(sight.detector_partners.iter().copied());
+                        std::iter::once(id).chain(sight.sharing.detectors.iter().copied());
                     dirty.extend(
                         detectors
                             .flat_map(|owner| bases.detector_changes(owner))
@@ -1401,11 +1430,8 @@ fn refresh(
         let mut memory_marks = None;
         let new_contacts = if sight.recalculate
             || dirty_visible.is_none_or(|dirty| !dirty.is_empty())
-            || world_changes.is_some_and(|changes| {
-                !changes.units.is_empty()
-                    || !changes.cities.is_empty()
-                    || !changes.districts.is_empty()
-            }) {
+            || roster_changes.contains_key(&id)
+        {
             let assessment = observed_marks.observe(assessed);
             // Full publication samples entity sightings and plot memory over the
             // same sight, including any passage glimpses.
@@ -1419,9 +1445,9 @@ fn refresh(
                 sight_changed: sight.recalculate,
                 lost: plot_changes.map(|changes| &changes.lost),
                 reconcile_roster: changed_entities.is_none(),
-                changed_entities: world_changes,
+                roster_changes: roster_changes.get(&id),
                 passage: passage_for_player,
-                detector_partners: &sight.detector_partners,
+                detector_partners: &sight.sharing.detectors,
                 detects_in_passage,
                 carrier_ranges: &carrier_ranges,
             }
@@ -1604,10 +1630,12 @@ fn refresh(
         }
         // A first encounter can change suzerainty and its associated holdings.
         if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
+            sharing_valid = false;
             if world_changes.is_some() {
                 if let Some(mut changes) = WorldChanges::take(game) {
                     let dirty = sites.apply_changes(rules, game, &mut changes);
                     contact_plots.extend(&dirty);
+                    merge_ownership(&mut roster_changes, changes.new_owners.clone());
                     changes.plots.extend(dirty);
                     sites.pending.merge(changes);
                 }
@@ -1634,6 +1662,9 @@ fn refresh(
     game.bookkeeping.short_sight = short_sight;
     game.bookkeeping.sight_coverage = coverage;
     sites.bases = cached_bases;
+    if world_changes.is_some() && sharing_valid {
+        sites.sharing = sharing_update.or(cached_sharing);
+    }
     let surveyed_continents = (sites.tracks_plot_changes
         && game.systems.geography.continent_names.len() > 1)
         .then(|| {
@@ -2739,16 +2770,16 @@ mod tests {
             player.met.extend(&players);
         }
 
-        let check = |game: &mut Game| {
+        let check = |game: &mut Game, reuse_sharing| {
             let mut oracle = game.clone();
             refresh_visibility(&rules, &mut oracle);
-            publish_incremental(&rules, game, None, None, &[], None);
+            publish_incremental_with_sharing(&rules, game, None, None, &[], None, reuse_sharing);
             assert_eq!(
                 serde_json::to_value(game).unwrap(),
                 serde_json::to_value(oracle).unwrap()
             );
         };
-        check(&mut game);
+        check(&mut game, false);
         game.units.relocate(unit, PlotId(31)).unwrap();
         game.board.get_mut(PlotId(32)).unwrap().feature = Some(Feature::Woods);
         game.cities
@@ -2756,7 +2787,7 @@ mod tests {
             .unwrap()
             .territory
             .insert(PlotId(70));
-        check(&mut game);
+        check(&mut game, true);
 
         game.systems.diplomacy.alliances.insert(
             1,
@@ -2774,7 +2805,7 @@ mod tests {
             .unwrap()
             .envoys
             .insert(city_state, 3);
-        check(&mut game);
+        check(&mut game, false);
         assert!(game.players.get(actor).unwrap().visible.contains(&center));
         assert!(
             game.players
@@ -2791,6 +2822,23 @@ mod tests {
                 .contains(&PlotId(70))
         );
 
+        game.units.relocate(unit, PlotId(24)).unwrap();
+        check(&mut game, true);
+        assert!(
+            game.players
+                .get(ally)
+                .unwrap()
+                .visible
+                .contains(&PlotId(24))
+        );
+
+        game.diplomacy.relation_mut(actor, city_state).at_war = true;
+        check(&mut game, false);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&center));
+        game.diplomacy.relation_mut(actor, city_state).at_war = false;
+        check(&mut game, false);
+        assert!(game.players.get(actor).unwrap().visible.contains(&center));
+
         game.players
             .get_mut(ally)
             .unwrap()
@@ -2803,16 +2851,72 @@ mod tests {
             .unwrap()
             .units
             .retain(|&id| id != unit);
-        check(&mut game);
+        check(&mut game, false);
         assert!(game.players.get(actor).unwrap().visible.is_empty());
         assert!(game.players.get(ally).unwrap().visible.contains(&center));
 
         let mut restored: Game =
             serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
-        check(&mut restored);
+        check(&mut restored, false);
         assert_eq!(
             serde_json::to_value(restored).unwrap(),
             serde_json::to_value(game).unwrap()
+        );
+    }
+
+    #[test]
+    fn ownership_change_clears_only_the_recipients_stale_foreign_record() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (recipient, source, other) = (PlayerId(0), PlayerId(1), PlayerId(2));
+        let recipient_unit = add_sight_unit(&mut game, recipient, PlotId(5), UnitKind::Warrior);
+        let other_unit = add_sight_unit(&mut game, other, PlotId(7), UnitKind::Warrior);
+        let transferred = add_sight_unit(&mut game, source, PlotId(6), UnitKind::Warrior);
+        add_sight_unit(&mut game, source, PlotId(17), UnitKind::Warrior);
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        let last_seen = |game: &Game, actor| {
+            game.systems
+                .entity_knowledge
+                .for_player(actor)
+                .unwrap()
+                .units
+                .last_seen(transferred)
+                .map(|unit| unit.plot)
+        };
+        assert_eq!(last_seen(&game, recipient), Some(PlotId(6)));
+        assert_eq!(last_seen(&game, other), Some(PlotId(6)));
+
+        game.units.relocate(recipient_unit, PlotId(1)).unwrap();
+        game.units.relocate(other_unit, PlotId(10)).unwrap();
+        publish_incremental_with_sharing(
+            &rules,
+            &mut game,
+            None,
+            None,
+            &[recipient_unit, other_unit],
+            None,
+            true,
+        );
+        assert_eq!(last_seen(&game, recipient), Some(PlotId(6)));
+        assert_eq!(last_seen(&game, other), Some(PlotId(6)));
+
+        game.units.relocate(transferred, PlotId(17)).unwrap();
+        crate::lifecycle::transfer_unit(
+            &rules,
+            &mut game,
+            transferred,
+            recipient,
+            crate::lifecycle::UnitTransfer::Preserve,
+        )
+        .unwrap();
+        let mut oracle = game.clone();
+        refresh_visibility(&rules, &mut oracle);
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        assert_eq!(last_seen(&game, recipient), None);
+        assert_eq!(last_seen(&game, other), Some(PlotId(6)));
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&oracle).unwrap()
         );
     }
 
