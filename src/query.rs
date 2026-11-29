@@ -3368,7 +3368,7 @@ fn district_adjacency_with_modifiers<'a>(
                 city.and_then(|id| game.cities.get(id)),
                 ModifierScope::DistrictAdjacency,
                 policies,
-                |modifier| adjacency.add_legacy(modifier),
+                |modifier| adjacency.add_legacy(rules, modifier),
             );
             adjacency
         });
@@ -3378,8 +3378,7 @@ fn district_adjacency_with_modifiers<'a>(
                 || &*standalone,
                 |prepared| prepared.adjacency(rules, game, policies),
             );
-        let facts =
-            DistrictAdjacencyFacts::new(rules, game, owner, city, plot, tile.terrain, family);
+        let facts = DistrictAdjacencyFacts::new(rules, game, owner, city, plot, tile.terrain, kind);
         adjacency = adjacency.scale_percent(100_i32.saturating_add(applicable.percent(&facts)));
         adjacency += crate::ordinary_content::adjacency_conversion_with_sources(
             rules, game, owner, family, adjacency, policies,
@@ -3591,7 +3590,7 @@ impl<'a> CityYieldModifiers<'a> {
             let mut adjacency =
                 DistrictAdjacencyModifiers::from_policies(rules, game, self.owner, policies);
             for modifier in &self.modifiers {
-                adjacency.add_legacy(modifier);
+                adjacency.add_legacy(rules, modifier);
             }
             adjacency
         })

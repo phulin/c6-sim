@@ -580,7 +580,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         }
     );
 
-    // All three sources must contribute before scaling the 301 hundredths of Faith.
+    // All three sources share the Holy Site family and contribute before scaling.
     rules
         .policies
         .get_mut(PolicyKind::Scripture)
@@ -594,7 +594,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         .unwrap()
         .modifiers
         .push(legacy_adjacency(
-            DistrictKind::HolySite,
+            DistrictKind::Lavra,
             Condition::HasCivic(CivicId::Theology),
             33,
         ));
@@ -625,6 +625,13 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         starting
     );
     let generic_only = starting.scale_percent(167);
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .modifiers
+        .last_mut()
+        .unwrap()
+        .condition = Condition::District(DistrictKind::Lavra);
     game.players.get_mut(OWNER).unwrap().policies.clear();
     assert_eq!(
         query::district_adjacency(&rules, &game, plot, DistrictKind::Lavra),

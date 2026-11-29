@@ -11,7 +11,7 @@ use crate::{
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
-use std::{cell::OnceCell, collections::BTreeMap};
+use std::cell::OnceCell;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DistrictAdjacencyRecipient {
@@ -78,11 +78,33 @@ impl DistrictAdjacencyYieldModifier {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DistrictFamily(DistrictKind);
+
+impl DistrictFamily {
+    fn of(rules: &Ruleset, kind: DistrictKind) -> Self {
+        Self(rules.district_base(kind))
+    }
+
+    fn index(self) -> usize {
+        self.0.index()
+    }
+}
+
 /// Percentage rules from the sources in one immutable city yield read.
-#[derive(Default)]
 pub(crate) struct DistrictAdjacencyModifiers<'a> {
     all: Vec<AdjacencyAdjustment<'a>>,
-    by_family: BTreeMap<DistrictKind, Vec<AdjacencyAdjustment<'a>>>,
+    // The ruleset defines which district kinds supply the family indices.
+    by_family: [Vec<AdjacencyAdjustment<'a>>; DistrictKind::ALL.len()],
+}
+
+impl Default for DistrictAdjacencyModifiers<'_> {
+    fn default() -> Self {
+        Self {
+            all: Vec::new(),
+            by_family: [const { Vec::new() }; DistrictKind::ALL.len()],
+        }
+    }
 }
 
 enum AdjacencyConditions<'a> {
@@ -115,11 +137,11 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
                     .conditions
                     .iter()
                     .find_map(|condition| match condition {
-                        DistrictCondition::Family(family) => Some(rules.district_base(*family)),
+                        DistrictCondition::Family(kind) => Some(DistrictFamily::of(rules, *kind)),
                         _ => None,
                     });
                 let bucket = match family {
-                    Some(family) => result.by_family.entry(family).or_default(),
+                    Some(family) => &mut result.by_family[family.index()],
                     None => &mut result.all,
                 };
                 bucket.push(AdjacencyAdjustment {
@@ -131,23 +153,20 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
         result
     }
 
-    pub(crate) fn add_legacy(&mut self, modifier: &'a Modifier) {
+    pub(crate) fn add_legacy(&mut self, rules: &Ruleset, modifier: &'a Modifier) {
         let Effect::DistrictAdjacencyPercent { district, percent } = modifier.effect else {
             return;
         };
-        self.by_family
-            .entry(district)
-            .or_default()
-            .push(AdjacencyAdjustment {
-                conditions: AdjacencyConditions::Legacy(&modifier.condition),
-                percent,
-            });
+        self.by_family[DistrictFamily::of(rules, district).index()].push(AdjacencyAdjustment {
+            conditions: AdjacencyConditions::Legacy(&modifier.condition),
+            percent,
+        });
     }
 
     pub(crate) fn percent(&self, facts: &DistrictAdjacencyFacts<'_>) -> i32 {
         self.all
             .iter()
-            .chain(self.by_family.get(&facts.family).into_iter().flatten())
+            .chain(&self.by_family[facts.family.index()])
             .filter_map(|adjustment| {
                 facts
                     .matches_adjustment(&adjustment.conditions)
@@ -165,7 +184,7 @@ pub(crate) struct DistrictAdjacencyFacts<'a> {
     city: Option<CityId>,
     plot: PlotId,
     terrain: Terrain,
-    family: DistrictKind,
+    family: DistrictFamily,
     at_war: OnceCell<bool>,
     appeal: OnceCell<i16>,
     suzerainties: LiveSuzerainties<'a>,
@@ -181,7 +200,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
         city: Option<CityId>,
         plot: PlotId,
         terrain: Terrain,
-        family: DistrictKind,
+        kind: DistrictKind,
     ) -> Self {
         Self {
             rules,
@@ -190,7 +209,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
             city,
             plot,
             terrain,
-            family,
+            family: DistrictFamily::of(rules, kind),
             at_war: OnceCell::new(),
             appeal: OnceCell::new(),
             suzerainties: LiveSuzerainties::new(game, owner),
@@ -203,6 +222,9 @@ impl<'a> DistrictAdjacencyFacts<'a> {
         match conditions {
             AdjacencyConditions::Typed(conditions) => {
                 conditions.iter().all(|condition| self.matches(*condition))
+            }
+            AdjacencyConditions::Legacy(Condition::District(kind)) => {
+                self.family == DistrictFamily::of(self.rules, *kind)
             }
             AdjacencyConditions::Legacy(condition) => {
                 condition.matches(self.legacy_context.get_or_init(|| self.legacy_context()))
@@ -223,14 +245,13 @@ impl<'a> DistrictAdjacencyFacts<'a> {
                 ..Context::default()
             }
         };
-        context.district = Some(self.family);
         context.terrain = Some(self.terrain);
         context
     }
 
     fn matches(&self, condition: DistrictCondition) -> bool {
         match condition {
-            DistrictCondition::Family(kind) => self.family == self.rules.district_base(kind),
+            DistrictCondition::Family(kind) => self.family == DistrictFamily::of(self.rules, kind),
             DistrictCondition::City(CityCondition::Owner(condition)) => {
                 self.owner_matches(condition)
             }
