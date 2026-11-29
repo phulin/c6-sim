@@ -65,6 +65,13 @@ impl<I: StockKind> ResearchMembership<I> {
             kind: PhantomData,
         })
     }
+
+    pub fn difference(&self, other: &Self) -> ResearchMembershipIter<I> {
+        ResearchMembershipIter(Self {
+            bits: self.bits & !other.bits,
+            kind: PhantomData,
+        })
+    }
 }
 
 impl<I> Default for ResearchMembership<I> {
@@ -380,6 +387,11 @@ mod tests {
             technologies
                 .union(&other)
                 .eq(reference.union(&other_reference))
+        );
+        assert!(
+            technologies
+                .difference(&other)
+                .eq(reference.difference(&other_reference))
         );
         assert!(technologies.clone().into_iter().eq(reference));
         technologies.clear();
