@@ -3556,6 +3556,7 @@ enum ModifierScope {
     All,
     City(Option<CityId>),
     CityAmenities(Option<CityId>),
+    CityDistrictProduction(DistrictKind),
 }
 
 pub(crate) fn modifiers<'a>(
@@ -3575,34 +3576,65 @@ fn collect_modifiers<'a>(
     scope: ModifierScope,
     policies: Option<&ActivePolicySources<'a>>,
 ) -> Vec<&'a Modifier> {
+    let mut result = Vec::new();
+    visit_modifiers(rules, game, owner, city, scope, policies, |modifier| {
+        result.push(modifier);
+    });
+    result
+}
+
+fn visit_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+    city: Option<&'a City>,
+    scope: ModifierScope,
+    policies: Option<&ActivePolicySources<'a>>,
+    mut visit: impl FnMut(&'a Modifier),
+) {
     let Some(player) = game.players.get(owner) else {
-        return Vec::new();
+        return;
     };
     let city_only = !matches!(scope, ModifierScope::All);
     let local = match scope {
-        ModifierScope::All => None,
+        ModifierScope::All | ModifierScope::CityDistrictProduction(_) => None,
         ModifierScope::City(city) | ModifierScope::CityAmenities(city) => city,
     };
     let selects = |modifier: &&Modifier| {
         (!city_only || modifier.target == Target::City)
-            && (!matches!(scope, ModifierScope::CityAmenities(_))
-                || matches!(modifier.effect, Effect::Amenities(_)))
+            && match scope {
+                ModifierScope::CityAmenities(_) => matches!(modifier.effect, Effect::Amenities(_)),
+                ModifierScope::CityDistrictProduction(district) => {
+                    matches!(modifier.effect, Effect::ProductionPercent(_))
+                        && matches!(
+                            modifier.condition,
+                            crate::modifier::Condition::District(kind) if kind == district
+                        )
+                }
+                _ => true,
+            }
     };
-    let mut result: Vec<_> = player.modifiers.iter().filter(selects).collect();
-    result.extend(civilization::modifiers(rules, player).filter(selects));
+    player.modifiers.iter().filter(selects).for_each(&mut visit);
+    civilization::modifiers(rules, player)
+        .filter(selects)
+        .for_each(&mut visit);
     if let Some(profile) = city_state_production::profile(rules, player)
         && selects(&&profile.city)
     {
-        result.push(&profile.city);
+        visit(&profile.city);
     }
     if let Some(government) = player
         .active_government()
         .and_then(|key| rules.governments.get(key))
     {
-        result.extend(government.modifiers.iter().filter(selects));
+        government
+            .modifiers
+            .iter()
+            .filter(selects)
+            .for_each(&mut visit);
     }
     for (_, policy) in ActivePolicySources::definitions(rules, game, owner, policies) {
-        result.extend(policy.modifiers.iter().filter(selects));
+        policy.modifiers.iter().filter(selects).for_each(&mut visit);
     }
     // Empire effects apply once per source; local effects stay with their owning city.
     let relevant = |source: &City, m: &&Modifier| {
@@ -3611,11 +3643,19 @@ fn collect_modifiers<'a>(
                 || city.is_some_and(|requested| requested.plot == source.plot))
     };
     let mut add_city = |id, source: &'a City| {
-        result.extend(source.modifiers.iter().filter(|m| relevant(source, m)));
+        source
+            .modifiers
+            .iter()
+            .filter(|m| relevant(source, m))
+            .for_each(&mut visit);
         for (_, _, _, building) in
             crate::ordinary_content::intact_building_definitions(rules, game, id)
         {
-            result.extend(building.modifiers.iter().filter(|m| relevant(source, m)));
+            building
+                .modifiers
+                .iter()
+                .filter(|m| relevant(source, m))
+                .for_each(&mut visit);
         }
     };
     if let Some(id) = local {
@@ -3623,10 +3663,11 @@ fn collect_modifiers<'a>(
             add_city(id, source);
         }
     } else {
-        for (id, source) in game.cities.iter().filter(|(_, c)| c.owner == owner) {
-            if !city_only || city.is_some_and(|requested| requested.plot == source.plot) {
-                add_city(id, source);
-            }
+        for (id, source) in game.cities.iter().filter(|(_, c)| {
+            c.owner == owner
+                && (!city_only || city.is_some_and(|requested| requested.plot == c.plot))
+        }) {
+            add_city(id, source);
         }
     }
     for (kind, id) in game.world.operational_wonders() {
@@ -3634,18 +3675,21 @@ fn collect_modifiers<'a>(
             && let Some(source) = game.cities.get(*id).filter(|c| c.owner == owner)
             && let Some(w) = rules.wonders.get(*kind)
         {
-            result.extend(w.modifiers.iter().filter(|m| relevant(source, m)));
+            w.modifiers
+                .iter()
+                .filter(|m| relevant(source, m))
+                .for_each(&mut visit);
         }
     }
     if let Some(religion) = player.religion.and_then(|id| game.world.religions.get(id)) {
         for belief in religion.beliefs.iter() {
             if let Some(b) = rules.beliefs.get(belief) {
-                result.extend(b.modifiers.iter().filter(selects));
+                b.modifiers.iter().filter(selects).for_each(&mut visit);
             }
         }
     }
-    result
 }
+
 /// Return the first eligible plot for a grant or a specialized acquisition.
 /// Ordinary city training and purchases use the recruitment deployment order.
 pub fn deployment_plot(
@@ -3828,8 +3872,7 @@ pub(crate) fn stock_production_work_rate(
     };
     let delta = |p: i32| percent_q8(i64::from(p));
     let factor = |p: i32| government_factor_q8(i64::from(p));
-    let category =
-        256 + terms.sources.into_iter().map(delta).sum::<i64>() + terms.extra_category_q8;
+    let category = 256 + terms.sources.q8 + terms.extra_category_q8;
     let factor = match terms.category {
         ProductionCategory::Building => mul_q8(
             mul_q8(factor(terms.city_river), category),
@@ -3870,7 +3913,7 @@ enum ProductionCategory {
 
 struct ItemProductionTerms {
     category: ProductionCategory,
-    sources: Vec<i32>,
+    sources: ProductionSourceSums,
     government: i32,
     site_river: i32,
     city_river: i32,
@@ -3879,6 +3922,20 @@ struct ItemProductionTerms {
     building_district: i32,
     created_building: i32,
     extra_category_q8: i64,
+}
+
+#[derive(Default)]
+struct ProductionSourceSums {
+    percent: i64,
+    q8: i64,
+}
+
+impl ProductionSourceSums {
+    fn add(&mut self, amount: i32) {
+        let amount = i64::from(amount);
+        self.percent += amount;
+        self.q8 += crate::production::percent_q8(amount);
+    }
 }
 
 pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
@@ -3904,9 +3961,9 @@ pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> 
             terms.building_district,
         ]
         .into_iter()
-        .chain(terms.sources)
         .map(i64::from)
         .sum::<i64>()
+            + terms.sources.percent
     })
 }
 
@@ -3940,11 +3997,6 @@ fn item_production_terms(
         Production::District { plot, .. } | Production::Wonder { plot, .. } => Some(*plot),
         _ => None,
     };
-    let mut context = city_context(game, c);
-    if let Production::District { kind, .. } = p {
-        context.district = Some(rules.district_base(*kind));
-    }
-
     let site_river = crate::civilization::traits::production_on_river_percent(
         rules,
         game,
@@ -3982,7 +4034,8 @@ fn item_production_terms(
     } else {
         0
     };
-    let mut sources = vec![
+    let mut sources = ProductionSourceSums::default();
+    for percent in [
         trait_percent,
         crate::congress::production_percent(rules, game, p) - building_district,
         match p {
@@ -4008,10 +4061,12 @@ fn item_production_terms(
         },
         crate::environment::production_percent(rules, game, c.owner, p),
         citystate_percent - city_wonder,
-    ];
-    sources.extend(crate::ordinary_content::policy_production_percents(
-        rules, game, city, p,
-    ));
+    ] {
+        sources.add(percent);
+    }
+    for percent in crate::ordinary_content::policy_production_percents(rules, game, city, p) {
+        sources.add(percent);
+    }
     if let Some(profile) = city_state_production::profile(rules, player) {
         let category = game
             .systems
@@ -4031,11 +4086,10 @@ fn item_production_terms(
                 }),
             _ => None,
         };
-        sources.extend(profile.item_percents(
-            rules,
-            category,
-            district_repair.as_ref().unwrap_or(p),
-        ));
+        for percent in profile.item_percents(rules, category, district_repair.as_ref().unwrap_or(p))
+        {
+            sources.add(percent);
+        }
     }
     let wonder_percent =
         crate::ordinary_content::wonder_infrastructure_production_percent(rules, game, city, p);
@@ -4051,14 +4105,21 @@ fn item_production_terms(
                 _ => 0,
             }
     };
-    for m in modifiers(rules, game, c.owner, Some(c)) {
-        if m.target == Target::City
-            && matches!(m.condition, crate::modifier::Condition::District(_))
-            && m.condition.matches(&context)
-            && let Effect::ProductionPercent(v) = m.effect
-        {
-            sources.push(v);
-        }
+    if let Production::District { kind, .. } = p {
+        // City-targeted sources follow the recipient plot even for duplicate or detached cities.
+        visit_modifiers(
+            rules,
+            game,
+            c.owner,
+            Some(c),
+            ModifierScope::CityDistrictProduction(rules.district_base(*kind)),
+            None,
+            |modifier| {
+                if let Effect::ProductionPercent(percent) = modifier.effect {
+                    sources.add(percent);
+                }
+            },
+        );
     }
     let mut created_building = 0;
     let category = match p {
@@ -4079,7 +4140,7 @@ fn item_production_terms(
                 let repeats = completions.min(i32::MAX as u64 / 5) as i64;
                 extra_category_q8 += repeats * crate::production::percent_q8(5);
             } else {
-                sources.push(completions.saturating_mul(5).min(i32::MAX as u64) as i32);
+                sources.add(completions.saturating_mul(5).min(i32::MAX as u64) as i32);
             }
             ProductionCategory::Project
         }
@@ -6593,6 +6654,100 @@ mod tests {
             game.cities.get(same_plot).unwrap(),
             &[2, 8],
         );
+    }
+
+    #[test]
+    fn district_production_quantizes_selected_sources_before_the_government_factor() {
+        use crate::modifier::Condition;
+        use crate::production::{government_factor_q8, mul_q8, percent_q8};
+
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(5, 3, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        let owner = game.active_player;
+        let other_owner = game.players.ids().find(|&id| id != owner).unwrap();
+        let center = PlotId(5);
+        let order = Production::District {
+            kind: DistrictKind::Seowon,
+            plot: PlotId(6),
+            layout: Default::default(),
+        };
+        let city = game.cities.insert(City {
+            owner,
+            plot: center,
+            production: Some(order),
+            ..City::default()
+        });
+        let player = game.players.get_mut(owner).unwrap();
+        player.government = Some(GovernmentKind::Chiefdom);
+        player.policies.clear();
+        let government = rules.governments.get_mut(GovernmentKind::Chiefdom).unwrap();
+        government.abilities.district_production_percent = 13;
+        let stage = government_factor_q8(13);
+        assert_eq!(production_percent(&rules, &game, city), 13);
+        assert_eq!(stock_production_work_rate(&rules, &game, city).0, stage);
+
+        let modifier = |amount| Modifier {
+            target: Target::City,
+            condition: Condition::District(DistrictKind::Campus),
+            effect: Effect::ProductionPercent(amount),
+        };
+        game.players.get_mut(owner).unwrap().modifiers.extend([
+            modifier(1),
+            Modifier {
+                target: Target::Player,
+                ..modifier(50)
+            },
+            Modifier {
+                condition: Condition::District(DistrictKind::Seowon),
+                ..modifier(50)
+            },
+            Modifier {
+                condition: Condition::Always,
+                ..modifier(50)
+            },
+        ]);
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .modifiers
+            .push(modifier(1));
+        for (source_owner, plot, amount) in [
+            (owner, center, -2),
+            (owner, PlotId(9), 50),
+            (other_owner, center, 50),
+        ] {
+            game.cities.insert(City {
+                owner: source_owner,
+                plot,
+                modifiers: vec![modifier(amount)],
+                ..City::default()
+            });
+        }
+        rules
+            .governments
+            .get_mut(GovernmentKind::Chiefdom)
+            .unwrap()
+            .modifiers
+            .push(modifier(1));
+        let check = |game: &Game| {
+            assert_eq!(production_percent(&rules, game, city), 14);
+            let sources = 3 * percent_q8(1) + percent_q8(-2);
+            assert_eq!(
+                stock_production_work_rate(&rules, game, city).0,
+                mul_q8(256 + sources, stage)
+            );
+        };
+        check(&game);
+        game.board.get_mut(center).unwrap().city = Some(city);
+        game.board.get_mut(center).unwrap().owner = Some(owner);
+        check(&game);
+
+        game.cities.get_mut(city).unwrap().production =
+            Some(Production::Building(BuildingKind::Monument));
+        assert_eq!(production_percent(&rules, &game, city), 0);
+        assert_eq!(stock_production_work_rate(&rules, &game, city).0, 256);
     }
 
     #[test]
