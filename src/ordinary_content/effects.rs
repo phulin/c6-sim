@@ -10,8 +10,9 @@ use crate::{
         UnitAcquisitionSource, WonderChannel, city_modifiers, city_policy_effects,
         live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
         plot_policy_modifiers_with_sources, policy_tourism_percents,
-        recipient::ProductionOrderSelector, regional_building_amenities, spy_policy_adjustment,
-        wonder_modifiers_in_channel, wonder_plot_amenities,
+        recipient::{ProductionOrderSelector, UnitModifier},
+        regional_building_amenities, spy_policy_adjustment, wonder_modifiers_in_channel,
+        wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -466,11 +467,13 @@ pub fn wonder_plot(game: &Game, city: CityId, key: WonderKind) -> Option<PlotId>
         })
 }
 pub fn unit_maintenance_reduction(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    use crate::modifier::{Operation, Value};
-    active_policy_effects(rules, game, actor)
-        .flat_map(|effect| effect.unit_gold_maintenance_operations(None))
-        .filter_map(|operation| match operation {
-            Operation::Add(Value::UnitGoldMaintenanceReduction(amount)) => Some(amount),
+    active_unit_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match modifier {
+            UnitModifier::GoldMaintenanceReduction(adjustment)
+                if adjustment.conditions.is_empty() =>
+            {
+                Some(adjustment.value)
+            }
             _ => None,
         })
         .sum()
@@ -496,22 +499,55 @@ pub(crate) fn wonder_builder_charges(wonder: &WonderDef) -> Option<u32> {
 }
 
 pub fn trained_builder_charges(rules: &Ruleset, game: &Game, actor: PlayerId) -> u32 {
-    acquired_builder_charges(rules, game, actor, UnitAcquisitionSource::Production)
+    acquired_builder_charges(
+        rules,
+        game,
+        actor,
+        UnitKind::Builder,
+        UnitAcquisitionSource::Production,
+    )
 }
 
 pub(crate) fn acquired_builder_charges(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
+    kind: UnitKind,
     source: UnitAcquisitionSource,
 ) -> u32 {
-    active_policy_effects(rules, game, actor)
-        .map(|effect| match effect {
-            PolicyEffect::BuilderCharges(amount) if source.is_trained() => *amount,
-            PolicyEffect::BuilderAcquisitionModifier(rule) => rule
-                .acquired_builder_charges(source)
-                .fold(0, u32::saturating_add),
-            _ => 0,
+    acquired_unit_charges(rules, game, actor, kind, source, UnitChargeType::Build)
+}
+
+pub(crate) enum UnitChargeType {
+    Build,
+    Religious,
+}
+
+pub(crate) fn acquired_unit_charges(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    kind: UnitKind,
+    source: UnitAcquisitionSource,
+    charge_type: UnitChargeType,
+) -> u32 {
+    let Some(definition) = rules.units.get(kind) else {
+        return 0;
+    };
+    active_unit_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| {
+            let adjustment = match (&charge_type, modifier) {
+                (UnitChargeType::Build, UnitModifier::AcquiredBuildCharges(adjustment))
+                | (UnitChargeType::Religious, UnitModifier::AcquiredReligiousCharges(adjustment)) => {
+                    adjustment
+                }
+                _ => return None,
+            };
+            adjustment
+                .conditions
+                .iter()
+                .all(|condition| condition.matches(kind, definition, source))
+                .then_some(adjustment.value)
         })
         .fold(0, u32::saturating_add)
 }

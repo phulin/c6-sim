@@ -736,6 +736,22 @@ pub fn effective_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
 }
 /// Free apostles use the same pending promotion contract as purchased apostles.
 pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId) {
+    unit_acquired_at_city(
+        rules,
+        game,
+        unit,
+        city,
+        crate::modifier::UnitAcquisitionSource::Grant,
+    );
+}
+
+pub(crate) fn unit_acquired_at_city(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    city: CityId,
+    source: crate::modifier::UnitAcquisitionSource,
+) {
     let Some(u) = game.units.get(unit) else {
         return;
     };
@@ -757,15 +773,14 @@ pub fn unit_created(rules: &Ruleset, game: &mut Game, unit: UnitId, city: CityId
         .get(city)
         .and_then(majority)
         .or_else(|| effective_religion(game, actor));
-    let policy_charges: u32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let crate::ordinary_content::PolicyEffect::ReligiousCharges(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum();
+    let policy_charges = crate::ordinary_content::acquired_unit_charges(
+        rules,
+        game,
+        actor,
+        kind,
+        source,
+        crate::ordinary_content::UnitChargeType::Religious,
+    );
     let policy_charges = if matches!(
         kind,
         UnitKind::Apostle | UnitKind::Missionary | UnitKind::Inquisitor | UnitKind::Guru

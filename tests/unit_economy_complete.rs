@@ -1,5 +1,3 @@
-use c6_sim::model::UnitKind;
-use c6_sim::model::ResourceKind;
 use c6_sim::model::BuildingKind;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -8,6 +6,8 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::model::UnitKind;
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
@@ -20,8 +20,10 @@ use c6_sim::{
     engine::Currency,
     ids::{CityId, PlayerId},
     model::{PlayerKind, Production, VictoryConditions, VictoryKind},
-    modifier::{Operation, UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecipient, Value},
-    ordinary_content::PolicyEffect,
+    modifier::{
+        UpgradeCostChannel,
+        recipient::{Modifier, UnitModifier},
+    },
     production,
     rules::Ruleset,
     setup::{GameSpeed, new_game_with_roster},
@@ -278,42 +280,30 @@ fn stock_field_upgrade_applies_raven_king_before_policy_cost_reduction() {
 fn upgrade_card_definitions_require_bounded_fee_discount_percentages() {
     let (sim, _, _) = fixture();
     let mut rules = (*sim.rules).clone();
-    let value = |percent| Value::UpgradeCostDiscount {
-        channel: UpgradeCostChannel::Gold,
-        percent,
-    };
-    let effect = |operation| {
-        PolicyEffect::UpgradeCostModifier(UpgradeCostModifier {
-            recipient: UpgradeCostRecipient::OwnedUnitUpgrade,
-            operation,
+    let discount = |percent| {
+        Modifier::Unit(UnitModifier::UpgradeCostDiscountPercent {
+            channel: UpgradeCostChannel::Gold,
+            percent,
         })
     };
-    let stock = effect(Operation::AddPercent(value(50)));
+    let stock = discount(50);
+    let card = rules.policies.get(PolicyKind::ProfessionalArmy).unwrap();
+    assert!(card.modifiers.contains(&stock));
     assert_eq!(
-        rules.policies[PolicyKind::ProfessionalArmy]
-            .effects
-            .as_slice(),
-        std::slice::from_ref(&stock),
-    );
-    assert_eq!(
-        serde_json::from_value::<PolicyEffect>(serde_json::to_value(&stock).unwrap()).unwrap(),
+        serde_json::from_value::<Modifier>(serde_json::to_value(&stock).unwrap()).unwrap(),
         stock
     );
 
-    for operation in [
-        Operation::Add(value(50)),
-        Operation::AddPercent(Value::Gold(50)),
-        Operation::AddPercent(value(-1)),
-        Operation::AddPercent(value(101)),
-    ] {
+    for percent in [-1, 101] {
         rules
             .policies
             .get_mut(PolicyKind::ProfessionalArmy)
             .unwrap()
-            .effects[0] = effect(operation);
-        assert_eq!(
-            c6_sim::validation::validate_game(&rules, &sim.game),
-            Err("invalid policy effect: professional_army".into()),
+            .modifiers = vec![discount(percent)];
+        let error = c6_sim::validation::validate_game(&rules, &sim.game).unwrap_err();
+        assert!(
+            error.contains("invalid or unsupported recipient modifier"),
+            "{error}"
         );
     }
 }

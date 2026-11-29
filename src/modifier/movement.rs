@@ -1,12 +1,12 @@
 //! Continuous and activation Movement adjustments from policies and wonders.
 use super::{
     Operation, RecipientCondition, RecipientKind, Rule, Value,
-    recipient::{ActivationMovementCondition, Modifier, UnitCondition, UnitModifier},
+    recipient::{ActivationMovementCondition, UnitCondition, UnitModifier},
 };
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, UnitKind},
-    ordinary_content::{ActivePolicySources, WonderEffect, owned_wonder_definitions},
+    ordinary_content::{WonderEffect, active_unit_policy_modifiers, owned_wonder_definitions},
     rules::{Domain, Ruleset, UnitDef},
     territory::{self, Territory},
 };
@@ -76,19 +76,6 @@ fn matches_policy_condition(
     }
 }
 
-fn policy_unit_modifiers<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    owner: PlayerId,
-) -> impl Iterator<Item = &'a UnitModifier> {
-    ActivePolicySources::definitions(rules, game, owner, None)
-        .flat_map(|(_, policy)| &policy.modifiers)
-        .filter_map(|modifier| match modifier {
-            Modifier::Unit(modifier) => Some(modifier),
-            _ => None,
-        })
-}
-
 pub(crate) fn unit_movement_modifier(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
     let Some(unit) = game.units.get(unit) else {
         return 0;
@@ -107,7 +94,7 @@ pub(crate) fn unit_movement_modifier_for(
     definition: &UnitDef,
 ) -> i32 {
     let recipient = UnitMovementRecipient { kind, definition };
-    let policies = policy_unit_modifiers(rules, game, owner)
+    let policies = active_unit_policy_modifiers(rules, game, owner)
         .filter_map(|modifier| match modifier {
             UnitModifier::Movement(adjustment)
                 if adjustment.conditions.iter().all(|&condition| {
@@ -170,7 +157,7 @@ fn activation_movement_modifier_for(
 ) -> i32 {
     let owner = game.board.get(plot).and_then(|plot| plot.owner);
     let territory = territory::from_game(game, actor, owner);
-    policy_unit_modifiers(rules, game, actor)
+    active_unit_policy_modifiers(rules, game, actor)
         .filter_map(|modifier| match modifier {
             UnitModifier::ActivationMovement(adjustment)
                 if adjustment

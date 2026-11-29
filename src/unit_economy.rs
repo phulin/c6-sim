@@ -9,7 +9,10 @@ use crate::{
     formation_production::CityResourceTerms,
     ids::PlayerId,
     model::{Player, PlayerKind, Plot, Unit, UnitOrder},
-    modifier::UpgradeCostChannel,
+    modifier::{
+        UpgradeCostChannel,
+        recipient::{Modifier, UnitModifier},
+    },
     ordinary_content::PolicyEffect,
     rules::{
         ResourceClass, Ruleset, UnitClass, UnitDef,
@@ -373,12 +376,12 @@ pub fn policy_upgrade_discount(
     for (channel, percent) in policies
         .iter()
         .filter_map(|&key| rules.policies.get(key))
-        .flat_map(|policy| &policy.effects)
-        .filter_map(|effect| match *effect {
-            PolicyEffect::UpgradeCostModifier(modifier) => modifier.discount(),
-            PolicyEffect::UpgradeGoldDiscount(percent) => Some((UpgradeCostChannel::Gold, percent)),
-            PolicyEffect::UpgradeResourceDiscount(percent) => {
-                Some((UpgradeCostChannel::StrategicResource, percent))
+        .flat_map(|policy| &policy.modifiers)
+        .filter_map(|modifier| match modifier {
+            Modifier::Unit(UnitModifier::UpgradeCostDiscountPercent { channel, percent })
+                if (0..=100).contains(percent) =>
+            {
+                Some((*channel, *percent))
             }
             _ => None,
         })

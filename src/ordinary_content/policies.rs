@@ -12,8 +12,7 @@ use crate::{
         ItemProductionSelector, NationalYieldModifier, Operation, PillageRewardChannel,
         RecipientCondition, RecipientKind, Rule, SpyOperationRecipient, StrategicResourceSource,
         TilePurchaseCostRecipient, TourismPolicyModifier, TourismPolicyScope, TradeRouteCondition,
-        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel,
-        UpgradeCostRecipient, Value,
+        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel, Value,
         recipient::{
             self, Adjustment, CityModifier, DistrictCondition, DistrictModifier,
             OrderProductionRate, ProductionOrderModifier, ProductionOrderSelector,
@@ -43,13 +42,6 @@ const fn y(
         culture,
         faith,
     }
-}
-
-fn upgrade_discount(channel: UpgradeCostChannel, percent: i32) -> PolicyEffect {
-    UpgradeCostModifier(crate::modifier::UpgradeCostModifier {
-        recipient: UpgradeCostRecipient::OwnedUnitUpgrade,
-        operation: AddPercent(Value::UpgradeCostDiscount { channel, percent }),
-    })
 }
 
 fn tile_purchase_discount(percent: i32) -> PolicyEffect {
@@ -89,20 +81,6 @@ fn great_person_points(
             None => GreatPersonPointRecipient::Player,
         },
         operation: Add(Value::GreatPersonPoints { class, amount }),
-    })
-}
-
-fn new_builder_charges(amount: u32) -> PolicyEffect {
-    use UnitAcquisitionSource::{AncestralHall, Production, Purchase};
-    BuilderAcquisitionModifier(Rule {
-        recipient: RecipientKind::AcquiredUnit,
-        conditions: vec![
-            RecipientCondition::SameOwner,
-            RecipientCondition::UnitCanImprove,
-            // Ancestral Hall Builders also receive the extra charges at creation.
-            RecipientCondition::UnitAcquiredFrom(vec![Production, Purchase, AncestralHall]),
-        ],
-        operations: vec![Add(Value::BuildCharges(amount))],
     })
 }
 
@@ -419,11 +397,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LeveeEnMasse],
-            effects: vec![UnitGoldMaintenanceModifier(Rule {
-                recipient: RecipientKind::Unit,
-                conditions: vec![RecipientCondition::SameOwner],
-                operations: vec![Add(Value::UnitGoldMaintenanceReduction(100))],
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Containment,
@@ -695,20 +669,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                Experience {
-                    class: None,
-                    percent: 100,
-                },
-                UnitGoldMaintenanceModifier(Rule {
-                    recipient: RecipientKind::Unit,
-                    conditions: vec![
-                        RecipientCondition::SameOwner,
-                        RecipientCondition::MilitaryCombatUnit,
-                    ],
-                    operations: vec![Add(Value::UnitGoldMaintenanceSurcharge(100))],
-                }),
-            ],
+            effects: vec![Experience {
+                class: None,
+                percent: 100,
+            }],
         },
         PolicyRule {
             key: PolicyKind::EquestrianOrders,
@@ -743,10 +707,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![
-                ReligiousCharges(2),
-                great_person_points(Class::Prophet, 400, None),
-            ],
+            effects: vec![great_person_points(Class::Prophet, 400, None)],
         },
         PolicyRule {
             key: PolicyKind::Expropriation,
@@ -845,10 +806,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                upgrade_discount(UpgradeCostChannel::Gold, 50),
-                upgrade_discount(UpgradeCostChannel::StrategicResource, 50),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FreeEnquiry,
@@ -1517,11 +1475,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![UnitGoldMaintenanceModifier(Rule {
-                recipient: RecipientKind::Unit,
-                conditions: vec![RecipientCondition::SameOwner],
-                operations: vec![Add(Value::UnitGoldMaintenanceReduction(200))],
-            })],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Liberalism,
@@ -2154,7 +2108,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::ForceModernization],
-            effects: vec![upgrade_discount(UpgradeCostChannel::Gold, 50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Propaganda,
@@ -2202,7 +2156,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![new_builder_charges(2)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Raid,
@@ -2351,7 +2305,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::ForceModernization],
-            effects: vec![upgrade_discount(UpgradeCostChannel::StrategicResource, 50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Revelation,
@@ -2498,7 +2452,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::PublicWorks],
-            effects: vec![new_builder_charges(2)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Simultaneum,
@@ -2915,20 +2869,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             PolicyKind::EliteForces => {
                 card.min_era = Era::Industrial;
                 card.max_era = Era::Future;
-                card.effects = vec![
-                    Experience {
-                        class: None,
-                        percent: 100,
-                    },
-                    UnitGoldMaintenanceModifier(Rule {
-                        recipient: RecipientKind::Unit,
-                        conditions: vec![
-                            RecipientCondition::SameOwner,
-                            RecipientCondition::MilitaryCombatUnit,
-                        ],
-                        operations: vec![Add(Value::UnitGoldMaintenanceSurcharge(200))],
-                    }),
-                ];
+                card.effects = vec![Experience {
+                    class: None,
+                    percent: 100,
+                }];
             }
             PolicyKind::AfterActionReports => {
                 card.effects = vec![Experience {
@@ -3543,6 +3487,55 @@ fn stock_combat_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     }
 }
 
+fn stock_unit_economy_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
+    use UnitAcquisitionSource::{AncestralHall, Production, Purchase};
+    use UpgradeCostChannel::{Gold, StrategicResource};
+    use recipient::{Modifier, UnitAcquisitionCondition, UnitMaintenanceCondition, UnitModifier};
+
+    let upgrade = |channel| UnitModifier::UpgradeCostDiscountPercent {
+        channel,
+        percent: 50,
+    };
+    let upkeep = |value| {
+        UnitModifier::GoldMaintenanceReduction(Adjustment {
+            conditions: vec![],
+            value,
+        })
+    };
+    let modifiers = match key {
+        PolicyKind::ForceModernization => vec![upgrade(Gold), upgrade(StrategicResource)],
+        PolicyKind::ProfessionalArmy => vec![upgrade(Gold)],
+        PolicyKind::Retinues => vec![upgrade(StrategicResource)],
+        PolicyKind::Conscription => vec![upkeep(100)],
+        PolicyKind::LeveeEnMasse => vec![upkeep(200)],
+        PolicyKind::EliteForces => vec![UnitModifier::GoldMaintenanceSurcharge(Adjustment {
+            conditions: vec![UnitMaintenanceCondition::MilitaryCombatUnit],
+            value: 200,
+        })],
+        PolicyKind::PublicWorks | PolicyKind::Serfdom => {
+            vec![UnitModifier::AcquiredBuildCharges(Adjustment {
+                conditions: vec![
+                    UnitAcquisitionCondition::CanImprove,
+                    UnitAcquisitionCondition::AcquisitionSource(vec![
+                        Production,
+                        Purchase,
+                        AncestralHall,
+                    ]),
+                ],
+                value: 2,
+            })]
+        }
+        PolicyKind::ExodusOfTheEvangelists => {
+            vec![UnitModifier::AcquiredReligiousCharges(Adjustment {
+                conditions: vec![],
+                value: 2,
+            })]
+        }
+        _ => vec![],
+    };
+    modifiers.into_iter().map(Modifier::Unit).collect()
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3555,6 +3548,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_production_modifier(key))
         .chain(stock_adjacency_modifiers(key))
         .chain(stock_city_modifiers(key))
+        .chain(stock_unit_economy_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

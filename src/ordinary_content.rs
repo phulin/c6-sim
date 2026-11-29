@@ -92,23 +92,9 @@ pub enum PolicyEffect {
     TradeDestinationDistrictGold(i32),
     AlliancePoints(i32),
     TraderImmune,
-    /// Legacy serialized Gold maintenance reduction for every owned unit.
-    UnitMaintenanceReduction(i32),
-    /// Legacy serialized Gold maintenance surcharge for owned military combat units.
-    CombatMaintenance(i32),
-    /// Flat Gold maintenance adjustments applied per eligible owned unit.
-    UnitGoldMaintenanceModifier(crate::modifier::Rule),
-    /// Legacy serialized discount on the Gold fee for an owned unit upgrade.
-    UpgradeGoldDiscount(i32),
-    /// Legacy serialized discount on the strategic resource fee for an owned unit upgrade.
-    UpgradeResourceDiscount(i32),
-    UpgradeCostModifier(crate::modifier::UpgradeCostModifier),
     /// Legacy serialized discount on the Gold fee for a border tile purchase.
     PlotPurchaseDiscount(i32),
     TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier),
-    /// Legacy serialized build-charge bonus for Production and Purchase.
-    BuilderCharges(u32),
-    BuilderAcquisitionModifier(crate::modifier::Rule),
     Experience {
         class: Option<UnitClass>,
         percent: i32,
@@ -164,7 +150,6 @@ pub enum PolicyEffect {
     GovernorsDisabled,
     NoGrievanceDecay,
     InquisitionOneCharge,
-    ReligiousCharges(u32),
     FaithCivilianPurchase,
     BuilderPurchaseDiscount(i32),
     FaithEntertainmentPurchase,
@@ -379,6 +364,20 @@ pub fn active_policy_effects<'a>(
     actor: PlayerId,
 ) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
     active_policy_definitions(rules, game, actor).flat_map(|(_, policy)| policy.effects.iter())
+}
+
+pub(crate) fn active_unit_policy_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = &'a crate::modifier::recipient::UnitModifier> + 'a {
+    use crate::modifier::recipient::Modifier;
+    active_policy_definitions(rules, game, actor)
+        .flat_map(|(_, policy)| &policy.modifiers)
+        .filter_map(|modifier| match modifier {
+            Modifier::Unit(modifier) => Some(modifier),
+            _ => None,
+        })
 }
 
 pub(crate) fn active_policy_definitions<'a>(

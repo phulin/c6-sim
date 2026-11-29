@@ -1,7 +1,6 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
 use super::{
-    Condition, Context, DistrictAdjacencyYieldCopy, PillageRewardChannel, UnitAcquisitionSource,
-    UpgradeCostChannel,
+    Condition, Context, DistrictAdjacencyYieldCopy, PillageRewardChannel,
     recipient::{
         self, CityCondition as TypedCityCondition, PlayerCondition, ProductionOrderModifier,
     },
@@ -50,7 +49,6 @@ pub enum RecipientKind {
     /// A unit trained or purchased in the operating building's city.
     TrainedUnit,
     /// A newly created unit, evaluated once at acquisition.
-    AcquiredUnit,
     /// A plot assessed using the selected city's owner for source eligibility.
     /// The plot need not belong to that city or be available to work.
     PlotInCityContext,
@@ -158,12 +156,10 @@ pub enum RecipientCondition {
     /// Matches the unit's current definition key.
     UnitKind(crate::model::UnitKind),
     /// A military-class unit with positive melee, ranged, or bombard strength.
-    MilitaryCombatUnit,
     /// Land military units eligible for a category of training instruction.
     LandTraining(LandTraining),
     /// Matches units whose installed definition can build improvements.
     UnitCanImprove,
-    UnitAcquiredFrom(Vec<UnitAcquisitionSource>),
     ExcludesFeature(Feature),
     HasFeature(Feature),
     Lake,
@@ -261,10 +257,6 @@ pub enum Value {
     Food(i32),
     Production(i32),
     Gold(i32),
-    /// Gold in hundredths deducted once per unit after formation scaling and surcharges.
-    UnitGoldMaintenanceReduction(i32),
-    /// Gold in hundredths charged once per unit after formation scaling.
-    UnitGoldMaintenanceSurcharge(i32),
     Science(i32),
     Culture(i32),
     Faith(i32),
@@ -317,11 +309,6 @@ pub enum Value {
     /// Percentage points added to a pillage or plunder yield reward.
     PillageReward {
         channel: PillageRewardChannel,
-        percent: i32,
-    },
-    /// Percentage points added to the ordinary policy discount on a field upgrade fee.
-    UpgradeCostDiscount {
-        channel: UpgradeCostChannel,
         percent: i32,
     },
     /// Percentage points added to the Gold discount on a border tile purchase.
@@ -486,10 +473,7 @@ impl WonderChannel {
                     | Value::Tourism { .. }
                     | Value::RenewablePower(_)
                     | Value::DistrictAdjacencyYieldCopy(_)
-                    | Value::UnitGoldMaintenanceReduction(_)
-                    | Value::UnitGoldMaintenanceSurcharge(_)
                     | Value::PillageReward { .. }
-                    | Value::UpgradeCostDiscount { .. }
                     | Value::TilePurchaseGoldDiscount(_)
                     | Value::StrategicResourceIncome(_)
                     | Value::SpyRank(_)
@@ -888,10 +872,7 @@ impl Values {
             | Value::Experience(_)
             | Value::RenewablePower(_)
             | Value::DistrictAdjacencyYieldCopy(_)
-            | Value::UnitGoldMaintenanceReduction(_)
-            | Value::UnitGoldMaintenanceSurcharge(_)
             | Value::PillageReward { .. }
-            | Value::UpgradeCostDiscount { .. }
             | Value::TilePurchaseGoldDiscount(_)
             | Value::StrategicResourceIncome(_)
             | Value::SpyRank(_)

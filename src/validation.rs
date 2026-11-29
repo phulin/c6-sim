@@ -1886,6 +1886,23 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     .conditions
                     .iter()
                     .all(|condition| condition.references_valid(rules)),
+                RecipientModifier::Unit(
+                    UnitModifier::AcquiredBuildCharges(adjustment)
+                    | UnitModifier::AcquiredReligiousCharges(adjustment),
+                ) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| condition.is_valid(rules)),
+                RecipientModifier::Unit(
+                    UnitModifier::GoldMaintenanceReduction(adjustment)
+                    | UnitModifier::GoldMaintenanceSurcharge(adjustment),
+                ) => adjustment.value >= 0 &&
+                    matches!(adjustment.conditions.as_slice(),
+                        [] | [crate::modifier::recipient::UnitMaintenanceCondition::MilitaryCombatUnit]
+                    ),
+                RecipientModifier::Unit(UnitModifier::UpgradeCostDiscountPercent { percent, .. }) => {
+                    (0..=100).contains(percent)
+                }
                 RecipientModifier::Unit(UnitModifier::CombatStrength(adjustment)) => adjustment
                     .conditions
                     .iter()

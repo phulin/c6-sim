@@ -484,11 +484,36 @@ pub enum UnitTrainingCondition {
     LandTraining(LandTraining),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitAcquisitionCondition {
     Definition(UnitDefinitionCondition),
     CanImprove,
-    AcquisitionSource(UnitAcquisitionSource),
+    AcquisitionSource(Vec<UnitAcquisitionSource>),
+}
+
+impl UnitAcquisitionCondition {
+    pub(crate) fn matches(
+        &self,
+        kind: UnitKind,
+        definition: &crate::rules::UnitDef,
+        source: UnitAcquisitionSource,
+    ) -> bool {
+        match self {
+            Self::Definition(condition) => condition.matches(kind, definition),
+            Self::CanImprove => definition.can_improve,
+            Self::AcquisitionSource(sources) => sources.contains(&source),
+        }
+    }
+
+    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
+        match self {
+            Self::Definition(UnitDefinitionCondition::Kind(kind)) => {
+                rules.units.contains_key(*kind)
+            }
+            Self::AcquisitionSource(sources) => !sources.is_empty(),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

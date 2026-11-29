@@ -2333,7 +2333,8 @@ fn spawn_unit_with_order(
     crate::civilization::complete::unit_created(rules, game, id, home, production_source);
     if d.can_improve {
         let wonder = crate::ordinary_content::record_builder_wonder_charge(rules, game, id);
-        let policy = crate::ordinary_content::acquired_builder_charges(rules, game, actor, source);
+        let policy =
+            crate::ordinary_content::acquired_builder_charges(rules, game, actor, key, source);
         let governor = home.map_or(0, |city| crate::diplomacy::builder_charges(game, city));
         let unit = game.units.get_mut(id).unwrap();
         unit.charges = unit
@@ -2354,7 +2355,7 @@ fn spawn_unit_with_order(
         }
     }
     if let Some(city) = home {
-        crate::religion::unit_created(rules, game, id, city);
+        crate::religion::unit_acquired_at_city(rules, game, id, city, source);
     }
     id
 }

@@ -1,11 +1,10 @@
 //! Gold costs and paid strategic upkeep for the current owner roster.
 use crate::model::ResourceKind;
-use crate::model::UnitKind;
 use crate::{
     ids::{PlayerId, UnitId},
     model::{Game, OwnerRosterUnit, PlayerKind},
-    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
-    ordinary_content::{self, PolicyEffect},
+    modifier::recipient::{UnitMaintenanceCondition, UnitModifier},
+    ordinary_content::active_unit_policy_modifiers,
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
@@ -24,96 +23,6 @@ pub struct UpkeepFact {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub upkeep: BTreeMap<PlayerId, BTreeMap<ResourceKind, UpkeepFact>>,
-}
-
-impl Rule {
-    pub(crate) fn is_unit_gold_maintenance_rule(&self, rules: &Ruleset) -> bool {
-        use RecipientCondition::{MilitaryCombatUnit, SameOwner, UnitClass, UnitDomain, UnitKind};
-        self.recipient == RecipientKind::Unit
-            && self.conditions.contains(&SameOwner)
-            && self.conditions.iter().all(|condition| match condition {
-                SameOwner | MilitaryCombatUnit | UnitDomain(_) | UnitClass(_) => true,
-                UnitKind(kind) => rules.units.contains_key(*kind),
-                _ => false,
-            })
-            && !self.operations.is_empty()
-            && self.operations.iter().all(|operation| {
-                matches!(
-                    operation,
-                    Operation::Add(
-                        Value::UnitGoldMaintenanceReduction(0..)
-                            | Value::UnitGoldMaintenanceSurcharge(0..)
-                    )
-                )
-            })
-    }
-
-    fn applies_to_owned_unit(&self, unit: Option<(UnitKind, &UnitDef)>) -> bool {
-        use RecipientCondition::{MilitaryCombatUnit, SameOwner, UnitClass, UnitDomain, UnitKind};
-        self.recipient == RecipientKind::Unit
-            && self.conditions.iter().all(|condition| {
-                // The owner roster and active policies have the same owner.
-                *condition == SameOwner
-                    || unit.is_some_and(|(kind, def)| match condition {
-                        MilitaryCombatUnit => is_military_combat_unit(def),
-                        UnitDomain(domain) => def.domain == *domain,
-                        UnitClass(class) => def.class == *class,
-                        UnitKind(unit_kind) => kind == *unit_kind,
-                        _ => false,
-                    })
-            })
-    }
-}
-
-impl PolicyEffect {
-    /// Without a recipient, returns only adjustments shared by every owned unit.
-    pub(crate) fn unit_gold_maintenance_operations(
-        &self,
-        unit: Option<(UnitKind, &UnitDef)>,
-    ) -> impl Iterator<Item = Operation> + '_ {
-        let (legacy, operations) = match self {
-            Self::UnitGoldMaintenanceModifier(rule) if rule.applies_to_owned_unit(unit) => {
-                (None, rule.operations.as_slice())
-            }
-            Self::UnitMaintenanceReduction(amount) => {
-                (Some(Value::UnitGoldMaintenanceReduction(*amount)), &[][..])
-            }
-            Self::CombatMaintenance(amount)
-                if unit.is_some_and(|(_, def)| is_military_combat_unit(def)) =>
-            {
-                (Some(Value::UnitGoldMaintenanceSurcharge(*amount)), &[][..])
-            }
-            _ => (None, &[][..]),
-        };
-        legacy
-            .into_iter()
-            .map(Operation::Add)
-            .chain(operations.iter().copied())
-    }
-
-    fn stock_unit_gold_maintenance_operations(&self) -> impl Iterator<Item = Operation> + '_ {
-        use RecipientCondition::{MilitaryCombatUnit, SameOwner};
-
-        // Elite Forces and its legacy equivalent contribute to the owner's
-        // Treasury adjustment in stock rules.
-        let (legacy, operations) = match self {
-            Self::CombatMaintenance(amount) => {
-                (Some(Value::UnitGoldMaintenanceSurcharge(*amount)), &[][..])
-            }
-            Self::UnitGoldMaintenanceModifier(rule)
-                if rule.recipient == RecipientKind::Unit
-                    && rule.conditions.len() == 2
-                    && rule.conditions.contains(&SameOwner)
-                    && rule.conditions.contains(&MilitaryCombatUnit) =>
-            {
-                (None, rule.operations.as_slice())
-            }
-            _ => (None, &[][..]),
-        };
-        self.unit_gold_maintenance_operations(None)
-            .chain(legacy.into_iter().map(Operation::Add))
-            .chain(operations.iter().copied())
-    }
 }
 
 fn is_military_combat_unit(def: &UnitDef) -> bool {
@@ -208,17 +117,25 @@ pub(crate) fn stock_owner_maintenance_discount(
     let trait_discount = game.players.get(actor).map_or(0, |player| {
         crate::civilization::complete::maintenance_discount(rules, player)
     });
-    ordinary_content::active_policy_effects(rules, game, actor)
-        .flat_map(PolicyEffect::stock_unit_gold_maintenance_operations)
-        .fold(trait_discount, |discount, operation| match operation {
-            Operation::Add(Value::UnitGoldMaintenanceReduction(amount)) => {
-                discount.saturating_add(amount)
-            }
-            Operation::Add(Value::UnitGoldMaintenanceSurcharge(amount)) => {
-                discount.saturating_sub(amount)
-            }
-            _ => discount,
-        })
+    active_unit_policy_modifiers(rules, game, actor).fold(trait_discount, |discount, modifier| {
+        let (adjustment, surcharge) = match modifier {
+            UnitModifier::GoldMaintenanceReduction(adjustment) => (adjustment, false),
+            UnitModifier::GoldMaintenanceSurcharge(adjustment) => (adjustment, true),
+            _ => return discount,
+        };
+        // Elite Forces adjusts the owner's Treasury calculation before pricing each paid unit.
+        if !matches!(
+            adjustment.conditions.as_slice(),
+            [] | [UnitMaintenanceCondition::MilitaryCombatUnit]
+        ) {
+            return discount;
+        }
+        if surcharge {
+            discount.saturating_sub(adjustment.value)
+        } else {
+            discount.saturating_add(adjustment.value)
+        }
+    })
 }
 
 pub(crate) fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
@@ -381,7 +298,7 @@ mod tests {
     use crate::{
         diplomacy::ArmyLevy,
         ids::PlotId,
-        model::{HeldUnitFacts, Player, Unit, UnitFormation, UnplacedUnit},
+        model::{HeldUnitFacts, Player, Unit, UnitFormation, UnitKind, UnplacedUnit},
         setup::{GameConfig, new_game},
     };
 
