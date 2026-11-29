@@ -1,5 +1,3 @@
-use c6_sim::model::UnitKind;
-use c6_sim::model::ResourceKind;
 use crate::owner_activation::next_activation;
 use c6_sim::model::CivilizationKind;
 use c6_sim::model::DistrictKind;
@@ -7,6 +5,8 @@ use c6_sim::model::ImprovementKind;
 use c6_sim::model::LeaderKind;
 use c6_sim::model::PlayerCivilization;
 use c6_sim::model::PolicyKind;
+use c6_sim::model::ResourceKind;
+use c6_sim::model::UnitKind;
 use c6_sim::religion::BeliefId;
 use c6_sim::research::{membership::CivicId, membership::TechnologyId};
 use std::{num::NonZeroU8, sync::Arc};
@@ -27,7 +27,7 @@ use c6_sim::{
     ordinary_content::{CityCondition as CityFact, PolicyEffect},
     production::{self, ConstructionStatus},
     query,
-    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, Ruleset},
+    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, DistrictFamily, Ruleset},
     setup::{GameConfig, new_game},
     yields::Yields,
 };
@@ -491,25 +491,34 @@ fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_impr
 fn stock_adjacency_cards_target_the_documented_district_families() {
     let rules = Ruleset::stock();
     for (key, expected) in [
-        (PolicyKind::Aesthetics, &[DistrictKind::TheaterSquare][..]),
+        (PolicyKind::Aesthetics, &[DistrictFamily::TheaterSquare][..]),
         (
             PolicyKind::Collectivism,
-            &[DistrictKind::IndustrialZone][..],
+            &[DistrictFamily::IndustrialZone][..],
         ),
-        (PolicyKind::Craftsmen, &[DistrictKind::IndustrialZone][..]),
+        (PolicyKind::Craftsmen, &[DistrictFamily::IndustrialZone][..]),
         (
             PolicyKind::EconomicUnion,
-            &[DistrictKind::CommercialHub, DistrictKind::Harbor][..],
+            &[DistrictFamily::CommercialHub, DistrictFamily::Harbor][..],
         ),
         (
             PolicyKind::FiveYearPlan,
-            &[DistrictKind::Campus, DistrictKind::IndustrialZone][..],
+            &[DistrictFamily::Campus, DistrictFamily::IndustrialZone][..],
         ),
-        (PolicyKind::NaturalPhilosophy, &[DistrictKind::Campus][..]),
-        (PolicyKind::NavalInfrastructure, &[DistrictKind::Harbor][..]),
-        (PolicyKind::Scripture, &[DistrictKind::HolySite][..]),
-        (PolicyKind::SportsMedia, &[DistrictKind::TheaterSquare][..]),
-        (PolicyKind::TownCharters, &[DistrictKind::CommercialHub][..]),
+        (PolicyKind::NaturalPhilosophy, &[DistrictFamily::Campus][..]),
+        (
+            PolicyKind::NavalInfrastructure,
+            &[DistrictFamily::Harbor][..],
+        ),
+        (PolicyKind::Scripture, &[DistrictFamily::HolySite][..]),
+        (
+            PolicyKind::SportsMedia,
+            &[DistrictFamily::TheaterSquare][..],
+        ),
+        (
+            PolicyKind::TownCharters,
+            &[DistrictFamily::CommercialHub][..],
+        ),
     ] {
         let families: Vec<_> = rules.policies[key]
             .effects
@@ -535,6 +544,18 @@ fn stock_adjacency_cards_target_the_documented_district_families() {
             .collect();
         assert_eq!(families, expected, "{key}");
     }
+}
+
+#[test]
+fn district_family_condition_serializes_a_canonical_base_key() {
+    let condition = DistrictCondition::Family(DistrictFamily::HolySite);
+    let json = r#"{"Family":"holy_site"}"#;
+    assert_eq!(serde_json::to_string(&condition).unwrap(), json);
+    assert_eq!(
+        serde_json::from_str::<DistrictCondition>(json).unwrap(),
+        condition
+    );
+    assert!(serde_json::from_str::<DistrictCondition>(r#"{"Family":"lavra"}"#).is_err());
 }
 
 #[test]
@@ -586,7 +607,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         .get_mut(PolicyKind::Scripture)
         .unwrap()
         .effects = vec![adjacency_adjustment(
-        vec![DistrictCondition::Family(DistrictKind::HolySite)],
+        vec![DistrictCondition::Family(DistrictFamily::HolySite)],
         33,
     )];
     game.players

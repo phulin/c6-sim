@@ -20,7 +20,7 @@ use crate::{
     ordinary_content::{CityCondition as CityFact, TradeScope},
     production_rules::UnitSelector,
     research::membership::{CivicId, TechnologyId},
-    rules::{Domain, FlightTourismSource, ResourceClass, Ruleset, UnitClass},
+    rules::{DistrictFamily, Domain, FlightTourismSource, ResourceClass, Ruleset, UnitClass},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -233,7 +233,7 @@ impl ProductionOrderSelector {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DistrictCondition {
-    Family(DistrictKind),
+    Family(DistrictFamily),
     City(CityCondition),
     Terrain(Terrain),
     AppealAtLeast(i16),

@@ -6884,6 +6884,7 @@ mod tests {
         };
         use crate::ordinary_content::{CityCondition, PolicyEffect};
         use crate::production::ConstructionStatus;
+        use crate::rules::DistrictFamily;
 
         let food = |food| Yields {
             food,
@@ -6911,7 +6912,7 @@ mod tests {
                     PolicyEffect::ImprovementYields(ImprovementKind::Farm, food(700)),
                     PolicyEffect::TypedModifier(recipient::Modifier::District(
                         DistrictModifier::AdjacencyPercent(Adjustment {
-                            conditions: vec![DistrictCondition::Family(DistrictKind::Campus)],
+                            conditions: vec![DistrictCondition::Family(DistrictFamily::Campus)],
                             value: 100,
                         }),
                     )),

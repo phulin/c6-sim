@@ -1,4 +1,6 @@
 //! Stock district identities and the compiled district table.
+use serde::{Deserialize, Serialize};
+
 use super::{
     DistrictDef, Ruleset,
     compiled_construction::{CompiledConstruction, Prerequisites},
@@ -47,7 +49,8 @@ stock_kind!(
 );
 
 /// A base district and its stock replacements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum DistrictFamily {
     Aerodrome,

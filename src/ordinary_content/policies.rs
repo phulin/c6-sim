@@ -4,6 +4,7 @@ use crate::model::DistrictKind;
 use crate::model::GovernmentKind;
 use crate::model::ImprovementKind;
 use crate::research::membership::CivicId;
+use crate::rules::DistrictFamily;
 use crate::{
     culture::Class,
     modifier::{
@@ -55,7 +56,7 @@ fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> Policy
     })
 }
 
-fn district_adjacency(family: DistrictKind, percent: i32) -> PolicyEffect {
+fn district_adjacency(family: DistrictFamily, percent: i32) -> PolicyEffect {
     TypedModifier(recipient::Modifier::District(
         DistrictModifier::AdjacencyPercent(Adjustment {
             conditions: vec![DistrictCondition::Family(family)],
@@ -235,7 +236,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::SportsMedia],
-            effects: vec![district_adjacency(DistrictKind::TheaterSquare, 100)],
+            effects: vec![district_adjacency(DistrictFamily::TheaterSquare, 100)],
         },
         PolicyRule {
             key: PolicyKind::AfterActionReports,
@@ -611,7 +612,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FiveYearPlan],
-            effects: vec![district_adjacency(DistrictKind::IndustrialZone, 100)],
+            effects: vec![district_adjacency(DistrictFamily::IndustrialZone, 100)],
         },
         PolicyRule {
             key: PolicyKind::Cryptography,
@@ -858,8 +859,8 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                district_adjacency(DistrictKind::CommercialHub, 100),
-                district_adjacency(DistrictKind::Harbor, 100),
+                district_adjacency(DistrictFamily::CommercialHub, 100),
+                district_adjacency(DistrictFamily::Harbor, 100),
             ],
         },
         PolicyRule {
@@ -1010,8 +1011,8 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                district_adjacency(DistrictKind::Campus, 100),
-                district_adjacency(DistrictKind::IndustrialZone, 100),
+                district_adjacency(DistrictFamily::Campus, 100),
+                district_adjacency(DistrictFamily::IndustrialZone, 100),
             ],
         },
         PolicyRule {
@@ -2326,7 +2327,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FiveYearPlan],
-            effects: vec![district_adjacency(DistrictKind::Campus, 100)],
+            effects: vec![district_adjacency(DistrictFamily::Campus, 100)],
         },
         PolicyRule {
             key: PolicyKind::NavalInfrastructure,
@@ -2342,7 +2343,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::EconomicUnion],
-            effects: vec![district_adjacency(DistrictKind::Harbor, 100)],
+            effects: vec![district_adjacency(DistrictFamily::Harbor, 100)],
         },
         PolicyRule {
             key: PolicyKind::Navigation,
@@ -2879,7 +2880,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![district_adjacency(DistrictKind::HolySite, 100)],
+            effects: vec![district_adjacency(DistrictFamily::HolySite, 100)],
         },
         PolicyRule {
             key: PolicyKind::SecondStrikeCapability,
@@ -3038,7 +3039,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                district_adjacency(DistrictKind::TheaterSquare, 100),
+                district_adjacency(DistrictFamily::TheaterSquare, 100),
                 RegionalBuildingModifier {
                     building: BuildingKind::Stadium,
                     rule: Rule::regional_building_amenities(6, 1),
@@ -3216,7 +3217,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::EconomicUnion],
-            effects: vec![district_adjacency(DistrictKind::CommercialHub, 100)],
+            effects: vec![district_adjacency(DistrictFamily::CommercialHub, 100)],
         },
         PolicyRule {
             key: PolicyKind::TradeConfederation,
@@ -3426,7 +3427,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                 card.effects = vec![
                     improvement_modifier(ImprovementKind::Farm, Value::Food(100)),
                     city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
-                    district_adjacency(DistrictKind::IndustrialZone, 100),
+                    district_adjacency(DistrictFamily::IndustrialZone, 100),
                     GreatPeoplePercent(-50),
                 ]
             }

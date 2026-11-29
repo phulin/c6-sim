@@ -123,7 +123,7 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
                     .conditions
                     .iter()
                     .find_map(|condition| match condition {
-                        DistrictCondition::Family(kind) => Some(rules.district_family(*kind)),
+                        DistrictCondition::Family(family) => Some(*family),
                         _ => None,
                     });
                 let bucket = match family {
@@ -237,7 +237,7 @@ impl<'a> DistrictAdjacencyFacts<'a> {
 
     fn matches(&self, condition: DistrictCondition) -> bool {
         match condition {
-            DistrictCondition::Family(kind) => self.family == self.rules.district_family(kind),
+            DistrictCondition::Family(family) => self.family == family,
             DistrictCondition::City(CityCondition::Owner(condition)) => {
                 self.owner_matches(condition)
             }
@@ -313,8 +313,11 @@ pub(crate) fn valid_policy_adjacency_modifier(
         .conditions
         .iter()
         .all(|condition| match condition {
-            DistrictCondition::Family(kind)
-            | DistrictCondition::City(CityCondition::OperatingDistrictOnRiver(kind)) => {
+            DistrictCondition::Family(family) => rules
+                .districts
+                .keys()
+                .any(|kind| rules.district_family(kind) == *family),
+            DistrictCondition::City(CityCondition::OperatingDistrictOnRiver(kind)) => {
                 rules.districts.contains_key(*kind)
             }
             DistrictCondition::City(CityCondition::City(fact)) => {
