@@ -281,23 +281,7 @@ fn non_luxury_amenities(
     inputs: CityAmenityInputs,
     policies: Option<&ActivePolicySources<'_>>,
 ) -> AmenityBalance {
-    let context = city_context(game, city);
-    let modifier_amenities = collect_modifiers(
-        rules,
-        game,
-        city.owner,
-        Some(city),
-        ModifierScope::All,
-        policies,
-    )
-    .into_iter()
-    .filter_map(|m| match m.effect {
-        Effect::Amenities(v) if m.target == Target::City && m.condition.matches(&context) => {
-            Some(v)
-        }
-        _ => None,
-    })
-    .sum();
+    let modifier_amenities = local_amenity_modifiers(rules, game, city_id, city, policies);
     non_luxury_amenities_with_modifiers(
         rules,
         game,
@@ -310,6 +294,55 @@ fn non_luxury_amenities(
             inputs,
             policies,
         },
+    )
+}
+
+fn local_amenity_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city_id: CityId,
+    city: &City,
+    policies: Option<&ActivePolicySources<'_>>,
+) -> i32 {
+    let modifiers = collect_local_amenity_modifiers(rules, game, city_id, city, policies);
+    if modifiers.is_empty() {
+        return 0;
+    }
+    let context = city_context(game, city);
+    modifiers
+        .into_iter()
+        .filter_map(|m| match m.effect {
+            Effect::Amenities(v) if m.condition.matches(&context) => Some(v),
+            _ => None,
+        })
+        .sum()
+}
+
+fn collect_local_amenity_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city_id: CityId,
+    city: &'a City,
+    policies: Option<&ActivePolicySources<'a>>,
+) -> Vec<&'a Modifier> {
+    // A detached city can supply the recipient facts while sources still come from Game.
+    let local = game
+        .board
+        .get(city.plot)
+        .is_some_and(|plot| plot.city == Some(city_id) && plot.owner == Some(city.owner))
+        .then_some(city_id)
+        .filter(|&id| {
+            game.cities
+                .get(id)
+                .is_some_and(|source| std::ptr::eq(source, city))
+        });
+    collect_modifiers(
+        rules,
+        game,
+        city.owner,
+        Some(city),
+        ModifierScope::CityAmenities(local),
+        policies,
     )
 }
 
@@ -3512,6 +3545,7 @@ impl<'a> CityYieldModifiers<'a> {
 enum ModifierScope {
     All,
     City(Option<CityId>),
+    CityAmenities(Option<CityId>),
 }
 
 pub(crate) fn modifiers<'a>(
@@ -3534,29 +3568,35 @@ fn collect_modifiers<'a>(
     let Some(player) = game.players.get(owner) else {
         return Vec::new();
     };
-    let city_only = matches!(scope, ModifierScope::City(_));
+    let city_only = !matches!(scope, ModifierScope::All);
     let local = match scope {
         ModifierScope::All => None,
-        ModifierScope::City(city) => city,
+        ModifierScope::City(city) | ModifierScope::CityAmenities(city) => city,
     };
-    let target = |modifier: &&Modifier| !city_only || modifier.target == Target::City;
-    let mut result: Vec<_> = player.modifiers.iter().filter(target).collect();
-    result.extend(civilization::modifiers(rules, player).filter(target));
-    if let Some(profile) = city_state_production::profile(rules, player) {
+    let selects = |modifier: &&Modifier| {
+        (!city_only || modifier.target == Target::City)
+            && (!matches!(scope, ModifierScope::CityAmenities(_))
+                || matches!(modifier.effect, Effect::Amenities(_)))
+    };
+    let mut result: Vec<_> = player.modifiers.iter().filter(selects).collect();
+    result.extend(civilization::modifiers(rules, player).filter(selects));
+    if let Some(profile) = city_state_production::profile(rules, player)
+        && selects(&&profile.city)
+    {
         result.push(&profile.city);
     }
     if let Some(government) = player
         .active_government()
         .and_then(|key| rules.governments.get(key))
     {
-        result.extend(government.modifiers.iter().filter(target));
+        result.extend(government.modifiers.iter().filter(selects));
     }
     for (_, policy) in ActivePolicySources::definitions(rules, game, owner, policies) {
-        result.extend(policy.modifiers.iter().filter(target));
+        result.extend(policy.modifiers.iter().filter(selects));
     }
     // Empire effects apply once per source; local effects stay with their owning city.
     let relevant = |source: &City, m: &&Modifier| {
-        target(m)
+        selects(m)
             && (matches!(m.target, Target::Player | Target::Unit)
                 || city.is_some_and(|requested| requested.plot == source.plot))
     };
@@ -3590,7 +3630,7 @@ fn collect_modifiers<'a>(
     if let Some(religion) = player.religion.and_then(|id| game.world.religions.get(id)) {
         for belief in religion.beliefs.iter() {
             if let Some(b) = rules.beliefs.get(belief) {
-                result.extend(b.modifiers.iter().filter(target));
+                result.extend(b.modifiers.iter().filter(selects));
             }
         }
     }
@@ -6384,6 +6424,165 @@ mod tests {
         );
         assert_eq!(after[0].science - before[0].science, base.science);
         assert_eq!(after[1].science, before[1].science);
+    }
+
+    #[test]
+    fn local_amenity_modifiers_preserve_legacy_source_order_and_detached_recipients() {
+        use crate::modifier::Condition;
+        use crate::production::ConstructionStatus;
+
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(5, 3, false, Plot::default());
+        let owner = game.active_player;
+        let other_owner = game.players.ids().find(|&id| id != owner).unwrap();
+        let local_plot = PlotId(5);
+        let make_modifier = |value| Modifier {
+            target: Target::City,
+            effect: Effect::Amenities(value),
+            condition: Condition::Always,
+        };
+        let mut add_city = |owner, plot, amount| {
+            game.cities.insert(City {
+                owner,
+                plot,
+                population: 1,
+                modifiers: vec![make_modifier(amount)],
+                ..City::default()
+            })
+        };
+        let local = add_city(owner, local_plot, 4);
+        let remote = add_city(owner, PlotId(9), 7);
+        let same_plot = add_city(other_owner, local_plot, 8);
+        let plot = game.board.get_mut(local_plot).unwrap();
+        plot.city = Some(local);
+        plot.owner = Some(owner);
+
+        let player = game.players.get_mut(owner).unwrap();
+        player.government = Some(GovernmentKind::Chiefdom);
+        player.policies.clear();
+        player.policies.insert(PolicyKind::UrbanPlanning);
+        player.modifiers.extend([
+            make_modifier(1),
+            Modifier {
+                target: Target::Player,
+                ..make_modifier(99)
+            },
+            Modifier {
+                effect: Effect::Housing(99),
+                ..make_modifier(99)
+            },
+        ]);
+        rules
+            .governments
+            .get_mut(GovernmentKind::Chiefdom)
+            .unwrap()
+            .modifiers
+            .push(make_modifier(2));
+        rules.policies.insert(
+            PolicyKind::UrbanPlanning,
+            PolicyDef {
+                slot: PolicySlot::Economic,
+                requirements: Requirements {
+                    resource: Some(ResourceKind::Iron),
+                    ..Requirements::default()
+                },
+                modifiers: vec![make_modifier(3)],
+                ..PolicyDef::default()
+            },
+        );
+        let district = game.districts.insert(District {
+            city: local,
+            kind: DistrictKind::Campus,
+            construction: ConstructionStatus::Complete,
+            buildings: [BuildingKind::Library].into(),
+            ..District::default()
+        });
+        game.cities.get_mut(local).unwrap().districts.push(district);
+        rules
+            .buildings
+            .get_mut(BuildingKind::Library)
+            .unwrap()
+            .modifiers
+            .push(make_modifier(5));
+        for (wonder, city, amount) in [
+            (WonderKind::Pyramids, local, 6),
+            (WonderKind::Colosseum, remote, 9),
+        ] {
+            game.world.wonders.insert(wonder, city);
+            rules
+                .wonders
+                .get_mut(wonder)
+                .unwrap()
+                .modifiers
+                .push(make_modifier(amount));
+        }
+
+        let check = |game: &Game, id: CityId, city: &City, values: &[i32]| {
+            let prepared = ActivePolicySources::new(&rules, game, owner);
+            let expected: Vec<_> = modifiers(&rules, game, city.owner, Some(city))
+                .into_iter()
+                .filter(|m| m.target == Target::City && matches!(m.effect, Effect::Amenities(_)))
+                .collect();
+            let amounts: Vec<_> = expected
+                .iter()
+                .map(|m| match m.effect {
+                    Effect::Amenities(amount) => amount,
+                    _ => unreachable!(),
+                })
+                .collect();
+            assert_eq!(amounts, values);
+            for policies in [None, Some(&prepared)] {
+                assert_eq!(
+                    collect_local_amenity_modifiers(&rules, game, id, city, policies),
+                    expected,
+                );
+                assert_eq!(
+                    local_amenity_modifiers(&rules, game, id, city, policies),
+                    values.iter().sum::<i32>(),
+                );
+            }
+        };
+
+        check(
+            &game,
+            local,
+            game.cities.get(local).unwrap(),
+            &[1, 2, 4, 5, 6],
+        );
+        let original = amenities(&rules, &game, local);
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .resources
+            .insert(ResourceKind::Iron, 1);
+        check(
+            &game,
+            local,
+            game.cities.get(local).unwrap(),
+            &[1, 2, 3, 4, 5, 6],
+        );
+        assert_eq!(amenities(&rules, &game, local), original + 3);
+        let mut detached = game.cities.get(local).unwrap().clone();
+        detached.modifiers = vec![make_modifier(99)];
+        check(&game, local, &detached, &[1, 2, 3, 4, 5, 6]);
+
+        game.world.pillaged_wonders.insert(WonderKind::Pyramids);
+        detached.owner = other_owner;
+        check(&game, local, &detached, &[2, 8]);
+        game.board.get_mut(local_plot).unwrap().city = None;
+        check(
+            &game,
+            local,
+            game.cities.get(local).unwrap(),
+            &[1, 2, 3, 4, 5],
+        );
+        check(
+            &game,
+            same_plot,
+            game.cities.get(same_plot).unwrap(),
+            &[2, 8],
+        );
     }
 
     #[test]
