@@ -28,6 +28,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Borrow,
     cell::{Cell, LazyCell, OnceCell},
     cmp::Reverse,
     collections::BTreeMap,
@@ -1321,14 +1322,6 @@ impl Adjustments {
         result
     }
 
-    fn accumulate(contributions: impl Iterator<Item = WonderModifier>) -> Self {
-        let mut total = Self::default();
-        for contribution in contributions {
-            total.add_adjustments(contribution.adjustments);
-        }
-        total
-    }
-
     fn add_adjustments(&mut self, other: Self) {
         self.add.accumulate(other.add);
         self.percent.accumulate(other.percent);
@@ -2144,6 +2137,27 @@ impl<'a> WonderSource<'a> {
         }
     }
 
+    fn legacy_city_modifier(
+        self,
+        facts: &RecipientFacts<'a>,
+        channel: WonderChannel,
+    ) -> Option<WonderModifier> {
+        if facts.kind != RecipientKind::City || facts.city_id != self.city {
+            return None;
+        }
+        let mut values = Values::default();
+        if matches!(
+            channel,
+            WonderChannel::All | WonderChannel::Yields | WonderChannel::FlatYields
+        ) {
+            values.yields = self.definition.yields;
+        }
+        if matches!(channel, WonderChannel::All | WonderChannel::Housing) {
+            values.housing = self.definition.housing;
+        }
+        (values != Values::default()).then(|| self.legacy_add_modifier(values))
+    }
+
     fn legacy_plot_yields(
         self,
         facts: &RecipientFacts<'a>,
@@ -2198,12 +2212,15 @@ impl<'a> WonderSource<'a> {
         }
     }
 
-    fn matching_rules(
+    fn matching_rules<'facts>(
         self,
-        facts: Option<RecipientFacts<'a>>,
+        facts: Option<impl Borrow<RecipientFacts<'a>> + 'facts>,
         game: &'a Game,
         channel: WonderChannel,
-    ) -> impl Iterator<Item = (usize, &'a Rule)> + 'a {
+    ) -> impl Iterator<Item = (usize, &'a Rule)> + 'facts
+    where
+        'a: 'facts,
+    {
         let source_plot = OnceCell::new();
         let suzerainties = LiveSuzerainties::new(game, self.owner);
         self.definition
@@ -2212,7 +2229,7 @@ impl<'a> WonderSource<'a> {
             .enumerate()
             .filter(move |(_, rule)| {
                 facts.as_ref().is_some_and(|facts| {
-                    facts.wonder_rule_applies(
+                    facts.borrow().wonder_rule_applies(
                         game,
                         self,
                         || {
@@ -2267,20 +2284,9 @@ pub(crate) fn wonder_modifiers_in_channel<'a>(
             channel,
             WonderChannel::All | WonderChannel::Yields | WonderChannel::FlatYields
         );
-        let housing = matches!(channel, WonderChannel::All | WonderChannel::Housing);
         let legacy_city = facts
             .as_ref()
-            .filter(|facts| facts.kind == RecipientKind::City && facts.city_id == source.city)
-            .and_then(|_| {
-                let mut values = Values::default();
-                if flat_yields {
-                    values.yields = source.definition.yields;
-                }
-                if housing {
-                    values.housing = source.definition.housing;
-                }
-                (values != Values::default()).then(|| source.legacy_add_modifier(values))
-            });
+            .and_then(|facts| source.legacy_city_modifier(facts, channel));
         let legacy_plot = facts
             .as_ref()
             .filter(|facts| {
@@ -3249,12 +3255,19 @@ pub(crate) fn city_modifiers(
     city: CityId,
     channel: WonderChannel,
 ) -> Adjustments {
-    Adjustments::accumulate(wonder_modifiers_in_channel(
-        rules,
-        game,
-        Recipient::City(city),
-        channel,
-    ))
+    let mut total = Adjustments::default();
+    let Some(facts) = RecipientFacts::resolve(rules, game, Recipient::City(city)) else {
+        return total;
+    };
+    for source in wonder_sources(rules, game) {
+        if let Some(modifier) = source.legacy_city_modifier(&facts, channel) {
+            total.add_adjustments(modifier.adjustments);
+        }
+        for (_, rule) in source.matching_rules(Some(&facts), game, channel) {
+            total.add_adjustments(Adjustments::from_operations(&rule.operations));
+        }
+    }
+    total
 }
 
 /// Sum a completed wonder's Amenity grants from assigned plots or from its host's neighborhood.
@@ -3538,6 +3551,60 @@ mod tests {
         assert_eq!(
             wonder_great_person_points(&rules, &game, city).collect::<Vec<_>>(),
             [(Class::Writer, 137)]
+        );
+    }
+
+    #[test]
+    fn city_wonders_accumulate_legacy_and_declared_values_in_source_order() {
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let city = game.cities.insert(City::default());
+        let mut kinds = [WonderKind::Colosseum, WonderKind::ForbiddenCity];
+        kinds.sort();
+        for (kind, base, change) in [(kinds[1], -10, 2), (kinds[0], i32::MAX, 7)] {
+            game.world.wonders.insert(kind, city);
+            rules.wonders.insert(
+                kind,
+                WonderDef {
+                    yields: Yields {
+                        gold: base,
+                        ..Yields::ZERO
+                    },
+                    modifier_rules: vec![Rule {
+                        recipient: RecipientKind::City,
+                        conditions: vec![RecipientCondition::SameCity],
+                        operations: vec![
+                            Operation::Add(Value::Gold(change)),
+                            Operation::AddPercent(Value::Science(5)),
+                        ],
+                    }],
+                    ..WonderDef::default()
+                },
+            );
+        }
+        let recipient = Recipient::City(city);
+        assert_eq!(
+            wonder_modifiers(&rules, &game, recipient)
+                .map(|modifier| (modifier.wonder, modifier.rule_index))
+                .collect::<Vec<_>>(),
+            [
+                (kinds[0], None),
+                (kinds[0], Some(0)),
+                (kinds[1], None),
+                (kinds[1], Some(0))
+            ]
+        );
+        let amounts = city_modifiers(&rules, &game, city, WonderChannel::FlatYields);
+        assert_eq!(amounts.add.yields.gold, i32::MAX - 8);
+        assert_eq!(amounts.percent.yields.science, 10);
+
+        game.world.pillaged_wonders.insert(kinds[0]);
+        let amounts = city_modifiers(&rules, &game, city, WonderChannel::FlatYields);
+        assert_eq!(amounts.add.yields.gold, -8);
+        assert_eq!(amounts.percent.yields.science, 5);
+        assert_eq!(
+            city_modifiers(&rules, &game, CityId(u32::MAX), WonderChannel::All),
+            Adjustments::default()
         );
     }
 
