@@ -395,7 +395,7 @@ impl std::fmt::Debug for Sites {
 struct PublishedCliffTopology {
     geometry: (u32, u32, bool),
     plot_count: usize,
-    edges: BTreeSet<(PlotId, PlotId)>,
+    edges: Shared<BTreeSet<(PlotId, PlotId)>>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -804,12 +804,16 @@ impl Sites {
     pub(super) fn cliff_topology_changed(&mut self, board: &crate::hex::Board) -> bool {
         let geometry = (board.width, board.height, board.wrap_x);
         let plot_count = board.plots.len();
-        if self.published_cliffs.as_ref().is_some_and(|published| {
-            published.geometry == geometry
-                && published.plot_count == plot_count
-                && published.edges == board.cliff_edges
-        }) {
-            return false;
+        if let Some(published) = self.published_cliffs.as_mut()
+            && published.geometry == geometry
+            && published.plot_count == plot_count
+        {
+            if std::ptr::eq(&*published.edges, &*board.cliff_edges) {
+                return false;
+            }
+            let changed = published.edges != board.cliff_edges;
+            published.edges.clone_from(&board.cliff_edges);
+            return changed;
         }
         self.published_cliffs = Some(PublishedCliffTopology {
             geometry,
@@ -829,13 +833,15 @@ impl Sites {
             && previous.geometry == geometry
             && previous.plot_count == board.plots.len()
         {
-            changed.extend(
-                previous
-                    .edges
-                    .symmetric_difference(&board.cliff_edges)
-                    .copied(),
-            );
-            if !changed.is_empty() {
+            // The published snapshot shares the edge set until a direct board
+            // edit or replacement gives the board separate storage.
+            if !std::ptr::eq(&*previous.edges, &*board.cliff_edges) {
+                changed.extend(
+                    previous
+                        .edges
+                        .symmetric_difference(&board.cliff_edges)
+                        .copied(),
+                );
                 previous.edges.clone_from(&board.cliff_edges);
             }
             false
@@ -1194,6 +1200,70 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{hex::Board, model::Plot};
+
+    #[test]
+    fn scoped_cliff_changes_follow_direct_edits_and_replacements() {
+        let west = (PlotId(0), PlotId(1));
+        let east = (PlotId(1), PlotId(2));
+        let mut board = Board::new(3, 1, false, Plot::default());
+        board.cliff_edges.insert(west);
+        let mut sites = Sites::default();
+        let mut changed = BTreeSet::new();
+        assert!(sites.scoped_cliff_changes(&board, &mut changed));
+        assert!(!sites.scoped_cliff_changes(&board, &mut changed));
+        assert!(changed.is_empty());
+
+        let prior = board.clone();
+        let old_save = serde_json::to_value(&prior).unwrap();
+        assert_eq!(old_save["cliff_edges"], serde_json::json!([[0, 1]]));
+        board.cliff_edges.insert(east);
+        assert!(!sites.scoped_cliff_changes(&board, &mut changed));
+        assert_eq!(std::mem::take(&mut changed), BTreeSet::from([east]));
+
+        board.cliff_edges.remove(&west);
+        assert!(!sites.scoped_cliff_changes(&board, &mut changed));
+        assert_eq!(std::mem::take(&mut changed), BTreeSet::from([west]));
+        assert_eq!(*prior.cliff_edges, BTreeSet::from([west]));
+
+        let loaded: Board = serde_json::from_value(old_save).unwrap();
+        board.cliff_edges = loaded.cliff_edges;
+        assert!(!sites.scoped_cliff_changes(&board, &mut changed));
+        assert_eq!(std::mem::take(&mut changed), BTreeSet::from([west, east]));
+
+        board.cliff_edges = [west].into();
+        assert!(!sites.cliff_topology_changed(&board));
+        assert!(std::ptr::eq(
+            &*sites.published_cliffs.as_ref().unwrap().edges,
+            &*board.cliff_edges,
+        ));
+
+        board.wrap_x = true;
+        assert!(sites.scoped_cliff_changes(&board, &mut changed));
+        board.plots.push(Plot::default());
+        assert!(sites.scoped_cliff_changes(&board, &mut changed));
+        assert!(!sites.scoped_cliff_changes(&board, &mut changed));
+        assert!(changed.is_empty());
+    }
+
+    #[test]
+    fn reconciling_valid_cliffs_preserves_published_storage() {
+        let (hill, coast) = (PlotId(0), PlotId(1));
+        let mut board = Board::new(2, 1, false, Plot::default());
+        board.get_mut(hill).unwrap().hills = true;
+        board.get_mut(coast).unwrap().terrain = crate::model::Terrain::Coast;
+        assert!(board.set_cliff(hill, coast, true));
+        let edges = board.cliff_edges.clone();
+
+        assert!(board.set_cliff(hill, coast, true));
+        crate::cliffs::reconcile(&mut board);
+        assert!(std::ptr::eq(&*edges, &*board.cliff_edges));
+
+        board.get_mut(coast).unwrap().terrain = crate::model::Terrain::Grassland;
+        crate::cliffs::reconcile(&mut board);
+        assert!(board.cliff_edges.is_empty());
+        assert_eq!(*edges, BTreeSet::from([(hill, coast)]));
+    }
 
     #[test]
     fn corrected_embarkation_changes_only_matching_current_sightings() {

@@ -172,13 +172,15 @@ pub(crate) fn known_blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId
 /// Remove impossible physical edges after terrain edits. Ownership, razing and
 /// pillaging leave the landform intact; facility bypass is evaluated live.
 pub fn reconcile(board: &mut Board) {
-    let valid = board
+    let invalid: Vec<_> = board
         .cliff_edges
         .iter()
         .copied()
-        .filter(|&(a, b)| physical_shoreline(board, a, b))
+        .filter(|&(a, b)| !physical_shoreline(board, a, b))
         .collect();
-    board.cliff_edges = valid;
+    for edge in invalid {
+        board.cliff_edges.remove(&edge);
+    }
 }
 
 /// Map-only seeded profile: one 35% draw per eligible canonical edge. Keep

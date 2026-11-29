@@ -1,4 +1,5 @@
 use crate::ids::{PlotId, RiverId};
+use crate::model::Shared;
 use crate::store::{StoreRevision, StoreRevisionState};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -347,7 +348,7 @@ pub struct Board {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mountain_portals: Option<crate::movement::portals::MountainPortals>,
     #[serde(default)]
-    pub cliff_edges: BTreeSet<(PlotId, PlotId)>,
+    pub cliff_edges: Shared<BTreeSet<(PlotId, PlotId)>>,
     /// Physical crossings. Use the river methods to keep registrations and plot flags aligned.
     pub river_edges: RiverEdges,
     /// River instances in creation order, each with its own mapped Floodplains.
@@ -697,6 +698,9 @@ impl Board {
             return false;
         }
         let edge = crate::cliffs::edge(a, b);
+        if self.cliff_edges.contains(&edge) == present {
+            return true;
+        }
         if present {
             self.cliff_edges.insert(edge);
         } else {
