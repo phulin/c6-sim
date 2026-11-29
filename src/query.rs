@@ -59,6 +59,8 @@ pub fn is_passable_land(plot: &Plot) -> bool {
     !is_water(plot) && plot.terrain != Terrain::Mountain
 }
 
+const CITY_WORK_RADIUS: u32 = 3;
+
 pub fn workable_plots(game: &Game, city: CityId) -> Vec<PlotId> {
     workable_plots_inner(None, game, city)
 }
@@ -85,22 +87,37 @@ fn workable_plots_inner(rules: Option<&Ruleset>, game: &Game, city_id: CityId) -
     let Some(city) = game.cities.get(city_id) else {
         return Vec::new();
     };
+    let board = &game.board;
+    if city.plot.index() >= board.plots.len() {
+        return Vec::new();
+    }
+    let Some(geometry) = crate::hex::HexGeometry::new(board.width, board.height, board.wrap_x)
+    else {
+        return Vec::new();
+    };
+    let Some(&first) = city.territory.first() else {
+        return Vec::new();
+    };
+    let &last = city.territory.last().unwrap();
     let mountains =
         LazyCell::new(|| rules.is_some_and(|rules| city_can_work_mountains(rules, game, city)));
-    if let Some(plots) = game.bookkeeping.city_work_plots(game, city_id, city) {
-        return plots
-            .ids()
-            .filter(|&plot| {
-                !crate::production::wonder_site_reserved(game, plot)
-                    && workable_city_tile(rules, game, city, plot, || *mountains)
-            })
-            .collect();
-    }
-    city.territory
-        .iter()
-        .copied()
-        .filter(|plot| workable_city_plot(rules, game, city, *plot, || *mountains))
-        .collect()
+    let footprint_size = 1 + 3 * CITY_WORK_RADIUS * (CITY_WORK_RADIUS + 1);
+    let mut plots = Vec::with_capacity(city.territory.len().min(footprint_size as usize));
+
+    geometry.visit_radius_row_spans(city.plot, CITY_WORK_RADIUS, first..=last, |first, last| {
+        for &plot in city
+            .territory
+            .range(first..)
+            .take_while(|&&plot| plot <= last)
+        {
+            if !crate::production::wonder_site_reserved(game, plot)
+                && workable_city_tile(rules, game, city, plot, || *mountains)
+            {
+                plots.push(plot);
+            }
+        }
+    });
+    plots
 }
 fn workable_city_plot(
     rules: Option<&Ruleset>,
@@ -110,7 +127,10 @@ fn workable_city_plot(
     mountains: impl FnOnce() -> bool,
 ) -> bool {
     !crate::production::wonder_site_reserved(game, plot)
-        && game.board.distance(city.plot, plot).is_some_and(|d| d <= 3)
+        && game
+            .board
+            .distance(city.plot, plot)
+            .is_some_and(|d| d <= CITY_WORK_RADIUS)
         && workable_city_tile(rules, game, city, plot, mountains)
 }
 fn workable_city_tile(

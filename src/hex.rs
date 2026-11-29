@@ -318,6 +318,54 @@ impl HexGeometry {
             }
         }
     }
+    /// Visit the row spans of an axial radius in ascending plot order, clipped to the given IDs.
+    #[inline]
+    pub(crate) fn visit_radius_row_spans(
+        &self,
+        center: PlotId,
+        radius: u32,
+        bounds: std::ops::RangeInclusive<PlotId>,
+        mut visit: impl FnMut(PlotId, PlotId),
+    ) {
+        let Some(center) = self.hex(center) else {
+            return;
+        };
+        let (first, last) = bounds.into_inner();
+        let width = i64::from(self.width);
+        let first_row = i64::from(first.0 / self.width);
+        let last_row = i64::from((last.0 / self.width).min(self.height - 1));
+        let radius = i64::from(radius);
+        let center_row = i64::from(center.r);
+        for row in (center_row - radius).max(first_row)..=(center_row + radius).min(last_row) {
+            let row_start = row * width;
+            let mut span = |low, high| {
+                let low = PlotId((row_start + low) as u32).max(first);
+                let high = PlotId((row_start + high) as u32).min(last);
+                if low <= high {
+                    visit(low, high);
+                }
+            };
+
+            // Intersect the axial q bound with the third cube coordinate's bound,
+            // then add the odd-row offset to turn the result into board columns.
+            let dr = row - center_row;
+            let offset = i64::from(center.q) + row / 2;
+            let low = offset + (-radius).max(-radius - dr);
+            let high = offset + radius.min(radius - dr);
+            if self.wrap_x && high - low + 1 >= width {
+                span(0, width - 1);
+            } else if self.wrap_x && low < 0 {
+                span(0, high);
+                span(low + width, width - 1);
+            } else if self.wrap_x && high >= width {
+                span(0, high - width);
+                span(low, width - 1);
+            } else {
+                span(low.max(0), high.min(width - 1));
+            }
+        }
+    }
+
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
         let a = self.hex(a)?;
         let b = self.hex(b)?;
@@ -718,6 +766,45 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radius_row_spans_match_distance_in_plot_order() {
+        for wrap_x in [false, true] {
+            for width in 1..=10 {
+                for height in 1..=7 {
+                    let geometry = HexGeometry::new(width, height, wrap_x).unwrap();
+                    let plot_count = width * height;
+                    for center in (0..plot_count).map(PlotId) {
+                        for radius in [0, 1, 3, 7] {
+                            for bounds in [
+                                PlotId(0)..=PlotId(u32::MAX),
+                                PlotId(plot_count / 4)..=PlotId(3 * plot_count / 4),
+                            ] {
+                                let expected: Vec<_> = (0..plot_count)
+                                    .map(PlotId)
+                                    .filter(|plot| {
+                                        bounds.contains(plot)
+                                            && geometry.distance(center, *plot).unwrap() <= radius
+                                    })
+                                    .collect();
+                                let mut actual = Vec::new();
+                                geometry.visit_radius_row_spans(
+                                    center,
+                                    radius,
+                                    bounds.clone(),
+                                    |first, last| actual.extend((first.0..=last.0).map(PlotId)),
+                                );
+                                assert_eq!(
+                                    actual, expected,
+                                    "{geometry:?}, {center:?}, {radius}, {bounds:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn legacy_river_registration_tuples_keep_authored_replacement_order() {
