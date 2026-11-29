@@ -1023,7 +1023,7 @@ fn install_traits(r: &mut Ruleset) {
         .unwrap()
         .modifiers
         .extend(
-            ["light_cavalry", "heavy_cavalry"]
+            [UnitClass::LightCavalry, UnitClass::HeavyCavalry]
                 .into_iter()
                 .map(|class| Modifier {
                     target: Target::Unit,

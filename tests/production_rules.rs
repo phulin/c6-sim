@@ -183,10 +183,16 @@ fn signed_unit_production_rates_match_stock_breakdowns() {
         .into_iter()
         .map(|percent| Modifier {
             target: Target::City,
-            condition: Condition::UnitClass("anti_cavalry".into()),
+            condition: Condition::UnitClass(UnitClass::AntiCavalry.into()),
             effect: Effect::ProductionPercent(percent),
         })
         .collect();
+    player.modifiers.push(Modifier {
+        target: Target::City,
+        condition: serde_json::from_value(serde_json::json!({ "UnitClass": "AntiCavalry" }))
+            .unwrap(),
+        effect: Effect::ProductionPercent(100),
+    });
     let government = player.government.unwrap();
     let set_government_percent = |rules: &mut Ruleset, percent| {
         rules

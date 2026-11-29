@@ -4,6 +4,7 @@ use crate::model::GovernmentKind;
 use crate::model::ResourceKind;
 use crate::model::{DistrictKind, Era, ProjectKind};
 use crate::rules::UnitClass;
+pub(super) use crate::rules::unit_class_key;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -302,56 +303,6 @@ impl<'de> Deserialize<'de> for MercenaryCurrency {
                 &["faith", "gold", "production"],
             )),
         }
-    }
-}
-
-pub(super) mod unit_class_key {
-    use super::*;
-    use crate::query::class_key;
-
-    // Legacy ties outside the opening roster used the alphabetical save keys.
-    const BY_KEY: [UnitClass; 17] = [
-        UnitClass::AirBomber,
-        UnitClass::AirFighter,
-        UnitClass::AntiCavalry,
-        UnitClass::Civilian,
-        UnitClass::GiantDeathRobot,
-        UnitClass::HeavyCavalry,
-        UnitClass::LightCavalry,
-        UnitClass::Melee,
-        UnitClass::NavalCarrier,
-        UnitClass::NavalMelee,
-        UnitClass::NavalRaider,
-        UnitClass::NavalRanged,
-        UnitClass::Ranged,
-        UnitClass::Recon,
-        UnitClass::Religious,
-        UnitClass::Siege,
-        UnitClass::Support,
-    ];
-
-    pub(in crate::congress) fn order(class: UnitClass) -> usize {
-        BY_KEY
-            .iter()
-            .position(|&candidate| candidate == class)
-            .unwrap()
-    }
-
-    pub(super) fn serialize<S: serde::Serializer>(
-        class: &UnitClass,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(class_key(*class))
-    }
-
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<UnitClass, D::Error> {
-        let key = String::deserialize(deserializer)?;
-        BY_KEY
-            .into_iter()
-            .find(|&class| class_key(class) == key)
-            .ok_or_else(|| serde::de::Error::custom(format!("unknown unit class: {key}")))
     }
 }
 

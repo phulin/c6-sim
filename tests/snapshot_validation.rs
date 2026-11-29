@@ -11,6 +11,7 @@ use c6_sim::{
     modifier::{
         Condition, Effect, Modifier, Operation, RecipientKind, Rule, Target, Value as ModifierValue,
     },
+    rules::UnitClass,
     setup::{GameConfig, new_game},
     validation::validate_game,
     yields::Yields,
@@ -503,7 +504,7 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
         ),
         modifier(
             Target::City,
-            Condition::UnitClass("melee".into()),
+            Condition::UnitClass(UnitClass::Melee.into()),
             Effect::ProductionPercent(20),
         ),
         modifier(
@@ -535,14 +536,24 @@ fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
         modifier(Target::Unit, Condition::Always, Effect::Movement(1)),
         modifier(
             Target::Unit,
-            Condition::UnitClass("religious".into()),
+            Condition::UnitClass(UnitClass::Religious.into()),
             Effect::ReligiousStrength(5),
+        ),
+        modifier(
+            Target::Unit,
+            serde_json::from_value(serde_json::json!({ "UnitClass": "legacy_unknown" })).unwrap(),
+            Effect::CombatStrength(50),
         ),
     ]);
 
     let admitted = Simulator::new(Arc::new(rules), game).unwrap();
     let snapshot = admitted.snapshot_json().unwrap();
-    Simulator::from_snapshot_json(admitted.rules, &snapshot).unwrap();
+    let restored = Simulator::from_snapshot_json(admitted.rules, &snapshot).unwrap();
+    let city = restored.game.cities.iter().next().unwrap().1;
+    assert_eq!(
+        serde_json::to_value(&city.modifiers.last().unwrap().condition).unwrap(),
+        serde_json::json!({ "UnitClass": "legacy_unknown" })
+    );
 }
 
 fn modifier_admission_error(result: Result<Simulator, Error>) -> String {

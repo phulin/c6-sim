@@ -1,8 +1,9 @@
 use crate::civilization::is_district;
 use crate::model::DistrictKind;
 use crate::{
-    model::{Era, Key, Terrain},
+    model::{Era, Terrain},
     research::membership::{CivicId, Completions, TechnologyId},
+    rules::{UnitClass, unit_class_key},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -258,9 +259,55 @@ pub enum Condition {
     AtWar,
     Capital,
     District(DistrictKind),
-    UnitClass(Key),
+    UnitClass(UnitClassCondition),
     PopulationAtLeast(u32),
 }
+
+/// A typed unit class. Unrecognized keys from older saves are stored verbatim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitClassCondition(UnitClassConditionValue);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum UnitClassConditionValue {
+    Known(UnitClass),
+    Unrecognized(String),
+}
+
+impl UnitClassCondition {
+    pub fn class(&self) -> Option<UnitClass> {
+        match self.0 {
+            UnitClassConditionValue::Known(class) => Some(class),
+            UnitClassConditionValue::Unrecognized(_) => None,
+        }
+    }
+}
+
+impl From<UnitClass> for UnitClassCondition {
+    fn from(class: UnitClass) -> Self {
+        Self(UnitClassConditionValue::Known(class))
+    }
+}
+
+impl Serialize for UnitClassCondition {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let key = match &self.0 {
+            UnitClassConditionValue::Known(class) => unit_class_key::key(*class),
+            UnitClassConditionValue::Unrecognized(key) => key,
+        };
+        serializer.serialize_str(key)
+    }
+}
+
+impl<'de> Deserialize<'de> for UnitClassCondition {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        Ok(match unit_class_key::parse(&key) {
+            Some(class) => class.into(),
+            None => Self(UnitClassConditionValue::Unrecognized(key)),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Effect {
     FlatYields(Yields),
@@ -293,7 +340,7 @@ pub struct Context<'a> {
     pub at_war: bool,
     pub capital: bool,
     pub district: Option<DistrictKind>,
-    pub unit_class: Option<&'a str>,
+    pub unit_class: Option<UnitClass>,
     pub population: u32,
 }
 impl Condition {
@@ -306,7 +353,9 @@ impl Condition {
             Self::AtWar => c.at_war,
             Self::Capital => c.capital,
             Self::District(k) => c.district == Some(*k),
-            Self::UnitClass(k) => c.unit_class == Some(k.as_str()),
+            Self::UnitClass(class) => class
+                .class()
+                .is_some_and(|class| c.unit_class == Some(class)),
             Self::PopulationAtLeast(n) => c.population >= *n,
         }
     }
@@ -324,6 +373,30 @@ pub fn matching<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unit_class_conditions_preserve_legacy_keys_and_match_only_known_classes() {
+        let known = Condition::UnitClass(UnitClass::LightCavalry.into());
+        let context = Context {
+            unit_class: Some(UnitClass::LightCavalry),
+            ..Context::default()
+        };
+        assert!(known.matches(&context));
+        assert!(!known.matches(&Context::default()));
+        assert!(!known.matches(&Context {
+            unit_class: Some(UnitClass::HeavyCavalry),
+            ..Context::default()
+        }));
+
+        for key in ["light_cavalry", "LightCavalry", "custom", ""] {
+            let saved = serde_json::json!({ "UnitClass": key });
+            let read: Condition = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&read).unwrap(), saved);
+            assert_eq!(read.matches(&context), key == "light_cavalry");
+            assert!(!read.matches(&Context::default()));
+        }
+    }
+
     #[test]
     fn bounded_conditions() {
         let m = Modifier {

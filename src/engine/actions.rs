@@ -3298,7 +3298,7 @@ pub(super) fn complete_production(
                 if source == ProductionSource::Production {
                     crate::npc::opening_combat::observe_trained_unit(rules, game, actor, unit);
                 }
-                if k.as_str() == "builder"
+                if k.kind == UnitKind::Builder
                     && matches!(
                         source,
                         ProductionSource::Production | ProductionSource::Purchase

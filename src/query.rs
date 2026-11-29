@@ -3247,7 +3247,7 @@ fn unit_modifier_context(
         technologies: player.map(|p| &p.technologies),
         civics: player.map(|p| &p.civics),
         at_war: game.players.ids().any(|id| at_war(game, owner, id)),
-        unit_class: Some(class_key(class)),
+        unit_class: Some(class),
         ..Context::default()
     }
 }
@@ -3316,28 +3316,6 @@ pub(crate) fn modifiers<'a>(
     }
     result
 }
-pub(crate) fn class_key(class: UnitClass) -> &'static str {
-    match class {
-        UnitClass::Melee => "melee",
-        UnitClass::Ranged => "ranged",
-        UnitClass::AntiCavalry => "anti_cavalry",
-        UnitClass::LightCavalry => "light_cavalry",
-        UnitClass::HeavyCavalry => "heavy_cavalry",
-        UnitClass::Siege => "siege",
-        UnitClass::Recon => "recon",
-        UnitClass::NavalMelee => "naval_melee",
-        UnitClass::NavalRanged => "naval_ranged",
-        UnitClass::NavalRaider => "naval_raider",
-        UnitClass::NavalCarrier => "naval_carrier",
-        UnitClass::GiantDeathRobot => "giant_death_robot",
-        UnitClass::AirFighter => "air_fighter",
-        UnitClass::AirBomber => "air_bomber",
-        UnitClass::Civilian => "civilian",
-        UnitClass::Religious => "religious",
-        UnitClass::Support => "support",
-    }
-}
-
 /// Return the first eligible plot for a grant or a specialized acquisition.
 /// Ordinary city training and purchases use the recruitment deployment order.
 pub fn deployment_plot(

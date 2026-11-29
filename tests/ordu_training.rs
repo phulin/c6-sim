@@ -275,6 +275,17 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
                     TechnologyId::Stirrups,
                 ]);
             let id = train(&mut sim, city, kind, purchased);
+            let definition = &sim.rules.units[kind];
+            let stats = query::unit_stats(&sim.rules, &sim.game, id).unwrap();
+            let mongol_horde_strength = match kind {
+                UnitKind::Horseman | UnitKind::HeavyChariot => 3,
+                _ => 0,
+            };
+            assert_eq!(
+                stats.melee,
+                definition.melee + mongol_horde_strength,
+                "{kind}"
+            );
             let u = sim.game.units.get(id).unwrap();
             assert_eq!(
                 (u.training_movement_bonus(), u.training_experience_bonus()),

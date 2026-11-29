@@ -25,6 +25,7 @@ pub(crate) mod compiled_resources;
 pub(crate) mod compiled_units;
 pub(crate) mod compiled_wonders;
 pub(crate) mod stock_kinds;
+pub(crate) mod unit_class_key;
 pub use compiled_buildings::BuildingKind;
 pub use compiled_civilizations::{
     CivilizationCatalog, CivilizationKind, LeaderCatalog, LeaderKind,
