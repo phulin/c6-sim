@@ -534,17 +534,22 @@ fn best_stock_jobs(
     let mut choices = vec![false; decision_count];
     let mut rows = choices.chunks_exact_mut(workers_to_place);
     let mut active = 0;
+    let mut remaining_slots = slots;
     for work in ranked {
         let weight = StockJobValue::from_yields(preferences, work.yields);
         for _ in 0..(work.job.slots() as usize).min(workers_to_place) {
             let row = rows.next().expect("each job slot has a decision row");
+            remaining_slots -= 1;
             // Counts above the number of processed slots have identical plans
             // and decisions. Keep just the first entry for those counts.
             if active < workers_to_place {
                 plans[active + 1] = plans[active];
                 active += 1;
             }
-            for count in (1..=active).rev() {
+            // Each later slot can reduce the count by at most one during
+            // reconstruction. Lower columns cannot affect the final plan.
+            let first = workers_to_place.saturating_sub(remaining_slots).max(1);
+            for count in (first..=active).rev() {
                 let taken = plans[count - 1].add(weight);
                 if taken.takes_precedence(plans[count], &|| food_needed(picks)) {
                     plans[count] = taken;
