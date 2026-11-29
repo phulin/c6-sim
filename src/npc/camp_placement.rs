@@ -25,21 +25,26 @@ pub(super) fn attempt_count(game: &Game) -> usize {
         },
         u128::from,
     );
+    let max_desired = major_seats * CAMPS_PER_MAJOR;
+    let active_camps = game.world.camps.len() as u128;
+    if active_camps >= max_desired {
+        return 0;
+    }
     let mut visible = vec![false; game.board.plots.len()];
     for (_, player) in game.players.iter().filter(|(_, player)| {
         player.alive && !matches!(player.kind, PlayerKind::Barbarian | PlayerKind::CityState)
     }) {
         mark_visible(&mut visible, &player.visible);
     }
-    let (mut land, mut invisible) = (0, 0);
+    let (mut land, mut invisible) = (0usize, 0usize);
     for (tile, visible) in game.board.plots.iter().zip(visible) {
         if !is_water(tile) {
             land += 1;
-            invisible += u128::from(!visible);
+            invisible += usize::from(!visible);
         }
     }
-    let desired = major_seats * CAMPS_PER_MAJOR * invisible / land.max(1);
-    let deficit = desired.saturating_sub(game.world.camps.len() as u128);
+    let desired = max_desired * invisible as u128 / land.max(1) as u128;
+    let deficit = desired.saturating_sub(active_camps);
     if game.systems.npc.camp_history.is_empty() && game.world.camps.is_empty() {
         (deficit * FIRST_PLACEMENT_PERCENT / 100) as usize
     } else {
@@ -166,6 +171,86 @@ fn spacing_scores(board: &Board, history: &[PlotId]) -> Vec<u32> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+struct OffsetPoint {
+    column: u64,
+    row: u32,
+}
+
+impl OffsetPoint {
+    fn new(plot: PlotId, width: u32) -> Self {
+        let row = plot.0 / width;
+        Self {
+            column: 2 * u64::from(plot.0 % width) + u64::from(row % 2),
+            row,
+        }
+    }
+
+    fn distance(self, to: Self, circumference: Option<u64>) -> u32 {
+        let mut horizontal = self.column.abs_diff(to.column);
+        if let Some(circumference) = circumference {
+            horizontal = horizontal.min(circumference - horizontal);
+        }
+        let vertical = u64::from(self.row.abs_diff(to.row));
+        // Each diagonal step advances one row and one doubled column. A
+        // horizontal step spans two doubled columns.
+        vertical.max((horizontal + vertical) / 2) as u32
+    }
+}
+
+enum Spacing<'a> {
+    Direct {
+        board: &'a Board,
+        placements: Vec<OffsetPoint>,
+    },
+    Precomputed(Vec<u32>),
+}
+
+impl<'a> Spacing<'a> {
+    fn new(board: &'a Board, history: &[PlotId], candidates: usize) -> Self {
+        // Use the full-board search when pairwise distances would grow much
+        // faster than the board. Stock maps usually have few eligible sites.
+        if (!history.is_empty() && board.geometry().plot_count() != board.plots.len())
+            || candidates.saturating_mul(history.len()) > board.plots.len().saturating_mul(8)
+        {
+            Self::Precomputed(spacing_scores(board, history))
+        } else {
+            Self::Direct {
+                board,
+                placements: history
+                    .iter()
+                    .copied()
+                    .filter(|&plot| board.get(plot).is_some())
+                    .map(|plot| OffsetPoint::new(plot, board.width))
+                    .collect(),
+            }
+        }
+    }
+
+    fn score(&self, plot: PlotId) -> u32 {
+        let (board, placements) = match self {
+            Self::Direct { board, placements } => (board, placements),
+            Self::Precomputed(scores) => return scores[plot.index()],
+        };
+        if placements.is_empty() {
+            return 0;
+        }
+        let point = OffsetPoint::new(plot, board.width);
+        let circumference = board.wrap_x.then_some(2 * u64::from(board.width));
+        let (mut first, mut second) = (u32::MAX, u32::MAX);
+        for &placement in placements {
+            let distance = point.distance(placement, circumference);
+            second = second.min(first.max(distance));
+            first = first.min(distance);
+        }
+        if placements.len() == 1 {
+            first.saturating_mul(2).saturating_sub(1)
+        } else {
+            first.saturating_mul(2).saturating_add(second)
+        }
+    }
+}
+
 /// Visit each plot in the disk once, even when opposite sides of the disk wrap
 /// to the same column.
 fn visit_nearby(board: &Board, origin: PlotId, radius: u32, mut visit: impl FnMut(PlotId, u32)) {
@@ -281,17 +366,30 @@ impl Candidates {
             }
         }
         let (cities, near_camp) = cities_and_blockers(game);
-        let spacing = spacing_scores(&game.board, &game.systems.npc.camp_history);
+        let candidates: Vec<_> = game
+            .board
+            .ids()
+            .filter(|&plot| {
+                let index = plot.index();
+                !unavailable[index]
+                    && !cities[index].blocked
+                    && !near_camp[index]
+                    && open_outpost_site(game, plot)
+            })
+            .collect();
+        let spacing = Spacing::new(
+            &game.board,
+            &game.systems.npc.camp_history,
+            candidates.len(),
+        );
         let mut landmasses = Landmasses::default();
         let mut best = BTreeMap::<_, Vec<_>>::new();
         let mut highest = 0;
-        for plot in game.board.ids() {
-            let city = cities[plot.index()];
-            if unavailable[plot.index()] || city.blocked || near_camp[plot.index()] {
-                continue;
-            }
-            let value = spacing[plot.index()].saturating_add(city.farthest);
-            if value < highest || !open_outpost_site(game, plot) {
+        for plot in candidates {
+            let value = spacing
+                .score(plot)
+                .saturating_add(cities[plot.index()].farthest);
+            if value < highest {
                 continue;
             }
             let region = if let Some((plot_regions, eligible_regions)) = &map_regions {
@@ -799,6 +897,7 @@ mod tests {
                     vec![PlotId(0), PlotId(0), PlotId(width + 1), PlotId(u32::MAX)],
                 ] {
                     let scores = spacing_scores(&board, &history);
+                    let direct = Spacing::new(&board, &history, board.plots.len());
                     for plot in board.ids() {
                         let mut distances: Vec<_> = history
                             .iter()
@@ -810,6 +909,7 @@ mod tests {
                         let second = distances.get(1).copied().unwrap_or(-1);
                         let observed = scores[plot.index()];
                         assert_eq!(i64::from(observed), (first + second + first.max(0)).max(0));
+                        assert_eq!(direct.score(plot), observed);
                     }
                 }
             }
