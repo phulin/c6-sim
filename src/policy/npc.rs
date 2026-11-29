@@ -401,16 +401,14 @@ impl NpcPolicy {
             ));
         }
         let mut tournament = self.tournament.take();
-        if current
-            && observed
-            && tournament.is_some()
-            && let Some(writes) = self.observed_writes.take()
+        if !current
+            || !observed
+            || !tournament.as_mut().is_some_and(|tree| {
+                self.observed_writes.take().is_some_and(|writes| {
+                    tree.apply_writes(view, writes, actual_stats.as_deref_mut())
+                })
+            })
         {
-            tournament
-                .as_mut()
-                .unwrap()
-                .apply_writes(view, writes, actual_stats.as_deref_mut());
-        } else {
             tournament = None;
         }
         let choice = self.borrowed_optional(view, &mut tournament, !observed, actual_stats);
@@ -470,9 +468,6 @@ impl NpcPolicy {
                 && self.activation.count < self.activation.budget
                 && selected.as_ref().and_then(Self::observe_unit).is_some()
         });
-        if let Some(tree) = &mut self.tournament {
-            tree.observe_baseline(view);
-        }
         Ok(selected)
     }
 }

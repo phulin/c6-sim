@@ -9,13 +9,6 @@ pub(crate) struct OpeningProductionChoices {
 }
 
 impl PlayerView<'_> {
-    pub(crate) fn npc_owned_units_at(&self, plot: PlotId) -> impl Iterator<Item = UnitId> + '_ {
-        self.game
-            .units
-            .units_at(plot)
-            .filter_map(|(id, unit)| (unit.owner == self.actor).then_some(id))
-    }
-
     pub(crate) fn npc_move_can_tie(
         &self,
         facts: &crate::npc::PolicyFacts<'_>,
