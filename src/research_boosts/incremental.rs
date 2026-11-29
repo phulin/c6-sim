@@ -1,9 +1,10 @@
 use super::{
     Boost, Condition, Historical, Metric, catalog, eligible_with_sources, evaluate, grant_eligible,
 };
-use crate::research::ResearchKey;
-#[cfg(test)]
-use crate::research::{membership::CivicId, membership::TechnologyId};
+use crate::research::{
+    ResearchKey,
+    membership::{CivicId, TechnologyId},
+};
 use crate::{
     engine::{GameEvent, Production},
     ids::{PlayerId, PlotId},
@@ -13,11 +14,11 @@ use crate::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Bound::{Excluded, Unbounded},
-    sync::{LazyLock, OnceLock},
+    sync::{Arc, OnceLock},
 };
 
 /// Inputs that can make an automatic condition newly true.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Source {
     Historical(Historical),
     Killer(UnitKind),
@@ -133,27 +134,139 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
     }
 }
 
-fn build_dependencies() -> BTreeMap<Source, Vec<catalog::Automatic>> {
-    let mut result = BTreeMap::<_, Vec<_>>::new();
-    for entry in catalog::publication_conditions() {
-        dependencies(entry.condition, &mut |source| {
-            result.entry(source).or_default().push(entry)
-        });
+const TRIGGER_BATCHES: usize =
+    (TechnologyId::ALL.len() + CivicId::ALL.len()).div_ceil(u128::BITS as usize);
+
+/// Bits follow the installed publication catalog's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TriggerSet([u128; TRIGGER_BATCHES]);
+
+impl TriggerSet {
+    fn insert(&mut self, index: usize) {
+        self.0[index / u128::BITS as usize] |= 1 << (index % u128::BITS as usize);
     }
-    result
+
+    fn union(&mut self, other: Self) {
+        for (batch, additional) in self.0.iter_mut().zip(other.0) {
+            *batch |= additional;
+        }
+    }
+
+    pub(super) fn batch(self, index: usize) -> u128 {
+        self.0[index]
+    }
+
+    pub(super) fn contains(self, index: usize) -> bool {
+        let bits = u128::BITS as usize;
+        self.batch(index / bits) & (1 << (index % bits)) != 0
+    }
+
+    fn without(self, other: Self) -> Self {
+        Self(std::array::from_fn(|index| self.0[index] & !other.0[index]))
+    }
+
+    fn is_empty(self) -> bool {
+        self.0.into_iter().all(|batch| batch == 0)
+    }
+
+    fn indices(self) -> impl Iterator<Item = usize> {
+        self.0
+            .into_iter()
+            .enumerate()
+            .flat_map(|(batch, mut remaining)| {
+                std::iter::from_fn(move || {
+                    if remaining == 0 {
+                        return None;
+                    }
+                    let bit = remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    Some(batch * u128::BITS as usize + bit)
+                })
+            })
+    }
 }
 
-fn dependents() -> &'static BTreeMap<Source, Vec<catalog::Automatic>> {
-    static DEPENDENTS: LazyLock<BTreeMap<Source, Vec<catalog::Automatic>>> =
-        LazyLock::new(build_dependencies);
-    &DEPENDENTS
+#[derive(Debug)]
+struct Listeners {
+    entries: Vec<catalog::Automatic>,
+    by_source: BTreeMap<Source, TriggerSet>,
+    standing: TriggerSet,
+}
+
+impl From<catalog::RecordedInput> for Source {
+    fn from(input: catalog::RecordedInput) -> Self {
+        use catalog::RecordedInput::*;
+        match input {
+            HasResearch(key) => Self::Research(key),
+            KilledUnitWith(unit) => Self::Killer(unit),
+            KilledUnit(unit) => Self::Victim(unit),
+            KilledBarbarian => Self::Historical(Historical::BarbarianKills),
+            Occurred(event) => Self::Historical(event),
+        }
+    }
+}
+
+impl Listeners {
+    fn new(rules: &Ruleset) -> Self {
+        let entries: Vec<_> = catalog::publication(rules).collect();
+        let mut by_source = BTreeMap::<_, TriggerSet>::new();
+        let mut standing = TriggerSet::default();
+        for (index, entry) in entries.iter().enumerate() {
+            let mut subscribe = |source| by_source.entry(source).or_default().insert(index);
+            if let Some(input) = entry.recorded_input() {
+                subscribe(input.into());
+            } else {
+                standing.insert(index);
+                dependencies(entry.condition, &mut subscribe);
+            }
+        }
+
+        // Compile replacement identities into the notification lookup. The
+        // condition still uses the same replacement semantics as the oracle.
+        let canonical = by_source.clone();
+        let aliases = UnitKind::ALL
+            .iter()
+            .copied()
+            .flat_map(|unit| {
+                let base = evaluate::base(rules, unit);
+                [
+                    (Source::Killer(unit), Source::Killer(base)),
+                    (Source::Victim(unit), Source::Victim(base)),
+                ]
+            })
+            .chain(BuildingKind::ALL.iter().copied().map(|kind| {
+                (
+                    Source::Building(kind),
+                    Source::Building(evaluate::building_base(rules, kind)),
+                )
+            }))
+            .chain(DistrictKind::ALL.iter().copied().map(|kind| {
+                let base =
+                    crate::civilization::infrastructure::district_root(rules, kind).unwrap_or(kind);
+                (Source::DistrictAppeal(kind), Source::DistrictAppeal(base))
+            }));
+        for (actual, base) in aliases {
+            if let Some(&triggers) = canonical.get(&base) {
+                by_source.insert(actual, triggers);
+            } else {
+                by_source.remove(&actual);
+            }
+        }
+
+        Self {
+            entries,
+            by_source,
+            standing,
+        }
+    }
 }
 
 /// Derived data maintained only while an exclusive runner owns all mutations.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TrackedInputs {
-    needs_full: bool,
-    dirty: BTreeMap<PlayerId, BTreeSet<Source>>,
+    listeners: Option<Arc<Listeners>>,
+    needs_standing_pass: bool,
+    dirty: BTreeMap<PlayerId, TriggerSet>,
     improvements: OnceLock<ImprovementIndex>,
 }
 
@@ -203,47 +316,62 @@ impl ImprovementIndex {
 }
 
 pub(crate) fn track(game: &mut Game) {
-    game.systems.research_boosts.tracking = Some(TrackedInputs {
-        needs_full: true,
-        ..TrackedInputs::default()
-    });
+    game.systems.research_boosts.tracking = Some(TrackedInputs::default());
 }
 
 pub(crate) fn untrack(game: &mut Game) {
     game.systems.research_boosts.tracking = None;
 }
 
-pub(crate) fn mark_all(game: &mut Game) {
+pub(crate) fn require_standing_pass(game: &mut Game) {
     if let Some(tracking) = &mut game.systems.research_boosts.tracking {
-        tracking.needs_full = true;
+        tracking.needs_standing_pass = true;
     }
 }
 
-pub(crate) fn is_full_pass(game: &Game) -> bool {
+pub(crate) fn needs_standing_pass(game: &Game) -> bool {
     game.systems
         .research_boosts
         .tracking
         .as_ref()
-        .is_none_or(|tracking| tracking.needs_full)
+        .is_none_or(|tracking| tracking.listeners.is_none() || tracking.needs_standing_pass)
 }
 
-pub(crate) fn begin_full_pass(game: &mut Game) {
-    if let Some(tracking) = &mut game.systems.research_boosts.tracking {
-        // Complex transitions may have bypassed scoped hooks. An exact check
-        // will build the index from current state if it needs it again.
-        *tracking = TrackedInputs::default();
+/// Returns true when this pass has to establish its baseline against all rows.
+pub(crate) fn begin_standing_pass(rules: &Ruleset, game: &mut Game) -> bool {
+    let Some(tracking) = &mut game.systems.research_boosts.tracking else {
+        return true;
+    };
+    // A conservative pass can follow mutations outside the scoped plot hooks.
+    tracking.improvements.take();
+    tracking.needs_standing_pass = false;
+    if tracking.listeners.is_none() {
+        tracking.listeners = Some(Arc::new(Listeners::new(rules)));
+        true
+    } else {
+        false
     }
 }
 
 pub(crate) fn mark(game: &mut Game, actor: PlayerId, source: Source) {
-    if let Some(tracking) = &mut game.systems.research_boosts.tracking
-        && !tracking.needs_full
-        && (matches!(
-            source,
-            Source::Killer(_) | Source::Victim(_) | Source::Building(_) | Source::DistrictAppeal(_)
-        ) || dependents().contains_key(&source))
-    {
-        tracking.dirty.entry(actor).or_default().insert(source);
+    let Some(tracking) = &mut game.systems.research_boosts.tracking else {
+        return;
+    };
+    let Some(listeners) = &tracking.listeners else {
+        return;
+    };
+    let Some(&subscribed) = listeners.by_source.get(&source) else {
+        return;
+    };
+    // A scheduled snapshot pass already visits the standing subset. Recorded
+    // inputs must stay pending so they can enter that pass in catalog order.
+    let pending = if tracking.needs_standing_pass {
+        subscribed.without(listeners.standing)
+    } else {
+        subscribed
+    };
+    if !pending.is_empty() {
+        tracking.dirty.entry(actor).or_default().union(pending);
     }
 }
 
@@ -252,7 +380,7 @@ pub(crate) fn plot_changed(game: &mut Game, plot: PlotId) {
     let Some(tracking) = &mut game.systems.research_boosts.tracking else {
         return;
     };
-    if tracking.needs_full {
+    if tracking.listeners.is_none() || tracking.needs_standing_pass {
         return;
     }
     let owner = game
@@ -300,49 +428,58 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
     let Some(dirty) = tracking.dirty.remove(&actor) else {
         return Vec::new();
     };
-    let mut candidates = BTreeMap::new();
-    for source in dirty {
-        let source = match source {
-            Source::Killer(key) => Source::Killer(evaluate::base(rules, key).into()),
-            Source::Victim(key) => Source::Victim(evaluate::base(rules, key).into()),
-            Source::Building(kind) => Source::Building(evaluate::building_base(rules, kind)),
-            Source::DistrictAppeal(kind) => Source::DistrictAppeal(
-                crate::civilization::infrastructure::district_root(rules, kind).unwrap_or(kind),
-            ),
-            source => source,
-        };
-        for entry in dependents().get(&source).into_iter().flatten() {
-            candidates.entry(entry.key).or_insert(*entry);
-        }
-    }
     let tracking = game
         .systems
         .research_boosts
         .tracking
         .as_ref()
         .expect("tracked pass");
+    let listeners = tracking
+        .listeners
+        .as_ref()
+        .expect("pending triggers have listeners");
     let eligible = eligible_with_sources(
         rules,
         game,
         actor,
-        candidates
-            .into_values()
-            .filter(|entry| entry.kind.definitions(rules).contains_key(&entry.key)),
+        dirty.indices().map(|index| listeners.entries[index]),
         evaluate::PlotSources::Tracked(&tracking.improvements),
     );
     grant_eligible(rules, game, actor, eligible)
 }
 
+/// Merge this actor's pending callbacks with the standing rows before evaluation.
+/// Later writes to this actor must remain pending for the following pass.
+pub(super) fn take_standing_selection(
+    game: &mut Game,
+    actor: PlayerId,
+    anchor: bool,
+) -> Option<TriggerSet> {
+    let tracking = game.systems.research_boosts.tracking.as_mut()?;
+    let pending = tracking.dirty.remove(&actor);
+    if anchor {
+        return None;
+    }
+    let mut selected = tracking.listeners.as_ref()?.standing;
+    if let Some(pending) = pending {
+        selected.union(pending);
+    }
+    Some(selected)
+}
+
+/// Some completion paths write membership without dispatching semantic effects.
+pub(crate) fn research_completed(game: &mut Game, actor: PlayerId, key: ResearchKey) {
+    mark(game, actor, Source::Research(key));
+}
+
 /// Effects may grant another actor research immediately, before queued dispatch.
 pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
     use Source as S;
-    if is_full_pass(game) {
+    if game.systems.research_boosts.tracking.is_none() {
         return;
     }
     match event {
-        GameEvent::ResearchCompleted { actor, key, .. } => {
-            mark(game, *actor, Source::Research(*key))
-        }
+        GameEvent::ResearchCompleted { actor, key, .. } => research_completed(game, *actor, *key),
         GameEvent::GreatPersonRecruited { actor, class, .. } => {
             mark(game, *actor, S::GreatPeople);
             mark(game, *actor, S::GreatPersonClass(*class));
@@ -385,7 +522,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
             }
             Production::Wonder { plot, .. } => plot_changed(game, *plot),
             // System projects and repairs have multiple possible effects.
-            Production::Project(_) | Production::Repair(_) => mark_all(game),
+            Production::Project(_) | Production::Repair(_) => require_standing_pass(game),
         },
         GameEvent::TradeEstablished { actor, .. } => mark(game, *actor, S::TradeRoutes),
         GameEvent::ImprovementBuilt { plot, .. } | GameEvent::OutpostCleared { plot, .. } => {
@@ -431,11 +568,120 @@ mod tests {
     }
 
     #[test]
+    fn stock_listeners_skip_only_the_recorded_rows_in_a_conservative_pass() {
+        use catalog::RecordedInput::*;
+
+        let (rules, _) = fixture();
+        let listeners = Listeners::new(&rules);
+        let mut work = [0; 4];
+        for (index, entry) in listeners.entries.iter().enumerate() {
+            let category = match entry.recorded_input() {
+                Some(HasResearch(_)) => 0,
+                Some(KilledUnitWith(_) | KilledUnit(_) | KilledBarbarian) => 1,
+                Some(Occurred(_)) => 2,
+                None => 3,
+            };
+            work[category] += 1;
+            assert_eq!(listeners.standing.contains(index), category == 3);
+        }
+        assert_eq!(&work[..3], &[10, 7, 7]);
+        assert!(work[3] > 0);
+    }
+
+    #[test]
+    fn conservative_pass_keeps_credited_replacement_kills_and_catalog_order() {
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let other = PlayerId(1);
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        require_standing_pass(&mut game);
+        for _ in 0..3 {
+            record(
+                &mut game,
+                actor,
+                Event::CombatKill {
+                    attacker_kind: UnitKind::Hoplite,
+                    attacker_class: crate::rules::UnitClass::AntiCavalry,
+                    victim_kind: UnitKind::Fighter,
+                    victim_class: crate::rules::UnitClass::AirFighter,
+                    victim_barbarian: true,
+                },
+            );
+        }
+        record(
+            &mut game,
+            other,
+            Event::Occurred(Historical::DeclarationOfWarReceived),
+        );
+
+        let mut oracle = game.clone();
+        untrack(&mut oracle);
+        let oracle_pass = TriggerPass::new(&rules);
+        let indexed = crate::research_boosts::IndexedTriggers::new(&rules);
+        let pass = TriggerPass::indexed(&rules, &indexed);
+        assert!(!begin_standing_pass(&rules, &mut game));
+        assert_eq!(
+            pass.apply_standing(&mut game, actor, false),
+            oracle_pass.apply(&mut oracle, actor),
+        );
+        assert_eq!(
+            pass.apply_standing(&mut game, other, false),
+            oracle_pass.apply(&mut oracle, other),
+        );
+        let player = game.players.get(actor).unwrap();
+        assert!(
+            player
+                .boosted_techs
+                .contains(&TechnologyId::MilitaryTactics)
+        );
+        assert!(
+            player
+                .boosted_techs
+                .contains(&TechnologyId::GuidanceSystems)
+        );
+        assert!(player.boosted_techs.contains(&TechnologyId::BronzeWorking));
+        assert!(!player.boosted_civics.contains(&CivicId::DefensiveTactics));
+        assert!(
+            game.players
+                .get(other)
+                .unwrap()
+                .boosted_civics
+                .contains(&CivicId::DefensiveTactics)
+        );
+        assert_eq!(next_dirty_actor(&game, None), None);
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&oracle).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_fresh_anchor_reads_membership_even_without_its_definition() {
+        let (mut rules, mut game) = fixture();
+        rules.civics.remove(&CivicId::Feudalism.into());
+        let actor = PlayerId(0);
+        let player = game.players.get_mut(actor).unwrap();
+        player.civics.insert(CivicId::Feudalism);
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        let indexed = crate::research_boosts::IndexedTriggers::new(&rules);
+        let pass = TriggerPass::indexed(&rules, &indexed);
+        assert!(
+            pass.apply_standing(&mut game, actor, true)
+                .iter()
+                .any(|boost| boost.key == TechnologyId::Stirrups.into())
+        );
+        assert!(!needs_standing_pass(&game));
+        assert!(pass.apply_standing(&mut game, actor, false).is_empty());
+    }
+
+    #[test]
     fn tracked_history_uses_only_affected_actors_and_candidates_in_catalog_order() {
         let (rules, mut game) = fixture();
         let actor = PlayerId(1);
         track(&mut game);
-        begin_full_pass(&mut game);
+        begin_standing_pass(&rules, &mut game);
         let before = serde_json::to_string(&game).unwrap();
 
         let events = [
@@ -444,7 +690,7 @@ mod tests {
             Event::Occurred(Historical::NaturalWonderDiscovered),
         ];
         let mut full: Game = serde_json::from_str(&before).unwrap();
-        assert!(is_full_pass(&full));
+        assert!(needs_standing_pass(&full));
         for event in events {
             record(&mut full, actor, event.clone());
             record(&mut game, actor, event);
@@ -514,7 +760,7 @@ mod tests {
             .districts
             .extend([first, second]);
         track(&mut game);
-        begin_full_pass(&mut game);
+        begin_standing_pass(&rules, &mut game);
 
         game.districts
             .get_mut(second)
@@ -522,10 +768,13 @@ mod tests {
             .buildings
             .install(BuildingKind::Madrasa);
         assert_eq!(
-            dependents()[&Source::Building(BuildingKind::Market)]
-                .iter()
-                .map(|entry| entry.key)
-                .collect::<Vec<_>>(),
+            {
+                let listeners = Listeners::new(&rules);
+                listeners.by_source[&Source::Building(BuildingKind::Madrasa)]
+                    .indices()
+                    .map(|index| listeners.entries[index].key)
+                    .collect::<Vec<_>>()
+            },
             [CivicId::Guilds.into()]
         );
         on_event(
@@ -568,7 +817,7 @@ mod tests {
             });
         }
         track(&mut game);
-        begin_full_pass(&mut game);
+        begin_standing_pass(&rules, &mut game);
 
         for plot in plots {
             crate::lifecycle::set_plot_owner(&mut game, plot, Some(actor));
@@ -662,7 +911,7 @@ mod tests {
         game.board.get_mut(site).unwrap().appeal += adjustment;
         assert_eq!(crate::geography::appeal_value(&game, site), 3);
         track(&mut game);
-        begin_full_pass(&mut game);
+        begin_standing_pass(&rules, &mut game);
 
         game.board.get_mut(mine).unwrap().improvement = None;
         plot_changed(&mut game, mine);
@@ -685,7 +934,7 @@ mod tests {
         let earlier = PlayerId(0);
         let later = PlayerId(1);
         track(&mut game);
-        begin_full_pass(&mut game);
+        begin_standing_pass(&rules, &mut game);
         for actor in [later, earlier] {
             crate::engine::grant_research(
                 &rules,

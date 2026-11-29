@@ -1,10 +1,10 @@
 //! Conditions are data, never parsed from localized description strings.
-use crate::model::UnitKind;
 use super::Historical as H;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::model::ResourceKind;
+use crate::model::UnitKind;
 use crate::{
     culture::Class,
     model::Era,
@@ -357,6 +357,8 @@ pub(super) const IMPROVEMENT_TRIGGERS: &[ImprovementTrigger] = &[
     ),
 ];
 
+// Event-only rows stay on their existing synchronous callbacks. Meeting their
+// snapshot condition alone cannot publish a boost.
 fn at_publication(kind: ResearchKind, key: ResearchKey) -> bool {
     match (kind, key) {
         (Technology, ResearchKey::Technology(TechnologyId::Sailing))
@@ -1104,11 +1106,37 @@ pub fn condition(key: &ResearchKey, civic: bool) -> Condition {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Automatic {
     pub(super) key: ResearchKey,
     pub(super) kind: ResearchKind,
     pub(super) condition: &'static Condition,
+}
+
+/// Standing inputs for which every authoritative write notifies publication.
+/// Other standing conditions still use a snapshot check on conservative passes.
+#[derive(Clone, Copy)]
+pub(super) enum RecordedInput {
+    HasResearch(ResearchKey),
+    KilledUnitWith(UnitKind),
+    KilledUnit(UnitKind),
+    KilledBarbarian,
+    Occurred(H),
+}
+
+impl Automatic {
+    pub(super) fn recorded_input(self) -> Option<RecordedInput> {
+        use RecordedInput::*;
+        match *self.condition {
+            Condition::Technology(id) => Some(HasResearch(id.into())),
+            Condition::Civic(id) => Some(HasResearch(id.into())),
+            Condition::AtLeast(Metric::Kills(kind), _) => Some(KilledUnitWith(kind)),
+            Condition::AtLeast(Metric::Victims(kind), _) => Some(KilledUnit(kind)),
+            Condition::AtLeast(Metric::Historical(H::BarbarianKills), _) => Some(KilledBarbarian),
+            Condition::AtLeast(Metric::Historical(event), _) => Some(Occurred(event)),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn automatic_entry(
@@ -1133,28 +1161,10 @@ pub(super) fn automatic_entry(
     })
 }
 
-pub(super) fn publication_conditions() -> impl Iterator<Item = Automatic> {
-    ResearchKind::ALL.into_iter().flat_map(move |kind| {
-        entries(kind)
-            .iter()
-            .filter_map(move |&(key, ref condition)| {
-                let condition = installed_condition(kind, key, condition);
-                (at_publication(kind, key)
-                    && !matches!(
-                        condition,
-                        Condition::ExternalOnly(_) | Condition::Unavailable(_)
-                    ))
-                .then_some(Automatic {
-                    key,
-                    kind,
-                    condition,
-                })
-            })
-    })
-}
-
 pub(super) fn publication(rules: &Ruleset) -> impl Iterator<Item = Automatic> + '_ {
-    automatic(rules).filter(move |entry| at_publication(entry.kind, entry.key))
+    automatic(rules).filter(|entry| {
+        &entry.key != entry.kind.repeatable_key() && at_publication(entry.kind, entry.key)
+    })
 }
 
 /// Visit only installed automatic triggers, in technology then civic key order.

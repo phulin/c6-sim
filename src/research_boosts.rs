@@ -118,7 +118,6 @@ pub struct Boost {
 }
 
 pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
-    let tracking = !is_full_pass(game);
     let history = game
         .systems
         .research_boosts
@@ -156,7 +155,6 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
             victim_class: _,
             victim_barbarian,
         } => {
-            let newly_eligible = tracking.then(|| Source::Victim(victim_kind.clone()));
             let count = history.victims_by_unit.entry(victim_kind).or_default();
             *count = count.saturating_add(1);
             if let Some((_, n)) = history
@@ -168,9 +166,7 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
             } else {
                 history.kills_by_class.push((attacker_class, 1));
             }
-            if let Some(source) = newly_eligible {
-                mark(game, actor, source);
-            }
+            mark(game, actor, Source::Victim(victim_kind));
             record(
                 game,
                 actor,
@@ -195,7 +191,6 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
             attacker_kind,
             victim_barbarian,
         } => {
-            let newly_eligible = tracking.then(|| Source::Killer(attacker_kind.clone()));
             let count = history.kills_by_unit.entry(attacker_kind).or_default();
             *count = count.saturating_add(1);
             if victim_barbarian {
@@ -206,9 +201,7 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
                 *count = count.saturating_add(1);
                 mark(game, actor, Source::Historical(Historical::BarbarianKills));
             }
-            if let Some(source) = newly_eligible {
-                mark(game, actor, source);
-            }
+            mark(game, actor, Source::Killer(attacker_kind));
         }
     }
 }
@@ -459,7 +452,9 @@ struct TriggerBatch {
     entries: Vec<IndexedTrigger>,
     ungated: u128,
     history_masks: Vec<Vec<(u32, u128)>>,
+    history_entries: u128,
     building_masks: Vec<Vec<(u32, u128)>>,
+    building_entries: u128,
     research_masks: Vec<(ResearchKey, u128)>,
     input_masks: Vec<(RequiredInput, u128)>,
 }
@@ -476,10 +471,12 @@ impl TriggerBatch {
         let remaining = match *entry.condition {
             Condition::AtLeast(Metric::Historical(event), minimum) if minimum > 0 => {
                 Self::add_threshold(&mut self.history_masks, event as usize, minimum, bit);
+                self.history_entries |= bit;
                 None
             }
             Condition::AtLeast(Metric::Buildings(kind), minimum) if minimum > 0 => {
                 Self::add_threshold(&mut self.building_masks, kind.index(), minimum, bit);
+                self.building_entries |= bit;
                 None
             }
             Condition::Technology(id) => {
@@ -536,12 +533,15 @@ impl TriggerBatch {
         &'a self,
         player: &Player,
         evaluation: &Evaluation<'_>,
+        selected: u128,
     ) -> impl Iterator<Item = &'a IndexedTrigger> + use<'a> {
         let mut input_mask = self.ungated;
-        for (event, count) in evaluation.recorded_events() {
-            input_mask |= Self::reached_thresholds(&self.history_masks, event as usize, count);
+        if self.history_entries & selected != 0 {
+            for (event, count) in evaluation.recorded_events() {
+                input_mask |= Self::reached_thresholds(&self.history_masks, event as usize, count);
+            }
         }
-        if !self.building_masks.is_empty()
+        if self.building_entries & selected != 0
             && evaluation.has_required_input(RequiredInput::DistrictSlots(1))
         {
             for (index, count) in evaluation.operating_building_counts() {
@@ -549,15 +549,16 @@ impl TriggerBatch {
             }
         }
         for &(key, mask) in &self.research_masks {
-            if key.kind().completed(player, &key) {
+            if mask & selected != 0 && key.kind().completed(player, &key) {
                 input_mask |= mask;
             }
         }
         for &(input, mask) in &self.input_masks {
-            if evaluation.has_required_input(input) {
+            if mask & selected != 0 && evaluation.has_required_input(input) {
                 input_mask |= mask;
             }
         }
+        input_mask &= selected;
         std::iter::from_fn(move || {
             if input_mask == 0 {
                 return None;
@@ -573,9 +574,7 @@ impl IndexedTriggers {
     pub(crate) fn new(rules: &Ruleset) -> Self {
         let mut batches = Vec::new();
         let mut batch = TriggerBatch::default();
-        for entry in
-            catalog::publication(rules).filter(|entry| &entry.key != entry.kind.repeatable_key())
-        {
+        for entry in catalog::publication(rules) {
             if batch.entries.len() == u128::BITS as usize {
                 batches.push(std::mem::take(&mut batch));
             }
@@ -590,10 +589,16 @@ impl IndexedTriggers {
         }
     }
 
-    fn eligible(&self, player: &Player, evaluation: &Evaluation<'_>) -> Vec<Boost> {
+    fn eligible(
+        &self,
+        player: &Player,
+        evaluation: &Evaluation<'_>,
+        selection: Option<TriggerSet>,
+    ) -> Vec<Boost> {
         let mut boosts = Vec::new();
-        for batch in &self.batches {
-            for trigger in batch.candidates(player, evaluation) {
+        for (index, batch) in self.batches.iter().enumerate() {
+            let selected = selection.map_or(u128::MAX, |set| set.batch(index));
+            for trigger in batch.candidates(player, evaluation, selected) {
                 let key = trigger.key;
                 if !key.kind().can_receive_boost(player, &key) {
                     continue;
@@ -652,13 +657,44 @@ impl<'a> TriggerPass<'a> {
         }
     }
 
-    #[inline(always)]
+    #[cfg(test)]
     pub(crate) fn apply(&self, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
+        self.apply_selected(game, actor, None)
+    }
+
+    pub(crate) fn apply_standing(
+        &self,
+        game: &mut Game,
+        actor: PlayerId,
+        anchor: bool,
+    ) -> Vec<Boost> {
+        let selection = take_standing_selection(game, actor, anchor);
+        self.apply_selected(game, actor, selection)
+    }
+
+    #[inline(always)]
+    fn apply_selected(
+        &self,
+        game: &mut Game,
+        actor: PlayerId,
+        selection: Option<TriggerSet>,
+    ) -> Vec<Boost> {
         let sources = PlotSources::FullPass(&self.improvements);
         let boosts = match &self.automatic {
-            TriggerEntries::Named(entries) => {
-                eligible_with_sources(self.rules, game, actor, entries.iter().copied(), sources)
-            }
+            TriggerEntries::Named(entries) => eligible_with_sources(
+                self.rules,
+                game,
+                actor,
+                entries
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter_map(|(index, entry)| {
+                        let selected = selection.is_none_or(|set| set.contains(index));
+                        selected.then_some(entry)
+                    }),
+                sources,
+            ),
             TriggerEntries::Indexed {
                 triggers,
                 replacement_bases,
@@ -674,7 +710,7 @@ impl<'a> TriggerPass<'a> {
                     sources,
                     Some(replacement_bases),
                 );
-                triggers.eligible(player, &evaluation)
+                triggers.eligible(player, &evaluation, selection)
             }
         };
         grant_eligible(self.rules, game, actor, boosts)
@@ -904,7 +940,7 @@ mod tests {
             triggers
                 .batches
                 .iter()
-                .flat_map(|batch| batch.candidates(player, &evaluation))
+                .flat_map(|batch| batch.candidates(player, &evaluation, u128::MAX))
                 .map(|trigger| trigger.key)
                 .collect::<Vec<_>>()
         };

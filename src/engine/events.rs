@@ -469,7 +469,7 @@ impl PublicationState {
             self.tracking = true;
         }
         if changes.full && self.tracking {
-            crate::research_boosts::mark_all(game);
+            crate::research_boosts::require_standing_pass(game);
         }
     }
 
@@ -699,9 +699,7 @@ fn publish(
     boost_catalog: Option<&crate::research_boosts::IndexedTriggers>,
     resource_reveals: Option<&ResourceRevealRequirements>,
 ) -> (bool, bool) {
-    if !changes.full
-        && let Some(plot) = changes.changed_plot
-    {
+    if let Some(plot) = changes.changed_plot {
         crate::research_boosts::plot_changed(game, plot);
     }
     settle_effects(rules, game, trace, &mut changes);
@@ -756,13 +754,13 @@ fn publish(
         game.flow.phase = ResolutionPhase::ResearchTriggers;
         let mut changed = false;
         if changes.full
-            || crate::research_boosts::is_full_pass(game)
+            || crate::research_boosts::needs_standing_pass(game)
             || crate::research_boosts::next_dirty_actor(game, None).is_some()
                 && boost_quest_can_change_improvement_sources(game)
         {
             // The full pass freezes its improvement candidates when it first
             // reads them. A quest can expand borders while granting a boost.
-            crate::research_boosts::begin_full_pass(game);
+            let anchor = crate::research_boosts::begin_standing_pass(rules, game);
             use crate::research_boosts::TriggerPass;
             let pass = boost_catalog.map_or_else(
                 || TriggerPass::new(rules),
@@ -770,7 +768,7 @@ fn publish(
             );
             let players: Vec<_> = game.players.ids().collect();
             for owner in players {
-                for boost in pass.apply(game, owner) {
+                for boost in pass.apply_standing(game, owner, anchor) {
                     changed = true;
                     trace.push(format!("Research boost: {}", boost.key));
                 }

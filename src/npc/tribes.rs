@@ -223,7 +223,7 @@ fn grant_research(
     key: &ResearchKey,
 ) {
     let barbarian = game.players.get_mut(owner).unwrap();
-    kind.insert_completion(barbarian, key);
+    let changed = kind.insert_completion(barbarian, key);
     // The first repeatable membership leaves existing work playable.
     if key != kind.repeatable_key() {
         kind.track_mut(barbarian).clear_completed(key);
@@ -242,9 +242,12 @@ fn grant_research(
             track.destination = None;
             track.queue = None;
         }
-        return;
+    } else {
+        select_next_technology(rules, game, owner);
     }
-    select_next_technology(rules, game, owner);
+    if changed {
+        crate::research_boosts::research_completed(game, owner, *key);
+    }
 }
 
 pub(super) fn queue_missing_technology(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
