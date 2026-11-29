@@ -841,43 +841,43 @@ struct RidgeSeed {
 
 impl RidgeSeed {
     fn weighted_distance(&self, point: Hex, rng: &mut Rng) -> u32 {
+        let dq = self.position.q - point.q;
+        let dr = self.position.r - point.r;
+        // Both positions are in the height lattice. The hex distance is the
+        // largest absolute delta across its three cube coordinates.
         let distance =
-            point.distance(self.position) as i32 + self.bias + rng.native_below(3) as i32;
-        let offset = ridge_heading(self.position, point).map_or(0, |heading| {
-            if heading == self.heading {
-                -self.strength
-            } else if heading == (self.heading + 3) % 6 {
-                self.strength
-            } else {
-                0
+            dq.abs().max(dr.abs()).max((dq + dr).abs()) + self.bias + rng.native_below(3) as i32;
+        let offset = if self.strength == 0 {
+            0
+        } else {
+            match ridge_heading(dq, dr) {
+                Some(heading) if heading == self.heading => -self.strength,
+                Some(heading) if heading == (self.heading + 3) % 6 => self.strength,
+                _ => 0,
             }
-        });
+        };
         (distance + offset).max(1) as u32
     }
 }
 
-fn ridge_heading(seed: Hex, point: Hex) -> Option<usize> {
-    let dx = f64::from(seed.q - point.q);
-    let dy = f64::from(seed.r - point.r);
+fn ridge_heading(dq: i32, dr: i32) -> Option<usize> {
     const Y: f64 = f64::from_bits(0x3febb67a0f9096bc);
-    let directions = [
-        (0.5, Y),
-        (1.0, 0.0),
-        (0.5, -Y),
-        (-0.5, -Y),
-        (-1.0, 0.0),
-        (-0.5, -Y),
-    ];
-    let mut best = None;
-    let mut best_dot = 0.0;
-    for (heading, (x, y)) in directions.into_iter().enumerate() {
-        let dot = dx * x + dy * y;
-        if dot > best_dot {
-            best = Some(heading);
-            best_dot = dot;
+    let dx = f64::from(dq);
+    let dy = f64::from(dr);
+    // Heading 5 repeats heading 3, and equal positive dots favor the first
+    // heading. Only one diagonal can compete with the horizontal heading.
+    if dr >= 0 {
+        let diagonal = dx * 0.5 + dy * Y;
+        if diagonal >= dx.abs() {
+            (diagonal > 0.0).then_some(0)
+        } else {
+            Some(if dq >= 0 { 1 } else { 4 })
         }
+    } else if dq >= 0 {
+        Some(if dx * 0.5 + dy * -Y > dx { 2 } else { 1 })
+    } else {
+        Some(if dx * -0.5 + dy * -Y >= -dx { 3 } else { 4 })
     }
-    best
 }
 
 fn ridge_seeds(rng: &mut Rng, width: u16, height: u16, count: usize) -> Vec<RidgeSeed> {
@@ -1191,6 +1191,56 @@ mod tests {
         assert_eq!(rng.native_below(3), 2);
         assert_eq!(rng.state, 0xc53c0e8d);
         rng
+    }
+
+    #[test]
+    fn ridge_heading_matches_the_ordered_dot_scan() {
+        fn ordered_dot_scan(dq: i32, dr: i32) -> Option<usize> {
+            const Y: f64 = f64::from_bits(0x3febb67a0f9096bc);
+            let mut best = None;
+            let mut best_dot = 0.0;
+            for (heading, (x, y)) in [
+                (0.5, Y),
+                (1.0, 0.0),
+                (0.5, -Y),
+                (-0.5, -Y),
+                (-1.0, 0.0),
+                (-0.5, -Y),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let dot = f64::from(dq) * x + f64::from(dr) * y;
+                if dot > best_dot {
+                    best = Some(heading);
+                    best_dot = dot;
+                }
+            }
+            best
+        }
+
+        // The 128-by-64 lattice permits q in -31..=127, including retried
+        // seed coordinates which enter the lattice already in axial form.
+        for dq in -158..=158 {
+            for dr in -63..=63 {
+                assert_eq!(
+                    ridge_heading(dq, dr),
+                    ordered_dot_scan(dq, dr),
+                    "{dq}, {dr}"
+                );
+            }
+        }
+
+        // These scaled deltas put each diagonal exactly on its axis boundary.
+        for (dq, dr, heading) in [
+            (34_641, 20_000, 0),
+            (-11_547, 20_000, 0),
+            (34_641, -20_000, 1),
+            (-34_641, -20_000, 3),
+        ] {
+            assert_eq!(ordered_dot_scan(dq, dr), Some(heading));
+            assert_eq!(ridge_heading(dq, dr), Some(heading));
+        }
     }
 
     #[test]
