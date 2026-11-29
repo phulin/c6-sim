@@ -85,6 +85,15 @@ pub struct ConstructionChoice {
     pub purchase_cost: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
+enum FundedPurchase<'a> {
+    Nonspatial {
+        cost: i32,
+        deployment: Option<&'a OnceCell<Check>>,
+    },
+    District(DistrictPurchaseQuote),
+}
+
 /// Constructed by the decision session. Queries reveal only the requested
 /// item's order admission and price in a city belonging to the actor.
 pub(crate) struct ConstructionView<'a, 'r> {
@@ -790,15 +799,22 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 cost,
             )
         };
-        let mut visit_funded = |item, costs: [Option<i32>; 2]| {
-            let choices = std::array::from_fn(|index| {
-                let cost = costs[index].filter(|&cost| can_afford(index, cost))?;
-                let method = AcquisitionMethod::Purchase { faith: index == 1 };
-                self.assess_order(content, &item, method, Some(cost), None)
+        let mut visit_funded =
+            |item, costs: [Option<i32>; 2], deployment: Option<&OnceCell<Check>>| {
+                let choices = std::array::from_fn(|index| {
+                    let cost = costs[index]?;
+                    let method = AcquisitionMethod::Purchase { faith: index == 1 };
+                    self.assess_order(
+                        content,
+                        &item,
+                        method,
+                        Some(FundedPurchase::Nonspatial { cost, deployment }),
+                        None,
+                    )
                     .ok()
-            });
-            visit(item, choices);
-        };
+                });
+                visit(item, choices);
+            };
         match category {
             ConstructionCategory::Units => {
                 let mut visit_unit = |kind: UnitKind, definition: &UnitDef| {
@@ -809,26 +825,22 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     {
                         return;
                     }
-                    if screen_deployment && self.unit_purchase_deployment_blocked(kind) {
-                        return;
-                    }
                     let terms: [_; 2] = std::array::from_fn(|index| {
                         requested[index]
-                            .then(|| {
-                                self.quotes
-                                    .unit_terms(kind, Some(definition), index == 1)
-                            })
+                            .then(|| self.quotes.unit_terms(kind, Some(definition), index == 1))
                             .flatten()
                     });
                     if terms.iter().all(Option::is_none) {
                         return;
                     }
-                    let mut order = UnitOrder::new(kind, UnitFormation::Single);
-                    for formation in [
+                    let deployment = OnceCell::new();
+                    let mut funded = [
                         UnitFormation::Single,
                         UnitFormation::CorpsOrFleet,
                         UnitFormation::ArmyOrArmada,
-                    ] {
+                    ]
+                    .into_iter()
+                    .filter_map(|formation| {
                         if formation != UnitFormation::Single
                             && (!crate::formation_production::eligible(definition)
                                 || self
@@ -842,21 +854,25 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                                     )
                                     .is_err())
                         {
-                            continue;
+                            return None;
                         }
-                        order.formation = formation;
+                        let order = UnitOrder::new(kind, formation);
                         let costs = std::array::from_fn(|index| {
                             terms[index]
                                 .as_ref()
                                 .map(|terms| terms.cost(&order, self.view.quotes.speed))
+                                .filter(|&cost| can_afford(index, cost))
                         });
-                        if costs
-                            .iter()
-                            .enumerate()
-                            .any(|(index, cost)| cost.is_some_and(|cost| can_afford(index, cost)))
-                        {
-                            visit_funded(Production::Unit(order.clone()), costs);
-                        }
+                        costs.iter().any(Option::is_some).then_some((order, costs))
+                    });
+                    let Some(first) = funded.next() else {
+                        return;
+                    };
+                    if screen_deployment && self.unit_purchase_deployment_blocked(kind) {
+                        return;
+                    }
+                    for (order, costs) in std::iter::once(first).chain(funded) {
+                        visit_funded(Production::Unit(order), costs, Some(&deployment));
                     }
                 };
                 if let Some(catalog) = catalog {
@@ -875,13 +891,10 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         requested[index]
                             .then(|| self.quotes.building_cost(kind, definition, index == 1))
                             .flatten()
+                            .filter(|&cost| can_afford(index, cost))
                     });
-                    if costs
-                        .iter()
-                        .enumerate()
-                        .any(|(index, cost)| cost.is_some_and(|cost| can_afford(index, cost)))
-                    {
-                        visit_funded(Production::Building(kind), costs);
+                    if costs.iter().any(Option::is_some) {
+                        visit_funded(Production::Building(kind), costs, None);
                     }
                 };
                 if let Some(catalog) = catalog {
@@ -904,10 +917,16 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 };
                 let index = usize::from(terms.currency == Currency::Faith);
                 if requested[index] {
-                    self.visit_spatial_items(content, category, false, |item| {
+                    self.visit_district_items(content, Some(terms), |item, quote| {
                         let mut choices = [None, None];
                         choices[index] = self
-                            .assess(content, &item, ConstructionMethod::Purchase(terms.currency))
+                            .assess_order(
+                                content,
+                                &item,
+                                AcquisitionMethod::Purchase { faith: index == 1 },
+                                quote.map(FundedPurchase::District),
+                                None,
+                            )
                             .ok();
                         visit(item, choices);
                     });
@@ -1028,7 +1047,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         content: &ContentAccess<'_>,
         item: &Production,
         method: AcquisitionMethod,
-        prequoted: Option<i32>,
+        funded: Option<FundedPurchase<'_>>,
         placement: Option<&OnceCell<SpatialAdmission>>,
     ) -> Result<ConstructionChoice, String> {
         let rules = content.rules;
@@ -1045,7 +1064,12 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             _ => None,
         };
         if let Some(plot) = spatial_site(item) {
-            return self.with_spatial_context(content, item, plot, currency, |context| {
+            let quote = match funded {
+                Some(FundedPurchase::District(quote)) => Some(quote),
+                _ => None,
+            };
+            let pricing_currency = currency.filter(|_| quote.is_none());
+            return self.with_spatial_context(content, item, plot, pricing_currency, |context| {
                 let placement_method = if currency.is_some() {
                     AcquisitionMethod::Selection
                 } else {
@@ -1071,11 +1095,12 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     let Production::District { kind, .. } = item else {
                         return Err("item cannot be purchased".into());
                     };
-                    assessment.district_purchase = Some(assess_district_purchase(
-                        context, *kind, plot, placed, currency,
-                    )?);
+                    assessment.district_purchase = Some(match quote {
+                        Some(quote) => quote.at_site(plot, placed),
+                        None => assess_district_purchase(context, *kind, plot, placed, currency)?,
+                    });
                 }
-                self.finish_assessment(item, currency, context, assessment)
+                self.finish_assessment(item, currency, context, assessment, funded)
             });
         }
 
@@ -1110,7 +1135,10 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             self.view.catalog.as_ref(),
             currency.map_or(QuoteCurrencies::Neither, |currency| QuoteCurrencies::Only {
                 currency,
-                prequoted,
+                prequoted: match funded {
+                    Some(FundedPurchase::Nonspatial { cost, .. }) => Some(cost),
+                    _ => None,
+                },
             }),
             OrderChecks {
                 formation_gates: &self.formation_gates,
@@ -1214,7 +1242,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         if disclosed_uncertainty.is_some() {
             assessment.uncertain = disclosed_uncertainty;
         }
-        self.finish_assessment(item, currency, &context, assessment)
+        self.finish_assessment(item, currency, &context, assessment, funded)
     }
 
     fn finish_assessment(
@@ -1223,6 +1251,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         currency: Option<Currency>,
         context: &ConstructionContext<'_>,
         assessment: AcquisitionAssessment,
+        funded: Option<FundedPurchase<'_>>,
     ) -> Result<ConstructionChoice, String> {
         let mut uncertain = assessment.uncertain;
         let mut purchase_cost = None;
@@ -1235,8 +1264,9 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     .and_then(|key| context.city_facts.prices.get(&key))
                     .and_then(|prices| if faith { prices.faith } else { prices.gold })
             };
-            if purchase_cost
-                .is_some_and(|cost| !can_afford_purchase(self.view.actor, currency, cost))
+            if funded.is_none()
+                && purchase_cost
+                    .is_some_and(|cost| !can_afford_purchase(self.view.actor, currency, cost))
             {
                 return Err("insufficient funds".into());
             }
@@ -1244,8 +1274,16 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             if let Production::Unit(order) = item
                 && !uses_stock_surface_recruitment(context.content.rules, order.kind)
             {
+                let deployment = || self.deployment(order.kind, context.map);
+                let admitted = match funded {
+                    Some(FundedPurchase::Nonspatial {
+                        deployment: Some(cached),
+                        ..
+                    }) => *cached.get_or_init(deployment),
+                    _ => deployment(),
+                };
                 require(
-                    self.deployment(order.kind, context.map),
+                    admitted,
                     "unit deployment depends on stale or unknown plots",
                     &mut uncertain,
                 )?;
@@ -1585,6 +1623,153 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         })
     }
 
+    fn visit_district_items(
+        &self,
+        content: &ContentAccess<'_>,
+        purchase: Option<DistrictPurchaseTerms>,
+        mut visit: impl FnMut(Production, Option<DistrictPurchaseQuote>),
+    ) {
+        let rules = content.rules;
+        let game = self.view.quotes.game;
+        let pricing =
+            match purchase {
+                Some(terms) => {
+                    let Some(pricing) = self.view.district_pricing.get_or_init(|| {
+                        crate::district_pricing::context(rules, game, self.city.owner)
+                    }) else {
+                        return;
+                    };
+                    Some((pricing, terms))
+                }
+                None => None,
+            };
+        let with_quote = |kind, district| {
+            let quote = if let Some((pricing, terms)) = pricing {
+                let quote = district_purchase_quote(
+                    rules,
+                    pricing,
+                    game.world.start_era,
+                    kind,
+                    terms,
+                    terms.currency,
+                )
+                .ok()?;
+                if !can_afford_purchase(self.view.actor, terms.currency, quote.currency_cost) {
+                    return None;
+                }
+                Some(quote)
+            } else {
+                None
+            };
+            Some((kind, district, quote))
+        };
+        let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
+            catalog
+                .districts()
+                .filter(|(kind, _, requirements)| {
+                    if *kind == DistrictKind::CityCenter {
+                        return false;
+                    }
+                    let availability = catalog
+                        .infrastructure()
+                        .district_availability(content.player, kind);
+                    district_unlock(content, *kind, requirements, availability).is_ok()
+                })
+                .filter_map(|(kind, def, _)| with_quote(kind, def))
+                .collect()
+        } else {
+            rules
+                .districts
+                .iter()
+                .filter(|(kind, def)| {
+                    *kind != DistrictKind::CityCenter
+                        && district_unlock(
+                            content,
+                            *kind,
+                            &AcquisitionPrerequisites::Named(&def.requirements),
+                            None,
+                        )
+                        .is_ok()
+                })
+                .filter_map(|(kind, def)| with_quote(DistrictKind::from(kind), def))
+                .collect()
+        };
+        if kinds.is_empty() {
+            return;
+        }
+        let map = self.map();
+        let anchors = game
+            .bookkeeping
+            .construction_plots(game, self.id)
+            .expect("owned city exists");
+        let placed: BTreeSet<_> = map
+            .districts
+            .values()
+            .filter(|d| {
+                d.construction == ConstructionStatus::Placed
+                    && self.city.territory.contains(&d.plot)
+            })
+            .map(|d| (d.plot, d.kind))
+            .collect();
+        let mut plots: Vec<_> = anchors.district.ids().collect();
+        if !placed.is_empty() {
+            plots.extend(placed.iter().map(|&(plot, _)| plot));
+            plots.sort_unstable();
+            plots.dedup();
+        }
+        for plot in plots {
+            let tile = map.tile(plot);
+            let new_site =
+                anchors.district.contains(plot) && self.view.disclosed_wonder_site(plot).is_none();
+            for &(kind, district, quote) in &kinds {
+                if !(new_site
+                    && tile.is_none_or(|tile| district_coast_matches(tile, district.coastal)))
+                    && !placed.contains(&(plot, kind))
+                {
+                    continue;
+                }
+                if !district.naval_passage {
+                    visit(
+                        Production::District {
+                            kind,
+                            plot,
+                            layout: DistrictLayout::SinglePlot,
+                        },
+                        quote,
+                    );
+                } else if let Some(placed) = map
+                    .districts
+                    .values()
+                    .find(|d| d.plot == plot && d.kind == kind)
+                {
+                    visit(
+                        Production::District {
+                            kind,
+                            plot,
+                            layout: placed.layout.clone(),
+                        },
+                        quote,
+                    );
+                } else if let Some(pairs) =
+                    crate::canals::ordinary_port_pairs(map.geometry, plot, None, |id| {
+                        map.tile(id).cloned()
+                    })
+                {
+                    for ports in pairs {
+                        visit(
+                            Production::District {
+                                kind,
+                                plot,
+                                layout: DistrictLayout::NavalPassage { ports },
+                            },
+                            quote,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn visit_spatial_items(
         &self,
         content: &ContentAccess<'_>,
@@ -1626,99 +1811,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             }
             ConstructionCategory::Districts => {
-                let kinds: Vec<_> = if let Some(catalog) = &self.view.catalog {
-                    catalog
-                        .districts()
-                        .filter(|(kind, _, requirements)| {
-                            if *kind == DistrictKind::CityCenter {
-                                return false;
-                            }
-                            let availability = catalog
-                                .infrastructure()
-                                .district_availability(content.player, kind);
-                            district_unlock(content, *kind, requirements, availability).is_ok()
-                        })
-                        .map(|(kind, def, _)| (kind, def))
-                        .collect()
-                } else {
-                    rules
-                        .districts
-                        .iter()
-                        .filter(|(kind, def)| {
-                            *kind != DistrictKind::CityCenter
-                                && district_unlock(
-                                    content,
-                                    *kind,
-                                    &AcquisitionPrerequisites::Named(&def.requirements),
-                                    None,
-                                )
-                                .is_ok()
-                        })
-                        .map(|(kind, def)| (DistrictKind::from(kind), def))
-                        .collect()
-                };
-                if kinds.is_empty() {
-                    return;
-                }
-                let anchors = construction_plots();
-                let placed: BTreeSet<_> = map
-                    .districts
-                    .values()
-                    .filter(|d| {
-                        d.construction == ConstructionStatus::Placed
-                            && self.city.territory.contains(&d.plot)
-                    })
-                    .map(|d| (d.plot, d.kind))
-                    .collect();
-                let mut plots: Vec<_> = anchors.district.ids().collect();
-                if !placed.is_empty() {
-                    plots.extend(placed.iter().map(|&(plot, _)| plot));
-                    plots.sort_unstable();
-                    plots.dedup();
-                }
-                for plot in plots {
-                    let tile = map.tile(plot);
-                    let new_site = anchors.district.contains(plot)
-                        && self.view.disclosed_wonder_site(plot).is_none();
-                    for (kind, district) in &kinds {
-                        if !(new_site
-                            && tile
-                                .is_none_or(|tile| district_coast_matches(tile, district.coastal)))
-                            && !placed.contains(&(plot, *kind))
-                        {
-                            continue;
-                        }
-                        if !district.naval_passage {
-                            visit(Production::District {
-                                kind: kind.clone(),
-                                plot,
-                                layout: DistrictLayout::SinglePlot,
-                            });
-                        } else if let Some(placed) = map
-                            .districts
-                            .values()
-                            .find(|d| d.plot == plot && d.kind == *kind)
-                        {
-                            visit(Production::District {
-                                kind: kind.clone(),
-                                plot,
-                                layout: placed.layout.clone(),
-                            });
-                        } else if let Some(pairs) =
-                            crate::canals::ordinary_port_pairs(map.geometry, plot, None, |id| {
-                                map.tile(id).cloned()
-                            })
-                        {
-                            for ports in pairs {
-                                visit(Production::District {
-                                    kind: kind.clone(),
-                                    plot,
-                                    layout: DistrictLayout::NavalPassage { ports },
-                                });
-                            }
-                        }
-                    }
-                }
+                self.visit_district_items(content, None, |item, _| visit(item));
             }
             ConstructionCategory::Wonders => {
                 let completed = self.view.completed_wonders();
@@ -2083,6 +2176,83 @@ mod tests {
     }
 
     #[test]
+    fn district_purchase_funding_uses_current_quote_for_new_and_placed_sites() {
+        use crate::diplomacy::{GovernorKind, Promotion};
+
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.governors.push(Governor {
+            city: Some(city),
+            promotions: [Promotion::Contractor].into(),
+            established_turn: sim.game.turn,
+            ..Governor::new(GovernorKind::Reyna)
+        });
+        sim.game.cities.get_mut(city).unwrap().governor = Some(GovernorKind::Reyna);
+        crate::district_pricing::refresh(&sim.rules, &mut sim.game, actor);
+        let category = ConstructionCategory::Districts;
+        let method = ConstructionMethod::Purchase(Currency::Gold);
+        let plot = PlotId(12);
+        let item = Production::District {
+            kind: DistrictKind::Campus,
+            plot,
+            layout: DistrictLayout::SinglePlot,
+        };
+        let cost = truth_district_purchase_cost(&sim.rules, &sim.game, city, &item, Currency::Gold)
+            .unwrap();
+        assert!(cost > 0);
+        let listing = |sim: &Simulator, gold: i32| {
+            let view = sim.player_view().unwrap();
+            let construction = view.construction();
+            let local = construction.city(city).unwrap();
+            let candidate = local
+                .candidates(category, method)
+                .into_iter()
+                .find(|(candidate, _)| candidate == &item)
+                .map(|(_, choice)| choice.purchase_cost.unwrap());
+            if gold == 0 {
+                assert!(local.spatial_plots.borrow().is_empty());
+            }
+            candidate
+        };
+        for placed in [false, true] {
+            if placed {
+                let id = sim.game.districts.insert(District {
+                    city,
+                    plot,
+                    kind: DistrictKind::Campus,
+                    construction: ConstructionStatus::Placed,
+                    construction_cost: 100,
+                    ..Default::default()
+                });
+                sim.game.cities.get_mut(city).unwrap().districts.push(id);
+                sim.game.board.get_mut(plot).unwrap().district = Some(id);
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .known_plots
+                    .get_mut(&plot)
+                    .unwrap()
+                    .district = Some(id);
+            }
+            for (gold, expected) in [(0, None), (cost - 1, None), (cost, Some(cost))] {
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .gold
+                    .set_cents(gold);
+                assert_eq!(
+                    listing(&sim, gold),
+                    expected,
+                    "placed={placed}, gold={gold}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn district_anchor_mask_tracks_visible_changes_and_retains_placed_districts() {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
@@ -2401,19 +2571,34 @@ mod tests {
     }
 
     #[test]
-    fn npc_unit_purchase_checks_deployment_before_quoting_zero_price() {
+    fn npc_unit_purchase_checks_funding_before_deployment_and_keeps_zero_price() {
         let (mut sim, [city, _], _) = fixture();
         let actor = sim.game.active_player;
         let center = sim.game.cities.get(city).unwrap().plot;
         let rules = Arc::make_mut(&mut sim.rules);
-        let mut warrior = rules.units[UnitKind::Warrior].clone();
-        warrior.gold_cost = 1;
+        let warrior = rules.units[UnitKind::Warrior].clone();
         rules.units = Default::default();
         rules.units.insert(UnitKind::Warrior, warrior);
         sim.game.systems.environment.speed_percent = 67;
         let player = sim.game.players.get_mut(actor).unwrap();
         player.gold.set_cents(0);
         player.faith = 1.into();
+        let view = sim.player_view().unwrap();
+        let construction = view.construction();
+        let local = construction.city(city).unwrap();
+        let category = ConstructionCategory::Units;
+        assert!(
+            local
+                .purchase_candidates(category, &construction.content_for_category(category))
+                .is_empty()
+        );
+        assert!(local.stock_purchase_sites.borrow().is_empty());
+
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut(UnitKind::Warrior)
+            .unwrap()
+            .gold_cost = 1;
         let order = Production::Unit(UnitKind::Warrior.into());
         let purchase = crate::engine::Command::Purchase {
             city,
@@ -2433,13 +2618,12 @@ mod tests {
         let view = sim.player_view().unwrap();
         let construction = view.construction();
         let local = construction.city(city).unwrap();
-        let category = ConstructionCategory::Units;
         assert!(
             local
                 .purchase_candidates(category, &construction.content_for_category(category))
                 .is_empty()
         );
-        assert!(local.quotes.city_percent.get().is_none());
+        assert_eq!(local.stock_purchase_sites.borrow().len(), 1);
 
         let quotes = local.candidates(category, ConstructionMethod::Purchase(Currency::Gold));
         assert!(
@@ -2447,7 +2631,6 @@ mod tests {
                 .iter()
                 .any(|(item, choice)| item == &order && choice.purchase_cost == Some(0))
         );
-        assert!(local.quotes.city_percent.get().is_some());
     }
 
     #[test]

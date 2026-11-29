@@ -20,6 +20,7 @@ use crate::rules::{
     compiled_construction::{AcquisitionPrerequisites, ConstructionCatalog},
     compiled_resources::{CompiledResources, ResourceConstruction},
 };
+use crate::setup::StartEra;
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,28 @@ pub(crate) enum DistrictPurchaseSite {
 pub(crate) struct DistrictPurchasePlan {
     pub(crate) currency_cost: i32,
     pub(crate) site: DistrictPurchaseSite,
+}
+
+#[derive(Clone, Copy)]
+struct DistrictPurchaseQuote {
+    construction_cost: i32,
+    currency_cost: i32,
+}
+
+impl DistrictPurchaseQuote {
+    fn at_site(self, plot: PlotId, placed: Option<DistrictId>) -> DistrictPurchasePlan {
+        let site = match placed {
+            Some(id) => DistrictPurchaseSite::Placed(id),
+            None => DistrictPurchaseSite::New {
+                plot,
+                construction_cost: self.construction_cost,
+            },
+        };
+        DistrictPurchasePlan {
+            site,
+            currency_cost: self.currency_cost,
+        }
+    }
 }
 
 fn district_purchase_terms(
@@ -2112,36 +2135,37 @@ fn assess_district_purchase(
         .district_purchase
         .ok_or("item cannot be purchased with this currency")?;
 
-    let current_price = || {
-        crate::district_pricing::quote(
-            context.content.rules,
-            context
-                .district_pricing
-                .filter(|price| price.actor == context.city.owner)
-                .ok_or("district pricing context unavailable")?,
-            context.facts.start_era,
-            kind,
-            true,
-        )
-        .ok_or("district construction cost unavailable")
-    };
-    let (site, construction_cost) = if let Some(id) = placed {
-        let cost = { current_price()? };
-        (DistrictPurchaseSite::Placed(id), cost)
-    } else {
-        let construction_cost = current_price()?;
-        (
-            DistrictPurchaseSite::New {
-                plot,
-                construction_cost,
-            },
-            construction_cost,
-        )
-    };
-    let currency_cost = { terms.cost(construction_cost, currency) }
+    let quote = district_purchase_quote(
+        context.content.rules,
+        context
+            .district_pricing
+            .filter(|price| price.actor == context.city.owner)
+            .ok_or("district pricing context unavailable")?,
+        context.facts.start_era,
+        kind,
+        terms,
+        currency,
+    )?;
+    Ok(quote.at_site(plot, placed))
+}
+
+fn district_purchase_quote(
+    rules: &Ruleset,
+    pricing: &crate::district_pricing::Context,
+    start_era: StartEra,
+    kind: DistrictKind,
+    terms: DistrictPurchaseTerms,
+    currency: Currency,
+) -> Result<DistrictPurchaseQuote, &'static str> {
+    // Both new and placed purchases use the current owner price. Only
+    // production at a placed site uses its reserved construction cost.
+    let construction_cost = crate::district_pricing::quote(rules, pricing, start_era, kind, true)
+        .ok_or("district construction cost unavailable")?;
+    let currency_cost = terms
+        .cost(construction_cost, currency)
         .ok_or("item cannot be purchased with this currency")?;
-    Ok(DistrictPurchasePlan {
-        site,
+    Ok(DistrictPurchaseQuote {
+        construction_cost,
         currency_cost,
     })
 }
