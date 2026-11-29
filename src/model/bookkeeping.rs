@@ -98,6 +98,29 @@ impl<I: Id> Bitmap<I> {
         &self.words
     }
 
+    pub(crate) fn union_from(&mut self, other: &Self) {
+        for (word, &incoming) in self.words.iter_mut().zip(other.words()) {
+            *word |= incoming;
+        }
+        if other.len > self.len {
+            self.clear_padding();
+        }
+    }
+
+    pub(crate) fn invert(&mut self) {
+        for word in &mut self.words {
+            *word = !*word;
+        }
+        self.clear_padding();
+    }
+
+    fn clear_padding(&mut self) {
+        let remainder = self.len % 64;
+        if remainder != 0 {
+            *self.words.last_mut().unwrap() &= (1 << remainder) - 1;
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.words.fill(0);
     }

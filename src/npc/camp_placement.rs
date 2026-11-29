@@ -3,6 +3,7 @@ use crate::{
     geography::ContinentId,
     hex::{Board, Hex},
     ids::Id,
+    model::bookkeeping::PlotBitmap,
     query::is_water,
     rng::Rng,
     setup::GameDifficulty,
@@ -30,17 +31,18 @@ pub(super) fn attempt_count(game: &Game) -> usize {
     if active_camps >= max_desired {
         return 0;
     }
-    let mut visible = vec![false; game.board.plots.len()];
+    let mut visible = PlotBitmap::new(game.board.plots.len());
     for (_, player) in game.players.iter().filter(|(_, player)| {
         player.alive && !matches!(player.kind, PlayerKind::Barbarian | PlayerKind::CityState)
     }) {
-        mark_visible(&mut visible, &player.visible);
+        player.visible.union_in_board(&mut visible);
     }
     let (mut land, mut invisible) = (0usize, 0usize);
-    for (tile, visible) in game.board.plots.iter().zip(visible) {
-        if !is_water(tile) {
-            land += 1;
-            invisible += usize::from(!visible);
+    for (tiles, &visible) in game.board.plots.chunks(64).zip(visible.words()) {
+        for (bit, tile) in tiles.iter().enumerate() {
+            let is_land = usize::from(!is_water(tile));
+            land += is_land;
+            invisible += is_land & usize::from((visible >> bit) & 1 == 0);
         }
     }
     let desired = max_desired * invisible as u128 / land.max(1) as u128;
@@ -49,14 +51,6 @@ pub(super) fn attempt_count(game: &Game) -> usize {
         (deficit * FIRST_PLACEMENT_PERCENT / 100) as usize
     } else {
         usize::from(deficit > 0)
-    }
-}
-
-fn mark_visible(visible: &mut [bool], plots: &crate::model::SightMembership) {
-    for plot in plots.iter() {
-        if let Some(value) = visible.get_mut(plot.index()) {
-            *value = true;
-        }
     }
 }
 
@@ -356,25 +350,21 @@ impl Candidates {
                 }
             }
         }
-        let mut unavailable = vec![false; game.board.plots.len()];
+        let mut unavailable = PlotBitmap::new(game.board.plots.len());
         for (_, player) in game.players.iter().filter(|(_, p)| p.alive) {
-            mark_visible(&mut unavailable, &player.visible);
+            player.visible.union_in_board(&mut unavailable);
         }
         for (_, unit) in game.units.iter() {
-            if let Some(value) = unavailable.get_mut(unit.plot.index()) {
-                *value = true;
-            }
+            unavailable.insert(unit.plot);
         }
+        let mut available = unavailable;
+        available.invert();
         let (cities, near_camp) = cities_and_blockers(game);
-        let candidates: Vec<_> = game
-            .board
+        let candidates: Vec<_> = available
             .ids()
             .filter(|&plot| {
                 let index = plot.index();
-                !unavailable[index]
-                    && !cities[index].blocked
-                    && !near_camp[index]
-                    && open_outpost_site(game, plot)
+                !cities[index].blocked && !near_camp[index] && open_outpost_site(game, plot)
             })
             .collect();
         let spacing = Spacing::new(

@@ -48,6 +48,15 @@ impl SightMembership {
         }
     }
 
+    pub(crate) fn union_in_board(&self, board: &mut PlotBitmap) {
+        board.union_from(&self.board);
+        for &plot in &self.outside {
+            if board.insert(plot).is_none() {
+                break;
+            }
+        }
+    }
+
     #[inline]
     pub fn contains(&self, plot: &PlotId) -> bool {
         self.board
@@ -254,6 +263,27 @@ impl<'de> Deserialize<'de> for SightMembership {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combines_bound_and_raw_sight_within_the_destination_board() {
+        let p = PlotId;
+        let mut smaller: SightMembership = [p(0), p(63), p(65), p(u32::MAX)].into();
+        smaller.bind(64);
+        let mut larger: SightMembership = [p(1), p(64), p(67), p(75)].into();
+        larger.bind(80);
+        let raw: SightMembership = [p(2), p(66), p(72)].into();
+
+        let mut board = PlotBitmap::new(68);
+        for membership in [&smaller, &larger, &raw] {
+            membership.union_in_board(&mut board);
+        }
+        assert_eq!(
+            board.ids().collect::<Vec<_>>(),
+            [p(0), p(1), p(2), p(63), p(64), p(65), p(66), p(67)]
+        );
+        board.invert();
+        assert!(board.ids().eq((3..63).map(p)));
+    }
 
     #[test]
     fn binds_legacy_sets_and_keeps_order_at_dense_and_sparse_boundaries() {
