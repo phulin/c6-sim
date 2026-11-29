@@ -10,6 +10,7 @@ use crate::production::{
     valid_wonder_footprint,
 };
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConstructionMethod {
@@ -95,7 +96,7 @@ pub(crate) struct ConstructionView<'a, 'r> {
     luxury_player: OnceCell<Player>,
     trader_capacity: OnceCell<TraderRecruitmentCapacity>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
-    empire_districts: OnceCell<Vec<(DistrictId, DistrictFacts<'r>)>>,
+    empire_districts: OnceCell<DistrictFactMap<'r>>,
     completed_wonders: OnceCell<BTreeSet<WonderKind>>,
     own_wonders_in_progress: OnceCell<BTreeMap<WonderKind, BTreeSet<CityId>>>,
     own_units_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
@@ -281,6 +282,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 item,
                 AcquisitionMethod::QueuePromotion,
                 None,
+                None,
             )?;
             return match choice.availability {
                 Availability::Known => Ok(choice),
@@ -326,6 +328,12 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             formation_gates: FormationCityGates::default(),
             stock_purchase_sites: RefCell::new(Vec::new()),
             map: OnceCell::new(),
+            district_facts: OnceCell::new(),
+            wonder_facts: OnceCell::new(),
+            spatial_city_facts: OnceCell::new(),
+            district_purchase_facts: OnceCell::new(),
+            spatial_plots: RefCell::new(BTreeMap::new()),
+            wonder_neighborhoods: RefCell::new(BTreeMap::new()),
         })
     }
 
@@ -500,7 +508,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         )
     }
 
-    fn empire_districts(&self) -> &[(DistrictId, DistrictFacts<'r>)] {
+    fn empire_districts(&self) -> &DistrictFactMap<'r> {
         self.empire_districts.get_or_init(|| {
             let (rules, game) = (self.quotes.rules, self.quotes.game);
             self.actor
@@ -530,13 +538,10 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             .get_or_init(|| completed_wonders(self.quotes.game))
     }
 
-    fn own_wonder_in_progress(&self, kind: &WonderKind, city: CityId) -> Option<CityId> {
-        self.own_wonders_in_progress
-            .get_or_init(|| {
-                own_wonders_in_progress(self.quotes.rules, self.quotes.game, self.quotes.actor)
-            })
-            .get(kind)
-            .and_then(|cities| wonder_commitment_city(cities, city))
+    fn own_wonders_in_progress(&self) -> &BTreeMap<WonderKind, BTreeSet<CityId>> {
+        self.own_wonders_in_progress.get_or_init(|| {
+            own_wonders_in_progress(self.quotes.rules, self.quotes.game, self.quotes.actor)
+        })
     }
 
     fn disclosed_wonder_site(&self, plot: PlotId) -> Option<&'r crate::model::WonderSite> {
@@ -575,6 +580,14 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
     }
 }
 
+type SpatialAdmission = Result<(AcquisitionAssessment, Option<DistrictId>), String>;
+
+struct WonderNeighborhood<'a> {
+    plots: Vec<PlotId>,
+    districts: DistrictFactMap<'a>,
+    canal_sides: OnceCell<Vec<(PlotId, DisclosedPlotFacts<'a>)>>,
+}
+
 pub(crate) struct CityConstruction<'v, 'a, 'r> {
     view: &'v ConstructionView<'a, 'r>,
     id: CityId,
@@ -585,6 +598,12 @@ pub(crate) struct CityConstruction<'v, 'a, 'r> {
     flood_barrier_lowlands: OnceCell<Check>,
     formation_gates: FormationCityGates,
     stock_purchase_sites: RefCell<Vec<(StockPurchaseUnit, bool)>>,
+    district_facts: OnceCell<ConstructionFacts>,
+    wonder_facts: OnceCell<ConstructionFacts>,
+    spatial_city_facts: OnceCell<CityConstructionFacts>,
+    district_purchase_facts: OnceCell<CityConstructionFacts>,
+    spatial_plots: RefCell<BTreeMap<PlotId, DisclosedPlotFacts<'a>>>,
+    wonder_neighborhoods: RefCell<BTreeMap<PlotId, Rc<WonderNeighborhood<'a>>>>,
 }
 
 impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
@@ -618,10 +637,12 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     visible: &view.actor.visible,
                     discovered: &view.actor.discovered,
                 },
-                districts,
-                natural_wonders: BTreeSet::new(),
+                districts: PlacementDistricts::owned(districts),
+                natural_wonders: PlacementStorage::default(),
                 continents: &game.systems.geography.continents,
-                known_fallout,
+                known_fallout: PlacementStorage::Owned(known_fallout),
+                candidate: None,
+                canal_sides: &[],
                 game,
             }
         })
@@ -766,7 +787,8 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             let choices = std::array::from_fn(|index| {
                 let cost = costs[index].filter(|&cost| can_afford(index, cost))?;
                 let method = AcquisitionMethod::Purchase { faith: index == 1 };
-                self.assess_order(content, &item, method, Some(cost)).ok()
+                self.assess_order(content, &item, method, Some(cost), None)
+                    .ok()
             });
             visit(item, choices);
         };
@@ -867,8 +889,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 }
             }
             ConstructionCategory::Districts => {
-                let Some(terms) = district_purchase_terms(rules, self.view.quotes.game, self.id)
-                else {
+                let Some(terms) = self.district_purchase_facts().district_purchase else {
                     return;
                 };
                 let index = usize::from(terms.currency == Currency::Faith);
@@ -897,7 +918,11 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         for category in ConstructionCategory::ALL {
             let content = self.view.content_for_category(category);
             self.visit_category_items(&content, category, true, |item| {
-                visit(&item, &|method| self.assess(&content, &item, method).ok());
+                let placement = OnceCell::new();
+                visit(&item, &|method| {
+                    self.assess_with_placement(&content, &item, method, Some(&placement))
+                        .ok()
+                });
             });
         }
     }
@@ -939,6 +964,16 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         item: &Production,
         method: ConstructionMethod,
     ) -> Result<ConstructionChoice, String> {
+        self.assess_with_placement(content, item, method, None)
+    }
+
+    fn assess_with_placement(
+        &self,
+        content: &ContentAccess<'_>,
+        item: &Production,
+        method: ConstructionMethod,
+        placement: Option<&OnceCell<SpatialAdmission>>,
+    ) -> Result<ConstructionChoice, String> {
         let mut assessed_item = item;
         let shop_method = match method {
             ConstructionMethod::Select => {
@@ -973,7 +1008,9 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                 faith: currency == Currency::Faith,
             },
         };
-        self.assess_order(content, assessed_item, shop_method, None)
+        // An Append redirected to a placed wonder has a different footprint.
+        let placement = placement.filter(|_| assessed_item == item);
+        self.assess_order(content, assessed_item, shop_method, None, placement)
     }
 
     fn assess_order(
@@ -982,6 +1019,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         item: &Production,
         method: AcquisitionMethod,
         prequoted: Option<i32>,
+        placement: Option<&OnceCell<SpatialAdmission>>,
     ) -> Result<ConstructionChoice, String> {
         let rules = content.rules;
         let game = self.view.quotes.game;
@@ -996,6 +1034,41 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             }),
             _ => None,
         };
+        if let Some(plot) = spatial_site(item) {
+            return self.with_spatial_context(content, item, plot, currency, |context| {
+                let placement_method = if currency.is_some() {
+                    AcquisitionMethod::Selection
+                } else {
+                    method
+                };
+                let admit = || match item {
+                    Production::District { kind, layout, .. } => district_order_placement(
+                        context,
+                        *kind,
+                        plot,
+                        layout,
+                        matches!(placement_method, AcquisitionMethod::Production),
+                    ),
+                    _ => eligibility(context, item, placement_method)
+                        .map(|assessment| (assessment, None)),
+                };
+                let (mut assessment, placed) = if let Some(placement) = placement {
+                    placement.get_or_init(admit).clone()?
+                } else {
+                    admit()?
+                };
+                if let Some(currency) = currency {
+                    let Production::District { kind, .. } = item else {
+                        return Err("item cannot be purchased".into());
+                    };
+                    assessment.district_purchase = Some(assess_district_purchase(
+                        context, *kind, plot, placed, currency,
+                    )?);
+                }
+                self.finish_assessment(item, currency, context, assessment)
+            });
+        }
+
         let speed_percent = self.view.quotes.speed;
         let successors = if let Production::Unit(order) = item
             && checks_unit_supersession(self.city, item, method)
@@ -1114,8 +1187,6 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                     .cloned(),
             );
         }
-        let spatial_map = spatial_site(item)
-            .map(|plot| self.spatial_facts(item, plot, currency, &mut facts, &mut order_facts));
         let context = ConstructionContext {
             catalog: self.view.catalog.as_ref(),
             content,
@@ -1123,7 +1194,8 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             city: self.city,
             city_facts: &order_facts,
             facts: &facts,
-            map: spatial_map.as_ref().unwrap_or_else(|| self.map()),
+            district_pricing: None,
+            map: self.map(),
             expedition_destination: expedition_destination(game),
             speed_percent,
             fundable_successors: Some(&successors),
@@ -1293,126 +1365,214 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         )
     }
 
-    fn spatial_facts(
+    fn district_facts(&self) -> &ConstructionFacts {
+        self.district_facts.get_or_init(|| {
+            let game = self.view.quotes.game;
+            ConstructionFacts {
+                start_era: game.world.start_era,
+                protected_features: crate::congress::ClearableFeature::ALL
+                    .into_iter()
+                    .filter(|feature| {
+                        !crate::congress::feature_clear_allowed(game, feature.feature())
+                    })
+                    .collect(),
+                ..Default::default()
+            }
+        })
+    }
+
+    fn wonder_facts(&self) -> &ConstructionFacts {
+        self.wonder_facts.get_or_init(|| {
+            let game = self.view.quotes.game;
+            let actor = self.city.owner;
+            ConstructionFacts {
+                completed_wonders_known: true,
+                completed_wonders: self.view.completed_wonders().clone(),
+                own_wonders_in_progress: self
+                    .view
+                    .own_wonders_in_progress()
+                    .iter()
+                    .filter_map(|(&kind, cities)| {
+                        Some((kind, wonder_commitment_city(cities, self.id)?))
+                    })
+                    .collect(),
+                revealed_resources: game
+                    .systems
+                    .culture
+                    .people_effects
+                    .revealed_resources
+                    .get(&actor)
+                    .cloned()
+                    .unwrap_or_default(),
+                original_capital_continent: crate::geography::original_capital_continent(
+                    game, actor,
+                ),
+                start_era: self.district_facts().start_era,
+                protected_features: self.district_facts().protected_features.clone(),
+                ..Default::default()
+            }
+        })
+    }
+
+    fn spatial_city_facts(&self) -> &CityConstructionFacts {
+        self.spatial_city_facts
+            .get_or_init(|| CityConstructionFacts {
+                extra_specialty_districts: extra_specialty_districts(
+                    self.view.quotes.game,
+                    self.id,
+                ),
+                ..Default::default()
+            })
+    }
+
+    fn district_purchase_facts(&self) -> &CityConstructionFacts {
+        self.district_purchase_facts
+            .get_or_init(|| CityConstructionFacts {
+                extra_specialty_districts: self.spatial_city_facts().extra_specialty_districts,
+                district_purchase: district_purchase_terms(
+                    self.view.quotes.rules,
+                    self.view.quotes.game,
+                    self.id,
+                ),
+                ..Default::default()
+            })
+    }
+
+    fn spatial_plot(&self, plot: PlotId) -> DisclosedPlotFacts<'a> {
+        *self
+            .spatial_plots
+            .borrow_mut()
+            .entry(plot)
+            .or_insert_with(|| {
+                let game = self.view.quotes.game;
+                let geography = &game.systems.geography;
+                let player = self.view.actor;
+                DisclosedPlotFacts {
+                    wonder_site: self.view.disclosed_wonder_site(plot),
+                    protected: self.city.territory.contains(&plot)
+                        && crate::culture::protected_plot(game, plot),
+                    fallout: self.view.fallout(plot),
+                    natural_wonder: player.discovered.contains(&plot)
+                        && geography
+                            .knowledge
+                            .get(&self.city.owner)
+                            .is_some_and(|known| {
+                                known.wonders.iter().any(|id| {
+                                    geography
+                                        .wonders
+                                        .get(id)
+                                        .is_some_and(|wonder| wonder.tiles.contains(&plot))
+                                })
+                            }),
+                }
+            })
+    }
+
+    fn wonder_neighborhood(&self, plot: PlotId) -> Rc<WonderNeighborhood<'a>> {
+        self.wonder_neighborhoods
+            .borrow_mut()
+            .entry(plot)
+            .or_insert_with(|| {
+                let plots = self.map().geometry.neighbors(plot);
+                let districts = plots
+                    .iter()
+                    .filter_map(|&neighbor| {
+                        let id = self.map().tile(neighbor)?.district?;
+                        let district = self.view.quotes.game.districts.get(id)?;
+                        Some((id, DistrictFacts::from_district(district, false)))
+                    })
+                    .collect();
+                Rc::new(WonderNeighborhood {
+                    plots,
+                    districts,
+                    canal_sides: OnceCell::new(),
+                })
+            })
+            .clone()
+    }
+
+    fn with_spatial_context<T>(
         &self,
+        content: &ContentAccess<'_>,
         item: &Production,
         plot: PlotId,
         currency: Option<Currency>,
-        facts: &mut ConstructionFacts,
-        order_facts: &mut CityConstructionFacts,
-    ) -> PlacementMap<'_> {
-        let (rules, game, actor) = (
-            self.view.quotes.rules,
-            self.view.quotes.game,
-            self.city.owner,
-        );
-        let map = self.map();
-        let geometry = map.geometry;
-        let player = self.view.actor;
-        let neighbors = geometry.neighbors(plot);
-        let is_panama = matches!(item, Production::Wonder {kind, ..}
+        use_context: impl FnOnce(&ConstructionContext<'_>) -> T,
+    ) -> T {
+        let rules = content.rules;
+        let base = self.map();
+        let neighborhood =
+            matches!(item, Production::Wonder { .. }).then(|| self.wonder_neighborhood(plot));
+        let mut canal_sides = &[][..];
+        let mut additional = None;
+        let mut city_facts = self.spatial_city_facts();
+        let mut pricing = None;
+        let facts = match item {
+            Production::Wonder { kind, .. } => {
+                let neighborhood = neighborhood.as_deref().expect("wonder neighborhood");
+                additional = Some(&neighborhood.districts);
                 if wonder_definition(rules, self.view.catalog.as_ref(), kind)
-                    .is_some_and(WonderDef::has_canal_layout));
-        let relevant_plots =
-            std::iter::once(plot).chain(neighbors.iter().copied().filter(|_| is_panama));
-        facts.start_era = game.world.start_era;
-        let mut natural_wonders = BTreeSet::new();
-        let mut known_fallout = map.known_fallout.clone();
-        let geography = &game.systems.geography;
-        for site in relevant_plots {
-            if let Some(current) = self.view.disclosed_wonder_site(site) {
-                facts.wonder_sites.insert(site, current.clone());
-            }
-            if self.city.territory.contains(&site) && crate::culture::protected_plot(game, site) {
-                facts.protected_plots.insert(site);
-            }
-            if self.view.fallout(site) {
-                known_fallout.insert(site);
-            }
-            if player.discovered.contains(&site)
-                && geography.knowledge.get(&actor).is_some_and(|known| {
-                    known.wonders.iter().any(|id| {
-                        geography
-                            .wonders
-                            .get(id)
-                            .is_some_and(|w| w.tiles.contains(&site))
-                    })
-                })
-            {
-                natural_wonders.insert(site);
-            }
-        }
-        facts.protected_features = crate::congress::ClearableFeature::ALL
-            .into_iter()
-            .filter(|feature| !crate::congress::feature_clear_allowed(game, feature.feature()))
-            .collect();
-        let mut districts = map.districts.clone();
-        order_facts.extra_specialty_districts = extra_specialty_districts(game, self.id);
-        if let Production::Wonder { kind, .. } = item {
-            facts.completed_wonders_known = true;
-            if let Some(city) = self.view.own_wonder_in_progress(kind, self.id) {
-                facts.own_wonders_in_progress.insert(*kind, city);
-            }
-            if self.view.completed_wonders().contains(kind) {
-                facts.completed_wonders.insert(*kind);
-            }
-            if let Some(resources) = game
-                .systems
-                .culture
-                .people_effects
-                .revealed_resources
-                .get(&actor)
-            {
-                facts.revealed_resources.clone_from(resources);
-            }
-            facts.original_capital_continent =
-                crate::geography::original_capital_continent(game, actor);
-            for neighbor in neighbors {
-                if let Some((id, d)) = self.visible_district_at(neighbor) {
-                    districts.entry(id).or_insert(d);
+                    .is_some_and(WonderDef::has_canal_layout)
+                {
+                    canal_sides = neighborhood.canal_sides.get_or_init(|| {
+                        neighborhood
+                            .plots
+                            .iter()
+                            .map(|&side| (side, self.spatial_plot(side)))
+                            .collect()
+                    });
                 }
+                self.wonder_facts()
             }
-        }
-        if let Production::District { kind, .. } = item {
-            if crate::ordinary_content::government_plaza_district(rules, *kind)
-                || crate::ordinary_content::diplomatic_quarter_district(rules, *kind)
-            {
-                districts.extend(self.view.empire_districts().iter().copied());
-            }
-            if currency.is_some() {
-                let terms = district_purchase_terms(rules, game, self.id);
-                if terms.is_some_and(|terms| currency == Some(terms.currency)) {
-                    facts.district_pricing = self
-                        .view
-                        .district_pricing
-                        .get_or_init(|| crate::district_pricing::context(rules, game, actor))
-                        .clone();
+            Production::District { kind, .. } => {
+                if crate::ordinary_content::government_plaza_district(rules, *kind)
+                    || crate::ordinary_content::diplomatic_quarter_district(rules, *kind)
+                {
+                    additional = Some(self.view.empire_districts());
                 }
-                order_facts.district_purchase = terms;
+                if currency.is_some() {
+                    city_facts = self.district_purchase_facts();
+                    if city_facts
+                        .district_purchase
+                        .is_some_and(|terms| currency == Some(terms.currency))
+                    {
+                        pricing = self
+                            .view
+                            .district_pricing
+                            .get_or_init(|| {
+                                crate::district_pricing::context(rules, base.game, self.city.owner)
+                            })
+                            .as_ref();
+                    }
+                }
+                self.district_facts()
             }
-        }
-        PlacementMap {
-            geometry,
-            tiles: map.tiles,
-            resources: map.resources,
-            districts,
-            natural_wonders,
-            continents: map.continents,
-            known_fallout,
-            game,
-        }
-    }
-
-    fn visible_district_at(&self, plot: PlotId) -> Option<(DistrictId, DistrictFacts<'_>)> {
-        let id = self.map().tile(plot)?.district?;
-        let district = self
-            .view
-            .quotes
-            .game
-            .districts
-            .get(id)
-            .filter(|d| d.plot == plot)?;
-        Some((id, DistrictFacts::from_district(district, false)))
+            _ => unreachable!("spatial construction order"),
+        };
+        let map = PlacementMap {
+            districts: PlacementDistricts {
+                city: PlacementStorage::Borrowed(&base.districts.city),
+                additional,
+            },
+            natural_wonders: PlacementStorage::Borrowed(&base.natural_wonders),
+            known_fallout: PlacementStorage::Borrowed(&base.known_fallout),
+            candidate: Some((plot, self.spatial_plot(plot))),
+            canal_sides,
+            ..*base
+        };
+        use_context(&ConstructionContext {
+            catalog: self.view.catalog.as_ref(),
+            content,
+            city_id: self.id,
+            city: self.city,
+            city_facts,
+            facts,
+            district_pricing: pricing,
+            map: &map,
+            expedition_destination: expedition_destination(base.game),
+            speed_percent: self.view.quotes.speed,
+            fundable_successors: None,
+        })
     }
 
     fn visit_spatial_items(
@@ -1432,14 +1592,14 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         };
         match category {
             ConstructionCategory::Repairs => {
-                for (&id, district) in &map.districts {
+                for (&id, district) in map.districts.iter() {
                     if district.pillaged {
                         visit(Production::Repair(crate::tactics::RepairTarget::District(
                             id,
                         )));
                     }
                 }
-                for (&id, district) in &map.districts {
+                for (&id, district) in map.districts.iter() {
                     if let Some(buildings) = district.buildings {
                         for building in buildings.pillaged() {
                             visit(Production::Repair(crate::tactics::RepairTarget::Building {
@@ -1625,23 +1785,11 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                                 plot,
                                 layout: WonderLayout::SinglePlot,
                             };
-                            let mut facts = ConstructionFacts::default();
-                            let mut order_facts = CityConstructionFacts::default();
-                            let map =
-                                self.spatial_facts(&item, plot, None, &mut facts, &mut order_facts);
-                            let context = ConstructionContext {
-                                catalog: self.view.catalog.as_ref(),
-                                content,
-                                city_id: self.id,
-                                city: self.city,
-                                city_facts: &order_facts,
-                                facts: &facts,
-                                map: &map,
-                                expedition_destination: ExpeditionDestination::STANDARD,
-                                speed_percent: self.view.quotes.speed,
-                                fundable_successors: None,
-                            };
-                            for plan in canal_plans(&context, plot).0 {
+                            let plans =
+                                self.with_spatial_context(content, &item, plot, None, |context| {
+                                    canal_plans(context, plot).0
+                                });
+                            for plan in plans {
                                 visit(Production::Wonder {
                                     kind: *kind,
                                     plot,
@@ -1784,6 +1932,144 @@ mod tests {
             .into_iter()
             .find(|(order, _)| order == item)
             .map(|(_, quote)| quote.availability)
+    }
+
+    #[test]
+    fn developed_city_spatial_listing_matches_separate_methods() {
+        use crate::diplomacy::{GovernorKind, Promotion};
+
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let geometry = sim.game.board.geometry();
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let plots: Vec<_> = sim
+            .game
+            .board
+            .ids()
+            .filter(|&plot| {
+                geometry
+                    .distance(center, plot)
+                    .is_some_and(|distance| (1..=3).contains(&distance))
+            })
+            .collect();
+        let developed = [
+            DistrictKind::Aqueduct,
+            DistrictKind::EntertainmentComplex,
+            DistrictKind::TheaterSquare,
+            DistrictKind::Encampment,
+        ];
+        let city_state = sim.game.cities.get_mut(city).unwrap();
+        city_state.population = 22;
+        city_state.territory.extend(plots.iter().copied());
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.gold.set_cents(1_000_000);
+        player.faith = crate::religion::FaithBalance::from_hundredths(1_000_000);
+        for (index, plot) in plots.iter().copied().enumerate() {
+            let district = developed.get(index).map(|&kind| {
+                let id = sim.game.districts.insert(District {
+                    city,
+                    plot,
+                    kind,
+                    construction: ConstructionStatus::Complete,
+                    ..Default::default()
+                });
+                city_state.districts.push(id);
+                id
+            });
+            let tile = Plot {
+                district,
+                owner: Some(actor),
+                terrain: TileTerrain::Grassland,
+                ..Default::default()
+            };
+            *sim.game.board.get_mut(plot).unwrap() = tile.clone();
+            player.discovered.insert(plot);
+            player.visible.insert(plot);
+            player.known_plots.insert(plot, tile);
+        }
+        let rules = Arc::make_mut(&mut sim.rules);
+        for kind in [
+            DistrictKind::Campus,
+            DistrictKind::HolySite,
+            DistrictKind::CommercialHub,
+        ] {
+            rules.districts.get_mut(kind).unwrap().requirements = Requirements::default();
+        }
+        for kind in [
+            WonderKind::HangingGardens,
+            WonderKind::Oracle,
+            WonderKind::Pyramids,
+        ] {
+            let wonder = rules.wonders.get_mut(kind).unwrap();
+            wonder.requirements = Requirements::default();
+            wonder.placement.clear();
+        }
+
+        let methods = [
+            ConstructionMethod::Select,
+            ConstructionMethod::Append,
+            ConstructionMethod::Purchase(Currency::Gold),
+            ConstructionMethod::Purchase(Currency::Faith),
+        ];
+        for (governor, promotion, purchase_index) in [
+            (GovernorKind::Reyna, Promotion::Contractor, 2),
+            (GovernorKind::Moksha, Promotion::DivineArchitect, 3),
+        ] {
+            sim.game.players.get_mut(actor).unwrap().governors = vec![Governor {
+                city: Some(city),
+                promotions: [promotion].into(),
+                established_turn: sim.game.turn,
+                ..Governor::new(governor)
+            }];
+            let session = sim.decision_session();
+            let view = session.player_view().unwrap().construction();
+            let city = view.city(city).unwrap();
+            let mut district_choices = std::array::from_fn::<_, 4, _>(|_| Vec::new());
+            let mut wonder_choices = std::array::from_fn::<_, 4, _>(|_| Vec::new());
+            let mut baseline_maps = 0;
+            city.visit_candidates(|item, assess| {
+                let choices = match item {
+                    Production::District { .. } => &mut district_choices,
+                    Production::Wonder { .. } => &mut wonder_choices,
+                    _ => return,
+                };
+                for (index, method) in methods.into_iter().enumerate() {
+                    if index < 2 || matches!(item, Production::District { .. }) {
+                        baseline_maps += 1;
+                        if let Some(choice) = assess(method) {
+                            choices[index].push((item.clone(), choice));
+                        }
+                    }
+                }
+            });
+            assert!(district_choices[0].len() > 20);
+            assert!(wonder_choices[0].len() > 20);
+            assert!(!district_choices[purchase_index].is_empty());
+            assert!(district_choices[5 - purchase_index].is_empty());
+            assert!(
+                district_choices[purchase_index]
+                    .iter()
+                    .all(|(_, choice)| choice.purchase_cost.is_some())
+            );
+            assert_eq!(city.map().districts.city.len(), developed.len() + 1);
+            assert_eq!(
+                city.spatial_plots.borrow().len(),
+                plots.len() - developed.len()
+            );
+            eprintln!(
+                "developed city governor {governor:?}: {baseline_maps} previous district map clones, {} district records per clone, {} shared plot facts",
+                city.map().districts.city.len(),
+                city.spatial_plots.borrow().len()
+            );
+            for (category, choices) in [
+                (ConstructionCategory::Districts, district_choices),
+                (ConstructionCategory::Wonders, wonder_choices),
+            ] {
+                for (method, expected) in methods.into_iter().zip(choices) {
+                    assert_eq!(city.candidates(category, method), expected);
+                }
+            }
+        }
     }
 
     #[test]

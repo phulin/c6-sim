@@ -105,6 +105,7 @@ pub(crate) enum DistrictPurchaseSite {
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct DistrictPurchasePlan {
     pub(crate) currency_cost: i32,
     pub(crate) site: DistrictPurchaseSite,
@@ -1050,14 +1051,90 @@ impl<'a> DistrictFacts<'a> {
         }
     }
 }
+
+type DistrictFactMap<'a> = BTreeMap<DistrictId, DistrictFacts<'a>>;
+
+// A candidate borrows its city's indexes. Authoritative maps own their data.
+enum PlacementStorage<'a, T> {
+    Owned(T),
+    Borrowed(&'a T),
+}
+
+impl<T: Default> Default for PlacementStorage<'_, T> {
+    fn default() -> Self {
+        Self::Owned(T::default())
+    }
+}
+
+impl<T> std::ops::Deref for PlacementStorage<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match self {
+            Self::Owned(value) => value,
+            Self::Borrowed(value) => value,
+        }
+    }
+}
+
+#[derive(Default)]
+struct PlacementDistricts<'a> {
+    city: PlacementStorage<'a, DistrictFactMap<'a>>,
+    additional: Option<&'a DistrictFactMap<'a>>,
+}
+
+impl<'a> PlacementDistricts<'a> {
+    fn owned(districts: DistrictFactMap<'a>) -> Self {
+        Self {
+            city: PlacementStorage::Owned(districts),
+            additional: None,
+        }
+    }
+
+    fn get(&self, id: &DistrictId) -> Option<&DistrictFacts<'a>> {
+        self.city.get(id).or_else(|| self.additional?.get(id))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&DistrictId, &DistrictFacts<'a>)> {
+        let mut city = self.city.iter().peekable();
+        let mut additional = self.additional.into_iter().flatten().peekable();
+        std::iter::from_fn(move || match (city.peek(), additional.peek()) {
+            (Some((left, _)), Some((right, _))) => match left.cmp(right) {
+                std::cmp::Ordering::Less => city.next(),
+                std::cmp::Ordering::Equal => {
+                    additional.next();
+                    city.next()
+                }
+                std::cmp::Ordering::Greater => additional.next(),
+            },
+            (Some(_), None) => city.next(),
+            (None, _) => additional.next(),
+        })
+    }
+
+    fn values(&self) -> impl Iterator<Item = &DistrictFacts<'a>> {
+        self.iter().map(|(_, district)| district)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DisclosedPlotFacts<'a> {
+    wonder_site: Option<&'a crate::model::WonderSite>,
+    protected: bool,
+    natural_wonder: bool,
+    fallout: bool,
+}
+
 struct PlacementMap<'a> {
     geometry: HexGeometry,
     tiles: Tiles<'a>,
     resources: Option<&'a CompiledResources>,
-    districts: BTreeMap<DistrictId, DistrictFacts<'a>>,
-    natural_wonders: BTreeSet<PlotId>,
+    districts: PlacementDistricts<'a>,
+    natural_wonders: PlacementStorage<'a, BTreeSet<PlotId>>,
     continents: &'a BTreeMap<PlotId, ContinentId>,
-    known_fallout: BTreeSet<PlotId>,
+    known_fallout: PlacementStorage<'a, BTreeSet<PlotId>>,
+    candidate: Option<(PlotId, DisclosedPlotFacts<'a>)>,
+    canal_sides: &'a [(PlotId, DisclosedPlotFacts<'a>)],
     game: &'a Game,
 }
 impl<'a> PlacementMap<'a> {
@@ -1077,6 +1154,19 @@ impl<'a> PlacementMap<'a> {
             Tiles::Truth(board) => board.get(id),
             Tiles::Known { plots, visible, .. } => observed_tile(plots, visible, id),
         }
+    }
+
+    fn candidate_plot(&self, plot: PlotId) -> Option<DisclosedPlotFacts<'a>> {
+        self.candidate
+            .into_iter()
+            .chain(self.canal_sides.iter().copied())
+            .find_map(|(id, facts)| (id == plot).then_some(facts))
+    }
+
+    fn natural_wonder_at(&self, plot: PlotId) -> bool {
+        self.candidate_plot(plot)
+            .is_some_and(|facts| facts.natural_wonder)
+            || self.natural_wonders.contains(&plot)
     }
     fn bridge_axes(&self, kind: WonderKind, plot: PlotId) -> crate::bridges::PlacementAxes {
         if kind == WonderKind::GoldenGateBridge {
@@ -1111,7 +1201,10 @@ impl<'a> PlacementMap<'a> {
     fn contaminated(&self, plot: PlotId) -> bool {
         match self.tiles {
             Tiles::Truth(_) => crate::air::fallout_at(self.game, plot),
-            Tiles::Known { .. } => self.known_fallout.contains(&plot),
+            Tiles::Known { .. } => {
+                self.candidate_plot(plot).is_some_and(|facts| facts.fallout)
+                    || self.known_fallout.contains(&plot)
+            }
         }
     }
     fn continent(&self, id: PlotId) -> Option<&ContinentId> {
@@ -1441,20 +1534,24 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
         geometry: game.board.geometry(),
         tiles: Tiles::Truth(&game.board),
         resources: None,
-        districts: game
-            .districts
-            .iter()
-            .map(|(id, d)| (id, DistrictFacts::from_district(d, true)))
-            .collect(),
-        natural_wonders: game
-            .systems
-            .geography
-            .wonders
-            .values()
-            .flat_map(|w| w.tiles.iter().copied())
-            .collect(),
+        districts: PlacementDistricts::owned(
+            game.districts
+                .iter()
+                .map(|(id, d)| (id, DistrictFacts::from_district(d, true)))
+                .collect(),
+        ),
+        natural_wonders: PlacementStorage::Owned(
+            game.systems
+                .geography
+                .wonders
+                .values()
+                .flat_map(|w| w.tiles.iter().copied())
+                .collect(),
+        ),
         continents: &game.systems.geography.continents,
-        known_fallout: BTreeSet::new(),
+        known_fallout: PlacementStorage::default(),
+        candidate: None,
+        canal_sides: &[],
         game,
     }
 }
@@ -1532,12 +1629,18 @@ pub(crate) fn confirm_spatial_acquisition(
         geometry,
         tiles,
         resources: catalog.map(ConstructionCatalog::resources),
-        districts,
-        natural_wonders,
+        districts: PlacementDistricts::owned(districts),
+        natural_wonders: PlacementStorage::Owned(natural_wonders),
         continents: &geography.continents,
-        known_fallout: std::iter::once(site)
-            .filter(|&plot| player.visible.contains(&plot) && crate::air::fallout_at(game, plot))
-            .collect(),
+        known_fallout: PlacementStorage::Owned(
+            std::iter::once(site)
+                .filter(|&plot| {
+                    player.visible.contains(&plot) && crate::air::fallout_at(game, plot)
+                })
+                .collect(),
+        ),
+        candidate: None,
+        canal_sides: &[],
         game,
     };
     let mut facts = placement_facts(rules, game, c.owner, city);
@@ -1559,6 +1662,7 @@ pub(crate) fn confirm_spatial_acquisition(
         city: c,
         city_facts: &city_facts,
         facts: &facts,
+        district_pricing: facts.district_pricing.as_ref(),
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
@@ -1584,6 +1688,7 @@ struct ConstructionContext<'a> {
     city: &'a City,
     city_facts: &'a CityConstructionFacts,
     facts: &'a ConstructionFacts,
+    district_pricing: Option<&'a crate::district_pricing::Context>,
     map: &'a PlacementMap<'a>,
     expedition_destination: ExpeditionDestination,
     speed_percent: u32,
@@ -1592,6 +1697,20 @@ struct ConstructionContext<'a> {
 }
 
 impl ConstructionContext<'_> {
+    fn wonder_site(&self, plot: PlotId) -> Option<&crate::model::WonderSite> {
+        self.map
+            .candidate_plot(plot)
+            .and_then(|facts| facts.wonder_site)
+            .or_else(|| self.facts.wonder_sites.get(&plot))
+    }
+
+    fn protected_plot(&self, plot: PlotId) -> bool {
+        self.map
+            .candidate_plot(plot)
+            .is_some_and(|facts| facts.protected)
+            || self.facts.protected_plots.contains(&plot)
+    }
+
     fn technology_completions(&self) -> &ResearchMembership<TechnologyId> {
         &self.content.player.technologies
     }
@@ -1731,7 +1850,6 @@ fn district_placement<'a>(
         city_id: city,
         city: c,
         city_facts,
-        facts,
         map,
         ..
     } = *context;
@@ -1754,7 +1872,7 @@ fn district_placement<'a>(
     {
         return Err("invalid district plot".into());
     }
-    if facts.protected_plots.contains(&plot) {
+    if context.protected_plot(plot) {
         return Err("national park plot protected".into());
     }
     let existing = || map.districts.iter().filter(|(_, d)| d.city == city);
@@ -1799,7 +1917,7 @@ fn district_placement<'a>(
     {
         return Err("Diplomatic Quarter already present in empire".into());
     }
-    if facts.wonder_sites.contains_key(&plot) {
+    if context.wonder_site(plot).is_some() {
         return Err("wonder construction site reserves district plot".into());
     }
     if !bonus && !def.naval_passage && *kind != DistrictKind::Dam && family.is_some_and(has_family)
@@ -1861,7 +1979,7 @@ fn district_placement<'a>(
     require(
         check_tile(tile, |p| {
             new_district_site(p, c.owner)
-                && !map.natural_wonders.contains(&plot)
+                && !map.natural_wonder_at(plot)
                 && resource.is_none_or(|resource| {
                     resource.class == ResourceClass::Bonus
                         || resource.hidden_by_technology(technologies)
@@ -1931,6 +2049,67 @@ fn district_placement<'a>(
     Ok((None, def))
 }
 
+fn district_order_placement(
+    context: &ConstructionContext<'_>,
+    kind: DistrictKind,
+    plot: PlotId,
+    layout: &DistrictLayout,
+    continuing: bool,
+) -> Result<(AcquisitionAssessment, Option<DistrictId>), String> {
+    let map = context.map;
+    let mut assessment = AcquisitionAssessment::default();
+    let unknown = &mut assessment.uncertain;
+    let (placed, def) = district_placement(
+        context,
+        plot,
+        &kind,
+        unknown,
+        &mut assessment.lake_boundary_unconfirmed,
+        None,
+        false,
+    )?;
+    // Completing a placed Dam resolves the race without rechecking
+    // the river's placement veto. Selection and purchase still recheck.
+    if kind == DistrictKind::Dam && !(placed.is_some() && continuing) {
+        assessment.dam_river_unconfirmed = map.dam(
+            context.content.rules,
+            context.city.owner,
+            plot,
+            placed.is_some(),
+            unknown,
+        )?;
+    }
+    if let DistrictLayout::NavalPassage { ports } = layout
+        && !crate::canals::ports_valid(map.geometry, plot, *ports)
+    {
+        return Err("malformed Canal ports".into());
+    }
+    let expected = if def.naval_passage {
+        placed
+            .and_then(|id| map.districts.get(&id).map(|d| vec![d.layout.clone()]))
+            .or_else(|| {
+                crate::canals::ordinary_port_pairs(map.geometry, plot, None, |id| {
+                    map.tile(id).cloned()
+                })
+                .map(|pairs| {
+                    pairs
+                        .into_iter()
+                        .map(|ports| DistrictLayout::NavalPassage { ports })
+                        .collect()
+                })
+            })
+    } else {
+        Some(vec![DistrictLayout::SinglePlot])
+    };
+    if expected
+        .as_ref()
+        .is_some_and(|expected| !expected.contains(layout))
+    {
+        return Err("district layout does not match its legal connection".into());
+    }
+    Ok((assessment, placed))
+}
+
 fn assess_district_purchase(
     context: &ConstructionContext<'_>,
     kind: DistrictKind,
@@ -1947,9 +2126,7 @@ fn assess_district_purchase(
         crate::district_pricing::quote(
             context.content.rules,
             context
-                .facts
                 .district_pricing
-                .as_ref()
                 .filter(|price| price.actor == context.city.owner)
                 .ok_or("district pricing context unavailable")?,
             context.facts.start_era,
@@ -2121,11 +2298,11 @@ fn wonder_placement(
     if !facts.completed_wonders_known {
         uncertain.get_or_insert("world wonder completion claims unavailable".into());
     }
-    if !c.territory.contains(&plot) || facts.protected_plots.contains(&plot) {
+    if !c.territory.contains(&plot) || context.protected_plot(plot) {
         return Err("invalid wonder placement".into());
     }
     let commitments = facts.own_wonders_in_progress.get(kind);
-    let placed = facts.wonder_sites.get(&plot);
+    let placed = context.wonder_site(plot);
     let existing_front = continuing
         && placed.is_some_and(|site| {
             site.city == city && &site.kind == kind && site.status == ConstructionStatus::Placed
@@ -2188,7 +2365,7 @@ fn wonder_placement(
         check_tile(tile, |p| {
             vacant_owned_site(p, c.owner)
                 && open_site_terrain(p, mountain)
-                && !map.natural_wonders.contains(&plot)
+                && !map.natural_wonder_at(plot)
         }),
         "invalid wonder placement",
         uncertain,
@@ -2356,7 +2533,7 @@ fn item_key(item: &Production) -> Option<PurchaseItem> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct AcquisitionAssessment {
     uncertain: Option<String>,
     dam_river_unconfirmed: bool,
@@ -2747,51 +2924,13 @@ fn eligibility(
             Some(requirements)
         }
         Production::District { kind, plot, layout } => {
-            let (placed, def) = district_placement(
+            let (mut assessment, placed) = district_order_placement(
                 context,
+                *kind,
                 *plot,
-                kind,
-                unknown,
-                &mut assessment.lake_boundary_unconfirmed,
-                None,
-                false,
+                layout,
+                matches!(method, AcquisitionMethod::Production),
             )?;
-            // Completing a placed Dam resolves the race without rechecking
-            // the river's placement veto. Selection and purchase still recheck.
-            if *kind == DistrictKind::Dam
-                && !(placed.is_some() && matches!(method, AcquisitionMethod::Production))
-            {
-                assessment.dam_river_unconfirmed =
-                    map.dam(rules, c.owner, *plot, placed.is_some(), unknown)?;
-            }
-            if let DistrictLayout::NavalPassage { ports } = layout
-                && !crate::canals::ports_valid(map.geometry, *plot, *ports)
-            {
-                return Err("malformed Canal ports".into());
-            }
-            let expected = if def.naval_passage {
-                placed
-                    .and_then(|id| map.districts.get(&id).map(|d| vec![d.layout.clone()]))
-                    .or_else(|| {
-                        crate::canals::ordinary_port_pairs(map.geometry, *plot, None, |id| {
-                            map.tile(id).cloned()
-                        })
-                        .map(|pairs| {
-                            pairs
-                                .into_iter()
-                                .map(|ports| DistrictLayout::NavalPassage { ports })
-                                .collect()
-                        })
-                    })
-            } else {
-                Some(vec![DistrictLayout::SinglePlot])
-            };
-            if expected
-                .as_ref()
-                .is_some_and(|expected| !expected.contains(layout))
-            {
-                return Err("district layout does not match its legal connection".into());
-            }
             if let AcquisitionMethod::Purchase { faith } = method {
                 let currency = if faith {
                     Currency::Faith
@@ -2805,9 +2944,8 @@ fn eligibility(
             return Ok(assessment);
         }
         Production::Wonder { kind, plot, layout } => {
-            if facts
-                .wonder_sites
-                .get(plot)
+            if context
+                .wonder_site(*plot)
                 .is_some_and(|site| site.layout != *layout)
             {
                 return Err("wonder construction layout cannot change".into());
@@ -2871,7 +3009,7 @@ fn eligibility(
                     return Err("malformed bridge axis".into());
                 }
                 // A retained physical commitment is not reoriented on resume.
-                if !facts.wonder_sites.contains_key(plot) {
+                if context.wonder_site(*plot).is_none() {
                     let axes = map.bridge_axes(*kind, *plot);
                     if !axes.possible.contains(axis) {
                         return Err("invalid bridge span".into());
@@ -3470,6 +3608,7 @@ fn truth_acquisition_assessment(
         city: c,
         city_facts: &cf,
         facts: &facts,
+        district_pricing: facts.district_pricing.as_ref(),
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent,
@@ -3525,6 +3664,7 @@ pub fn canal_wonder_plans(
         city: c,
         city_facts: &cf,
         facts: &facts,
+        district_pricing: facts.district_pricing.as_ref(),
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
@@ -3556,6 +3696,7 @@ pub(crate) fn truth_wonder_placement(
         city: c,
         city_facts: &cf,
         facts: &facts,
+        district_pricing: facts.district_pricing.as_ref(),
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
