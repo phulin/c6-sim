@@ -1,7 +1,7 @@
 //! Forest Fire onset, one-ring spread, damage and regrowth.
 use super::{
-    DisasterKind, Event, HazardMetadata, credit_fertility, damage_improvement, flood_at,
-    refresh_city_free_power,
+    DisasterKind, Event, HazardMetadata, coastal_flood_at, credit_fertility, damage_improvement,
+    flood_at, refresh_city_free_power,
 };
 use crate::model::ImprovementKind;
 use crate::{
@@ -249,11 +249,11 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game) {
 }
 
 fn burning_at(game: &Game, plot: PlotId) -> bool {
-    game.systems
-        .environment
-        .hazards
-        .get(&plot)
-        .is_some_and(|h| h.fire_until > game.turn && !h.submerged)
+    let Some(hazard) = game.systems.environment.hazards.get(&plot) else {
+        return false;
+    };
+    hazard.fire_until > game.turn
+        && !hazard.submerged
         && game.board.get(plot).is_some_and(|tile| {
             query::is_passable_land(tile)
                 && matches!(
@@ -266,28 +266,34 @@ fn burning_at(game: &Game, plot: PlotId) -> bool {
                     )
                 )
         })
-        && !flood_at(game, plot)
+        && !coastal_flood_at(game, plot, hazard)
 }
 
 pub(super) fn settle_units(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     let Some(player) = game.players.get(owner).filter(|p| p.alive) else {
         return;
     };
-    let exposed: Vec<_> = player
+    let fires = game.systems.environment.hazards.fires();
+    if fires.is_empty() {
+        return;
+    }
+    // Intersect with the sparse fire index in roster order before reading hazard metadata.
+    let mut exposed: Vec<_> = player
         .units
         .iter()
-        .copied()
-        .filter(|&id| {
-            game.units
-                .get(id)
-                .is_some_and(|u| u.owner == owner && u.hp > 0 && burning_at(game, u.plot))
-                && !crate::espionage::is_covert_unit(game, id)
+        .filter_map(|&id| {
+            let unit = game.units.get(id)?;
+            (unit.owner == owner && unit.hp > 0 && fires.contains(&unit.plot))
+                .then_some((id, unit.plot))
         })
         .collect();
+    exposed.retain(|&(id, plot)| {
+        burning_at(game, plot) && !crate::espionage::is_covert_unit(game, id)
+    });
     if exposed.is_empty() {
         return;
     }
-    for id in exposed {
+    for (id, _) in exposed {
         let unit = game.units.get_mut(id).unwrap();
         let civilian = rules
             .units
@@ -300,4 +306,105 @@ pub(super) fn settle_units(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
         }
     }
     crate::congress::disaster(game, owner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        congress::EmergencyKind,
+        hex::Board,
+        model::{Unit, UnitKind},
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn settlement_uses_roster_order_and_live_fire_deadlines_after_edits_and_reload() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                width: 16,
+                height: 16,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.units = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+        }
+        game.board = Board::new(4, 1, false, Plot::default());
+        let [burning, flooded, regrowing, legacy] = [0, 1, 2, 3].map(PlotId);
+        for plot in [burning, flooded, legacy] {
+            game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+        }
+        game.board.get_mut(regrowing).unwrap().feature = Some(Feature::BurntWoods);
+        let deadline = game.turn + 3;
+        let hazards = &mut game.systems.environment.hazards;
+        hazards.clear();
+        hazards.insert(legacy, HazardMetadata::default());
+        assert!(hazards.fires().is_empty());
+        for hazard in hazards.values_mut() {
+            hazard.fire_until = deadline;
+        }
+        hazards.entry(flooded).or_default().fire_until = deadline;
+        hazards.get_mut(&flooded).unwrap().flooded = true;
+        hazards.entry(regrowing).or_default().fire_regrowth_until = deadline;
+
+        let owner = game.active_player;
+        let add = |game: &mut Game, kind, plot, hp| {
+            crate::lifecycle::insert_unit(
+                game,
+                Unit {
+                    owner,
+                    kind,
+                    plot,
+                    hp,
+                    ..Unit::default()
+                },
+            )
+        };
+        let civilian = add(&mut game, UnitKind::Builder, burning, 100);
+        let lethal = add(&mut game, UnitKind::Warrior, legacy, 20);
+        let soldier = add(&mut game, UnitKind::Scout, legacy, 100);
+        game.units.get_mut(soldier).unwrap().recovery_eligible = Some(true);
+        let spy = add(&mut game, UnitKind::Spy, burning, 100);
+        let flooded_unit = add(&mut game, UnitKind::Warrior, flooded, 100);
+        let regrowing_unit = add(&mut game, UnitKind::Warrior, regrowing, 100);
+        game.players.get_mut(owner).unwrap().units.swap(0, 1);
+        resolve(&rules, &mut game, burning, 1);
+
+        let mut loaded: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        for game in [&mut game, &mut loaded] {
+            let rng = game.rng.clone();
+            settle_units(&rules, game, owner);
+            assert_eq!(game.rng, rng);
+            assert!(!game.units.contains(civilian));
+            assert!(!game.units.contains(lethal));
+            assert_eq!(game.units.get(soldier).unwrap().hp, 80);
+            assert_eq!(
+                game.units.get(soldier).unwrap().recovery_eligible,
+                Some(false)
+            );
+            for safe in [spy, flooded_unit, regrowing_unit] {
+                assert_eq!(game.units.get(safe).unwrap().hp, 100);
+            }
+            assert_eq!(game.systems.congress.opportunities.len(), 1);
+            assert_eq!(
+                game.systems.congress.opportunities[0].kind,
+                EmergencyKind::Aid { victim: owner }
+            );
+
+            // The next registration reuses the slot released by the last removal.
+            let replacement = add(game, UnitKind::Warrior, flooded, 100);
+            assert_eq!(
+                game.units.ids_for_owner_in_slot_order(owner).next(),
+                Some(replacement)
+            );
+        }
+    }
 }
