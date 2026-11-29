@@ -725,7 +725,15 @@ fn assert_theological_damage(
 #[test]
 fn inquisition_grants_theological_strength_in_owned_territory() {
     use c6_sim::research::membership::CivicId;
-    let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let (mut rules, mut game, attacker, defender) = theological_combat_fixture();
+    let government = rules
+        .governments
+        .get_mut(GovernmentKind::Democracy)
+        .unwrap();
+    government.military_slots = 0;
+    government.economic_slots = 0;
+    government.diplomatic_slots = 0;
+    government.wildcard_slots = 1;
     let owner = PlayerId(0);
     game.world.era = Era::Classical;
     game.systems.environment.eras.entry(owner).or_default().age = c6_sim::environment::Age::Dark;
