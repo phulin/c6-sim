@@ -31,7 +31,6 @@ mod stock_sight;
 mod unit_sight_events;
 pub mod world_rankings;
 
-use coverage::Contributor;
 pub(crate) use coverage::SightCoverage;
 pub(crate) use opening::discover_opening_geography;
 use publication::{ObserverInputs, ObserverPlan, SightRecalculation, route_plots};
@@ -1149,7 +1148,7 @@ fn refresh(
                 && coverage.uses_visible(owner, previous)
                 && (!follows_waypoint || tracks_passage);
             current[owner.index()] = Some(PublishedSight {
-                plots: bases.plots(owner),
+                plots: bases.plots(owner).clone(),
                 additions: bases.additions(
                     game,
                     sites,
@@ -1381,34 +1380,46 @@ fn refresh(
             } else {
                 base.take().expect("recalculated sight owner")
             };
-            if let SightRecalculation::Managed(contributors) = recalculation {
-                let (plots, changes) = coverage.publish_changes(
-                    id,
-                    plot_count,
-                    &observer.visible,
-                    contributors.into_iter(),
-                    |source, prior| {
-                        let Contributor::Player(owner) = source else {
-                            return None;
-                        };
-                        cached_bases.as_ref()?.touched(owner, prior)
-                    },
-                );
-                visible.plots = plots;
-                (visible, Some(changes))
-            } else {
-                let personal = (Contributor::Player(id), visible.plots.clone());
-                let shared = partners.clone().filter_map(|partner| {
-                    let source = base_sight.get(partner.index())?.as_ref()?;
-                    Some((Contributor::Player(partner), source.plots.clone()))
-                });
-                let suzerain = suzerain_sight
-                    .get(&id)
-                    .map(|shared| (Contributor::SuzerainCityCenters, shared.clone()));
-                let sources = std::iter::once(personal).chain(shared).chain(suzerain);
-                visible.plots = coverage.publish(id, plot_count, &observer.visible, sources);
-                (visible, None)
-            }
+            let (plots, changes) =
+                if let Some(bases) = cached_bases.as_ref().filter(|_| world_changes.is_some()) {
+                    let shared = partners
+                        .clone()
+                        .map(|partner| &**bases.plots(partner))
+                        .chain(
+                            observer_sharing
+                                .suzerain_cities
+                                .iter()
+                                .filter_map(|&(city, _)| bases.city_center(city)),
+                        );
+                    let (plots, changes) = match recalculation {
+                        SightRecalculation::Full => coverage::publish_full(
+                            plot_count,
+                            &observer.visible,
+                            &visible.plots,
+                            shared,
+                        ),
+                        SightRecalculation::Local(dirty) => {
+                            dirty.publish(&observer.visible, &visible.plots, shared)
+                        }
+                    };
+                    (plots, Some(changes))
+                } else {
+                    let shared = partners.clone().filter_map(|partner| {
+                        let source = base_sight.get(partner.index())?.as_ref()?;
+                        Some(&*source.plots)
+                    });
+                    let suzerain = suzerain_sight.get(&id).map(|shared| &**shared);
+                    let (plots, _) = coverage::publish_full(
+                        plot_count,
+                        &observer.visible,
+                        &visible.plots,
+                        shared.chain(suzerain),
+                    );
+                    (plots, None)
+                };
+            coverage.remember(id, &plots);
+            visible.plots = plots;
+            (visible, changes)
         });
         let (new_visible, plot_changes) = recalculated_sight.unzip();
         let plot_changes = plot_changes.flatten();
@@ -3107,6 +3118,110 @@ mod tests {
             serde_json::to_value(restored).unwrap(),
             serde_json::to_value(game).unwrap()
         );
+    }
+
+    #[test]
+    fn shared_visibility_routes_direct_coalition_and_overlapping_private_centers() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 2);
+        game.board = crate::hex::Board::new(129, 1, false, Plot::default());
+        let [actor, ally, other, state_a, state_b] = [0, 1, 2, 3, 4].map(PlayerId);
+        add_sight_unit(&mut game, actor, PlotId(6), UnitKind::Warrior);
+        let moving = add_sight_unit(&mut game, ally, PlotId(32), UnitKind::Warrior);
+        add_sight_unit(&mut game, other, PlotId(80), UnitKind::Warrior);
+        let city_ids = [(state_a, PlotId(62)), (state_b, PlotId(64))].map(|(owner, plot)| {
+            let city = game.cities.insert(City {
+                owner,
+                plot,
+                territory: [plot].into(),
+                ..Default::default()
+            });
+            game.players.get_mut(owner).unwrap().cities.push(city);
+            game.board.get_mut(plot).unwrap().city = Some(city);
+            game.players.get_mut(actor).unwrap().envoys.insert(owner, 3);
+            city
+        });
+        let players: BTreeSet<_> = game.players.ids().collect();
+        for (_, player) in game.players.iter_mut() {
+            player.met.extend(&players);
+        }
+        for (index, (a, b)) in [(actor, ally), (ally, other)].into_iter().enumerate() {
+            game.systems.diplomacy.alliances.insert(
+                index as u64,
+                crate::diplomacy::Alliance {
+                    a,
+                    b,
+                    kind: crate::diplomacy::AllianceKind::Military,
+                    experience: 8000,
+                    until: game.turn + 15,
+                    boost_elapsed: 0,
+                },
+            );
+        }
+
+        let publish = |game: &mut Game, moved_units: &[UnitId]| {
+            let mut oracle = game.clone();
+            refresh_visibility_with_passage(&rules, &mut oracle, None, moved_units);
+            publish_incremental(&rules, game, None, None, moved_units, None);
+            for id in [actor, ally, other, state_a, state_b] {
+                let actual = &game.players.get(id).unwrap().visible;
+                assert_eq!(actual, &oracle.players.get(id).unwrap().visible);
+                let observers = game
+                    .bookkeeping
+                    .sight_sites
+                    .as_ref()
+                    .unwrap()
+                    .observer_history
+                    .visible
+                    .as_ref()
+                    .unwrap();
+                for plot in game.board.ids() {
+                    assert_eq!(observers.contains(id, plot), actual.contains(&plot));
+                }
+            }
+        };
+        let visible = |game: &Game, observer, plot| {
+            game.players
+                .get(observer)
+                .unwrap()
+                .visible
+                .contains(&PlotId(plot))
+        };
+        publish(&mut game, &[]);
+        assert!(visible(&game, actor, 32));
+        assert!(visible(&game, ally, 80));
+        assert!(!visible(&game, actor, 80));
+        assert!(visible(&game, actor, 63));
+        assert!(!visible(&game, ally, 63));
+
+        game.units.relocate(moving, PlotId(36)).unwrap();
+        publish(&mut game, &[moving]);
+        assert!(visible(&game, actor, 36));
+        assert!(visible(&game, other, 36));
+        assert!(!visible(&game, actor, 32));
+
+        for (city, next, retained) in [
+            (city_ids[0], PlotId(53), true),
+            (city_ids[1], PlotId(69), false),
+        ] {
+            let state = game.cities.get_mut(city).unwrap();
+            game.board.get_mut(state.plot).unwrap().city = None;
+            state.plot = next;
+            state.territory = [next].into();
+            game.board.get_mut(next).unwrap().city = Some(city);
+            publish(&mut game, &[]);
+            assert_eq!(visible(&game, actor, 63), retained);
+            assert!(!visible(&game, ally, 63));
+        }
+
+        let published = &mut game.players.get_mut(actor).unwrap().visible;
+        *published = (**published).clone().into();
+        let external = published.clone();
+        publish(&mut game, &[]);
+        assert!(std::ptr::eq(
+            &*external,
+            &*game.players.get(actor).unwrap().visible
+        ));
     }
 
     #[test]

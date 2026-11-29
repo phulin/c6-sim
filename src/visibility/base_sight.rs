@@ -93,7 +93,7 @@ struct UnitSource {
 
 struct CitySource {
     center: UnitSource,
-    shared_center: Plots,
+    shared_center: SightMembership,
     territory: BTreeSet<PlotId>,
 }
 
@@ -112,14 +112,13 @@ pub(super) struct Bases {
     obstructions: Vec<u8>,
     changed_obstructions: Vec<PlotId>,
     detector_changes: BTreeMap<PlayerId, BTreeSet<PlotId>>,
-    changed_city_centers: BTreeSet<CityId>,
+    changed_city_centers: Vec<(CityId, Vec<PlotId>)>,
     changed_unit_footprints: Vec<(PlayerId, UnitId)>,
 }
 
 #[derive(Default)]
 struct OwnerBases {
-    // Owners without any sources share a stable empty snapshot. An owner's
-    // first coverage update can report its delta relative to that same snapshot.
+    // Owners without any sources share a board-bound empty membership.
     empty: Plots,
     coverage: BTreeMap<PlayerId, OwnerCoverage>,
     // Record owners once when their first raw crossing arrives. After finishing
@@ -152,7 +151,6 @@ impl OwnerBases {
     fn clear_changes(&mut self) {
         for owner in self.changed.drain(..) {
             let coverage = self.coverage.get_mut(&owner).expect("changed sight owner");
-            coverage.previous = None;
             coverage.touched.clear();
         }
     }
@@ -170,7 +168,6 @@ struct OwnerCoverage {
     counts: Vec<usize>,
     outside_board: BTreeMap<PlotId, usize>,
     plots: Plots,
-    previous: Option<Plots>,
     touched: Vec<PlotId>,
 }
 
@@ -180,7 +177,6 @@ impl OwnerCoverage {
             counts: vec![0; plot_count],
             outside_board: BTreeMap::new(),
             plots,
-            previous: None,
             touched: Vec::new(),
         }
     }
@@ -228,7 +224,6 @@ impl OwnerCoverage {
                 .copied()
                 .unwrap_or(0)
         };
-        self.previous = Some(self.plots.clone());
         let plots: &mut SightMembership = &mut self.plots;
         if plots.is_empty() {
             plots.bind(self.counts.len());
@@ -245,12 +240,11 @@ impl OwnerCoverage {
 }
 
 impl Bases {
-    pub(super) fn plots(&self, owner: PlayerId) -> Plots {
+    pub(super) fn plots(&self, owner: PlayerId) -> &Plots {
         self.owners
             .coverage
             .get(&owner)
             .map_or(&self.owners.empty, |coverage| &coverage.plots)
-            .clone()
     }
 
     pub(super) fn stationary(
@@ -276,7 +270,7 @@ impl Bases {
             }
         }
         for &owner in owners {
-            let mut plots = self.plots(owner);
+            let mut plots = self.plots(owner).clone();
             if let Some((coverage, removed)) =
                 self.owners.coverage.get(&owner).zip(removed.remove(&owner))
             {
@@ -291,27 +285,21 @@ impl Bases {
         stationary
     }
 
-    pub(super) fn city_center(&self, city: CityId) -> Option<Plots> {
-        self.cities
-            .get(&city)
-            .map(|source| source.shared_center.clone())
+    pub(super) fn city_center(&self, city: CityId) -> Option<&SightMembership> {
+        self.cities.get(&city).map(|source| &source.shared_center)
     }
 
-    pub(super) fn changed_owners(&self) -> impl Iterator<Item = PlayerId> + '_ {
-        self.owners.changed.iter().copied()
+    pub(super) fn owner_crossings(&self) -> impl Iterator<Item = (PlayerId, &[PlotId])> + '_ {
+        self.owners
+            .changed
+            .iter()
+            .map(|&owner| (owner, self.owners.coverage[&owner].touched.as_slice()))
     }
 
-    pub(super) fn changed_city_centers(&self) -> impl Iterator<Item = CityId> + '_ {
-        self.changed_city_centers.iter().copied()
-    }
-
-    pub(super) fn touched(&self, owner: PlayerId, previous: &Plots) -> Option<&[PlotId]> {
-        let coverage = self.owners.coverage.get(&owner)?;
-        coverage
-            .previous
-            .as_ref()
-            .is_some_and(|plots| std::ptr::eq(&**plots, &**previous))
-            .then_some(coverage.touched.as_slice())
+    pub(super) fn city_center_crossings(&self) -> impl Iterator<Item = (CityId, &[PlotId])> + '_ {
+        self.changed_city_centers
+            .iter()
+            .map(|(city, plots)| (*city, plots.as_slice()))
     }
 
     pub(super) fn detector_changes(
@@ -399,6 +387,9 @@ impl Bases {
         self.changed_unit_footprints.clear();
         let plot_count = game.board.plots.len();
         self.owners.clear_changes();
+        if !self.owners.empty.covers(plot_count) {
+            self.owners.empty = SightMembership::with_plot_count(plot_count).into();
+        }
         let obstructions = &mut self.changed_obstructions;
         obstructions.clear();
         if self.obstructions.is_empty() {
@@ -500,16 +491,21 @@ impl Bases {
                 }
                 continue;
             }
-            self.changed_city_centers.insert(id);
-            if let Some(prior) = self.cities.remove(&id) {
+            let prior = self.cities.remove(&id);
+            if let Some(prior) = &prior {
                 self.owners.update(
                     prior.center.owner,
                     plot_count,
-                    prior.center.plots.iter().copied().chain(prior.territory),
+                    prior
+                        .center
+                        .plots
+                        .iter()
+                        .copied()
+                        .chain(prior.territory.iter().copied()),
                     false,
                 );
             }
-            if let Some(city) = next {
+            let replacement = next.map(|city| {
                 let owner = city.owner;
                 let footprint = Footprint::ground(city.plot, CITY_SIGHT_RANGE);
                 let plots = footprint.plots(rules, game, terrain);
@@ -519,21 +515,35 @@ impl Bases {
                     plots.iter().copied().chain(city.territory.iter().copied()),
                     true,
                 );
-                let center = UnitSource {
-                    owner,
-                    footprint,
-                    plots,
-                    reveals_concealed: false,
-                };
-                let shared_center = center.plots.iter().copied().collect();
-                self.cities.insert(
-                    id,
-                    CitySource {
-                        center,
-                        shared_center,
-                        territory: city.territory.clone(),
+                let mut shared_center = SightMembership::with_plot_count(plot_count);
+                shared_center.extend(plots.iter().copied());
+                CitySource {
+                    center: UnitSource {
+                        owner,
+                        footprint,
+                        plots,
+                        reveals_concealed: false,
                     },
-                );
+                    shared_center,
+                    territory: city.territory.clone(),
+                }
+            });
+            let mut crossings = Vec::new();
+            for (source, other) in [(&prior, &replacement), (&replacement, &prior)] {
+                if let Some(source) = source {
+                    crossings.extend(source.center.plots.iter().copied().filter(|plot| {
+                        other
+                            .as_ref()
+                            .is_none_or(|other| !other.shared_center.contains(plot))
+                    }));
+                }
+            }
+            if !crossings.is_empty() {
+                crossings.sort_unstable();
+                self.changed_city_centers.push((id, crossings));
+            }
+            if let Some(replacement) = replacement {
+                self.cities.insert(id, replacement);
             }
         }
         let people: BTreeSet<_> = crate::culture::all_people_sight_sources(game).collect();
@@ -572,8 +582,8 @@ mod tests {
         bases.owners.update(owner, 8, [lost, kept], true);
         bases.owners.update(unchanged, 8, [kept], true);
         bases.owners.finish_changes();
-        let initial = bases.plots(owner);
-        let unchanged_view = bases.plots(unchanged);
+        let initial = bases.plots(owner).clone();
+        let unchanged_view = bases.plots(unchanged).clone();
         bases.owners.clear_changes();
 
         bases.owners.update(owner, 8, [lost, kept], false);
@@ -584,12 +594,20 @@ mod tests {
         bases.owners.update(unchanged, 8, [kept], true);
         bases.owners.finish_changes();
 
-        assert_eq!(bases.changed_owners().collect::<Vec<_>>(), [earlier, owner]);
-        assert!(bases.touched(unchanged, &unchanged_view).is_none());
-        assert!(std::ptr::eq(&*bases.plots(unchanged), &*unchanged_view));
-        assert_eq!(bases.touched(owner, &initial), Some(&[gained, lost][..]));
+        assert_eq!(
+            bases
+                .owner_crossings()
+                .map(|(owner, _)| owner)
+                .collect::<Vec<_>>(),
+            [earlier, owner]
+        );
+        assert!(std::ptr::eq(&**bases.plots(unchanged), &*unchanged_view));
+        assert_eq!(
+            bases.owner_crossings().find(|&(id, _)| id == owner),
+            Some((owner, &[gained, lost][..]))
+        );
         assert_eq!(*initial, SightMembership::from([kept, lost]));
-        assert_eq!(*bases.plots(owner), SightMembership::from([gained, kept]));
+        assert_eq!(**bases.plots(owner), SightMembership::from([gained, kept]));
     }
 
     #[test]
@@ -598,31 +616,28 @@ mod tests {
         let owner = PlayerId(u32::MAX);
         let absent = PlayerId(2);
         let plot = PlotId(u32::MAX);
-        let empty = bases.plots(owner);
-        assert!(std::ptr::eq(&*bases.plots(absent), &*empty));
+        let empty = bases.plots(owner).clone();
+        assert!(std::ptr::eq(&**bases.plots(absent), &*empty));
         assert!(bases.owners.coverage.is_empty());
 
         bases.owners.update(owner, 8, [plot], true);
         bases.owners.finish_changes();
-        let visible = bases.plots(owner);
+        let visible = bases.plots(owner).clone();
         assert_eq!(*visible, SightMembership::from([plot]));
-        assert_eq!(bases.touched(owner, &empty), Some(&[plot][..]));
-        assert!(bases.touched(absent, &empty).is_none());
-        assert!(std::ptr::eq(&*bases.plots(absent), &*empty));
+        assert_eq!(bases.owner_crossings().next(), Some((owner, &[plot][..])));
+        assert!(std::ptr::eq(&**bases.plots(absent), &*empty));
 
         bases.owners.clear_changes();
         bases.owners.update(owner, 8, [plot], false);
         bases.owners.finish_changes();
-        let withdrawn = bases.plots(owner);
+        let withdrawn = bases.plots(owner).clone();
         assert!(withdrawn.is_empty());
-        assert_eq!(bases.changed_owners().collect::<Vec<_>>(), [owner]);
-        assert_eq!(bases.touched(owner, &visible), Some(&[plot][..]));
+        assert_eq!(bases.owner_crossings().next(), Some((owner, &[plot][..])));
 
         bases.owners.clear_changes();
         bases.owners.finish_changes();
-        assert!(bases.changed_owners().next().is_none());
-        assert!(bases.touched(owner, &visible).is_none());
-        assert!(std::ptr::eq(&*bases.plots(owner), &*withdrawn));
+        assert!(bases.owner_crossings().next().is_none());
+        assert!(std::ptr::eq(&**bases.plots(owner), &*withdrawn));
         assert_eq!(*visible, SightMembership::from([plot]));
     }
 }

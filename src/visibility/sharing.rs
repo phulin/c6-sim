@@ -217,17 +217,22 @@ impl Sharing {
         if previous == next {
             return;
         }
+        let grant_changed = previous.map(|(actor, _)| actor) != next.map(|(actor, _)| actor);
         if let Some((actor, plot)) = previous {
             let row = &mut self.observers.get_mut(&actor).unwrap().suzerain_cities;
             set_member(row, (city, plot), false);
             self.city_recipients.remove(&city);
-            sight_changes.insert(actor);
+            if grant_changed {
+                sight_changes.insert(actor);
+            }
         }
         if let Some((actor, plot)) = next {
             let row = &mut self.observers.get_mut(&actor).unwrap().suzerain_cities;
             set_member(row, (city, plot), true);
             self.city_recipients.insert(city, (actor, plot));
-            sight_changes.insert(actor);
+            if grant_changed {
+                sight_changes.insert(actor);
+            }
         }
     }
 
@@ -294,27 +299,6 @@ fn set_member<T: Ord>(row: &mut Vec<T>, member: T, insert: bool) {
 impl ObserverSharing {
     pub(super) fn partners(&self) -> impl Iterator<Item = PlayerId> + Clone + '_ {
         self.detectors.iter().chain(&self.military).copied()
-    }
-
-    pub(super) fn contributors(
-        &self,
-        game: &Game,
-        bases: &base_sight::Bases,
-        actor: PlayerId,
-    ) -> Vec<(Contributor, Shared<SightMembership>)> {
-        let mut sources: Vec<_> = std::iter::once(actor)
-            .chain(
-                self.partners()
-                    .filter(|&partner| game.players.contains(partner)),
-            )
-            .map(|owner| (Contributor::Player(owner), bases.plots(owner)))
-            .chain(self.suzerain_cities.iter().filter_map(|&(city, _)| {
-                Some((Contributor::SuzerainCity(city), bases.city_center(city)?))
-            }))
-            .collect();
-        sources.sort_unstable_by_key(|(source, _)| *source);
-        sources.dedup_by_key(|(source, _)| *source);
-        sources
     }
 }
 

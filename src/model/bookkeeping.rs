@@ -98,6 +98,13 @@ impl<I: Id> Bitmap<I> {
         &self.words
     }
 
+    pub(crate) fn replace_word(&mut self, index: usize, bits: u64) {
+        self.words[index] = bits;
+        if index + 1 == self.words.len() {
+            self.clear_padding();
+        }
+    }
+
     pub(crate) fn union_from(&mut self, other: &Self) {
         for (word, &incoming) in self.words.iter_mut().zip(other.words()) {
             *word |= incoming;

@@ -86,8 +86,8 @@ pub(super) struct ObserverWork {
 }
 
 pub(super) enum SightRecalculation {
-    Raw,
-    Managed(SightSources),
+    Full,
+    Local(coverage::DirtyWords),
 }
 
 pub(super) fn route_plots(
@@ -104,8 +104,6 @@ pub(super) fn route_plots(
         }
     }
 }
-
-type SightSources = Vec<(Contributor, Shared<SightMembership>)>;
 
 #[derive(Default)]
 pub(super) struct ObserverHistory {
@@ -174,32 +172,45 @@ impl ObserverPlan {
         history.processed.clear();
         let mut work = BTreeMap::<PlayerId, ObserverWork>::new();
         if let Some(bases) = managed_bases {
-            let mut candidates = sharing_changes.sight;
-            candidates.extend(moved_owners);
+            let plot_count = game.board.plots.len();
+            for actor in sharing_changes.sight {
+                if game.players.contains(actor) {
+                    work.entry(actor).or_default().recalculation = Some(SightRecalculation::Full);
+                }
+            }
             for actor in sharing_changes.detectors {
                 if game.players.contains(actor) {
                     work.entry(actor).or_default().detector_sharing_changed = true;
                 }
             }
-            for owner in bases
-                .changed_owners()
-                .chain(changed_owners.into_iter().flatten().copied())
-            {
-                candidates.insert(owner);
-                candidates.extend(sharing.recipients(owner));
+            let mut touch = |actor, plots: &[PlotId]| {
+                if let Some(player) = game.players.get(actor) {
+                    let recalculation = &mut work.entry(actor).or_default().recalculation;
+                    let local = || SightRecalculation::Local(Default::default());
+                    if let SightRecalculation::Local(dirty) =
+                        recalculation.get_or_insert_with(local)
+                    {
+                        if plots.is_empty() || player.visible.covers(plot_count) {
+                            dirty.extend(plots, plot_count);
+                        } else {
+                            *recalculation = Some(SightRecalculation::Full);
+                        }
+                    }
+                }
+            };
+            for (owner, plots) in bases.owner_crossings() {
+                for actor in std::iter::once(owner).chain(sharing.recipients(owner)) {
+                    touch(actor, plots);
+                }
             }
-            if let Some(owners) = changed_owners {
-                candidates.extend(
-                    owners
-                        .iter()
-                        .filter_map(|owner| sharing.suzerains.get(owner).copied()),
-                );
+            for (city, plots) in bases.city_center_crossings() {
+                if let Some(actor) = sharing.city_recipient(city) {
+                    touch(actor, plots);
+                }
             }
-            candidates.extend(
-                bases
-                    .changed_city_centers()
-                    .filter_map(|city| sharing.city_recipient(city)),
-            );
+            for &owner in moved_owners {
+                touch(owner, &[]);
+            }
             let mut rebuild_observers = sharing_changes.roster;
             let rules_changed = history.requirements != *requirements;
             if rules_changed {
@@ -216,10 +227,11 @@ impl ObserverPlan {
                 let id = PlayerId::from_index(index);
                 // Cold publication rebuilds the roster and base sight. An observer
                 // that lost all sources can still have its previous coverage cached.
-                if sharing_changes.roster || !coverage.uses_visible(id, &player.visible) {
-                    candidates.insert(id);
-                    rebuild_observers = true;
+                let invalid = sharing_changes.roster || !coverage.uses_visible(id, &player.visible);
+                if invalid || changed_entities.is_none() {
+                    work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
                 }
+                rebuild_observers |= invalid;
                 let grants = grants.get(&id).into_iter().flatten().copied().collect();
                 let technologies = &player.technologies;
                 if rules_changed
@@ -239,18 +251,6 @@ impl ObserverPlan {
                 }
                 if !targeted || game.systems.entity_knowledge.for_player(id).is_none() {
                     work.entry(id).or_default();
-                }
-            }
-            for id in candidates {
-                let Some(player) = game.players.get(id) else {
-                    continue;
-                };
-                let contributors = sharing.observers[&id].contributors(game, bases, id);
-                if moved_owners.contains(&id)
-                    || !coverage.matches(id, &player.visible, &contributors)
-                {
-                    work.entry(id).or_default().recalculation =
-                        Some(SightRecalculation::Managed(contributors));
                 }
             }
             if targeted {
@@ -300,7 +300,7 @@ impl ObserverPlan {
                             .any(|owner| sharing.suzerains.get(owner) == Some(&id))
                 });
                 work.entry(id).or_default().recalculation =
-                    owner_changed.then_some(SightRecalculation::Raw);
+                    owner_changed.then_some(SightRecalculation::Full);
             }
         }
         if let Some(passage) = passage {

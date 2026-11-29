@@ -48,6 +48,39 @@ impl SightMembership {
         }
     }
 
+    pub(crate) fn board_word(&self, index: usize) -> u64 {
+        self.board.words().get(index).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn replace_board_word(&mut self, index: usize, bits: u64) {
+        let previous = self.board_word(index);
+        self.board.replace_word(index, bits);
+        self.len -= previous.count_ones() as usize;
+        self.len += self.board_word(index).count_ones() as usize;
+    }
+
+    pub(crate) fn union<'a>(plot_count: usize, sources: impl Iterator<Item = &'a Self>) -> Self {
+        let mut union = Self::with_plot_count(plot_count);
+        for source in sources {
+            source.union_in_board(&mut union.board);
+            if source.covers(plot_count) {
+                union.outside.extend(source.outside.iter().copied());
+            } else if let Ok(first_outside) = u32::try_from(plot_count) {
+                union
+                    .outside
+                    .extend(source.range(PlotId(first_outside)..=PlotId(u32::MAX)));
+            }
+        }
+        union.len = union
+            .board
+            .words()
+            .iter()
+            .map(|word| word.count_ones() as usize)
+            .sum::<usize>()
+            + union.outside.len();
+        union
+    }
+
     pub(crate) fn union_in_board(&self, board: &mut PlotBitmap) {
         board.union_from(&self.board);
         for &plot in &self.outside {
@@ -134,7 +167,7 @@ impl SightMembership {
             .iter()
             .copied()
             .enumerate()
-            .flat_map(move |(slot, word)| word_ids(first + slot, word))
+            .flat_map(move |(slot, word)| Self::word_ids(first + slot, word))
             .filter(move |plot| range.contains(plot))
             .chain(sparse.into_iter().flatten().copied())
     }
@@ -150,7 +183,7 @@ impl SightMembership {
             .then(|| {
                 dense
                     .enumerate()
-                    .flat_map(|(slot, (&before, &after))| word_ids(slot, before & !after))
+                    .flat_map(|(slot, (&before, &after))| Self::word_ids(slot, before & !after))
                     .chain(self.outside.difference(&other.outside).copied())
             })
             .into_iter()
@@ -162,17 +195,17 @@ impl SightMembership {
                     .flatten(),
             )
     }
-}
 
-fn word_ids(slot: usize, mut bits: u64) -> impl Iterator<Item = PlotId> {
-    iter::from_fn(move || {
-        if bits == 0 {
-            return None;
-        }
-        let bit = bits.trailing_zeros() as usize;
-        bits &= bits - 1;
-        Some(PlotId::from_index(slot * 64 + bit))
-    })
+    pub(crate) fn word_ids(slot: usize, mut bits: u64) -> impl Iterator<Item = PlotId> {
+        iter::from_fn(move || {
+            if bits == 0 {
+                return None;
+            }
+            let bit = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            Some(PlotId::from_index(slot * 64 + bit))
+        })
+    }
 }
 
 impl PartialEq for SightMembership {
