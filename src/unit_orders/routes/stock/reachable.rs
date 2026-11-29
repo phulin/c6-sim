@@ -1,8 +1,8 @@
 use super::{StockOpen, StockPriority, StockScore, Travel, stock_adjacent};
 #[cfg(test)]
-use crate::research::{membership::CivicId, membership::TechnologyId};
-#[cfg(test)]
 use crate::model::UnitKind;
+#[cfg(test)]
+use crate::research::{membership::CivicId, membership::TechnologyId};
 use crate::{
     MovementPoints,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -14,10 +14,12 @@ use crate::{
     rules::{Domain, Ruleset, StockUnitLocationLayer},
     unit_orders::{
         hold_placement,
-        routes::{Goal, RouteSearch, route_edges},
+        routes::{Goal, PlotCache, RouteSearch, route_edges},
     },
 };
-use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::VecDeque;
 
 pub(super) const REACHABLE_TURNS: u32 = 2;
 const WANDER_RANGE: u32 = 5;
@@ -67,7 +69,7 @@ pub(crate) fn stock_free_city_wander_destinations(
         {
             continue;
         }
-        let occupants = &search.occupants[&plot];
+        let occupants = &search.occupants[plot];
         if !occupants.iter().any(|unit| facts.at_war(unit.owner))
             && !hold_placement::route_plot_full(rules, facts, &search.members, plot, occupants)
         {
@@ -241,16 +243,17 @@ fn traverse(
     let location_layer = facts
         .owned_unit(id)
         .and_then(|unit| rules.stock_unit_location_layer(unit.kind));
-    let mut hostile_combat_by_plot = BTreeMap::new();
+    let mut hostile_combat_by_plot = PlotCache::new(game.board.plots.len());
     let mut hostile_combat = |plot| {
-        *hostile_combat_by_plot.entry(plot).or_insert_with(|| {
+        *hostile_combat_by_plot.get_or_insert_with(plot, || {
             location_layer.and_then(|layer| hostile_combat_at(rules, facts, layer, plot))
         })
     };
-    let mut labels = BTreeMap::from([(start.plot, start)]);
+    let mut labels = PlotCache::new(game.board.plots.len());
+    labels.insert(start.plot, start);
     let mut open = StockOpen(VecDeque::from([(start.priority(), start.plot)]));
     while let Some((_, plot)) = open.pop() {
-        let parent = labels[&plot];
+        let parent = labels[plot];
         if !operation {
             // Positive edge scores settle the plot's label before it is popped.
             results.push(parent);
@@ -307,7 +310,7 @@ fn traverse(
                 hostile_district(rules, facts, tile) || hostile_combat(child).is_some()
             } else {
                 landing == Landing::StopOnly
-                    || search.occupants[&child]
+                    || search.occupants[child]
                         .iter()
                         .any(|unit| facts.at_war(unit.owner))
             };
@@ -362,28 +365,26 @@ fn traverse(
             if let Some(sample) = &mut sample {
                 sample(Some(plot), arrival);
             }
-            match labels.entry(child) {
-                Entry::Vacant(entry) => {
-                    entry.insert(arrival);
-                    if operation && !attack_origins {
-                        insertion_order.push(child);
-                        open.insert_with_ties(arrival.priority(), child, true);
-                    } else {
-                        open.insert(arrival.priority(), child);
-                    }
-                }
-                Entry::Occupied(mut entry) if arrival.score < entry.get().score => {
-                    entry.insert(arrival);
+            if let Some(previous) = labels.get_mut(child) {
+                if arrival.score < previous.score {
+                    *previous = arrival;
                     open.decrease(arrival.priority(), child);
                 }
-                Entry::Occupied(_) => {}
+            } else {
+                labels.insert(child, arrival);
+                if operation && !attack_origins {
+                    insertion_order.push(child);
+                    open.insert_with_ties(arrival.priority(), child, true);
+                } else {
+                    open.insert(arrival.priority(), child);
+                }
             }
         }
     }
     if operation {
         insertion_order
             .into_iter()
-            .map(|plot| labels[&plot])
+            .map(|plot| labels[plot])
             .collect()
     } else {
         results

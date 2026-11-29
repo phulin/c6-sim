@@ -1,5 +1,7 @@
 //! Stock Move To keeps projected movement and path priority separate.
-use super::{MAX_EXPANDED_STATES, PlannedRoute, Position, RouteSearch, Transit, route_edges};
+use super::{
+    MAX_EXPANDED_STATES, PlannedRoute, PlotCache, Position, RouteSearch, Transit, route_edges,
+};
 use crate::{
     MovementPoints,
     hex::HexGeometry,
@@ -187,6 +189,64 @@ struct Label {
     priority: StockPriority,
 }
 
+struct Records {
+    normal: PlotCache<Record>,
+    partial: PlotCache<Record>,
+    transit: BTreeMap<(PlotId, Transit), Record>,
+}
+
+impl Records {
+    fn new(plot_count: usize) -> Self {
+        Self {
+            normal: PlotCache::new(plot_count),
+            partial: PlotCache::new(plot_count),
+            transit: BTreeMap::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.normal.len() + self.partial.len() + self.transit.len()
+    }
+
+    fn get(&self, key: Key) -> Option<&Record> {
+        match key.layer {
+            Layer::Normal => self.normal.get(key.plot),
+            Layer::Partial => self.partial.get(key.plot),
+            Layer::Transit(budget) => self.transit.get(&(key.plot, budget)),
+        }
+    }
+
+    fn get_mut(&mut self, key: Key) -> Option<&mut Record> {
+        match key.layer {
+            Layer::Normal => self.normal.get_mut(key.plot),
+            Layer::Partial => self.partial.get_mut(key.plot),
+            Layer::Transit(budget) => self.transit.get_mut(&(key.plot, budget)),
+        }
+    }
+
+    fn insert(&mut self, key: Key, label: Label) {
+        let record = Record {
+            label,
+            children: Vec::new(),
+        };
+        match key.layer {
+            Layer::Normal => self.normal.insert(key.plot, record),
+            Layer::Partial => self.partial.insert(key.plot, record),
+            Layer::Transit(budget) => {
+                self.transit.insert((key.plot, budget), record);
+            }
+        }
+    }
+}
+
+impl std::ops::Index<Key> for Records {
+    type Output = Record;
+
+    fn index(&self, key: Key) -> &Record {
+        self.get(key).expect("populated stock route record")
+    }
+}
+
 struct Record {
     label: Label,
     children: Vec<Edge>,
@@ -238,21 +298,18 @@ pub(super) fn plan(
         let member = member?;
         Some([current[0].min(member[0]), current[1].min(member[1])])
     })?;
+    let plot_count = search.facts.game.board.plots.len();
+    let mut records = Records::new(plot_count);
+    records.insert(origin, label);
     let mut route = Search {
         search,
         geometry,
         origin,
         has_moved,
         destination,
-        records: BTreeMap::from([(
-            origin,
-            Record {
-                label,
-                children: Vec::new(),
-            },
-        )]),
+        records,
         base_movement,
-        controlled_plots: BTreeMap::new(),
+        controlled_plots: PlotCache::new(plot_count),
         open: StockOpen(VecDeque::from([(label.priority, origin)])),
         work_remaining: MAX_EXPANDED_STATES,
     };
@@ -274,9 +331,10 @@ struct Search<'a, 'r> {
     origin: Key,
     has_moved: bool,
     destination: PlotId,
-    records: BTreeMap<Key, Record>,
+    records: Records,
     base_movement: [MovementPoints; 2],
-    controlled_plots: BTreeMap<(PlotId, u8), bool>,
+    // Escorts have an anchor and up to two companions.
+    controlled_plots: PlotCache<[Option<bool>; 8]>,
     open: StockOpen<Key>,
     work_remaining: usize,
 }
@@ -309,8 +367,8 @@ impl Search<'_, '_> {
         // Its departure embarkation determines which domain Zone of Control uses.
         let slowed = *self
             .controlled_plots
-            .entry((position.plot, departure.embarked))
-            .or_insert_with(|| {
+            .get_or_insert_with(position.plot, || [None; 8])[departure.embarked as usize]
+            .get_or_insert_with(|| {
                 movement::stock_route_controlled(
                     rules,
                     facts,
@@ -325,7 +383,7 @@ impl Search<'_, '_> {
             facts,
             members,
             position.plot,
-            &self.search.occupants[&position.plot],
+            &self.search.occupants[position.plot],
         );
         Some(Edge {
             movement,
@@ -352,7 +410,7 @@ impl Search<'_, '_> {
     }
 
     fn project(&mut self, parent: Key, edge: Edge) -> Option<(Key, Label)> {
-        let label = self.records[&parent].label;
+        let label = self.records[parent].label;
         let parent_passage = match parent.layer {
             Layer::Transit(budget) => Some(budget),
             Layer::Normal | Layer::Partial => None,
@@ -434,7 +492,7 @@ impl Search<'_, '_> {
         let adjacent = stock_adjacent(self.geometry, parent.plot, &mut surrounding);
         let tunnels = self.search.tunnel_exits(parent.plot);
         for movement in route_edges(adjacent, &tunnels) {
-            let departure = self.records[&parent].label.position;
+            let departure = self.records[parent].label.position;
             let Some(edge) = self.quote(parent.layer, departure, movement) else {
                 continue;
             };
@@ -442,7 +500,7 @@ impl Search<'_, '_> {
                 continue;
             };
             if key.layer == Layer::Normal {
-                self.records.get_mut(&parent).unwrap().children.push(edge);
+                self.records.get_mut(parent).unwrap().children.push(edge);
             }
             if self.relax(key, label, true) {
                 self.propagate(key);
@@ -452,7 +510,7 @@ impl Search<'_, '_> {
 
     /// Returns whether a cheaper closed label needs its saved edges revisited.
     fn relax(&mut self, key: Key, label: Label, insert: bool) -> bool {
-        if let Some(record) = self.records.get_mut(&key) {
+        if let Some(record) = self.records.get_mut(key) {
             if label.priority.known >= record.label.priority.known {
                 return false;
             }
@@ -460,13 +518,7 @@ impl Search<'_, '_> {
             return !self.open.decrease(label.priority, key) && !record.children.is_empty();
         }
         if insert {
-            self.records.insert(
-                key,
-                Record {
-                    label,
-                    children: Vec::new(),
-                },
-            );
+            self.records.insert(key, label);
             self.open.insert(label.priority, key);
             if key.layer == Layer::Normal
                 && key.plot != self.destination
@@ -483,13 +535,7 @@ impl Search<'_, '_> {
                     plot: key.plot,
                     layer: Layer::Partial,
                 };
-                self.records.insert(
-                    key,
-                    Record {
-                        label: wait,
-                        children: Vec::new(),
-                    },
-                );
+                self.records.insert(key, wait);
                 self.open.insert(wait.priority, key);
             }
         }
@@ -502,8 +548,8 @@ impl Search<'_, '_> {
             if !self.spend_work() {
                 return;
             }
-            let previous = self.records[&parent].label.parent.map(|key| key.plot);
-            let children = self.records[&parent].children.clone();
+            let previous = self.records[parent].label.parent.map(|key| key.plot);
+            let children = self.records[parent].children.clone();
             for edge in children {
                 if previous == Some(edge.position.plot) {
                     continue;
@@ -525,7 +571,7 @@ impl Search<'_, '_> {
         let mut first_ready = false;
         let mut steps_after_first_turn = None;
         while key != self.origin {
-            let label = self.records.get(&key)?.label;
+            let label = self.records.get(key)?.label;
             if !matches!(key.layer, Layer::Transit(_)) {
                 if label.travel.turn == 1 {
                     steps_after_first_turn.get_or_insert(plots.len());

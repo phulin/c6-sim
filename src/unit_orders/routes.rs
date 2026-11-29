@@ -24,7 +24,9 @@ use std::{
 const MAX_EXPANDED_STATES: usize = 4_096;
 const MAX_TUNNEL_TILE_READS: usize = 16_384;
 
+mod scratch;
 mod stock;
+use scratch::PlotCache;
 pub(crate) use stock::{
     stock_attack_origins, stock_free_city_wander_destinations, stock_operation_reachable_arrivals,
     stock_operation_reachable_plots,
@@ -166,7 +168,7 @@ struct RouteSearch<'a, 'r> {
     members: Vec<(UnitId, Unit)>,
     member_facts: Vec<RouteMemberFacts<'r>>,
     origin: Position,
-    occupants: BTreeMap<PlotId, Vec<Occupant<'a>>>,
+    occupants: PlotCache<Vec<Occupant<'a>>>,
     can_use_tunnels: bool,
     tunnel_reads: Cell<usize>,
 }
@@ -239,7 +241,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
             members,
             member_facts,
             origin,
-            occupants: BTreeMap::new(),
+            occupants: PlotCache::new(facts.game.board.plots.len()),
             can_use_tunnels,
             tunnel_reads: Cell::new(MAX_TUNNEL_TILE_READS),
         })
@@ -356,7 +358,7 @@ impl<'a, 'r> RouteSearch<'a, 'r> {
         } else {
             facts.tile(to)?
         };
-        let occupants = self.occupants.entry(to).or_insert_with(|| {
+        let occupants = self.occupants.get_or_insert_with(to, || {
             if operation {
                 return facts
                     .game
