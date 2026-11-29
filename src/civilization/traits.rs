@@ -551,7 +551,9 @@ pub(crate) fn contextual_plot_yields_with_wonder(
         return Yields::ZERO;
     };
     let traits = rule_traits(r, owner);
-    contextual_plot_yields_for(r, g, id, p, owner, &traits, wonder())
+    let feature_building_yields =
+        crate::ordinary_content::canonical_feature_plot_yields(r, g, id, p, wonder());
+    contextual_plot_yields_for(r, g, id, p, owner, &traits, feature_building_yields)
 }
 
 pub(crate) fn contextual_plot_yields_for(
@@ -561,10 +563,10 @@ pub(crate) fn contextual_plot_yields_for(
     p: &Plot,
     owner: &Player,
     traits: &[Trait],
-    wonder: Option<crate::geography::NaturalWonder>,
+    feature_building_yields: Yields,
 ) -> Yields {
     let has = |t: Trait| traits.contains(&t);
-    let mut out = infrastructure_yields(r, g, id, p, wonder)
+    let mut out = (infrastructure_improvement_yields(g, id, p) + feature_building_yields)
         + super::complete::plot_yields_for(r, g, id, p, owner, traits);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
     if has(Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == ImprovementKind::Mine) {
@@ -1092,13 +1094,7 @@ fn terrain_diversity(g: &Game, owner: PlayerId) -> i32 {
     }
     seen.len() as i32
 }
-fn infrastructure_yields(
-    r: &Ruleset,
-    g: &Game,
-    id: PlotId,
-    p: &Plot,
-    wonder: Option<crate::geography::NaturalWonder>,
-) -> Yields {
+fn infrastructure_improvement_yields(g: &Game, id: PlotId, p: &Plot) -> Yields {
     let mut out = Yields::ZERO;
     if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
         match i.kind {
@@ -1114,12 +1110,6 @@ fn infrastructure_yields(
             _ => {}
         }
     }
-    out += crate::ordinary_content::building_feature_yields_with(r, g, id, p, wonder, || {
-        let owner = p.owner?;
-        g.cities
-            .iter()
-            .find_map(|(city, c)| (c.owner == owner && c.territory.contains(&id)).then_some(city))
-    });
     out
 }
 /// Improvement tourism includes owned unworked tiles, in hundredths.

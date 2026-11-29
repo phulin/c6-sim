@@ -11,7 +11,10 @@ use crate::modifier::{
     plot_building_effects, regional_building_amenities,
 };
 use crate::research::membership::TechnologyId;
-use std::cell::LazyCell;
+use std::{
+    cell::{LazyCell, OnceCell},
+    collections::BTreeMap,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -591,7 +594,25 @@ pub fn building_feature_plot_yields(
     })
 }
 
-pub(crate) fn building_feature_yields_with(
+pub(crate) fn canonical_feature_plot_yields(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+    wonder: Option<crate::geography::NaturalWonder>,
+) -> Yields {
+    building_feature_yields_with(rules, game, plot, tile, wonder, || {
+        let owner = tile.owner?;
+        game.cities
+            .slots()
+            .position(|slot| {
+                slot.is_some_and(|city| city.owner == owner && city.territory.contains(&plot))
+            })
+            .map(CityId::from_index)
+    })
+}
+
+fn building_feature_yields_with(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
@@ -599,29 +620,38 @@ pub(crate) fn building_feature_yields_with(
     wonder: Option<crate::geography::NaturalWonder>,
     city: impl FnOnce() -> Option<CityId>,
 ) -> Yields {
-    let passable = if let Some(wonder) = wonder {
-        crate::geography::definition(wonder).passable
-    } else if tile.terrain == Terrain::Mountain {
-        false
-    } else {
-        let hazard = game.systems.environment.hazards.get(&plot);
-        (tile.feature.is_some() || hazard.is_some_and(|h| h.volcanic_soil))
-            && !hazard.is_some_and(|h| h.volcano)
-    };
-    if !passable {
+    if !passable_feature(game, plot, tile, wonder) {
         return Yields::ZERO;
     }
-    let Some(city) = city() else {
-        return Yields::ZERO;
-    };
-    let mut out = Yields::ZERO;
-    for effect in building_effects(rules, game, city) {
-        if let PassableFeatureYields(yields) = effect {
-            out += yields;
-        }
-    }
-    out
+    city().map_or(Yields::ZERO, |city| {
+        feature_building_yields(rules, game, city)
+    })
 }
+
+fn passable_feature(
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+    wonder: Option<crate::geography::NaturalWonder>,
+) -> bool {
+    if let Some(wonder) = wonder {
+        return crate::geography::definition(wonder).passable;
+    }
+    if tile.terrain == Terrain::Mountain {
+        return false;
+    }
+    let hazard = game.systems.environment.hazards.get(&plot);
+    (tile.feature.is_some() || hazard.is_some_and(|h| h.volcanic_soil))
+        && !hazard.is_some_and(|h| h.volcano)
+}
+
+fn feature_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    building_effects(rules, game, city).fold(Yields::ZERO, |yields, effect| match effect {
+        PassableFeatureYields(grant) => yields + grant,
+        _ => yields,
+    })
+}
+
 pub fn ordinary_building_plot_yields(
     rules: &Ruleset,
     game: &Game,
@@ -641,22 +671,62 @@ pub fn ordinary_building_plot_yields(
     )
 }
 
-/// Reuse effect sources across an immutable view of one city's plots.
+/// Reuse installed building effects across an immutable view of one city's plots.
 pub(crate) struct PreparedPlotBuildingYields<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-    effects: Vec<PlotBuildingEffect<'a>>,
+    claim: Option<&'a City>,
+    effects: OnceCell<PlotBuildingEffects<'a>>,
+    earlier_claims: OnceCell<BTreeMap<PlotId, Yields>>,
+}
+
+#[derive(Default)]
+struct PlotBuildingEffects<'a> {
+    ordinary: Vec<PlotBuildingEffect<'a>>,
+    feature: Yields,
 }
 
 impl<'a> PreparedPlotBuildingYields<'a> {
-    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, city: CityId) -> Self {
+    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, city: CityId, claim: &'a City) -> Self {
         Self {
             rules,
             game,
             city,
-            effects: plot_building_effects(rules, game, city).collect(),
+            claim: game
+                .cities
+                .get(city)
+                .filter(|actual| std::ptr::eq(*actual, claim)),
+            effects: OnceCell::new(),
+            earlier_claims: OnceCell::new(),
         }
+    }
+
+    fn effects(&self) -> &PlotBuildingEffects<'a> {
+        self.effects.get_or_init(|| {
+            let mut effects = PlotBuildingEffects::default();
+            for (district, source, _, definition) in
+                intact_building_definitions(self.rules, self.game, self.city)
+            {
+                for &effect in &definition.effects {
+                    if effect.is_ordinary_plot_yield() {
+                        effects.ordinary.push(PlotBuildingEffect::Legacy(effect));
+                    } else if let PassableFeatureYields(yields) = effect
+                        && self
+                            .game
+                            .districts
+                            .get(district)
+                            .is_some_and(|d| !d.pillaged)
+                    {
+                        effects.feature += yields;
+                    }
+                }
+                effects
+                    .ordinary
+                    .extend(PlotBuildingEffect::modifier_rules(source, definition));
+            }
+            effects
+        })
     }
 
     pub(crate) fn for_plot(&self, plot: PlotId, tile: &Plot) -> Yields {
@@ -666,8 +736,45 @@ impl<'a> PreparedPlotBuildingYields<'a> {
             self.city,
             plot,
             tile,
-            self.effects.iter().copied(),
+            self.effects().ordinary.iter().copied(),
         )
+    }
+
+    pub(crate) fn for_feature(
+        &self,
+        plot: PlotId,
+        tile: &Plot,
+        wonder: Option<crate::geography::NaturalWonder>,
+    ) -> Yields {
+        let Some(claim) = self.claim else {
+            return canonical_feature_plot_yields(self.rules, self.game, plot, tile, wonder);
+        };
+        if !passable_feature(self.game, plot, tile, wonder) {
+            return Yields::ZERO;
+        }
+        self.earlier_claims
+            .get_or_init(|| self.earlier_claim_yields(claim))
+            .get(&plot)
+            .copied()
+            .unwrap_or_else(|| self.effects().feature)
+    }
+
+    fn earlier_claim_yields(&self, claim: &City) -> BTreeMap<PlotId, Yields> {
+        let mut overlaps = BTreeMap::new();
+        // Even a zero-yield earlier claim wins. Raw state can contain overlapping
+        // territories or cities missing from the owner's city list.
+        for (index, slot) in self.game.cities.slots().take(self.city.index()).enumerate() {
+            let Some(earlier) = slot.filter(|city| city.owner == claim.owner) else {
+                continue;
+            };
+            let yields = LazyCell::new(|| {
+                feature_building_yields(self.rules, self.game, CityId::from_index(index))
+            });
+            for &plot in claim.territory.intersection(&earlier.territory) {
+                overlaps.entry(plot).or_insert_with(|| *yields);
+            }
+        }
+        overlaps
     }
 }
 

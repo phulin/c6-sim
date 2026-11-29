@@ -531,7 +531,7 @@ enum PlotYieldScope<'a, 'g> {
     Board,
     City {
         wonders: &'a CityPlotWonders<'g>,
-        buildings: &'a OnceCell<crate::ordinary_content::PreparedPlotBuildingYields<'g>>,
+        buildings: &'a crate::ordinary_content::PreparedPlotBuildingYields<'g>,
     },
     Border(
         BorderPlotFacts<'a, 'g>,
@@ -636,7 +636,12 @@ fn tile_yields_after_hazards(
             p,
             owner.player,
             &owner.traits,
-            wonder,
+            match &context.scope {
+                PlotYieldScope::City { buildings, .. } => buildings.for_feature(plot, p, wonder),
+                _ => crate::ordinary_content::canonical_feature_plot_yields(
+                    rules, game, plot, p, wonder,
+                ),
+            },
         ),
         None => {
             civilization::traits::contextual_plot_yields_with_wonder(rules, game, plot, p, || {
@@ -4319,7 +4324,7 @@ fn worked_plot_yields_with_sources<'a>(
         })
     });
     let wonders = LazyCell::new(|| CityPlotWonders::new(game, city));
-    let buildings = OnceCell::new();
+    let buildings = crate::ordinary_content::PreparedPlotBuildingYields::new(rules, game, id, city);
     move |plot| {
         composed_plot_yields_in_city(
             rules,
@@ -4408,11 +4413,7 @@ fn composed_plot_yields_in_city<'a>(
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
     crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base, policies, || {
         match buildings {
-            Some(buildings) => buildings
-                .get_or_init(|| {
-                    crate::ordinary_content::PreparedPlotBuildingYields::new(rules, game, city)
-                })
-                .for_plot(plot, tile),
+            Some(buildings) => buildings.for_plot(plot, tile),
             None => crate::ordinary_content::ordinary_building_plot_yields(rules, game, city, plot),
         }
     })
@@ -6094,6 +6095,98 @@ mod tests {
             .buildings
             .set_pillaged(BuildingKind::WaterMill, true);
         assert_eq!(evaluate(&game), [pillaged_farm_food, farm_food]);
+    }
+
+    #[test]
+    fn worked_plot_feature_yields_follow_the_first_same_owner_claim() {
+        use crate::ordinary_content::BuildingEffect;
+
+        let mut rules = Ruleset::stock();
+        rules
+            .buildings
+            .get_mut(BuildingKind::Marae)
+            .unwrap()
+            .effects
+            .push(BuildingEffect::RainforestMarshScience(300));
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(4, 3, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        game.systems.environment.hazards.clear();
+        let owner = game.active_player;
+        let rival = game.players.ids().find(|&id| id != owner).unwrap();
+        let shared = PlotId(6);
+        let exclusive = PlotId(7);
+        let add_city = |game: &mut Game, city_owner, center, plots: &[PlotId], marae| {
+            let city = game.cities.insert(City {
+                owner: city_owner,
+                plot: center,
+                territory: plots.iter().copied().collect(),
+                ..City::default()
+            });
+            let district = game.districts.insert(District {
+                city,
+                plot: center,
+                kind: DistrictKind::TheaterSquare,
+                buildings: if marae {
+                    [BuildingKind::Marae].into()
+                } else {
+                    BuildingInventory::default()
+                },
+                ..District::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(district);
+            (city, district)
+        };
+        add_city(&mut game, rival, PlotId(0), &[shared], true);
+        let (first, first_district) = add_city(&mut game, owner, PlotId(4), &[shared], false);
+        let (city, district) = add_city(&mut game, owner, PlotId(5), &[shared, exclusive], true);
+        // The raw territory claims still apply if the first city is missing here.
+        game.players.get_mut(owner).unwrap().cities = vec![city];
+        for plot in [shared, exclusive] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(owner);
+            tile.feature = Some(Feature::Marsh);
+        }
+
+        let evaluate = |game: &Game| {
+            let compose = worked_plot_yields_for_city(
+                &rules,
+                game,
+                city,
+                game.cities.get(city).unwrap(),
+                Some(&rules.improvements),
+            );
+            [shared, exclusive].map(|plot| {
+                let yields = compose(plot);
+                assert_eq!(yields, worked_plot_yields(&rules, game, city, plot));
+                yields
+            })
+        };
+        let [blocked, granted] = evaluate(&game);
+        assert_eq!(granted.faith, blocked.faith + 100);
+        assert_eq!(granted.science, blocked.science);
+        assert!(granted.science >= 300);
+
+        game.districts
+            .get_mut(first_district)
+            .unwrap()
+            .buildings
+            .install(BuildingKind::Marae);
+        assert_eq!(evaluate(&game), [granted, granted]);
+        game.districts.get_mut(district).unwrap().pillaged = true;
+        assert_eq!(evaluate(&game), [granted, blocked]);
+
+        game.districts.get_mut(first_district).unwrap().pillaged = true;
+        assert_eq!(evaluate(&game), [blocked, blocked]);
+        game.districts.get_mut(district).unwrap().pillaged = false;
+        game.cities
+            .get_mut(first)
+            .unwrap()
+            .territory
+            .remove(&shared);
+
+        let restored = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        assert_eq!(evaluate(&restored), [granted, granted]);
     }
 
     #[test]

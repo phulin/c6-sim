@@ -3176,13 +3176,22 @@ pub(crate) fn plot_building_effects<'a>(
     city: CityId,
 ) -> impl Iterator<Item = PlotBuildingEffect<'a>> + 'a {
     intact_building_definitions(rules, game, city).flat_map(|(_, source, _, definition)| {
-        let legacy = definition
+        definition
             .effects
             .iter()
             .copied()
             .filter(|effect| effect.is_ordinary_plot_yield())
-            .map(PlotBuildingEffect::Legacy);
-        let modifiers = definition.modifier_rules.iter().filter_map(move |rule| {
+            .map(PlotBuildingEffect::Legacy)
+            .chain(PlotBuildingEffect::modifier_rules(source, definition))
+    })
+}
+
+impl<'a> PlotBuildingEffect<'a> {
+    pub(crate) fn modifier_rules(
+        source: PlotId,
+        definition: &'a BuildingDef,
+    ) -> impl Iterator<Item = Self> + 'a {
+        definition.modifier_rules.iter().filter_map(move |rule| {
             if !matches!(
                 rule.recipient,
                 RecipientKind::Plot | RecipientKind::PlotInCityContext | RecipientKind::OwnedPlot
@@ -3194,14 +3203,13 @@ pub(crate) fn plot_building_effects<'a>(
                 return None;
             }
             let yields = Adjustments::from_operations(&rule.operations).add.yields;
-            (yields != Yields::ZERO).then_some(PlotBuildingEffect::Rule {
+            (yields != Yields::ZERO).then_some(Self::Rule {
                 source,
                 rule,
                 yields,
             })
-        });
-        legacy.chain(modifiers)
-    })
+        })
+    }
 }
 
 /// Accumulates whole rules that contribute to the selected channel, including bundled operations.
