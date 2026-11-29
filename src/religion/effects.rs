@@ -1160,6 +1160,7 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
 /// The former city's Religion is restored only after the replacement's City Built check.
 pub(crate) struct StockTransferReligion {
     copy: City,
+    previous_followers: BTreeMap<ReligionId, u32>,
     secular_pressure: i32,
     previous_majority: Option<ReligionId>,
     conversion_during_war: Option<bool>,
@@ -1187,6 +1188,7 @@ pub(crate) fn prepare_stock_transfer_religion(
             religion_status: old.religion_status.clone(),
             ..City::default()
         },
+        previous_followers: BTreeMap::new(),
         secular_pressure: game.systems.religion.secular_pressure[&city],
         previous_majority,
         conversion_during_war: None,
@@ -1234,7 +1236,7 @@ impl StockTransferReligion {
         state.religious_pressure.clear();
         state.religious_pressure_order.clear();
         state.religious_pressure_subunits.clear();
-        state.religion_followers.clear();
+        self.previous_followers = std::mem::take(&mut state.religion_followers);
         state.religion_status = Some(CityReligionStatus {
             secular_followers: Some(0),
             ..Default::default()
@@ -1277,7 +1279,8 @@ impl StockTransferReligion {
     ) {
         let state = game.cities.get_mut(city).unwrap();
         let recipient = state.owner;
-        let population = conquest_population.unwrap_or(self.copy.population);
+        let previous_population = self.copy.population;
+        let population = conquest_population.unwrap_or(previous_population);
         let placement_population = std::mem::replace(&mut state.population, population);
         on_population_changed(game, city, placement_population);
 
@@ -1306,6 +1309,12 @@ impl StockTransferReligion {
             religion.city_pressure_remainder.insert(city, remainder);
         }
 
+        crate::research_boosts::religion_city_followers_changed(
+            game,
+            city,
+            previous_population,
+            &self.previous_followers,
+        );
         record_majority_transition(game, city, self.previous_majority);
         if changed {
             crate::systems::retest_after_city_religion_changed(game, recipient);

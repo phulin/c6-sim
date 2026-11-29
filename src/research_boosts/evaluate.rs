@@ -565,6 +565,10 @@ impl<'a> Evaluation<'a> {
     }
 }
 
+pub(super) fn strict_city_followers(followers: u32, population: u32) -> bool {
+    followers > population / 2
+}
+
 fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
     let Evaluation {
         rules,
@@ -731,7 +735,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                     .filter(|(_, c)| {
                         c.religion_followers
                             .get(&religion)
-                            .is_some_and(|n| *n > c.population / 2)
+                            .is_some_and(|&n| strict_city_followers(n, c.population))
                     })
                     .count() as u32
             })

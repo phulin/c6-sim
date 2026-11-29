@@ -7,7 +7,7 @@ use crate::research::{
 };
 use crate::{
     engine::{GameEvent, Production},
-    ids::{CityId, PlayerId, PlotId},
+    ids::{CityId, PlayerId, PlotId, ReligionId},
     model::{BuildingKind, DistrictKind, Era, Game, PlayerKind, UnitKind},
     rules::Ruleset,
 };
@@ -64,6 +64,7 @@ impl Source {
                 | Self::MetMajor
                 | Self::MetCityState
                 | Self::TradeRoutes
+                | Self::ReligionCities
                 | Self::Pantheon
                 | Self::Religion
                 | Self::Alliance
@@ -409,6 +410,43 @@ pub(crate) fn contact_added(game: &mut Game, actor: PlayerId, other: PlayerId) {
     mark(game, actor, source);
 }
 
+/// A city can cross the Inspiration's follower threshold with the same
+/// recorded Religion, which can already hold the city at a tie.
+pub(crate) fn religion_city_followers_changed(
+    game: &mut Game,
+    city: CityId,
+    previous_population: u32,
+    previous_followers: &BTreeMap<ReligionId, u32>,
+) {
+    let Some(listeners) = game
+        .systems
+        .research_boosts
+        .tracking
+        .as_ref()
+        .and_then(|tracking| tracking.listeners.as_ref())
+    else {
+        return;
+    };
+    if !listeners.by_source.contains_key(&Source::ReligionCities) {
+        return;
+    }
+    let state = game.cities.get(city).unwrap();
+    let mut players = Vec::new();
+    for (&religion, &followers) in &state.religion_followers {
+        let previous = previous_followers.get(&religion).copied().unwrap_or(0);
+        if evaluate::strict_city_followers(followers, state.population)
+            && !evaluate::strict_city_followers(previous, previous_population)
+        {
+            players.extend(game.players.iter().filter_map(|(actor, player)| {
+                (player.religion == Some(religion)).then_some(actor)
+            }));
+        }
+    }
+    for actor in players {
+        mark(game, actor, Source::ReligionCities);
+    }
+}
+
 pub(crate) fn route_changed(game: &mut Game, actor: PlayerId, added: bool) {
     if let Some(counts) = counts_mut(game) {
         adjust(&mut counts.routes, actor, 1, added);
@@ -681,11 +719,6 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
             mark(game, *actor, S::Religion);
             mark(game, *actor, S::ReligionCities);
         }
-        GameEvent::ReligionConverted { religion, .. } => {
-            if let Some(founder) = game.world.religions.get(*religion).map(|r| r.founder) {
-                mark(game, founder, S::ReligionCities);
-            }
-        }
         GameEvent::CityFounded { actor, .. } => {
             mark(game, *actor, S::Population);
             mark(game, *actor, S::Districts);
@@ -710,6 +743,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
             plot_changed(game, *plot);
         }
         GameEvent::TradeEstablished { .. }
+        | GameEvent::ReligionConverted { .. }
         | GameEvent::ReligionCompleted { .. }
         | GameEvent::FoundingReligion { .. }
         | GameEvent::TheologicalCombat { .. }
@@ -762,7 +796,6 @@ mod tests {
         assert_eq!(
             standing_keys,
             [
-                CivicId::ReformedChurch.into(),
                 CivicId::Conservation.into(),
                 CivicId::CulturalHeritage.into(),
             ]
@@ -784,6 +817,7 @@ mod tests {
             ),
             (Source::Pantheon, vec![CivicId::Mysticism.into()]),
             (Source::Religion, vec![CivicId::Theology.into()]),
+            (Source::ReligionCities, vec![CivicId::ReformedChurch.into()]),
             (Source::MetMajor, vec![TechnologyId::Writing.into()]),
             (
                 Source::MetCityState,
@@ -847,6 +881,81 @@ mod tests {
             serde_json::to_vec(game).unwrap(),
             serde_json::to_vec(&oracle).unwrap()
         );
+    }
+
+    #[test]
+    fn reformed_church_follows_strict_city_majority_crossings_after_reload() {
+        use crate::{model::Religion, religion};
+
+        let (rules, mut game) = fixture();
+        let founder = PlayerId(1);
+        let second_holder = PlayerId(2);
+        let faith = game.world.religions.insert(Religion {
+            founder,
+            ..Religion::default()
+        });
+        for actor in [founder, second_holder] {
+            game.players.get_mut(actor).unwrap().religion = Some(faith);
+        }
+        let cities: Vec<_> = (0..6)
+            .map(|_| {
+                let city = game.cities.insert(City {
+                    owner: second_holder,
+                    population: 4,
+                    ..City::default()
+                });
+                game.players
+                    .get_mut(second_holder)
+                    .unwrap()
+                    .cities
+                    .push(city);
+                city
+            })
+            .collect();
+        let sixth = cities[5];
+        for &city in &cities[..5] {
+            religion::force_majority(&mut game, city, faith);
+        }
+        religion::add_pressure(&mut game, sixth, faith, 200);
+        let mut loaded: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+        assert_eq!(
+            religion::majority(loaded.cities.get(sixth).unwrap()),
+            Some(faith)
+        );
+        assert_eq!(
+            loaded.cities.get(sixth).unwrap().religion_followers[&faith],
+            2
+        );
+
+        track(&mut loaded);
+        assert!(begin_standing_pass(&rules, &mut loaded));
+        let key = CivicId::ReformedChurch.into();
+        for actor in [founder, second_holder] {
+            let boosts = TriggerPass::new(&rules).apply_standing(&mut loaded, actor, true);
+            assert!(!boosts.iter().any(|boost| boost.key == key));
+        }
+        let pending_events = loaded.flow.pending_events.len();
+        religion::add_pressure(&mut loaded, sixth, faith, 1);
+        assert_eq!(next_dirty_actor(&loaded, None), None);
+
+        religion::add_pressure(&mut loaded, sixth, faith, 200);
+        assert_eq!(
+            religion::majority(loaded.cities.get(sixth).unwrap()),
+            Some(faith)
+        );
+        assert_eq!(
+            loaded.cities.get(sixth).unwrap().religion_followers[&faith],
+            3
+        );
+        assert_eq!(loaded.flow.pending_events.len(), pending_events);
+        assert_eq!(next_dirty_actor(&loaded, None), Some(founder));
+        assert_eq!(
+            next_dirty_actor(&loaded, Some(founder)),
+            Some(second_holder)
+        );
+        for actor in [founder, second_holder] {
+            assert_dirty_matches_oracle(&rules, &mut loaded, actor, &[key]);
+        }
     }
 
     #[test]

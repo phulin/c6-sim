@@ -739,9 +739,16 @@ fn recompute_city_followers_from_population(
     initialize_city_religion_status(game, city, before);
     let state = game.cities.get_mut(city).unwrap();
     let previous = majority_signal(state, before, previous_population);
+    let previous_followers = std::mem::take(&mut state.religion_followers);
     if recompute_with_secular(state, secular) {
         game.systems.religion.secular_pressure.insert(city, 50);
     }
+    crate::research_boosts::religion_city_followers_changed(
+        game,
+        city,
+        previous_population,
+        &previous_followers,
+    );
     record_majority_transition(game, city, before);
     let state = game.cities.get(city).unwrap();
     state.religion_status.as_ref()?;
@@ -1563,6 +1570,8 @@ pub(crate) fn restore_legacy_stock_passive_pressure(game: &mut Game) {
             set_pressure_raw(state, religion, pressure_raw(state, religion) + raw);
         }
         // Reconstruct saved followers without publishing a new conversion.
+        let population = state.population;
+        let previous_followers = std::mem::take(&mut state.religion_followers);
         recompute_with_secular(state, secular);
         let current = majority(state);
         if let Some(religion) = current {
@@ -1576,6 +1585,12 @@ pub(crate) fn restore_legacy_stock_passive_pressure(game: &mut Game) {
         if let Some(religion) = current.or(before) {
             game.systems.religion.last_majority.insert(city, religion);
         }
+        crate::research_boosts::religion_city_followers_changed(
+            game,
+            city,
+            population,
+            &previous_followers,
+        );
     }
 }
 
