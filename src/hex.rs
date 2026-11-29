@@ -244,44 +244,56 @@ impl HexGeometry {
         self.neighbors_into(id, &mut out).to_vec()
     }
     pub(crate) fn neighbors_into<'a>(&self, id: PlotId, out: &'a mut [PlotId; 6]) -> &'a [PlotId] {
-        if id.0 >= self.width * self.height {
+        let width = self.width;
+        let row = id.0 / width;
+        if row >= self.height {
             return &[];
         }
-        let width = self.width as i32;
-        let height = self.height as i32;
-        let column = (id.0 % self.width) as i32;
-        let row = (id.0 / self.width) as i32;
-        let east_diagonal = row & 1;
-        let west_diagonal = east_diagonal - 1;
-        let aliases = self.wrap_x && self.width <= 2;
+        let column = id.0 % width;
+        let east = if column + 1 < width {
+            Some(column + 1)
+        } else if self.wrap_x && width > 1 {
+            Some(0)
+        } else {
+            None
+        };
+        let west = if column > 0 {
+            Some(column - 1)
+        } else if self.wrap_x && width > 1 {
+            Some(width - 1)
+        } else {
+            None
+        };
+        let [east_diagonal, west_diagonal] = if row & 1 == 0 {
+            [Some(column), west]
+        } else {
+            [east, Some(column)]
+        };
+
+        let row_start = id.0 - column;
         let mut len = 0;
+        let mut push = |start, column| {
+            if let Some(column) = column {
+                out[len] = PlotId(start + column);
+                len += 1;
+            }
+        };
 
         // Match Hex::DIRECTIONS in odd-row offset coordinates.
-        for (dx, dy) in [
-            (1, 0),
-            (east_diagonal, -1),
-            (west_diagonal, -1),
-            (-1, 0),
-            (west_diagonal, 1),
-            (east_diagonal, 1),
-        ] {
-            let y = row + dy;
-            if !(0..height).contains(&y) {
-                continue;
-            }
-            let mut x = column + dx;
-            if !(0..width).contains(&x) {
-                if !self.wrap_x {
-                    continue;
-                }
-                x = if x < 0 { width - 1 } else { 0 };
-            }
-            let next = PlotId(y as u32 * self.width + x as u32);
-            if aliases && (next == id || out[..len].contains(&next)) {
-                continue;
-            }
-            out[len] = next;
-            len += 1;
+        push(row_start, east);
+        if row > 0 {
+            let above = row_start - width;
+            push(above, east_diagonal);
+            push(above, west_diagonal);
+        }
+        // A two-column wrapped row has only one horizontal neighbor.
+        if west != east {
+            push(row_start, west);
+        }
+        if row + 1 < self.height {
+            let below = row_start + width;
+            push(below, west_diagonal);
+            push(below, east_diagonal);
         }
         &out[..len]
     }
@@ -817,6 +829,59 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn neighbors_match_axial_direction_order_at_board_edges() {
+        fn check(geometry: HexGeometry, ids: impl IntoIterator<Item = u32>) {
+            let mut out = [PlotId(u32::MAX); 6];
+            for id in ids.into_iter().map(PlotId) {
+                let mut expected = Vec::new();
+                if let Some(hex) = geometry.hex(id) {
+                    for direction in 0..Hex::DIRECTIONS.len() {
+                        if let Some(next) = geometry.id_at(hex.neighbor(direction))
+                            && next != id
+                            && !expected.contains(&next)
+                        {
+                            expected.push(next);
+                        }
+                    }
+                }
+                assert_eq!(
+                    geometry.neighbors_into(id, &mut out),
+                    expected,
+                    "{geometry:?}, {id:?}"
+                );
+            }
+        }
+
+        for wrap_x in [false, true] {
+            for width in 1..=10 {
+                for height in 1..=7 {
+                    let geometry = HexGeometry::new(width, height, wrap_x).unwrap();
+                    check(geometry, (0..=width * height).chain([u32::MAX]));
+                }
+            }
+
+            for (width, height) in [(i32::MAX as u32, 2), (2, i32::MAX as u32), (65535, 65537)] {
+                let geometry = HexGeometry::new(width, height, wrap_x).unwrap();
+                let count = width * height;
+                check(
+                    geometry,
+                    [
+                        0,
+                        width - 1,
+                        width,
+                        count / 2,
+                        count - width - 1,
+                        count - width,
+                        count - 1,
+                        count,
+                        u32::MAX,
+                    ],
+                );
             }
         }
     }
