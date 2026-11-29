@@ -146,6 +146,12 @@ pub enum PlayerModifier {
         percent: i32,
     },
     GreatPersonPoints(Adjustment<PlayerCondition, GreatPersonPoints>),
+    GreatPersonPointsPercent(Adjustment<PlayerCondition, i32>),
+    /// Whole Movement points for standalone Great People of this class.
+    GreatPersonMovement {
+        class: Class,
+        bonus: i32,
+    },
     RenewablePowerPercent(Adjustment<PlayerCondition, i32>),
     StrategicResourceIncome {
         resources: Vec<ResourceKind>,
@@ -461,6 +467,14 @@ impl UnitCondition {
             Self::Definition(_) => true,
             _ => false,
         }
+    }
+}
+
+impl<V> Adjustment<PlayerCondition, V> {
+    pub(crate) fn matches_player(&self, game: &Game, owner: PlayerId) -> bool {
+        self.conditions
+            .iter()
+            .all(|condition| condition.matches(game, owner))
     }
 }
 

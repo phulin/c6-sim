@@ -1823,8 +1823,16 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     building,
                     ..
                 }) => rules.buildings.contains_key(*building),
-                RecipientModifier::Building(BuildingModifier::FlatYields(adjustment)) => adjustment
-                    .conditions
+                RecipientModifier::Building(
+                    BuildingModifier::FlatYields(crate::modifier::recipient::Adjustment {
+                        conditions,
+                        ..
+                    })
+                    | BuildingModifier::GreatPersonPoints(crate::modifier::recipient::Adjustment {
+                        conditions,
+                        ..
+                    }),
+                ) => conditions
                     .iter()
                     .all(|condition| match condition {
                         BuildingCondition::Family(kind) => rules.buildings.contains_key(*kind),
@@ -1884,12 +1892,20 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 }
                 RecipientModifier::Player(
                     PlayerModifier::RecurringSciencePercent(adjustment)
-                    | PlayerModifier::RecurringCulturePercent(adjustment),
+                    | PlayerModifier::RecurringCulturePercent(adjustment)
+                    | PlayerModifier::GreatPersonPointsPercent(adjustment),
                 ) => adjustment
                     .conditions
                     .iter()
                     .all(|condition| condition.references_valid(rules)),
-                RecipientModifier::Player(PlayerModifier::CityStateYields(_)) => true,
+                RecipientModifier::Player(PlayerModifier::GreatPersonPoints(adjustment)
+                ) => adjustment
+                    .conditions
+                    .iter()
+                    .all(|condition| condition.references_valid(rules)),
+                RecipientModifier::Player(
+                    PlayerModifier::CityStateYields(_) | PlayerModifier::GreatPersonMovement { .. },
+                ) => true,
                 RecipientModifier::Player(PlayerModifier::StrategicResourceIncome {
                     resources,
                     ..

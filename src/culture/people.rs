@@ -6,10 +6,12 @@ use crate::diplomacy::{SuzerainAbility, has_suzerain_ability};
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
-use crate::ordinary_content::{PolicyEffect, active_policy_effects};
 use crate::query::{self, OccupancyLayer, construction::GreatPersonPlacement};
 use crate::research::{ResearchKey, membership::TechnologyId};
 use crate::resources::ResourceBalances;
+use crate::{
+    modifier::recipient::PlayerModifier, ordinary_content::active_player_policy_modifiers,
+};
 
 mod last_prophet;
 pub(crate) use last_prophet::check_last_prophet;
@@ -2247,8 +2249,8 @@ struct PersonMovementAllowances {
 impl PersonMovementAllowances {
     fn new(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
         let mut policy_bonuses = [0; Class::ALL.len()];
-        for effect in active_policy_effects(rules, game, actor) {
-            if let PolicyEffect::MovementGreatPerson(class, bonus) = *effect {
+        for modifier in active_player_policy_modifiers(rules, game, actor) {
+            if let PlayerModifier::GreatPersonMovement { class, bonus } = *modifier {
                 policy_bonuses[class as usize] += i64::from(bonus);
             }
         }

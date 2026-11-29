@@ -11,8 +11,8 @@ use c6_sim::{
     engine::{Error, Obligation},
     ids::{PlayerId, PlotId},
     model::{Feature, Terrain},
-    ordinary_content::{self, PolicyEffect},
-    query,
+    modifier::recipient::{Modifier, PlayerModifier},
+    ordinary_content, query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -267,11 +267,15 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     end_turn(&mut s);
     let last = culture::candidate(&s.game, Class::General).unwrap();
     skip_people(&mut s, Class::General, Some(last.id));
-    let movement_effect = PolicyEffect::MovementGreatPerson(Class::General, 2);
     assert!(
-        ordinary_content::active_policy_effects(&s.rules, &s.game, A)
-            .any(|effect| effect == &movement_effect)
+        s.rules.policies[policy]
+            .modifiers
+            .contains(&Modifier::Player(PlayerModifier::GreatPersonMovement {
+                class: Class::General,
+                bonus: 2
+            },))
     );
+    assert!(ordinary_content::active_policy_keys(&s.rules, &s.game, A).any(|key| key == policy));
 
     recruit(&mut s, Class::General);
     assert!(culture::candidate(&s.game, Class::General).is_none());
@@ -281,10 +285,6 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     );
     let snapshot = s.snapshot_json().unwrap();
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
-    assert!(
-        !ordinary_content::active_policy_effects(&s.rules, &s.game, A)
-            .any(|effect| effect == &movement_effect)
-    );
     assert!(
         ordinary_content::active_policy_keys(&s.rules, &s.game, A)
             .any(|key| key == PolicyKind::GodKing)

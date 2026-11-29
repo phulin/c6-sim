@@ -81,19 +81,8 @@ pub enum PolicyEffect {
     /// Legacy serialized discount on the Gold fee for a border tile purchase.
     PlotPurchaseDiscount(i32),
     TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier),
-    /// Movement allowance for standalone Great People of this class.
-    MovementGreatPerson(crate::culture::Class, i32),
     WarWeariness(i32),
     HomeWarWearinessImmune,
-    /// Legacy serialized flat points per turn, optionally per operating building family.
-    GreatPeople {
-        class: crate::culture::Class,
-        flat: i32,
-        building: Option<BuildingKind>,
-    },
-    /// Recurring class-specific points paid to the policy owner.
-    GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier),
-    GreatPeoplePercent(i32),
     Influence(i32),
     NoInfluence,
     FirstEnvoyDouble,

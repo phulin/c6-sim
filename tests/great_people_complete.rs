@@ -673,7 +673,10 @@ fn tupac_records_musketman_replacements_and_trader_grants_leave_strengths_unchan
         .collect();
     assert_eq!(
         granted,
-        [(UnitKind::Conquistador, PlotId(66)), (UnitKind::Conquistador, PlotId(67))]
+        [
+            (UnitKind::Conquistador, PlotId(66)),
+            (UnitKind::Conquistador, PlotId(67))
+        ]
     );
     let expected = sim.rules.units[UnitKind::Conquistador].melee;
     assert_eq!(sim.game.systems.tactics.strongest_melee[&actor], expected);
@@ -1421,7 +1424,7 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
 
 #[test]
 fn great_person_point_forecasts_preserve_zero_and_missing_classes() {
-    use c6_sim::ordinary_content::PolicyEffect;
+    use c6_sim::modifier::recipient::{Adjustment, GreatPersonPoints, Modifier, PlayerModifier};
 
     let (mut rules, mut game, city) = fixture();
     let missing_city = CityId(u32::MAX);
@@ -1443,11 +1446,15 @@ fn great_person_point_forecasts_preserve_zero_and_missing_classes() {
         .push(missing_city);
 
     let policy = PolicyKind::UrbanPlanning;
-    rules.policies.get_mut(policy).unwrap().effects = vec![PolicyEffect::GreatPeople {
-        class: Class::Artist,
-        flat: 0,
-        building: None,
-    }];
+    rules.policies.get_mut(policy).unwrap().modifiers = vec![Modifier::Player(
+        PlayerModifier::GreatPersonPoints(Adjustment {
+            conditions: vec![],
+            value: GreatPersonPoints {
+                class: Class::Artist,
+                hundredths: 0,
+            },
+        }),
+    )];
     let policy_owner = game.players.get_mut(no_cities).unwrap();
     policy_owner.civics.insert(CivicId::CodeOfLaws);
     policy_owner.policies.insert(policy);
@@ -1551,8 +1558,10 @@ fn bologna_and_civilization_points_follow_each_districts_operational_rules() {
 #[test]
 fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer() {
     use c6_sim::{
-        modifier::{GreatPersonPointModifier, GreatPersonPointRecipient, Operation, Value},
-        ordinary_content::PolicyEffect,
+        modifier::recipient::{
+            Adjustment, BuildingCondition, BuildingModifier, GreatPersonPoints, Modifier,
+            PlayerModifier,
+        },
         rules::PolicyDef,
     };
 
@@ -1630,37 +1639,51 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
             .install(BuildingKind::Granary);
     }
 
-    let legacy = serde_json::json!([
-        {"GreatPeople": {"class": "Scientist", "flat": 100, "building": BuildingKind::University}},
-        {"GreatPeople": {"class": "Scientist", "flat": 60, "building": null}}
-    ]);
-    let legacy_effects: Vec<PolicyEffect> = serde_json::from_value(legacy.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&legacy_effects).unwrap(), legacy);
-    let points = |amount, building: BuildingKind| {
-        PolicyEffect::GreatPersonPointModifier(GreatPersonPointModifier {
-            recipient: GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(building),
-            operation: Operation::Add(Value::GreatPersonPoints {
+    let points = |hundredths, building: BuildingKind| {
+        Modifier::Building(BuildingModifier::GreatPersonPoints(Adjustment {
+            conditions: vec![BuildingCondition::Family(building)],
+            value: GreatPersonPoints {
                 class: Class::Scientist,
-                amount,
-            }),
-        })
+                hundredths,
+            },
+        }))
     };
     let cards = [
-        (PolicyKind::Aesthetics, legacy_effects),
+        (
+            PolicyKind::Aesthetics,
+            vec![
+                points(100, BuildingKind::University),
+                Modifier::Player(PlayerModifier::GreatPersonPoints(Adjustment {
+                    conditions: vec![],
+                    value: GreatPersonPoints {
+                        class: Class::Scientist,
+                        hundredths: 60,
+                    },
+                })),
+            ],
+        ),
         (
             PolicyKind::UrbanPlanning,
             vec![
                 points(200, BuildingKind::Madrasa),
                 points(400, BuildingKind::Sewer),
-                PolicyEffect::GreatPeoplePercent(50),
+                Modifier::Player(PlayerModifier::GreatPersonPointsPercent(Adjustment {
+                    conditions: vec![],
+                    value: 50,
+                })),
             ],
         ),
     ];
-    for (key, effects) in cards {
+    for (key, modifiers) in cards {
+        let encoded = serde_json::to_value(&modifiers).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Vec<Modifier>>(encoded).unwrap(),
+            modifiers
+        );
         rules.policies.insert(
             key,
             PolicyDef {
-                effects,
+                modifiers,
                 ..PolicyDef::default()
             },
         );

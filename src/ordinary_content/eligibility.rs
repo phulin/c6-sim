@@ -45,12 +45,7 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::TilePurchaseCostModifier(modifier) => modifier.discount().is_some(),
         PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
         PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
-        PolicyEffect::GreatPersonPointModifier(modifier) => modifier.is_valid(rules),
-        PolicyEffect::GreatPeople {
-            building: Some(key),
-            ..
-        }
-        | PolicyEffect::FavorPerBuilding(key, _) => building(key),
+        PolicyEffect::FavorPerBuilding(key, _) => building(key),
         _ => true,
     }) {
         return Err(format!("invalid policy effect: {key}"));

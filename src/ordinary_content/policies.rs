@@ -8,10 +8,10 @@ use crate::rules::DistrictFamily;
 use crate::{
     culture::Class,
     modifier::{
-        CombatRecipientCondition, GreatPersonPointRecipient, ItemProductionSelector, Operation,
-        PillageRewardChannel, StrategicResourceSource, TilePurchaseCostRecipient,
-        TourismPolicyModifier, TourismPolicyScope, TradeRouteCondition, TradeRouteEndpoint,
-        TradeRouteResourceSelector, UnitAcquisitionSource, UpgradeCostChannel, Value,
+        CombatRecipientCondition, ItemProductionSelector, Operation, PillageRewardChannel,
+        StrategicResourceSource, TilePurchaseCostRecipient, TourismPolicyModifier,
+        TourismPolicyScope, TradeRouteCondition, TradeRouteEndpoint, TradeRouteResourceSelector,
+        UnitAcquisitionSource, UpgradeCostChannel, Value,
         recipient::{
             self, Adjustment, CityModifier, CityStateYield, DistrictCondition, DistrictModifier,
             Modifier, NationalYield, OrderProductionRate, PlayerModifier, ProductionOrderModifier,
@@ -22,7 +22,7 @@ use crate::{
 };
 use CityCondition::*;
 use CombatRecipientCondition::*;
-use Operation::{Add, AddPercent};
+use Operation::AddPercent;
 use PolicyEffect::*;
 use TourismPolicyScope::*;
 use TourismSource::*;
@@ -59,20 +59,6 @@ fn tourism_modifier(
     TourismModifier(TourismPolicyModifier {
         scope,
         operation: AddPercent(Value::Tourism { source, percent }),
-    })
-}
-
-fn great_person_points(
-    class: Class,
-    amount: i32,
-    building_family: Option<BuildingKind>,
-) -> PolicyEffect {
-    GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier {
-        recipient: match building_family {
-            Some(key) => GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(key),
-            None => GreatPersonPointRecipient::Player,
-        },
-        operation: Add(Value::GreatPersonPoints { class, amount }),
     })
 }
 
@@ -269,7 +255,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GreatPeoplePercent(-50)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Collectivization,
@@ -653,7 +639,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![great_person_points(Class::Prophet, 400, None)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Expropriation,
@@ -800,10 +786,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                great_person_points(Class::Artist, 200, None),
-                great_person_points(Class::Artist, 200, Some(BuildingKind::ArtMuseum)),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureCounterCulture,
@@ -1252,7 +1235,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::NobelPrize],
-            effects: vec![great_person_points(Class::Scientist, 200, None)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Insulae,
@@ -1332,10 +1315,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                great_person_points(Class::Engineer, 400, None),
-                great_person_points(Class::Engineer, 200, Some(BuildingKind::Workshop)),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Isolationism,
@@ -1367,12 +1347,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                great_person_points(Class::Merchant, 200, Some(BuildingKind::Bank)),
-                great_person_points(Class::Merchant, 400, Some(BuildingKind::StockExchange)),
-                great_person_points(Class::Admiral, 200, Some(BuildingKind::Shipyard)),
-                great_person_points(Class::Admiral, 400, Some(BuildingKind::Seaport)),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LandSurveyors,
@@ -1484,7 +1459,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![great_person_points(Class::Writer, 200, None)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Logistics,
@@ -1697,11 +1672,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                great_person_points(Class::General, 200, Some(BuildingKind::Armory)),
-                great_person_points(Class::General, 400, Some(BuildingKind::MilitaryAcademy)),
-                MovementGreatPerson(crate::culture::Class::General, 2),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::MilitaryResearch,
@@ -1845,7 +1816,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![great_person_points(Class::Admiral, 200, None)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NewDeal,
@@ -1877,14 +1848,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                great_person_points(Class::Scientist, 200, Some(BuildingKind::University)),
-                great_person_points(Class::Scientist, 400, Some(BuildingKind::ResearchLab)),
-                great_person_points(Class::Engineer, 200, Some(BuildingKind::Factory)),
-                great_person_points(Class::Engineer, 400, Some(BuildingKind::CoalPowerPlant)),
-                great_person_points(Class::Engineer, 400, Some(BuildingKind::OilPowerPlant)),
-                great_person_points(Class::Engineer, 400, Some(BuildingKind::NuclearPowerPlant)),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NuclearEspionage,
@@ -2191,7 +2155,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::Invention],
-            effects: vec![great_person_points(Class::Prophet, 200, None)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::RobberBarons,
@@ -2450,7 +2414,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::MilitaryOrganization],
-            effects: vec![great_person_points(Class::General, 200, None)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Survey,
@@ -2482,10 +2446,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                great_person_points(Class::Musician, 400, None),
-                great_person_points(Class::Musician, 400, Some(BuildingKind::BroadcastCenter)),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ThirdAlternative,
@@ -2590,7 +2551,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::LaissezFaire],
-            effects: vec![great_person_points(Class::Merchant, 200, None)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TriangularTrade,
@@ -3529,6 +3490,73 @@ fn stock_city_state_and_resource_modifiers(key: PolicyKind) -> Vec<Modifier> {
     }
 }
 
+fn stock_great_person_modifiers(key: PolicyKind) -> Vec<Modifier> {
+    use recipient::{BuildingCondition, BuildingModifier, GreatPersonPoints};
+    let points = |class, hundredths, family| {
+        let value = GreatPersonPoints { class, hundredths };
+        match family {
+            Some(kind) => Modifier::Building(BuildingModifier::GreatPersonPoints(Adjustment {
+                conditions: vec![BuildingCondition::Family(kind)],
+                value,
+            })),
+            None => Modifier::Player(PlayerModifier::GreatPersonPoints(Adjustment {
+                conditions: vec![],
+                value,
+            })),
+        }
+    };
+    match key {
+        PolicyKind::Collectivism => vec![Modifier::Player(
+            PlayerModifier::GreatPersonPointsPercent(Adjustment {
+                conditions: vec![],
+                value: -50,
+            }),
+        )],
+        PolicyKind::ExodusOfTheEvangelists => vec![points(Class::Prophet, 400, None)],
+        PolicyKind::Frescoes => vec![
+            points(Class::Artist, 200, None),
+            points(Class::Artist, 200, Some(BuildingKind::ArtMuseum)),
+        ],
+        PolicyKind::Inspiration => vec![points(Class::Scientist, 200, None)],
+        PolicyKind::Invention => vec![
+            points(Class::Engineer, 400, None),
+            points(Class::Engineer, 200, Some(BuildingKind::Workshop)),
+        ],
+        PolicyKind::LaissezFaire => vec![
+            points(Class::Merchant, 200, Some(BuildingKind::Bank)),
+            points(Class::Merchant, 400, Some(BuildingKind::StockExchange)),
+            points(Class::Admiral, 200, Some(BuildingKind::Shipyard)),
+            points(Class::Admiral, 400, Some(BuildingKind::Seaport)),
+        ],
+        PolicyKind::LiteraryTradition => vec![points(Class::Writer, 200, None)],
+        PolicyKind::MilitaryOrganization => vec![
+            points(Class::General, 200, Some(BuildingKind::Armory)),
+            points(Class::General, 400, Some(BuildingKind::MilitaryAcademy)),
+            Modifier::Player(PlayerModifier::GreatPersonMovement {
+                class: Class::General,
+                bonus: 2,
+            }),
+        ],
+        PolicyKind::Navigation => vec![points(Class::Admiral, 200, None)],
+        PolicyKind::NobelPrize => vec![
+            points(Class::Scientist, 200, Some(BuildingKind::University)),
+            points(Class::Scientist, 400, Some(BuildingKind::ResearchLab)),
+            points(Class::Engineer, 200, Some(BuildingKind::Factory)),
+            points(Class::Engineer, 400, Some(BuildingKind::CoalPowerPlant)),
+            points(Class::Engineer, 400, Some(BuildingKind::OilPowerPlant)),
+            points(Class::Engineer, 400, Some(BuildingKind::NuclearPowerPlant)),
+        ],
+        PolicyKind::Revelation => vec![points(Class::Prophet, 200, None)],
+        PolicyKind::Strategos => vec![points(Class::General, 200, None)],
+        PolicyKind::Symphonies => vec![
+            points(Class::Musician, 400, None),
+            points(Class::Musician, 400, Some(BuildingKind::BroadcastCenter)),
+        ],
+        PolicyKind::TravelingMerchants => vec![points(Class::Merchant, 200, None)],
+        _ => vec![],
+    }
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3546,6 +3574,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_espionage_modifiers(key))
         .chain(stock_trade_route_modifiers(key))
         .chain(stock_city_state_and_resource_modifiers(key))
+        .chain(stock_great_person_modifiers(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

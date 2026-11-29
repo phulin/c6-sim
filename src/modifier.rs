@@ -66,7 +66,6 @@ pub(crate) use founder_yield::{
 };
 pub use founder_yield::{FounderYieldModifier, FounderYieldScope};
 pub(crate) use great_person_points::apply_great_person_point_policies;
-pub use great_person_points::{GreatPersonPointModifier, GreatPersonPointRecipient};
 pub(crate) use movement::{
     territory_activation_movement_modifier, unit_activation_movement_modifier,
     unit_movement_modifier, unit_movement_modifier_for,

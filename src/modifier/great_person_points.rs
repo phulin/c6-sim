@@ -1,63 +1,34 @@
-use super::Operation;
+use super::recipient::{BuildingCondition, BuildingModifier, Modifier, PlayerModifier};
 use crate::{
-    civilization::is_building,
+    civilization::{is_building, is_district},
     culture::Class,
-    ids::PlayerId,
-    model::{BuildingKind, District, Game},
-    ordinary_content::{PolicyEffect, active_policy_effects},
+    ids::{CityId, PlayerId},
+    model::{BuildingKind, DistrictKind, Game},
+    ordinary_content::{active_policy_definitions, city_condition},
     rules::Ruleset,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cell::LazyCell;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GreatPersonPointRecipient {
-    Player,
-    /// Pays the owner once for each operating building in this replacement family.
-    PlayerPerOperatingBuildingFamily(BuildingKind),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GreatPersonPointModifier {
-    pub recipient: GreatPersonPointRecipient,
-    pub operation: Operation,
-}
-
-impl GreatPersonPointModifier {
-    pub(crate) fn is_valid(&self, rules: &Ruleset) -> bool {
-        self.operation.great_person_points().is_some()
-            && self
-                .building_family()
-                .is_none_or(|key| rules.buildings.contains_key(key))
-    }
-
-    fn building_family(&self) -> Option<BuildingKind> {
-        match &self.recipient {
-            GreatPersonPointRecipient::Player => None,
-            GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(key) => Some(*key),
-        }
-    }
-}
-
-fn operating_building_counts(game: &Game, actor: PlayerId) -> BTreeMap<BuildingKind, usize> {
-    let mut counts = BTreeMap::new();
-    for building in game
-        .players
+fn operating_buildings(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (CityId, DistrictKind, BuildingKind)> + '_ {
+    game.players
         .get(actor)
         .into_iter()
         .flat_map(|player| &player.cities)
-        .filter_map(|city| game.cities.get(*city))
-        .flat_map(|city| &city.districts)
-        .filter_map(|district| game.districts.get(*district))
-        .flat_map(District::operating_buildings)
-    {
-        *counts.entry(building).or_default() += 1;
-    }
-    counts
+        .filter_map(|&id| game.cities.get(id).map(|city| (id, city)))
+        .filter(move |(_, city)| city.owner == actor)
+        .flat_map(|(city, definition)| definition.districts.iter().map(move |id| (city, id)))
+        .filter_map(|(city, id)| game.districts.get(*id).map(|district| (city, district)))
+        .flat_map(|(city, district)| {
+            district
+                .operating_buildings()
+                .map(move |building| (city, district.kind, building))
+        })
 }
 
-/// Add empire policy terms after local modifiers and collect the empire multiplier.
+/// Add flat policy terms after local modifiers and collect the empire multiplier.
 pub(crate) fn apply_great_person_point_policies(
     rules: &Ruleset,
     game: &Game,
@@ -65,63 +36,47 @@ pub(crate) fn apply_great_person_point_policies(
     mut add_points: impl FnMut(Class, i32),
     percent: &mut i32,
 ) {
-    let mut building_counts = None;
-    for effect in active_policy_effects(rules, game, actor) {
-        let (class, amount, family) = match effect {
-            PolicyEffect::GreatPersonPointModifier(modifier) => {
-                let Some((class, amount)) = modifier.operation.great_person_points() else {
-                    continue;
-                };
-                (class, amount, modifier.building_family())
+    let buildings = LazyCell::new(|| operating_buildings(game, actor).collect::<Vec<_>>());
+    for (_, policy) in active_policy_definitions(rules, game, actor) {
+        for modifier in &policy.modifiers {
+            match modifier {
+                Modifier::Player(PlayerModifier::GreatPersonPoints(adjustment))
+                    if adjustment.matches_player(game, actor) =>
+                {
+                    add_points(adjustment.value.class, adjustment.value.hundredths);
+                }
+                Modifier::Building(BuildingModifier::GreatPersonPoints(adjustment)) => {
+                    let count = buildings
+                        .iter()
+                        .filter(|&&(city, district, building)| {
+                            adjustment
+                                .conditions
+                                .iter()
+                                .all(|condition| match *condition {
+                                    BuildingCondition::Family(key) => {
+                                        is_building(rules, building, key)
+                                    }
+                                    BuildingCondition::DistrictFamily(key) => {
+                                        is_district(rules, district, key)
+                                    }
+                                    BuildingCondition::City(condition) => {
+                                        city_condition(rules, game, city, &condition)
+                                    }
+                                })
+                        })
+                        .count();
+                    add_points(
+                        adjustment.value.class,
+                        adjustment.value.hundredths * count as i32,
+                    );
+                }
+                Modifier::Player(PlayerModifier::GreatPersonPointsPercent(adjustment))
+                    if adjustment.matches_player(game, actor) =>
+                {
+                    *percent += adjustment.value;
+                }
+                _ => {}
             }
-            PolicyEffect::GreatPeople {
-                class,
-                flat,
-                building,
-            } => (*class, *flat, *building),
-            PolicyEffect::GreatPeoplePercent(amount) => {
-                *percent += amount;
-                continue;
-            }
-            _ => continue,
-        };
-        let count = family.map_or(1, |key| {
-            building_counts
-                .get_or_insert_with(|| operating_building_counts(game, actor))
-                .iter()
-                .filter_map(|(&actual, &count)| is_building(rules, actual, key).then_some(count))
-                .sum()
-        });
-        add_points(class, amount * count as i32);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::modifier::Value;
-
-    #[test]
-    fn policy_great_person_point_modifiers_require_additive_points_and_known_buildings() {
-        let mut rules = Ruleset::default();
-        rules
-            .buildings
-            .insert(BuildingKind::University, Default::default());
-        let points = Value::GreatPersonPoints {
-            class: Class::Scientist,
-            amount: 200,
-        };
-        let mut modifier = GreatPersonPointModifier {
-            recipient: GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(
-                BuildingKind::University,
-            ),
-            operation: Operation::Add(points),
-        };
-        assert!(modifier.is_valid(&rules));
-        modifier.operation = Operation::AddPercent(points);
-        assert!(!modifier.is_valid(&rules));
-        modifier.operation = Operation::Add(points);
-        rules.buildings.clear();
-        assert!(!modifier.is_valid(&rules));
+        }
     }
 }
