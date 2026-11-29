@@ -1,11 +1,13 @@
 //! Concrete active and permanent emergency consumers.
 use super::*;
 fn active_member(game: &Game, c: &Competition, actor: PlayerId) -> bool {
-    c.started
-        && !c.resolved
-        && c.deadline > game.turn
+    active_competition(game, c)
         && c.responses.get(&actor) == Some(&true)
         && game.players.get(actor).is_some_and(|p| p.alive)
+}
+
+fn active_competition(game: &Game, competition: &Competition) -> bool {
+    competition.started && !competition.resolved && competition.deadline > game.turn
 }
 pub fn emergency_combat_bonus(game: &Game, attacker: PlayerId, defender: PlayerId) -> i32 {
     let active: i32 = game
@@ -143,22 +145,40 @@ pub fn emergency_weariness_percent(game: &Game, actor: PlayerId, opponent: Playe
         .map(|result| result.war_weariness_percent(actor, opponent))
         .sum()
 }
+fn emergency_vision_members<'a>(
+    game: &'a Game,
+    competition: &'a Competition,
+) -> impl Iterator<Item = PlayerId> + 'a {
+    competition
+        .responses
+        .iter()
+        .filter_map(|(&actor, &joined)| {
+            (joined && game.players.get(actor).is_some_and(|p| p.alive)).then_some(actor)
+        })
+}
+
 pub fn emergency_vision_partners(game: &Game, actor: PlayerId) -> Vec<PlayerId> {
     game.systems
         .congress
         .competitions
         .iter()
         .filter(|c| !c.kind.aid() && active_member(game, c, actor))
-        .flat_map(|c| {
-            c.responses
-                .iter()
-                .filter(|(_, join)| **join)
-                .map(|(id, _)| *id)
-        })
-        .filter(|id| *id != actor && game.players.get(*id).is_some_and(|p| p.alive))
+        .flat_map(|c| emergency_vision_members(game, c))
+        .filter(|&id| id != actor)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+pub(crate) fn emergency_vision_groups(
+    game: &Game,
+) -> impl Iterator<Item = impl Iterator<Item = PlayerId> + '_> + '_ {
+    game.systems
+        .congress
+        .competitions
+        .iter()
+        .filter(|c| !c.kind.aid() && active_competition(game, c))
+        .map(|c| emergency_vision_members(game, c))
 }
 
 /// A coalition cannot conclude peace with its target or attack fellow members.

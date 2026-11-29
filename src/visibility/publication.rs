@@ -111,7 +111,6 @@ type SightSources = Vec<(Contributor, Shared<BTreeSet<PlotId>>)>;
 #[derive(Default)]
 pub(super) struct ObserverHistory {
     pub(super) resources: BTreeMap<PlayerId, HiddenResources>,
-    detectors: BTreeMap<PlayerId, Vec<PlayerId>>,
     pub(super) visible: Option<VisibleObservers>,
     #[cfg(test)]
     pub(super) processed: Vec<PlayerId>,
@@ -120,9 +119,7 @@ pub(super) struct ObserverHistory {
 pub(super) struct ObserverInputs<'a> {
     pub(super) coverage: &'a SightCoverage,
     pub(super) sharing: &'a Sharing,
-    pub(super) previous_sharing: Option<&'a Sharing>,
-    pub(super) sharing_rebuilt: bool,
-    pub(super) roster_changed: bool,
+    pub(super) sharing_changes: SharingChanges,
     pub(super) managed_bases: Option<&'a base_sight::Bases>,
     pub(super) requirements: &'a ResourceRevealRequirements,
     pub(super) targeted: bool,
@@ -148,9 +145,7 @@ impl ObserverPlan {
         let ObserverInputs {
             coverage,
             sharing,
-            previous_sharing,
-            sharing_rebuilt,
-            roster_changed,
+            sharing_changes,
             managed_bases,
             requirements,
             targeted,
@@ -166,7 +161,13 @@ impl ObserverPlan {
         let mut work = BTreeMap::<PlayerId, ObserverWork>::new();
         let mut recalculations = BTreeMap::new();
         if let Some(bases) = managed_bases {
-            let mut candidates = moved_owners.clone();
+            let mut candidates = sharing_changes.sight;
+            candidates.extend(moved_owners);
+            for actor in sharing_changes.detectors {
+                if game.players.contains(actor) {
+                    work.entry(actor).or_default().detector_sharing_changed = true;
+                }
+            }
             for owner in bases
                 .changed_owners()
                 .chain(changed_owners.into_iter().flatten().copied())
@@ -184,24 +185,13 @@ impl ObserverPlan {
             candidates.extend(
                 bases
                     .changed_city_centers()
-                    .filter_map(|city| sharing.city_recipients.get(&city).copied()),
+                    .filter_map(|city| sharing.city_recipient(city)),
             );
-            let mut rebuild_observers = roster_changed;
+            let mut rebuild_observers = sharing_changes.roster;
             for (id, player) in game.players.iter() {
                 if !coverage.uses_visible(id, &player.visible) {
                     candidates.insert(id);
                     rebuild_observers = true;
-                }
-                if sharing_rebuilt {
-                    let observer = &sharing.observers[&id];
-                    if previous_sharing.and_then(|prior| prior.observers.get(&id)) != Some(observer)
-                    {
-                        candidates.insert(id);
-                    }
-                    let prior = history.detectors.insert(id, observer.detectors.clone());
-                    if prior.is_some_and(|detectors| detectors != observer.detectors) {
-                        work.entry(id).or_default().detector_sharing_changed = true;
-                    }
                 }
                 let mut hidden = HiddenResources::default();
                 let grants = game

@@ -35,7 +35,7 @@ use coverage::Contributor;
 pub(crate) use coverage::SightCoverage;
 pub(crate) use opening::discover_opening_geography;
 use publication::{ObserverInputs, ObserverPlan, route_plots};
-use sharing::Sharing;
+use sharing::{Sharing, SharingChanges};
 pub(crate) use stock_sight::ShortFootprints;
 use unit_sight_events::{UnitSightEvents, collect_moved_unit_sight};
 
@@ -553,7 +553,6 @@ struct WorldChanges {
     cliff_edges: BTreeSet<(PlotId, PlotId)>,
     new_owners: BTreeMap<PlayerId, OwnershipChanges>,
     city_sites_changed: bool,
-    refresh_sharing: bool,
     gift_units: BTreeSet<UnitId>,
 }
 
@@ -613,26 +612,6 @@ pub(crate) fn publish_incremental(
     moved_units: &[UnitId],
     resource_reveals: Option<&ResourceRevealRequirements>,
 ) {
-    publish_incremental_with_sharing(
-        rules,
-        game,
-        passage,
-        owners,
-        moved_units,
-        resource_reveals,
-        false,
-    );
-}
-
-pub(crate) fn publish_incremental_with_sharing(
-    rules: &crate::rules::Ruleset,
-    game: &mut Game,
-    passage: Option<&PassageSight>,
-    owners: Option<&BTreeSet<PlayerId>>,
-    moved_units: &[UnitId],
-    resource_reveals: Option<&ResourceRevealRequirements>,
-    reuse_sharing: bool,
-) {
     let previous = game.bookkeeping.sight_sites.take();
     let mut sites =
         previous.unwrap_or_else(|| Box::new(intelligence::Sites::for_decision_session()));
@@ -646,7 +625,6 @@ pub(crate) fn publish_incremental_with_sharing(
         changes.merge(std::mem::take(&mut sites.pending));
         sites.record_support_changes(rules, game, &mut changes);
         let dirty = sites.apply_changes(rules, game, &mut changes);
-        changes.refresh_sharing = !reuse_sharing || changes.city_sites_changed;
         let refresh_all_cliffs = sites.scoped_cliff_changes(&game.board, &mut changes.cliff_edges);
         refresh(
             rules,
@@ -668,7 +646,6 @@ pub(crate) fn publish_incremental_with_sharing(
             units: game.units.ids().collect(),
             cities: game.cities.ids().collect(),
             districts: game.districts.ids().collect(),
-            refresh_sharing: true,
             city_sites_changed: true,
             ..Default::default()
         };
@@ -780,15 +757,6 @@ fn detector_partners(game: &Game, actor: PlayerId) -> Vec<PlayerId> {
     partners.sort_unstable();
     partners.dedup();
     partners
-}
-
-fn suzerain_for_sight(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
-    let player = game.players.get(city_state)?;
-    if player.kind != PlayerKind::CityState || !player.alive {
-        return None;
-    }
-    crate::diplomacy::suzerain(game, city_state)
-        .filter(|&actor| !crate::systems::is_at_war(game, actor, city_state))
 }
 
 // Freeze each needed player's independent sight before any contacts are resolved.
@@ -909,7 +877,7 @@ fn refresh(
     let plot_count = game.board.plots.len();
     let mut short_sight = game.bookkeeping.short_sight.take();
     let mut cached_bases = sites.bases.take();
-    let cached_sharing = sites.sharing.take();
+    let mut sharing = sites.sharing.take().unwrap_or_default();
     let mut observer_history = std::mem::take(&mut sites.observer_history);
     let ground = sites.ground_sight();
     if let Some(ground) = ground.filter(|_| stock_sight::applies(game, 2)) {
@@ -952,28 +920,12 @@ fn refresh(
         );
     }
     let mut coverage = std::mem::take(&mut game.bookkeeping.sight_coverage);
-    let roster_changed = cached_sharing
-        .as_ref()
-        .is_none_or(|sharing| !sharing.observers.keys().copied().eq(game.players.ids()));
-    if roster_changed {
+    // Freeze sharing alongside the base footprints. Reconcile effects caused by
+    // first contacts in the next publication, after the current observers finish.
+    let sharing_changes = sharing.reconcile(game, world_changes);
+    if sharing_changes.roster {
         coverage.retain(|actor| game.players.contains(actor));
     }
-    // Freeze sharing alongside the base footprints. First-contact effects can
-    // alter it for the next publication, after all current observers finish.
-    let sharing_update = (roster_changed
-        || cached_sharing
-            .as_ref()
-            .is_none_or(|sharing| sharing.turn != game.turn)
-        || world_changes.is_some_and(|changes| changes.refresh_sharing))
-    .then(|| {
-        Sharing::new(
-            game,
-            cached_sharing.as_ref(),
-            world_changes.is_some_and(|changes| changes.city_sites_changed),
-        )
-    });
-    let sharing = sharing_update.as_ref().or(cached_sharing.as_ref()).unwrap();
-    let mut sharing_valid = true;
     let moved_owners: BTreeSet<_> = moved_units
         .iter()
         .filter_map(|&unit| game.units.get(unit).map(|unit| unit.owner))
@@ -997,10 +949,8 @@ fn refresh(
         &mut observer_history,
         ObserverInputs {
             coverage: &coverage,
-            sharing,
-            previous_sharing: cached_sharing.as_ref(),
-            sharing_rebuilt: sharing_update.is_some(),
-            roster_changed,
+            sharing: &sharing,
+            sharing_changes,
             managed_bases,
             requirements,
             targeted,
@@ -1209,7 +1159,7 @@ fn refresh(
         );
         UnitSightEvents::new(
             game,
-            sharing,
+            &sharing,
             recalculations
                 .keys()
                 .copied()
@@ -1650,7 +1600,6 @@ fn refresh(
         }
         // A first encounter can change suzerainty and its associated holdings.
         if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
-            sharing_valid = false;
             if world_changes.is_some() {
                 if let Some(mut changes) = WorldChanges::take(game) {
                     let dirty = sites.apply_changes(rules, game, &mut changes);
@@ -1706,8 +1655,8 @@ fn refresh(
         observer_history.visible = visible_observers;
     }
     sites.observer_history = observer_history;
-    if world_changes.is_some() && sharing_valid {
-        sites.sharing = sharing_update.or(cached_sharing);
+    if world_changes.is_some() {
+        sites.sharing = Some(sharing);
     }
     let surveyed_continents = (sites.tracks_plot_changes
         && game.systems.geography.continent_names.len() > 1)
@@ -2814,16 +2763,16 @@ mod tests {
             player.met.extend(&players);
         }
 
-        let check = |game: &mut Game, reuse_sharing| {
+        let check = |game: &mut Game| {
             let mut oracle = game.clone();
             refresh_visibility(&rules, &mut oracle);
-            publish_incremental_with_sharing(&rules, game, None, None, &[], None, reuse_sharing);
+            publish_incremental(&rules, game, None, None, &[], None);
             assert_eq!(
                 serde_json::to_value(game).unwrap(),
                 serde_json::to_value(oracle).unwrap()
             );
         };
-        check(&mut game, false);
+        check(&mut game);
         game.units.relocate(unit, PlotId(31)).unwrap();
         game.board.get_mut(PlotId(32)).unwrap().feature = Some(Feature::Woods);
         game.cities
@@ -2831,7 +2780,7 @@ mod tests {
             .unwrap()
             .territory
             .insert(PlotId(70));
-        check(&mut game, true);
+        check(&mut game);
 
         game.systems.diplomacy.alliances.insert(
             1,
@@ -2849,7 +2798,7 @@ mod tests {
             .unwrap()
             .envoys
             .insert(city_state, 3);
-        check(&mut game, false);
+        check(&mut game);
         assert!(game.players.get(actor).unwrap().visible.contains(&center));
         assert!(
             game.players
@@ -2867,7 +2816,7 @@ mod tests {
         );
 
         game.units.relocate(unit, PlotId(24)).unwrap();
-        check(&mut game, true);
+        check(&mut game);
         assert!(
             game.players
                 .get(ally)
@@ -2877,10 +2826,10 @@ mod tests {
         );
 
         game.diplomacy.relation_mut(actor, city_state).at_war = true;
-        check(&mut game, false);
+        check(&mut game);
         assert!(!game.players.get(actor).unwrap().visible.contains(&center));
         game.diplomacy.relation_mut(actor, city_state).at_war = false;
-        check(&mut game, false);
+        check(&mut game);
         assert!(game.players.get(actor).unwrap().visible.contains(&center));
 
         game.players
@@ -2895,16 +2844,179 @@ mod tests {
             .unwrap()
             .units
             .retain(|&id| id != unit);
-        check(&mut game, false);
+        check(&mut game);
         assert!(game.players.get(actor).unwrap().visible.is_empty());
         assert!(game.players.get(ally).unwrap().visible.contains(&center));
 
+        let mut amani = Governor::new(crate::diplomacy::GovernorKind::Amani);
+        amani.city = Some(city);
+        amani.established_turn = game.turn + 1;
+        game.players.get_mut(actor).unwrap().governors.push(amani);
+        check(&mut game);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&center));
+
+        game.turn += 1;
+        check(&mut game);
+        assert!(game.players.get(actor).unwrap().visible.contains(&center));
+        assert!(!game.players.get(ally).unwrap().visible.contains(&center));
+
+        game.players
+            .get_mut(ally)
+            .unwrap()
+            .envoys
+            .insert(city_state, 5);
+        check(&mut game);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&center));
+        assert!(!game.players.get(ally).unwrap().visible.contains(&center));
+
+        game.players.get_mut(actor).unwrap().governors[0]
+            .promotions
+            .insert_id(crate::diplomacy::Promotion::Puppeteer);
+        check(&mut game);
+        assert!(game.players.get(actor).unwrap().visible.contains(&center));
+
+        game.players.get_mut(actor).unwrap().alive = false;
+        check(&mut game);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&center));
+        assert!(game.players.get(ally).unwrap().visible.contains(&center));
+
+        game.players.get_mut(actor).unwrap().alive = true;
+        game.players.get_mut(city_state).unwrap().kind = PlayerKind::Major;
+        check(&mut game);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&center));
+
+        game.players.get_mut(city_state).unwrap().kind = PlayerKind::CityState;
+        check(&mut game);
+        assert!(game.players.get(actor).unwrap().visible.contains(&center));
+
+        let new_owner = PlayerId(2);
+        game.cities.get_mut(city).unwrap().owner = new_owner;
+        game.players.get_mut(city_state).unwrap().cities.clear();
+        game.players.get_mut(new_owner).unwrap().cities.push(city);
+        check(&mut game);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&center));
+        assert!(
+            game.players
+                .get(new_owner)
+                .unwrap()
+                .visible
+                .contains(&center)
+        );
+
         let mut restored: Game =
             serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
-        check(&mut restored, false);
+        check(&mut restored);
         assert_eq!(
             serde_json::to_value(restored).unwrap(),
             serde_json::to_value(game).unwrap()
+        );
+    }
+
+    #[test]
+    fn scoped_visibility_refreshes_detection_when_shared_sight_is_unchanged() {
+        use crate::congress::{Competition, EmergencyKind};
+        use crate::diplomacy::{Alliance, AllianceKind};
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, ally, rival) = (PlayerId(0), PlayerId(1), PlayerId(2));
+        add_sight_unit(&mut game, actor, PlotId(2), UnitKind::Warrior);
+        add_sight_unit(&mut game, ally, PlotId(5), UnitKind::Warrior);
+        let plot = PlotId(4);
+        let raider = add_sight_unit(&mut game, rival, plot, UnitKind::Privateer);
+        game.units.get_mut(raider).unwrap().attacks_remaining =
+            crate::tactics::attacks_per_turn(&game, raider);
+        let players: BTreeSet<_> = game.players.ids().collect();
+        for (_, player) in game.players.iter_mut() {
+            player.met.extend(&players);
+        }
+        let deadline = game.turn + 3;
+        game.systems.diplomacy.alliances.insert(
+            1,
+            Alliance {
+                a: actor,
+                b: ally,
+                kind: AllianceKind::Military,
+                experience: 8000,
+                until: deadline + 1,
+                boost_elapsed: 0,
+            },
+        );
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        let visible = game.players.get(actor).unwrap().visible.clone();
+        assert!(visible.contains(&plot));
+
+        let check = |game: &mut Game, expected: &[PlayerId], detects: bool| {
+            let mut oracle = game.clone();
+            refresh_visibility(&rules, &mut oracle);
+            publish_incremental(&rules, game, None, None, &[], None);
+            assert_eq!(
+                game.bookkeeping
+                    .sight_sites
+                    .as_ref()
+                    .unwrap()
+                    .observer_history
+                    .processed,
+                expected
+            );
+            assert_eq!(game.players.get(actor).unwrap().visible, visible);
+            assert_eq!(
+                game.systems
+                    .entity_knowledge
+                    .for_player(actor)
+                    .unwrap()
+                    .units
+                    .current(raider)
+                    .is_some(),
+                detects
+            );
+            assert_eq!(unit_visible(&rules, game, actor, raider), detects);
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&oracle).unwrap()
+            );
+        };
+        check(&mut game, &[], false);
+        game.systems.congress.competitions.push(Competition {
+            kind: EmergencyKind::Military {
+                victim: actor,
+                aggressor: rival,
+                city: CityId(0),
+            },
+            invited: vec![actor, ally, rival],
+            prepared_electorate: true,
+            responses: BTreeMap::from([(actor, true), (ally, true), (rival, false)]),
+            scores: BTreeMap::new(),
+            deadline,
+            started: true,
+            resolved: false,
+            ballots: BTreeMap::new(),
+            opens: 0,
+            announced: true,
+            last_scored_turn: 0,
+            away_turns: 0,
+            previous_open_borders: BTreeMap::new(),
+        });
+        check(&mut game, &[actor, ally], true);
+        game.teams_share_visibility = true;
+        game.players.get_mut(actor).unwrap().team = Some(1);
+        game.players.get_mut(ally).unwrap().team = Some(1);
+        check(&mut game, &[], true); // Duplicate sharing via a shared team.
+        game.turn = deadline;
+        check(&mut game, &[], true);
+        game.players.get_mut(ally).unwrap().team = None;
+        check(&mut game, &[actor, ally], false);
+
+        game.turn += 1;
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        assert!(game.players.get(actor).unwrap().visible.contains(&plot));
+        assert!(
+            !game
+                .players
+                .get(actor)
+                .unwrap()
+                .visible
+                .contains(&PlotId(5))
         );
     }
 
@@ -3013,14 +3125,13 @@ mod tests {
 
         game.units.relocate(recipient_unit, PlotId(1)).unwrap();
         game.units.relocate(other_unit, PlotId(10)).unwrap();
-        publish_incremental_with_sharing(
+        publish_incremental(
             &rules,
             &mut game,
             None,
             None,
             &[recipient_unit, other_unit],
             None,
-            true,
         );
         assert_eq!(last_seen(&game, recipient), Some(PlotId(6)));
         assert_eq!(last_seen(&game, other), Some(PlotId(6)));
@@ -3055,11 +3166,11 @@ mod tests {
         add_sight_unit(&mut game, rival, rival_plot, UnitKind::Warrior);
         add_sight_unit(&mut game, third, third_plot, UnitKind::Warrior);
         game.board.get_mut(mine).unwrap().resource = Some(ResourceKind::Iron);
-        publish_incremental_with_sharing(&rules, &mut game, None, None, &[], None, false);
+        publish_incremental(&rules, &mut game, None, None, &[], None);
         let check = |game: &mut Game, expected: &[PlayerId]| {
             let mut oracle = game.clone();
             refresh_visibility(&rules, &mut oracle);
-            publish_incremental_with_sharing(&rules, game, None, None, &[], None, true);
+            publish_incremental(&rules, game, None, None, &[], None);
             let sites = game.bookkeeping.sight_sites.as_ref().unwrap();
             assert_eq!(sites.observer_history.processed, expected);
             assert_eq!(
@@ -3812,6 +3923,17 @@ mod tests {
                 boost_elapsed: 0,
             },
         );
+        let center = PlotId(10);
+        crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner: city_state,
+                founder: city_state,
+                plot: center,
+                territory: BTreeSet::from([center]),
+                ..Default::default()
+            },
+        );
         let home = crate::geography::ContinentId(0);
         let foreign = crate::geography::ContinentId(1);
         game.systems
@@ -3885,6 +4007,17 @@ mod tests {
                 .continents
                 .contains(&foreign)
         );
+
+        assert!(!game.players.get(actor).unwrap().visible.contains(&center));
+        assert_eq!(crate::diplomacy::suzerain(&game, city_state), Some(actor));
+        refresh_visibility(&rules, &mut oracle);
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&oracle).unwrap()
+        );
+        assert!(game.players.get(actor).unwrap().visible.contains(&center));
+        assert!(!game.players.get(ally).unwrap().visible.contains(&center));
     }
 
     #[test]

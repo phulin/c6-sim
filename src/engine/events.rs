@@ -719,16 +719,13 @@ fn publish(
             .filter(|unit| changes.moved_units.contains(unit));
         let moved_units = std::mem::take(&mut changes.moved_units);
         if incremental_sight {
-            // Scoped commands preserve diplomatic agreements and envoy counts.
-            // A first encounter or research effect can require a full follow-up.
-            crate::visibility::publish_incremental_with_sharing(
+            crate::visibility::publish_incremental(
                 rules,
                 game,
                 passage.take(),
                 None,
                 &moved_units,
                 resource_reveals,
-                !changes.full,
             );
         } else if changes.full {
             crate::visibility::refresh_visibility_with_passage(
