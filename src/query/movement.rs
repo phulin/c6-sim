@@ -10,6 +10,7 @@ use crate::{
     model::{Feature, Game, Plot, Terrain, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef, compiled_units::UnitKind},
     tactics::{self, PromotionId},
+    visibility::intelligence::PlayerEntityKnowledge,
 };
 use serde::{Deserialize, Serialize};
 use std::{cell::OnceCell, cmp::Reverse};
@@ -2193,7 +2194,10 @@ pub(crate) fn stock_operation_landing_mode(
 fn fact_member_landing<'a>(
     edge: &RouteEdgeFacts<'a, '_>,
     (id, unit, def): (UnitId, &Unit, &UnitDef),
-    (published, mode): (bool, RouteLanding),
+    (publication, mode): (
+        impl FnOnce() -> Option<&'a PlayerEntityKnowledge>,
+        RouteLanding,
+    ),
     capabilities: impl FnOnce() -> Option<super::MovementCapabilities>,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
@@ -2286,7 +2290,7 @@ fn fact_member_landing<'a>(
                     .and_then(|id| facts.game.cities.get(id))
                     .is_some_and(|city| city.plot == plot && city.owner != unit.owner)
             } else {
-                facts.visible_foreign_city(plot, published)
+                facts.visible_foreign_city(plot, publication())
             }
         || !facts.territorial_entry(rules, unit, caps.as_ref(), tile.owner)
     {
@@ -2307,16 +2311,18 @@ fn fact_member_landing<'a>(
     };
     let surface = deck.then_some(arriving_on_deck);
     let mut landing = Landing::Open;
-    if facts.people_at(plot, |person| {
-        landing = landing.combine(person.landing(
-            mover,
-            def,
-            unit.owner,
-            surface,
-            facts.at_war(person.owner),
-        ));
-        landing == Landing::Blocked
-    }) {
+    if (!operation || edge.visible())
+        && facts.visible_people_at(plot, |person| {
+            landing = landing.combine(person.landing(
+                mover,
+                def,
+                unit.owner,
+                surface,
+                facts.at_war(person.owner),
+            ));
+            landing == Landing::Blocked
+        })
+    {
         return Landing::Blocked;
     }
     let mut enemy = None;
@@ -2641,10 +2647,11 @@ impl<'r> RouteMemberFacts<'r> {
         if cliff {
             return Landing::Blocked;
         }
+        let (published, mode) = flags;
         fact_member_landing(
             edge,
             (self.id, unit, self.definition),
-            flags,
+            (|| facts.published_units(published), mode),
             || {
                 *self
                     .capabilities
@@ -2919,6 +2926,7 @@ struct StepQuery<'a, 'r> {
     companions: Vec<PreparedStepMember<'a, 'r>>,
     group: Option<tactics::EscortGroup<'a>>,
     published: bool,
+    publication: OnceCell<Option<&'a PlayerEntityKnowledge>>,
     ready: OnceCell<bool>,
     source: OnceCell<Option<&'a Plot>>,
     source_visible: OnceCell<bool>,
@@ -2971,6 +2979,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
             companions,
             group,
             published,
+            publication: OnceCell::new(),
             ready: OnceCell::new(),
             source: OnceCell::new(),
             source_visible: OnceCell::new(),
@@ -3078,12 +3087,16 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         })
     }
 
-    fn assess(
-        &self,
-        route: RouteEdge,
-        occupants: impl Fn(&mut OccupantTest<'a, '_>) -> bool,
-        quote_remaining: bool,
-    ) -> StepAssessment {
+    fn publication(&self) -> Option<&'a PlayerEntityKnowledge> {
+        if !self.published {
+            return None;
+        }
+        *self
+            .publication
+            .get_or_init(|| self.facts.published_units(true))
+    }
+
+    fn assess(&self, route: RouteEdge, quote_remaining: bool) -> StepAssessment {
         if !route.adjacent && !route.tunnel {
             return StepAssessment::Blocked;
         }
@@ -3106,9 +3119,17 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                         || !fact_member_landing(
                             &edge,
                             (member.id, member.unit, definition),
-                            (self.published, RouteLanding::Move),
+                            (|| self.publication(), RouteLanding::Move),
                             || member.capabilities(self.rules, self.facts),
-                            &occupants,
+                            |test| {
+                                self.facts.units_at_with_disclosure(
+                                    self.rules,
+                                    route.to,
+                                    || edge.visible(),
+                                    || self.publication(),
+                                    test,
+                                )
+                            },
                         )
                         .can_stop()
                 })

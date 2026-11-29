@@ -334,12 +334,16 @@ impl<'a> Facts<'a> {
     }
 
     pub fn foreign_city(self, plot: PlotId, published: bool) -> bool {
-        self.visible(plot) && self.visible_foreign_city(plot, published)
+        self.visible(plot) && self.visible_foreign_city(plot, self.published_units(published))
     }
 
-    pub(super) fn visible_foreign_city(self, plot: PlotId, published: bool) -> bool {
+    pub(super) fn visible_foreign_city(
+        self,
+        plot: PlotId,
+        knowledge: Option<&PlayerEntityKnowledge>,
+    ) -> bool {
         let Self { game, actor, .. } = self;
-        if published && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
+        if let Some(knowledge) = knowledge {
             return knowledge
                 .current_cities_at(plot)
                 .any(|(_, city)| city.owner != actor);
@@ -410,12 +414,17 @@ impl<'a> Facts<'a> {
     pub fn people_at(
         self,
         plot: PlotId,
-        mut predicate: impl FnMut(GreatPersonOccupant) -> bool,
+        predicate: impl FnMut(GreatPersonOccupant) -> bool,
     ) -> bool {
-        let Self { game, .. } = self;
+        self.visible(plot) && self.visible_people_at(plot, predicate)
+    }
 
-        self.visible(plot)
-            && query::great_person_occupants(game, |at| at == plot).any(&mut predicate)
+    pub(super) fn visible_people_at(
+        self,
+        plot: PlotId,
+        predicate: impl FnMut(GreatPersonOccupant) -> bool,
+    ) -> bool {
+        query::great_person_occupants(self.game, |at| at == plot).any(predicate)
     }
 
     pub(crate) fn units_at_with_publication(
@@ -423,6 +432,23 @@ impl<'a> Facts<'a> {
         rules: &Ruleset,
         plot: PlotId,
         published: bool,
+        predicate: impl FnMut(Occupant<'a>) -> bool,
+    ) -> bool {
+        self.units_at_with_disclosure(
+            rules,
+            plot,
+            || self.visible(plot),
+            || self.published_units(published),
+            predicate,
+        )
+    }
+
+    pub(super) fn units_at_with_disclosure(
+        self,
+        rules: &Ruleset,
+        plot: PlotId,
+        visible: impl FnOnce() -> bool,
+        knowledge: impl FnOnce() -> Option<&'a PlayerEntityKnowledge>,
         mut predicate: impl FnMut(Occupant<'a>) -> bool,
     ) -> bool {
         let Self {
@@ -456,10 +482,10 @@ impl<'a> Facts<'a> {
         {
             return true;
         }
-        if !self.visible(plot) {
+        if !visible() {
             return false;
         }
-        if let Some(knowledge) = self.published_units(published) {
+        if let Some(knowledge) = knowledge() {
             return knowledge
                 .current_units_at(plot)
                 .map(Occupant::from)
@@ -669,16 +695,7 @@ impl<'a> Navigation<'a> {
     }
 
     fn assess_edge(&self, edge: RouteEdge, quote_remaining: bool) -> StepAssessment {
-        let query = &self.query;
-        query.assess(
-            edge,
-            |test| {
-                query
-                    .facts
-                    .units_at_with_publication(query.rules, edge.to, query.published, test)
-            },
-            quote_remaining,
-        )
+        self.query.assess(edge, quote_remaining)
     }
 
     pub(crate) fn move_to_suggestions(&self) -> Vec<PlotId> {
@@ -893,6 +910,33 @@ mod tests {
         let mut filtered = Vec::new();
         navigation.visit_destinations(|plot| plot != to, |plot| filtered.push(plot));
         assert_eq!(filtered, expected);
+    }
+
+    #[test]
+    fn observed_landing_uses_the_requested_publication_or_live_fallback() {
+        let (rules, mut game, from, to) = fixture();
+        let mover = unit(&mut game, ACTOR, UnitKind::Warrior, from);
+        let enemy = unit(&mut game, OTHER, UnitKind::Warrior, to);
+        game.diplomacy.relation_mut(ACTOR, OTHER).at_war = true;
+        game.rebuild_bookkeeping();
+        refresh_visibility(&rules, &mut game);
+
+        let distant = game
+            .board
+            .ids()
+            .find(|&plot| game.board.distance(from, plot).is_some_and(|d| d > 3))
+            .unwrap();
+        game.units.get_mut(enemy).unwrap().plot = distant;
+        let navigation = Navigation::new(&rules, &game, ACTOR, mover).unwrap();
+        assert!(!navigation.accepts_step(to));
+        let navigation = navigation.with_published_sightings(false);
+        assert!(navigation.accepts_step(to));
+        assert!(!navigation.with_published_sightings(true).accepts_step(to));
+
+        game.systems.entity_knowledge = Default::default();
+        game.units.get_mut(enemy).unwrap().plot = to;
+        let navigation = Navigation::new(&rules, &game, ACTOR, mover).unwrap();
+        assert!(!navigation.accepts_step(to));
     }
 
     #[test]
