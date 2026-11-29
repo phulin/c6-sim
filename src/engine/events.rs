@@ -361,6 +361,7 @@ fn settle_effects(
 pub(super) struct PublicationState {
     managed: bool,
     incremental_sight: bool,
+    sight_initialized: bool,
     tracking: bool,
     settled: bool,
     full_count: u64,
@@ -443,6 +444,11 @@ impl PublicationState {
     }
 
     pub(super) fn start(&mut self, game: &mut Game, changes: &PublicationChanges) {
+        if self.incremental_sight && !self.sight_initialized {
+            // Game is publicly mutable between standalone calls and decision sessions.
+            crate::visibility::invalidate_sight_sources(game);
+            self.sight_initialized = true;
+        }
         if self.managed && !self.tracking {
             crate::research_boosts::track(game);
             self.tracking = true;
@@ -858,6 +864,131 @@ mod publication_tests {
         }
         assert!(state.settled);
         state
+    }
+
+    #[test]
+    fn new_decision_boundaries_rebuild_sight_from_raw_player_edits() {
+        use crate::{model::UnitKind, research::membership::TechnologyId};
+
+        let rules = std::sync::Arc::new(stock_ruleset());
+        let mut game = reconciliation_game(&rules, 0);
+        let actor = game.active_player;
+        let rival = game.players.ids().find(|&id| id != actor).unwrap();
+        let unit = |owner, kind| {
+            game.players
+                .get(owner)
+                .unwrap()
+                .units
+                .iter()
+                .copied()
+                .find(|&id| game.units.get(id).unwrap().kind == kind)
+                .unwrap()
+        };
+        let settler = unit(actor, UnitKind::Settler);
+        let observer = unit(rival, UnitKind::Warrior);
+        let start = game.units.get(settler).unwrap().plot;
+        let near = game
+            .board
+            .neighbors(start)
+            .into_iter()
+            .find(|&plot| game.board.get(plot).is_some_and(query::is_passable_land))
+            .unwrap();
+        game.units.relocate(observer, near).unwrap();
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        sim.execute(
+            actor,
+            Command::FoundCity {
+                settler,
+                name: "Steel City".into(),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let walls = |game: &Game| {
+            game.systems
+                .entity_knowledge
+                .for_player(rival)
+                .unwrap()
+                .cities
+                .current(city)
+                .unwrap()
+                .walls
+        };
+        assert_eq!(walls(&sim.game), 0);
+        let research = |technology| Command::ChooseResearch { technology };
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert(TechnologyId::Steel);
+        let mut session = sim.decision_session();
+        session
+            .execute(actor, research(TechnologyId::Mining))
+            .unwrap();
+        assert_eq!(walls(session.game()), 400);
+        drop(session);
+
+        let mut reloaded =
+            Simulator::from_snapshot_json(rules, &sim.snapshot_json().unwrap()).unwrap();
+        let mut session = reloaded.decision_session();
+        session
+            .execute(actor, research(TechnologyId::Pottery))
+            .unwrap();
+        assert_eq!(walls(session.game()), 400);
+        drop(session);
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .remove(&TechnologyId::Steel);
+        sim.execute(actor, research(TechnologyId::AnimalHusbandry))
+            .unwrap();
+        assert_eq!(walls(&sim.game), 0);
+
+        let game = &mut sim.game;
+        let barbarians = game.players.insert(crate::model::Player {
+            kind: crate::model::PlayerKind::Barbarian,
+            alive: true,
+            ..Default::default()
+        });
+        let candidates: Vec<_> = game.board.ids().collect();
+        let home = candidates
+            .into_iter()
+            .find(|&plot| crate::npc::place_camp(game, plot).is_ok())
+            .unwrap();
+        let scout = crate::lifecycle::insert_unit(
+            game,
+            Unit {
+                kind: UnitKind::Scout,
+                owner: barbarians,
+                plot: home,
+                hp: 100,
+                ..Default::default()
+            },
+        );
+        game.systems.npc.units.insert(
+            scout,
+            crate::npc::CampUnit {
+                home,
+                role: crate::npc::Role::Scout { report: None },
+            },
+        );
+        game.systems
+            .npc
+            .scout_birth_sight
+            .insert(scout, crate::npc::CampKind::Land);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert(TechnologyId::Steel);
+        crate::npc::on_round(&sim.rules, game);
+        assert!(game.systems.npc.scout_birth_sight.is_empty());
+        assert_eq!(walls(game), 400);
     }
 
     #[test]

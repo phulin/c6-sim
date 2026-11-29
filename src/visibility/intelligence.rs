@@ -369,7 +369,8 @@ pub(crate) struct Sites {
     wonder_footprints:
         BTreeMap<crate::geography::WonderId, (crate::geography::NaturalWonder, BTreeSet<PlotId>)>,
     aircraft: BTreeSet<UnitId>,
-    player_support: BTreeMap<PlayerId, PlayerSupport>,
+    #[cfg(test)]
+    pub(crate) player_support_work: (usize, usize),
     pub(super) observer_history: super::publication::ObserverHistory,
     unit_placements: BTreeMap<UnitId, UnitPlacement>,
     unit_samples: BTreeMap<UnitId, (PublicUnit, bool)>,
@@ -396,13 +397,6 @@ struct PublishedCliffTopology {
     geometry: (u32, u32, bool),
     plot_count: usize,
     edges: Shared<BTreeSet<(PlotId, PlotId)>>,
-}
-
-struct PlayerSupport {
-    capital: Option<CityId>,
-    domination_city: Option<CityId>,
-    naval_sight: i32,
-    urban_defenses: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -517,9 +511,8 @@ impl Sites {
         result
     }
 
-    pub(super) fn record_support_changes(
+    pub(super) fn record_wonder_and_aircraft_changes(
         &mut self,
-        rules: &Ruleset,
         game: &Game,
         changes: &mut super::WorldChanges,
     ) {
@@ -553,70 +546,6 @@ impl Sites {
         }
         changes.units.extend(self.aircraft.iter().chain(&aircraft));
         self.aircraft = aircraft;
-        for (actor, player) in game.players.iter() {
-            let next = PlayerSupport {
-                capital: player.capital,
-                domination_city: player
-                    .capital_identity
-                    .map(|identity| identity.domination_city),
-                naval_sight: crate::culture::empire_bonus(
-                    game,
-                    actor,
-                    crate::culture::EmpireBonusKind::NavalSight,
-                ),
-                urban_defenses: player
-                    .technologies
-                    .contains(&crate::research::membership::TechnologyId::Steel),
-            };
-            let changed_naval_sight = match self.player_support.entry(actor) {
-                Entry::Occupied(mut entry) => {
-                    let prior = entry.get_mut();
-                    if (prior.capital, prior.domination_city)
-                        != (next.capital, next.domination_city)
-                    {
-                        changes.cities.extend(
-                            [
-                                prior.capital,
-                                prior.domination_city,
-                                next.capital,
-                                next.domination_city,
-                            ]
-                            .into_iter()
-                            .flatten(),
-                        );
-                        prior.capital = next.capital;
-                        prior.domination_city = next.domination_city;
-                    }
-                    if next.urban_defenses && !prior.urban_defenses {
-                        changes.cities.extend(&player.cities);
-                        prior.urban_defenses = true;
-                    }
-                    let changed = prior.naval_sight != next.naval_sight;
-                    prior.naval_sight = next.naval_sight;
-                    changed
-                }
-                Entry::Vacant(entry) => {
-                    if next.urban_defenses {
-                        changes.cities.extend(&player.cities);
-                    }
-                    entry.insert(next);
-                    false
-                }
-            };
-            if changed_naval_sight {
-                changes
-                    .units
-                    .extend(self.units_of(game, std::iter::once(actor)).filter_map(
-                        |(id, unit)| {
-                            rules
-                                .units
-                                .get(unit.kind)
-                                .is_some_and(|def| def.domain == crate::rules::Domain::Sea)
-                                .then_some(id)
-                        },
-                    ));
-            }
-        }
     }
 
     pub(super) fn apply_changes(
@@ -625,6 +554,30 @@ impl Sites {
         game: &Game,
         changes: &mut super::WorldChanges,
     ) {
+        let support = std::mem::take(&mut changes.sight_support);
+        #[cfg(test)]
+        {
+            self.player_support_work.0 += support.cities.len();
+            self.player_support_work.1 += support.naval_sight_owners.len();
+        }
+        changes.cities.extend(support.cities);
+        for owner in support.naval_sight_owners {
+            // The previous index covers unchanged ships. New and transferred
+            // ships already arrive through the unit store's mutation log.
+            changes
+                .units
+                .extend(
+                    self.units_of(game, std::iter::once(owner))
+                        .filter_map(|(id, unit)| {
+                            (unit.owner == owner
+                                && rules
+                                    .units
+                                    .get(unit.kind)
+                                    .is_some_and(|def| def.domain == crate::rules::Domain::Sea))
+                            .then_some(id)
+                        }),
+                );
+        }
         // The mutation log can contain several writes to the same entity.
         changes.units.sort_unstable();
         changes.units.dedup();
@@ -1288,52 +1241,216 @@ mod tests {
     }
 
     #[test]
-    fn player_support_resamples_only_the_affected_cities_and_naval_units() {
-        use crate::{culture::EmpireBonusKind, research::membership::TechnologyId};
+    fn capital_and_steel_publish_public_city_facts_at_the_next_barrier() {
+        use crate::{
+            model::City,
+            research::{ResearchKey, membership::TechnologyId},
+        };
 
         let rules = Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
-        let actor = PlayerId(0);
-        let (old_capital, capital, other_city) = (CityId(0), CityId(1), CityId(2));
-        let player = game.players.get_mut(actor).unwrap();
-        player.capital = Some(old_capital);
-        player.cities.extend([old_capital, capital, other_city]);
-        let naval = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Galley);
-        add_sight_unit(&mut game, actor, PlotId(2), UnitKind::Warrior);
-        let mut sites = Sites::new(&game);
-        let record = |sites: &mut Sites, game: &Game| {
-            let mut changes = WorldChanges::default();
-            sites.record_support_changes(&rules, game, &mut changes);
-            changes
+        let (actor, observer) = (PlayerId(0), PlayerId(1));
+        let add_city = |game: &mut Game, plot| {
+            crate::lifecycle::insert_city(
+                game,
+                City {
+                    owner: actor,
+                    founder: actor,
+                    plot,
+                    population: 1,
+                    territory: BTreeSet::from([plot]),
+                    ..City::default()
+                },
+            )
         };
-        assert!(record(&mut sites, &game).cities.is_empty());
+        let old = add_city(&mut game, PlotId(4));
+        crate::capital::city_founded(&mut game, actor, old);
+        let new = add_city(&mut game, PlotId(8));
+        let other = add_city(&mut game, PlotId(13));
+        for plot in [PlotId(4), PlotId(8), PlotId(13)] {
+            add_sight_unit(&mut game, observer, plot, UnitKind::Warrior);
+        }
+        let publish = |game: &mut Game| {
+            super::super::publish_incremental_with_relationship_changes(
+                &rules,
+                game,
+                None,
+                None,
+                &[],
+                None,
+                true,
+            );
+        };
+        let facts = |game: &Game, city| {
+            game.systems
+                .entity_knowledge
+                .for_player(observer)
+                .unwrap()
+                .cities
+                .current(city)
+                .unwrap()
+                .clone()
+        };
+        publish(&mut game);
+        assert!(facts(&game, old).capital);
+        assert!(facts(&game, old).protected_capital);
+        assert_eq!(facts(&game, old).walls, 0);
 
-        game.players.get_mut(actor).unwrap().capital = Some(capital);
-        let changes = record(&mut sites, &game);
-        assert_eq!(changes.cities, [old_capital, capital]);
-        assert!(changes.units.is_empty());
+        crate::capital::move_capital(&mut game, actor, new);
+        super::super::refresh_visibility_for_owners(
+            &rules,
+            &mut game,
+            None,
+            &BTreeSet::from([observer]),
+            &[],
+        );
+        assert!(!facts(&game, old).capital);
+        assert!(!facts(&game, old).protected_capital);
+        assert!(facts(&game, new).capital);
+        assert!(facts(&game, new).protected_capital);
+        assert_eq!(
+            game.bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .player_support_work,
+            (2, 0)
+        );
 
-        game.players
-            .get_mut(actor)
+        assert!(
+            crate::engine::grant_research(
+                &rules,
+                &mut game,
+                actor,
+                &ResearchKey::Technology(TechnologyId::Steel),
+                false,
+            )
             .unwrap()
-            .technologies
-            .insert(TechnologyId::Steel);
-        game.systems
-            .culture
-            .people_effects
-            .empire
-            .entry(actor)
-            .or_default()
-            .insert(EmpireBonusKind::NavalSight, 1);
-        let changes = record(&mut sites, &game);
-        assert_eq!(changes.cities, [old_capital, capital, other_city]);
-        assert_eq!(changes.units, [naval]);
+        );
+        let mut full = game.clone();
+        super::super::refresh_visibility(&rules, &mut full);
+        publish(&mut game);
+        assert_eq!(game.systems.entity_knowledge, full.systems.entity_knowledge);
+        for city in [old, new, other] {
+            assert_eq!(facts(&game, city).walls, 400);
+        }
+        assert_eq!(
+            game.bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .player_support_work,
+            (5, 0)
+        );
 
-        let changes = record(&mut sites, &game);
-        assert!(changes.cities.is_empty());
-        assert!(changes.units.is_empty());
-        game.systems.culture.people_effects.empire.remove(&actor);
-        assert_eq!(record(&mut sites, &game).units, [naval]);
+        let mut reloaded: Game =
+            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        publish(&mut reloaded);
+        assert_eq!(
+            reloaded.systems.entity_knowledge,
+            game.systems.entity_knowledge
+        );
+        assert_eq!(
+            reloaded
+                .bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .player_support_work,
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn great_admiral_activation_publishes_only_eligible_naval_sight_sources() {
+        use crate::{
+            culture::{Person, PersonActivation, PersonDefId, PersonLocation, Target},
+            model::Terrain,
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, rival) = (PlayerId(0), PlayerId(1));
+        let (station, probe) = (PlotId(4), PlotId(7));
+        for plot in [
+            PlotId(1),
+            PlotId(2),
+            station,
+            PlotId(5),
+            PlotId(6),
+            probe,
+            PlotId(14),
+        ] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        let naval = add_sight_unit(&mut game, actor, station, UnitKind::Galley);
+        let land = add_sight_unit(&mut game, actor, PlotId(0), UnitKind::Warrior);
+        let embarked = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Warrior);
+        game.units.get_mut(embarked).unwrap().embarked = true;
+        add_sight_unit(&mut game, rival, PlotId(14), UnitKind::Galley);
+        game.systems.culture.people.push(Person {
+            definition: PersonDefId::LeifErikson,
+            owner: actor,
+            charges: 1,
+            activations: 0,
+            location: PersonLocation::OnMap {
+                embarked: false,
+                plot: station,
+                movement: crate::MovementPoints::from_whole(4),
+            },
+            charge_grants: Default::default(),
+        });
+        let publish = |game: &mut Game| {
+            super::super::publish_incremental_with_relationship_changes(
+                &rules,
+                game,
+                None,
+                None,
+                &[],
+                None,
+                true,
+            );
+        };
+        publish(&mut game);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&probe));
+        let range = |game: &Game, unit| crate::query::unit_sight_range(&rules, game, unit).unwrap();
+        let prior = (
+            range(&game, naval),
+            range(&game, land),
+            range(&game, embarked),
+        );
+        PersonActivation::prepare(&rules, &game, actor, 0, &Target::Plot(station))
+            .unwrap()
+            .apply(&rules, &mut game);
+        let mut full = game.clone();
+        super::super::refresh_visibility(&rules, &mut full);
+        publish(&mut game);
+        assert!(game.players.get(actor).unwrap().visible.contains(&probe));
+        assert_eq!(
+            game.players.get(actor).unwrap().visible,
+            full.players.get(actor).unwrap().visible
+        );
+        assert_eq!(
+            game.players.get(rival).unwrap().visible,
+            full.players.get(rival).unwrap().visible
+        );
+        assert_eq!(game.systems.entity_knowledge, full.systems.entity_knowledge);
+        assert_eq!(
+            (
+                range(&game, naval),
+                range(&game, land),
+                range(&game, embarked)
+            ),
+            (prior.0 + 1, prior.1, prior.2)
+        );
+        assert_eq!(
+            game.bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .player_support_work,
+            (0, 1)
+        );
     }
 
     #[test]

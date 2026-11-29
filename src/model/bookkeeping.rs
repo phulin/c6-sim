@@ -575,6 +575,7 @@ pub struct GameBookkeeping {
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
     pub(crate) sight_coverage: crate::visibility::SightCoverage,
     pub(crate) sight_relationship_changes: Option<crate::visibility::RelationshipChanges>,
+    pub(crate) sight_support_changes: crate::visibility::SightSupportChanges,
     pub(crate) sight_sites: Option<Box<crate::visibility::intelligence::Sites>>,
 }
 
@@ -590,6 +591,7 @@ impl Clone for GameBookkeeping {
             short_sight: None,
             sight_coverage: Default::default(),
             sight_relationship_changes: None,
+            sight_support_changes: Default::default(),
             sight_sites: None,
         }
     }

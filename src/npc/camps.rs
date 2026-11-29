@@ -1137,6 +1137,7 @@ fn advance_stock_recruitment(rules: &Ruleset, game: &mut Game, home: PlotId) {
 
 /// Advance outpost gameplay independently of NPC action selection.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    crate::visibility::invalidate_sight_sources(game);
     let events = begin_scout_activation(rules, game);
     if scout_reports::scout_birth_sight_pending(game) {
         crate::visibility::publish_incremental(rules, game, None, None, &[], None);

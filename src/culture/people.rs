@@ -408,7 +408,7 @@ pub fn district_bonus(game: &Game, district: DistrictId, key: DistrictBonusKind)
         .unwrap_or(0)
 }
 fn add_empire(game: &mut Game, actor: PlayerId, key: EmpireBonusKind, n: i32) {
-    *game
+    let bonus = game
         .systems
         .culture
         .people_effects
@@ -416,7 +416,12 @@ fn add_empire(game: &mut Game, actor: PlayerId, key: EmpireBonusKind, n: i32) {
         .entry(actor)
         .or_default()
         .entry(key)
-        .or_default() += n;
+        .or_default();
+    let previous = *bonus;
+    *bonus += n;
+    if key == EmpireBonusKind::NavalSight && previous.max(0) != (*bonus).max(0) {
+        crate::visibility::naval_sight_changed(game, actor);
+    }
 }
 fn era_cost(era: Era) -> i32 {
     match era {

@@ -317,9 +317,30 @@ mod publication_tests {
             );
             let command = legal.into_iter().find(pick).unwrap();
             let actor = view.player();
+            let move_support_work = matches!(command, Command::MoveUnit { .. }).then(|| {
+                managed
+                    .game
+                    .bookkeeping
+                    .sight_sites
+                    .as_ref()
+                    .unwrap()
+                    .player_support_work
+            });
             let report = managed.execute(actor, command.clone()).unwrap();
             let expected = oracle.execute(actor, command).unwrap();
             assert_eq!(report.events, expected.events);
+            if let Some(before) = move_support_work {
+                assert_eq!(
+                    managed
+                        .game
+                        .bookkeeping
+                        .sight_sites
+                        .as_ref()
+                        .unwrap()
+                        .player_support_work,
+                    before
+                );
+            }
         }
         let (scoped, full) = managed.publication_counts();
         assert!(scoped > 0 && full > 0);
@@ -1142,9 +1163,9 @@ pub(crate) fn grant_research_with_planning(
         return Err("research belongs to the other tree".into());
     }
     kind.definitions(rules).get(key).ok_or("unknown research")?;
-    let p = game.players.get_mut(actor).ok_or("unknown player")?;
     let repeatable = key == kind.repeatable_key();
-    let changed = kind.insert_completion(p, key);
+    let changed = kind.insert_game_completion(game, actor, key).ok_or("unknown player")?;
+    let p = game.players.get_mut(actor).unwrap();
     let track = kind.track_mut(p);
     if !changed {
         if !repeatable {

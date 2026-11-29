@@ -105,6 +105,19 @@ impl ResearchKind {
         }
     }
 
+    pub(crate) fn insert_game_completion(
+        self,
+        game: &mut Game,
+        actor: PlayerId,
+        key: &ResearchKey,
+    ) -> Option<bool> {
+        let changed = self.insert_completion(game.players.get_mut(actor)?, key);
+        if changed && *key == ResearchKey::Technology(TechnologyId::Steel) {
+            crate::visibility::urban_defenses_changed(game, actor);
+        }
+        Some(changed)
+    }
+
     pub fn boosted(self, player: &Player, key: &ResearchKey) -> bool {
         match (self, key) {
             (Self::Technology, ResearchKey::Technology(id)) => player.boosted_techs.contains(id),

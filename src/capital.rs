@@ -83,14 +83,14 @@ pub(crate) fn occupied_foreign_major_claims(game: &Game, occupier: PlayerId) -> 
 
 pub(crate) fn city_founded(game: &mut Game, actor: PlayerId, city: CityId) {
     let plot = game.cities.get(city).unwrap().plot;
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .capital_identity
-        .get_or_insert(CapitalIdentity {
+    let player = game.players.get_mut(actor).unwrap();
+    if player.capital_identity.is_none() {
+        player.capital_identity = Some(CapitalIdentity {
             first_founded_plot: plot,
             domination_city: city,
         });
+        crate::visibility::capital_sight_changed(game, [city]);
+    }
     city_gained(game, actor, city);
 }
 
@@ -132,8 +132,9 @@ pub(crate) fn move_capital(game: &mut Game, actor: PlayerId, city: CityId) {
         .capital_identity
         .as_mut()
         .expect("validated capital identity");
-    {
-        identity.domination_city = city;
+    let previous = std::mem::replace(&mut identity.domination_city, city);
+    if previous != city {
+        crate::visibility::capital_sight_changed(game, [previous, city]);
     }
     set_seat(game, actor, Some(city));
 }
@@ -141,10 +142,17 @@ pub(crate) fn move_capital(game: &mut Game, actor: PlayerId, city: CityId) {
 fn set_seat(game: &mut Game, actor: PlayerId, next: Option<CityId>) {
     let p = game.players.get_mut(actor).unwrap();
     let previous = std::mem::replace(&mut p.capital, next);
-    if previous == next || !receives_palace(p.kind) {
+    if previous == next {
         return;
     }
-    p.palace_pillaged = false;
+    let has_palace = receives_palace(p.kind);
+    if has_palace {
+        p.palace_pillaged = false;
+    }
+    crate::visibility::capital_sight_changed(game, previous.into_iter().chain(next));
+    if !has_palace {
+        return;
+    }
     let Some(previous) = previous else { return };
     let culture = &mut game.systems.culture;
     for (i, work) in culture.works.iter_mut().enumerate() {

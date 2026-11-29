@@ -222,8 +222,8 @@ fn grant_research(
     kind: ResearchKind,
     key: &ResearchKey,
 ) {
+    let changed = kind.insert_game_completion(game, owner, key).unwrap();
     let barbarian = game.players.get_mut(owner).unwrap();
-    let changed = kind.insert_completion(barbarian, key);
     // The first repeatable membership leaves existing work playable.
     if key != kind.repeatable_key() {
         kind.track_mut(barbarian).clear_completed(key);

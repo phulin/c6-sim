@@ -441,6 +441,7 @@ pub(crate) fn refresh_visibility_with_passage(
     moved_units: &[UnitId],
 ) {
     game.bookkeeping.sight_sites = None;
+    game.bookkeeping.sight_support_changes = Default::default();
     let mut sites = intelligence::Sites::new(game);
     refresh(
         rules,
@@ -558,6 +559,7 @@ pub(crate) fn refresh_visibility_for_changes(
 struct WorldChanges {
     units: Vec<UnitId>,
     cities: Vec<CityId>,
+    sight_support: SightSupportChanges,
     districts: Vec<DistrictId>,
     plots: Vec<PlotId>,
     wonder_plots: BTreeSet<PlotId>,
@@ -598,6 +600,12 @@ impl WorldChanges {
     fn merge(&mut self, mut other: Self) {
         self.units.append(&mut other.units);
         self.cities.append(&mut other.cities);
+        self.sight_support
+            .cities
+            .append(&mut other.sight_support.cities);
+        self.sight_support
+            .naval_sight_owners
+            .append(&mut other.sight_support.naval_sight_owners);
         self.districts.append(&mut other.districts);
         self.plots.append(&mut other.plots);
         self.wonder_plots.append(&mut other.wonder_plots);
@@ -612,13 +620,46 @@ impl WorldChanges {
         let cities = game.cities.take_changes();
         let districts = game.districts.take_changes();
         let plots = game.board.take_plot_changes();
+        let sight_support = std::mem::take(&mut game.bookkeeping.sight_support_changes);
         Some(Self {
             units: units?,
             cities: cities?,
+            sight_support,
             districts: districts?,
             plots: plots?,
             ..Self::default()
         })
+    }
+}
+
+/// Cross-store dependencies of public city facts and unit sight sources.
+#[derive(Debug, Default)]
+pub(crate) struct SightSupportChanges {
+    cities: BTreeSet<CityId>,
+    naval_sight_owners: BTreeSet<PlayerId>,
+}
+
+pub(crate) fn capital_sight_changed(game: &mut Game, cities: impl IntoIterator<Item = CityId>) {
+    game.bookkeeping.sight_support_changes.cities.extend(cities);
+}
+
+pub(crate) fn urban_defenses_changed(game: &mut Game, actor: PlayerId) {
+    game.bookkeeping
+        .sight_support_changes
+        .cities
+        .extend(&game.players.get(actor).unwrap().cities);
+}
+
+pub(crate) fn naval_sight_changed(game: &mut Game, actor: PlayerId) {
+    game.bookkeeping
+        .sight_support_changes
+        .naval_sight_owners
+        .insert(actor);
+}
+
+pub(crate) fn invalidate_sight_sources(game: &mut Game) {
+    if let Some(sites) = &mut game.bookkeeping.sight_sites {
+        sites.bases = None;
     }
 }
 
@@ -753,7 +794,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
         if managed_relationships {
             changes.relationships = relationships;
         }
-        sites.record_support_changes(rules, game, &mut changes);
+        sites.record_wonder_and_aircraft_changes(game, &mut changes);
         sites.apply_changes(rules, game, &mut changes);
         let dirty = std::mem::take(&mut changes.plots);
         let refresh_all_cliffs = sites.scoped_cliff_changes(&game.board, &mut changes.cliff_edges);
@@ -780,7 +821,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
             city_sites_changed: true,
             ..Default::default()
         };
-        sites.record_support_changes(rules, game, &mut changes);
+        sites.record_wonder_and_aircraft_changes(game, &mut changes);
         sites.apply_changes(rules, game, &mut changes);
         refresh(
             rules,
