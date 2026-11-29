@@ -953,26 +953,22 @@ pub fn citystate_power(game: &Game, city: CityId) -> u32 {
     };
     buildings as u32 * 2
 }
-/// Flat faith produced by a player's diplomatic mission to a city-state.
+/// Whether established Amani supplies resources from the City-State.
 pub fn amani_resource_access(
     game: &Game,
     actor: PlayerId,
     city_state: PlayerId,
     luxury: bool,
 ) -> bool {
-    game.players.get(actor).is_some_and(|p| {
-        p.governors.iter().any(|g| {
-            g.kind == GovernorKind::Amani
-                && g.is_established(game.turn)
-                && g.promotions.contains_id(if luxury {
-                    Promotion::Affluence
-                } else {
-                    Promotion::ForeignInvestor
-                })
-                && g.city
-                    .and_then(|id| game.cities.get(id))
-                    .is_some_and(|c| c.owner == city_state)
-        })
+    let promotion = if luxury {
+        Promotion::Affluence
+    } else {
+        Promotion::ForeignInvestor
+    };
+    game.players.get(actor).is_some_and(|player| {
+        established_amani_assignments(game, player, city_state, game.turn, Some(promotion))
+            .next()
+            .is_some()
     })
 }
 /// Recurring resource access from city-state relationships for one owner.
@@ -2180,48 +2176,72 @@ fn luxury_access_count(
 pub(crate) fn city_state_luxury_access(
     game: &Game,
     city_state: PlayerId,
-) -> BTreeMap<PlayerId, u8> {
+) -> (BTreeMap<PlayerId, u8>, Option<PlayerId>) {
+    let mut imports = BTreeMap::new();
     if !is_living_city_state(game, city_state) {
-        return BTreeMap::new();
+        return (imports, None);
     }
-    let suzerain = suzerain(game, city_state);
-    game.players
-        .iter()
-        .filter_map(|(owner, player)| {
-            let count = luxury_access_count(game, owner, city_state, suzerain);
-            (player.alive && player.kind == PlayerKind::Major && count > 0)
-                .then_some((owner, count))
-        })
-        .collect()
+    let suzerain = suzerain_by(game, |owner, player| {
+        let mut assignments =
+            established_amani_assignments(game, player, city_state, game.turn, None);
+        let first = assignments.next();
+        let has_affluence =
+            |governor: &Governor| governor.promotions.contains_id(Promotion::Affluence);
+        if let Some(first) = first
+            && (has_affluence(first) || assignments.any(has_affluence))
+            && !is_at_war(game, owner, city_state)
+        {
+            imports.insert(owner, 1);
+        }
+        effective_envoys_with_amani(game, player, city_state, 0, first.is_some())
+    });
+    if let Some(owner) = suzerain.filter(|&owner| !is_at_war(game, owner, city_state)) {
+        *imports.entry(owner).or_default() += 1;
+    }
+    (imports, suzerain)
 }
 
 pub(crate) fn special_luxury_access_owners(
     game: &Game,
     city_state: PlayerId,
+    suzerain: Option<PlayerId>,
 ) -> BTreeSet<PlayerId> {
-    let Some(state) = game.systems.diplomacy.city_states.get(&city_state) else {
-        return BTreeSet::new();
+    let mut owners = BTreeSet::new();
+    let Some(suzerain) = suzerain else {
+        return owners;
     };
-    if !is_living_city_state(game, city_state)
-        || !crate::congress::citystate_unique_allowed(game, state.category)
-        || !matches!(
-            state.identity,
-            CityStateIdentity::Zanzibar | CityStateIdentity::BuenosAires
-        )
+    let Some(state) = game.systems.diplomacy.city_states.get(&city_state) else {
+        return owners;
+    };
+    if !matches!(
+        state.identity,
+        CityStateIdentity::Zanzibar | CityStateIdentity::BuenosAires
+    ) || !crate::congress::citystate_unique_allowed(game, state.category)
     {
-        return BTreeSet::new();
+        return owners;
     }
-    let suzerain = suzerain(game, city_state);
-    game.players
-        .iter()
-        .filter_map(|(owner, player)| {
-            (player.alive
-                && player.kind == PlayerKind::Major
-                && !is_at_war(game, owner, city_state)
-                && (suzerain == Some(owner) || alliance_shared_suzerain(game, owner, city_state)))
-            .then_some(owner)
-        })
-        .collect()
+    if !is_at_war(game, suzerain, city_state) {
+        owners.insert(suzerain);
+    }
+    owners.extend(
+        game.systems
+            .diplomacy
+            .alliances
+            .values()
+            .filter_map(|alliance| {
+                let partner = alliance.partner(suzerain)?;
+                (alliance.kind == AllianceKind::Economic
+                    && alliance.level_at(game) >= 3
+                    && alliance.active(game)
+                    && game
+                        .players
+                        .get(partner)
+                        .is_some_and(|player| player.kind == PlayerKind::Major)
+                    && !is_at_war(game, partner, city_state))
+                .then_some(partner)
+            }),
+    );
+    owners
 }
 
 /// Remove only the copied objective that caused this resolution, before callbacks.

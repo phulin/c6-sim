@@ -43,9 +43,10 @@ struct CityStateAccess {
 
 impl CityStateAccess {
     fn new(game: &Game, city_state: PlayerId) -> Self {
+        let (imports, suzerain) = crate::diplomacy::city_state_luxury_access(game, city_state);
         Self {
-            imports: crate::diplomacy::city_state_luxury_access(game, city_state),
-            special: crate::diplomacy::special_luxury_access_owners(game, city_state),
+            imports,
+            special: crate::diplomacy::special_luxury_access_owners(game, city_state, suzerain),
         }
     }
 
@@ -262,12 +263,12 @@ pub(crate) fn reconcile_luxuries_after_city_loss(
             }
         }
     }
-    for city_state in states {
-        owners.extend(crate::diplomacy::city_state_luxury_access(game, city_state).into_keys());
-    }
     let empty_access = CityStateAccess::default();
     for city_state in city_states {
         let current = CityStateAccess::new(game, city_state);
+        if states.remove(&city_state) {
+            owners.extend(current.imports.keys().copied());
+        }
         let state = game.systems.luxury_amenities.as_ref().unwrap();
         let previous = match state.city_state_access.get(&city_state) {
             Some(previous) if !current.is_empty() && current == *previous => continue,
@@ -316,6 +317,10 @@ pub(crate) fn reconcile_luxuries_after_city_loss(
         } else {
             access.insert(city_state, current);
         }
+    }
+    for city_state in states {
+        let (imports, _) = crate::diplomacy::city_state_luxury_access(game, city_state);
+        owners.extend(imports.into_keys());
     }
     owners.into_iter().fold(false, |changed, owner| {
         let loss = city_loss.as_ref().filter(|loss| loss.owner == owner);
@@ -604,5 +609,143 @@ mod tests {
                 .city_state_access
                 .contains_key(&city_state)
         );
+    }
+
+    #[test]
+    fn city_state_special_luxuries_follow_the_suzerain_and_qualifying_allies() {
+        use crate::diplomacy::{
+            Alliance, AllianceKind, CityState, CityStateCategory, CityStateIdentity,
+        };
+        use crate::model::{Diplomacy, Governor, Player};
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                major_players: 3,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let [suzerain, ally, envoy] = game
+            .players
+            .iter()
+            .filter_map(|(id, player)| (player.kind == PlayerKind::Major).then_some(id))
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let city_state = game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            alive: true,
+            ..Default::default()
+        });
+        game.systems.diplomacy.city_states.insert(
+            city_state,
+            CityState {
+                identity: CityStateIdentity::Zanzibar,
+                category: CityStateCategory::Trade,
+                quests: BTreeMap::new(),
+            },
+        );
+        let host = game.cities.insert(City {
+            owner: city_state,
+            founder: city_state,
+            ..Default::default()
+        });
+        let host_player = game.players.get_mut(city_state).unwrap();
+        host_player.cities.push(host);
+        host_player.resources.insert(ResourceKind::Diamonds, 1);
+        game.players
+            .get_mut(suzerain)
+            .unwrap()
+            .envoys
+            .insert(city_state, 3);
+        for owner in [suzerain, envoy] {
+            game.players
+                .get_mut(owner)
+                .unwrap()
+                .governors
+                .push(Governor {
+                    city: Some(host),
+                    promotions: [Promotion::Affluence].into(),
+                    ..Governor::new(GovernorKind::Amani)
+                });
+        }
+        let alliance_key = Diplomacy::key(suzerain, ally);
+        game.systems.diplomacy.alliances.insert(
+            alliance_key,
+            Alliance {
+                a: ally,
+                b: suzerain,
+                kind: AllianceKind::Economic,
+                experience: 24000,
+                until: game.turn + 10,
+                boost_elapsed: 0,
+            },
+        );
+        let imports = BTreeMap::from([(suzerain, 2), (envoy, 1)]);
+        let assert_access = |game: &Game, imports, special| {
+            assert_eq!(
+                CityStateAccess::new(game, city_state),
+                CityStateAccess { imports, special }
+            );
+        };
+        assert_access(&game, imports.clone(), [suzerain, ally].into());
+        for (owner, count) in [(suzerain, 2), (ally, 0), (envoy, 1)] {
+            let held = crate::diplomacy::city_state_luxury_imports(&rules, &game, owner);
+            assert_eq!(
+                held.get(&ResourceKind::Diamonds)
+                    .copied()
+                    .unwrap_or_default(),
+                count
+            );
+        }
+        assert_eq!(
+            crate::diplomacy::amenity_resource_keys(&rules, &game, ally),
+            [ResourceKind::Cinnamon, ResourceKind::Cloves].into(),
+        );
+        assert_eq!(
+            serde_json::to_value(CityStateAccess::new(&game, city_state)).unwrap(),
+            serde_json::json!({
+                "imports": { suzerain.0.to_string(): 2, envoy.0.to_string(): 1 },
+                "special": [suzerain, ally]
+            })
+        );
+
+        game.diplomacy.relation_mut(ally, city_state).at_war = true;
+        assert_access(&game, imports.clone(), [suzerain].into());
+        game.diplomacy.relation_mut(ally, city_state).at_war = false;
+        game.diplomacy.relation_mut(suzerain, city_state).at_war = true;
+        assert_access(&game, [(envoy, 1)].into(), [ally].into());
+        game.diplomacy.relation_mut(suzerain, city_state).at_war = false;
+
+        game.systems.congress.active.push(Enactment {
+            resolution: Resolution::Sovereignty,
+            side: Side::B,
+            target: Target::CityState(CityStateCategory::Trade.into()),
+            expires: game.turn + 1,
+        });
+        assert_access(&game, imports.clone(), BTreeSet::new());
+        game.turn += 1;
+        game.systems
+            .diplomacy
+            .alliances
+            .get_mut(&alliance_key)
+            .unwrap()
+            .experience = 23999;
+        assert_access(&game, imports.clone(), [suzerain].into());
+        game.systems
+            .diplomacy
+            .alliances
+            .get_mut(&alliance_key)
+            .unwrap()
+            .experience = 24000;
+        game.players.get_mut(ally).unwrap().alive = false;
+        assert_access(&game, imports, [suzerain].into());
+
+        game.players.get_mut(city_state).unwrap().alive = false;
+        assert!(CityStateAccess::new(&game, city_state).is_empty());
     }
 }

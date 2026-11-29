@@ -1320,22 +1320,45 @@ fn effective_envoys_at(
     placed: u32,
     turn: u32,
 ) -> u32 {
-    let bonus = p.governors.iter().any(|g| {
-        g.kind == GovernorKind::Amani
-            && g.is_established(turn)
-            && g.city
+    let established = established_amani_assignments(game, p, city_state, turn, None)
+        .next()
+        .is_some();
+    effective_envoys_with_amani(game, p, city_state, placed, established)
+}
+
+fn established_amani_assignments<'a>(
+    game: &'a Game,
+    player: &'a Player,
+    city_state: PlayerId,
+    turn: u32,
+    promotion: Option<Promotion>,
+) -> impl Iterator<Item = &'a Governor> {
+    player.governors.iter().filter(move |governor| {
+        governor.kind == GovernorKind::Amani
+            && governor.is_established(turn)
+            && promotion.is_none_or(|promotion| governor.promotions.contains_id(promotion))
+            && governor
+                .city
                 .and_then(|id| game.cities.get(id))
-                .is_some_and(|c| c.owner == city_state)
-    }) as u32
-        * 2;
+                .is_some_and(|city| city.owner == city_state)
+    })
+}
+
+fn effective_envoys_with_amani(
+    game: &Game,
+    p: &Player,
+    city_state: PlayerId,
+    placed: u32,
+    amani_established: bool,
+) -> u32 {
     let total = p
         .envoys
         .get(&city_state)
         .copied()
         .unwrap_or(0)
         .saturating_add(placed)
-        .saturating_add(bonus);
-    if bonus > 0
+        .saturating_add(u32::from(amani_established) * 2);
+    if amani_established
         && p.governors.iter().any(|g| {
             g.kind == GovernorKind::Amani
                 && g.promotions.contains_id(Promotion::Puppeteer)
@@ -1354,6 +1377,15 @@ pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
 }
 
 fn suzerain_at(game: &Game, city_state: PlayerId, turn: u32) -> Option<PlayerId> {
+    suzerain_by(game, |_, player| {
+        effective_envoys_at(game, player, city_state, 0, turn)
+    })
+}
+
+fn suzerain_by(
+    game: &Game,
+    mut effective_envoys: impl FnMut(PlayerId, &Player) -> u32,
+) -> Option<PlayerId> {
     // A major needs at least three effective envoys to become Suzerain.
     let mut highest = 2;
     let mut leader = None;
@@ -1362,7 +1394,7 @@ fn suzerain_at(game: &Game, city_state: PlayerId, turn: u32) -> Option<PlayerId>
         .iter()
         .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
     {
-        let envoys = effective_envoys_at(game, p, city_state, 0, turn);
+        let envoys = effective_envoys(id, p);
         if envoys > highest {
             highest = envoys;
             leader = Some(id);
