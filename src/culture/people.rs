@@ -2876,44 +2876,64 @@ pub fn regional_bonuses(game: &Game, city: CityId) -> (i32, i32) {
     };
     let mut production = 0;
     let mut amenities = 0;
-    for (id, d) in game.districts.iter() {
-        if !crate::production::district_operational(d)
-            || game.cities.get(d.city).is_none_or(|s| s.owner != c.owner)
+    // Only districts with a Great Person grant can increase either maximum.
+    for (&id, grants) in &game.systems.culture.people_effects.districts {
+        let production_grant = grants
+            .get(&DistrictBonusKind::RegionalProduction)
+            .copied()
+            .unwrap_or(0);
+        let amenity_grant = grants
+            .get(&DistrictBonusKind::RegionalAmenities)
+            .copied()
+            .unwrap_or(0);
+        if production_grant <= production && amenity_grant <= amenities {
+            continue;
+        }
+        let Some(district) = game.districts.get(id) else {
+            continue;
+        };
+        if !crate::production::district_operational(district)
+            || game
+                .cities
+                .get(district.city)
+                .is_none_or(|source| source.owner != c.owner)
         {
             continue;
         }
-        let range = 6 + district_bonus(game, id, DistrictBonusKind::RegionalRange);
+        let range = 6 + grants
+            .get(&DistrictBonusKind::RegionalRange)
+            .copied()
+            .unwrap_or(0);
         if game
             .board
-            .distance(c.plot, d.plot)
+            .distance(c.plot, district.plot)
             .is_none_or(|n| n > range as u32)
         {
             continue;
         }
-        if d.building_operational(BuildingKind::Factory)
-            || d.building_operational(BuildingKind::NuclearPowerPlant)
-            || d.building_operational(BuildingKind::OilPowerPlant)
-            || d.building_operational(BuildingKind::CoalPowerPlant)
+        if production_grant > production
+            && (district.building_operational(BuildingKind::Factory)
+                || district.building_operational(BuildingKind::NuclearPowerPlant)
+                || district.building_operational(BuildingKind::OilPowerPlant)
+                || district.building_operational(BuildingKind::CoalPowerPlant))
         {
-            production = production.max(district_bonus(
-                game,
-                id,
-                DistrictBonusKind::RegionalProduction,
-            ));
+            production = production_grant;
         }
-        if d.building_operational(BuildingKind::Zoo)
-            || d.building_operational(BuildingKind::Stadium)
-            || d.building_operational(BuildingKind::Aquarium)
+        if amenity_grant > amenities
+            && (district.building_operational(BuildingKind::Zoo)
+                || district.building_operational(BuildingKind::Stadium)
+                || district.building_operational(BuildingKind::Aquarium))
         {
-            amenities = amenities.max(district_bonus(
-                game,
-                id,
-                DistrictBonusKind::RegionalAmenities,
-            ));
+            amenities = amenity_grant;
         }
     }
     (production, amenities)
 }
+
+#[cfg(test)]
+#[path = "people/regional_bonus_tests.rs"]
+mod regional_bonus_tests;
+
 fn activation_plot(rules: &Ruleset, game: &Game, d: &PersonDef, target: &Target) -> Option<PlotId> {
     match target {
         Target::Slot(slot) => work_slot_plot(game, slot),
