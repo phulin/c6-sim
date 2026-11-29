@@ -568,7 +568,7 @@ pub(crate) fn terrain_feature_yields(p: &Plot) -> Yields {
 struct PlotYieldOwner<'a> {
     player: &'a Player,
     abilities: [&'a [civilization::Ability]; 2],
-    traits: Vec<civilization::traits::Trait>,
+    traits: civilization::traits::RuleTraits,
 }
 
 #[derive(Default)]
@@ -4442,8 +4442,7 @@ fn worked_plot_yields_with_sources<'a>(
     let owner = LazyCell::new(|| {
         let player = game.players.get(city.owner)?;
         let abilities = civilization::ability_sources(rules, player);
-        let traits =
-            civilization::traits::rule_traits_from_abilities(abilities.into_iter().flatten());
+        let traits = civilization::traits::RuleTraits::from_sources(abilities);
         Some(PlotYieldOwner {
             player,
             abilities,

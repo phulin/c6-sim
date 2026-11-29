@@ -8,8 +8,18 @@ use crate::rules::{CivilizationKind, LeaderKind};
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Trait {
+macro_rules! rule_traits {
+    ($($variant:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum Trait {
+            $($variant),+
+        }
+
+        const TRAIT_COUNT: usize = [$(stringify!($variant)),+].len();
+    };
+}
+
+rule_traits! {
     MeijiRestoration,
     GroteRivieren,
     LandDownUnder,
@@ -153,21 +163,37 @@ fn has_in_sources(sources: &[&[Ability]; 2], t: Trait) -> bool {
         .any(|ability| matches!(ability, Ability::Rule(rule) if *rule == t))
 }
 
-/// The player's rule traits, for passes that check several without repeated lookups.
-pub(crate) fn rule_traits(r: &Ruleset, p: &Player) -> Vec<Trait> {
-    rule_traits_from_abilities(abilities(r, p))
+/// Rule membership from the live ability definitions for one yield read.
+pub(crate) struct RuleTraits(u128);
+
+impl RuleTraits {
+    pub(crate) fn new(rules: &Ruleset, player: &Player) -> Self {
+        Self::from_sources(super::ability_sources(rules, player))
+    }
+
+    pub(crate) fn from_sources(sources: [&[Ability]; 2]) -> Self {
+        let mut bits = 0;
+        for source in sources {
+            for ability in source {
+                if let Ability::Rule(rule) = ability {
+                    bits |= Self::bit(*rule);
+                }
+            }
+        }
+        Self(bits)
+    }
+
+    fn bit(rule: Trait) -> u128 {
+        const { assert!(TRAIT_COUNT <= u128::BITS as usize) };
+        1 << rule as u32
+    }
+
+    #[inline]
+    pub(crate) fn contains(&self, rule: Trait) -> bool {
+        self.0 & Self::bit(rule) != 0
+    }
 }
 
-pub(crate) fn rule_traits_from_abilities<'a>(
-    abilities: impl Iterator<Item = &'a Ability>,
-) -> Vec<Trait> {
-    abilities
-        .filter_map(|a| match a {
-            Ability::Rule(rule) => Some(*rule),
-            _ => None,
-        })
-        .collect()
-}
 fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i32) -> Yields {
     Yields {
         food: food.saturating_mul(100),
@@ -550,7 +576,7 @@ pub(crate) fn contextual_plot_yields_with_wonder(
     let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
         return Yields::ZERO;
     };
-    let traits = rule_traits(r, owner);
+    let traits = RuleTraits::new(r, owner);
     let feature_building_yields =
         crate::ordinary_content::canonical_feature_plot_yields(r, g, id, p, wonder());
     contextual_plot_yields_for(r, g, id, p, owner, &traits, feature_building_yields)
@@ -562,10 +588,10 @@ pub(crate) fn contextual_plot_yields_for(
     id: PlotId,
     p: &Plot,
     owner: &Player,
-    traits: &[Trait],
+    traits: &RuleTraits,
     feature_building_yields: Yields,
 ) -> Yields {
-    let has = |t: Trait| traits.contains(&t);
+    let has = |t: Trait| traits.contains(t);
     let mut out = (infrastructure_improvement_yields(g, id, p) + feature_building_yields)
         + super::complete::plot_yields_for(r, g, id, p, owner, traits);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
@@ -686,7 +712,7 @@ pub(crate) struct CityYieldTraits<'a> {
     pub(super) id: CityId,
     pub(super) city: &'a City,
     pub(super) owner: &'a Player,
-    abilities: [&'a [Ability]; 2],
+    membership: RuleTraits,
 }
 
 impl<'a> CityYieldTraits<'a> {
@@ -703,7 +729,7 @@ impl<'a> CityYieldTraits<'a> {
             id,
             city,
             owner,
-            abilities: super::ability_sources(rules, owner),
+            membership: RuleTraits::new(rules, owner),
         })
     }
 
@@ -712,7 +738,7 @@ impl<'a> CityYieldTraits<'a> {
     }
 
     pub(super) fn has(&self, trait_kind: Trait) -> bool {
-        has_in_sources(&self.abilities, trait_kind)
+        self.membership.contains(trait_kind)
     }
 }
 

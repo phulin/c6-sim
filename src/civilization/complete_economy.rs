@@ -1,6 +1,6 @@
 //! Contextual civilization economy rules.
 use super::*;
-use crate::civilization::traits::{CityYieldTraits, trait_check};
+use crate::civilization::traits::{CityYieldTraits, RuleTraits, trait_check};
 use crate::model::BuildingKind;
 #[cfg(test)]
 use crate::model::CivilizationKind;
@@ -23,7 +23,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(p) = g.players.get(owner) else {
         return Yields::ZERO;
     };
-    let traits = crate::civilization::traits::rule_traits(r, p);
+    let traits = RuleTraits::new(r, p);
     plot_yields_for(r, g, id, t, p, &traits)
 }
 
@@ -33,9 +33,9 @@ pub(crate) fn plot_yields_for(
     id: PlotId,
     t: &Plot,
     p: &Player,
-    traits: &[Trait],
+    traits: &RuleTraits,
 ) -> Yields {
-    let has = |t: Trait| traits.contains(&t);
+    let has = |t: Trait| traits.contains(t);
     let mut out = Yields::ZERO;
     let adjacent = LazyCell::new(|| {
         let mut ids = [PlotId(0); 6];
@@ -1329,6 +1329,7 @@ mod tests {
         let player = game.players.get_mut(owner).unwrap();
         player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
         player.leader = Some(LeaderKind::Trajan);
+        let stock = rules.clone();
         rules
             .civilizations
             .get_mut(CivilizationKind::Rome)
@@ -1340,7 +1341,10 @@ mod tests {
             .get_mut(LeaderKind::Trajan)
             .unwrap()
             .abilities
-            .push(Ability::Rule(Trait::Magnificences));
+            .extend([
+                Ability::Rule(Trait::Magnificences),
+                Ability::Rule(Trait::ArrivalHapi),
+            ]);
 
         game.board = Board::new(2, 3, true, Plot::default());
         let tile = PlotId(0);
@@ -1360,6 +1364,14 @@ mod tests {
             pillaged: false,
         });
 
+        let city = City {
+            owner,
+            territory: [tile].into(),
+            ..City::default()
+        };
+        let city_id = game.cities.insert(city);
+        let city = game.cities.get(city_id).unwrap();
+
         for (pillaged, expected) in [(false, y(1, 0, 0, 0, 3, 0)), (true, y(1, 0, 0, 0, 1, 0))] {
             game.board
                 .get_mut(other)
@@ -1370,6 +1382,62 @@ mod tests {
                 .pillaged = pillaged;
             assert_eq!(plot_yields(&rules, &game, tile), expected);
             assert_eq!(contextual_plot_yields(&rules, &game, tile), expected);
+            let stock_yields =
+                crate::query::worked_plot_yields_for_city(&stock, &game, city_id, city, None)(tile);
+            let authored_yields =
+                crate::query::worked_plot_yields_for_city(&rules, &game, city_id, city, None)(tile);
+            assert_eq!(authored_yields, stock_yields + expected);
         }
+    }
+
+    #[test]
+    fn prepared_city_yields_use_live_civilization_and_leader_rules() {
+        use crate::civilization::traits;
+
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = game.active_player;
+        let player = game.players.get_mut(owner).unwrap();
+        player.civilization = Some(PlayerCivilization::Major(CivilizationKind::Rome));
+        player.leader = Some(LeaderKind::Trajan);
+        game.systems.environment.eras.entry(owner).or_default().age =
+            crate::environment::Age::Golden;
+
+        let city = City {
+            owner,
+            population: 10,
+            ..City::default()
+        };
+        let city_id = game.cities.insert(city.clone());
+        let leader = rules.leaders.get_mut(LeaderKind::Trajan).unwrap();
+        leader.abilities.push(Ability::Rule(Trait::Magnificent));
+        let civ = rules.civilizations.get_mut(CivilizationKind::Rome).unwrap();
+        civ.abilities.push(Ability::Rule(Trait::Yongle));
+
+        for city in [&city, game.cities.get(city_id).unwrap()] {
+            let prepared = CityYieldTraits::new(&rules, &game, city_id, city).unwrap();
+            assert_eq!(
+                traits::city_yields_with_traits(&prepared),
+                y(0, 0, 20, 10, 10, 0)
+            );
+            assert_eq!(
+                traits::city_yield_percent_by_type_with_traits(&prepared),
+                Yields {
+                    science: 15,
+                    culture: 15,
+                    ..Yields::ZERO
+                }
+            );
+        }
+
+        let leader = rules.leaders.get_mut(LeaderKind::Trajan).unwrap();
+        leader
+            .abilities
+            .retain(|a| !matches!(a, Ability::Rule(Trait::Magnificent)));
+        let prepared = CityYieldTraits::new(&rules, &game, city_id, &city).unwrap();
+        assert_eq!(
+            traits::city_yield_percent_by_type_with_traits(&prepared),
+            Yields::ZERO
+        );
     }
 }
