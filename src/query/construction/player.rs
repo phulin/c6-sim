@@ -652,12 +652,15 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         let Production::Unit(order) = item else {
             return false;
         };
+        self.unit_purchase_deployment_blocked(order.kind)
+    }
+
+    fn unit_purchase_deployment_blocked(&self, key: UnitKind) -> bool {
         let (rules, game, actor) = (
             self.view.quotes.rules,
             self.view.quotes.game,
             self.city.owner,
         );
-        let key = order.kind;
         if !uses_stock_surface_recruitment(rules, key) {
             return false;
         }
@@ -700,11 +703,17 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
             let index = usize::from(currency == Currency::Faith);
             let mut requested = [false; 2];
             requested[index] = true;
-            self.visit_purchase_choices(&content, category, requested, |item, mut choices| {
-                if let Some(choice) = choices[index].take() {
-                    candidates.push((item, choice));
-                }
-            });
+            self.visit_purchase_choices(
+                &content,
+                category,
+                requested,
+                false,
+                |item, mut choices| {
+                    if let Some(choice) = choices[index].take() {
+                        candidates.push((item, choice));
+                    }
+                },
+            );
         } else {
             self.visit_category_items(
                 &content,
@@ -726,15 +735,12 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         content: &ContentAccess<'_>,
     ) -> Vec<(Production, Currency)> {
         let mut purchases = Vec::new();
-        self.visit_purchase_choices(content, category, [true, true], |item, choices| {
+        self.visit_purchase_choices(content, category, [true, true], true, |item, choices| {
             let confirmed = choices.map(|choice| {
                 choice.is_some_and(|choice| {
                     !matches!(choice.availability, Availability::Unconfirmed { .. })
                 })
             });
-            if confirmed != [false, false] && self.purchase_deployment_blocked(&item) {
-                return;
-            }
             match confirmed {
                 [true, true] => {
                     purchases.push((item.clone(), Currency::Gold));
@@ -772,6 +778,7 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
         content: &ContentAccess<'_>,
         category: ConstructionCategory,
         requested: [bool; 2],
+        screen_deployment: bool,
         mut visit: impl FnMut(Production, [Option<ConstructionChoice>; 2]),
     ) {
         let rules = content.rules;
@@ -800,6 +807,9 @@ impl<'a, 'r: 'a> CityConstruction<'_, 'a, 'r> {
                         UnitAcquisition::Specialized | UnitAcquisition::GrantedOnly
                     ) || requires_separate_unit_recruitment(kind, definition)
                     {
+                        return;
+                    }
+                    if screen_deployment && self.unit_purchase_deployment_blocked(kind) {
                         return;
                     }
                     let terms: [_; 2] = std::array::from_fn(|index| {
@@ -2388,6 +2398,56 @@ mod tests {
         assert!(view.purchase_deployment_blocked(city, &scout));
         assert!(sim.validate(actor, &purchase(&scout)).is_err());
         assert!(!view.npc_construction_orders().contains(&purchase(&scout)));
+    }
+
+    #[test]
+    fn npc_unit_purchase_checks_deployment_before_quoting_zero_price() {
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let rules = Arc::make_mut(&mut sim.rules);
+        let mut warrior = rules.units[UnitKind::Warrior].clone();
+        warrior.gold_cost = 1;
+        rules.units = Default::default();
+        rules.units.insert(UnitKind::Warrior, warrior);
+        sim.game.systems.environment.speed_percent = 67;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.gold.set_cents(0);
+        player.faith = 1.into();
+        let order = Production::Unit(UnitKind::Warrior.into());
+        let purchase = crate::engine::Command::Purchase {
+            city,
+            item: order.clone(),
+            currency: Currency::Gold,
+        };
+        let view = sim.player_view().unwrap();
+        assert!(view.npc_construction_orders().contains(&purchase));
+
+        sim.game.units.insert(Unit {
+            owner: actor,
+            plot: center,
+            kind: UnitKind::Warrior,
+            hp: 100,
+            ..Unit::default()
+        });
+        let view = sim.player_view().unwrap();
+        let construction = view.construction();
+        let local = construction.city(city).unwrap();
+        let category = ConstructionCategory::Units;
+        assert!(
+            local
+                .purchase_candidates(category, &construction.content_for_category(category))
+                .is_empty()
+        );
+        assert!(local.quotes.city_percent.get().is_none());
+
+        let quotes = local.candidates(category, ConstructionMethod::Purchase(Currency::Gold));
+        assert!(
+            quotes
+                .iter()
+                .any(|(item, choice)| item == &order && choice.purchase_cost == Some(0))
+        );
+        assert!(local.quotes.city_percent.get().is_some());
     }
 
     #[test]
