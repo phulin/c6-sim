@@ -2004,6 +2004,10 @@ impl UnitStore {
         }
     }
 
+    pub(crate) fn take_changes(&mut self) -> Option<Vec<UnitId>> {
+        self.store.take_changes()
+    }
+
     /// Move between plots, leaving placement order intact when already at the destination.
     pub(crate) fn relocate(&mut self, id: UnitId, plot: PlotId) -> Option<&mut Unit> {
         if self.get(id)?.plot == plot {
@@ -2542,6 +2546,9 @@ impl<'de> Deserialize<'de> for Game {
 
 impl Game {
     pub(crate) fn rebuild_bookkeeping(&mut self) {
+        self.bookkeeping.sight_sites = None;
+        self.bookkeeping.short_sight = None;
+        self.bookkeeping.sight_coverage = Default::default();
         bookkeeping::GameBookkeeping::rebuild(self);
         if let Some(geometry) =
             HexGeometry::new(self.board.width, self.board.height, self.board.wrap_x)

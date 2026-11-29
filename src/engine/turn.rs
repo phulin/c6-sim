@@ -581,9 +581,13 @@ fn settle_personal_era(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     {
         let road =
             { crate::RouteTier::for_stock_placement(rules, player.era, Some(player), false) };
-        for tile in &mut game.board.plots {
-            if tile.owner == Some(actor) && tile.road.exists() && (!query::is_water(tile)) {
-                tile.upgrade_route(road);
+        for index in 0..game.board.plots.len() {
+            let tile = &game.board.plots[index];
+            if tile.owner == Some(actor) && tile.road.exists() && !query::is_water(tile) {
+                game.board
+                    .get_mut(PlotId::from_index(index))
+                    .unwrap()
+                    .upgrade_route(road);
             }
         }
     }

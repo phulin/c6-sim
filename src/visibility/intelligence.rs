@@ -173,12 +173,15 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
         mut could_remain_undetected: impl FnMut(&T) -> bool,
     ) {
         if observer.sight_changed {
-            let lost: Vec<_> = self
-                .current_by_plot
-                .keys()
-                .filter(|plot| !observer.visible.contains(plot))
-                .copied()
-                .collect();
+            let lost: Vec<_> = if let Some(lost) = observer.lost {
+                lost.iter().copied().collect()
+            } else {
+                self.current_by_plot
+                    .keys()
+                    .filter(|plot| !observer.visible.contains(plot))
+                    .copied()
+                    .collect()
+            };
             for plot in lost {
                 if let Some(ids) = self.current_by_plot.remove(&plot) {
                     for id in ids {
@@ -265,7 +268,9 @@ impl PlayerEntityKnowledge {
             visible: &player.visible,
             observed: observed_marks.observe(&player.visible),
             sight_changed: false,
+            lost: None,
             reconcile_roster: false,
+            changed_entities: None,
             passage: None,
             detector_partners: &super::detector_partners(game, actor),
             detects_in_passage: false,
@@ -355,14 +360,36 @@ impl EntityKnowledge {
 /// Entity facts are sampled after each observer's sight has been calculated.
 #[derive(Default)]
 pub(crate) struct Sites {
+    pub(super) bases: Option<super::base_sight::Bases>,
+    pub(super) pending: super::WorldChanges,
+    wonder_revision: Option<crate::store::StoreRevision>,
+    wonder_footprints:
+        BTreeMap<crate::geography::WonderId, (crate::geography::NaturalWonder, BTreeSet<PlotId>)>,
+    aircraft: BTreeSet<UnitId>,
+    naval_sight: BTreeMap<PlayerId, i32>,
+    capitals: BTreeMap<PlayerId, (Option<CityId>, Option<CityId>)>,
+    urban_defenses: BTreeSet<PlayerId>,
+    pub(super) detector_partners: BTreeMap<PlayerId, Vec<PlayerId>>,
+    pub(super) hidden_resources: BTreeMap<PlayerId, u64>,
     unit_placements: BTreeMap<UnitId, UnitPlacement>,
+    unit_samples: BTreeMap<UnitId, (PublicUnit, bool)>,
     detector_owners: BTreeMap<PlayerId, BTreeSet<UnitId>>,
     cities: BTreeMap<PlotId, Vec<CityId>>,
+    city_sites: BTreeMap<CityId, (PlayerId, PlotId)>,
+    city_samples: BTreeMap<CityId, PublicCity>,
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
+    district_sites: BTreeMap<DistrictId, PlotId>,
+    district_owners: BTreeMap<DistrictId, PlayerId>,
     ground_sight: Option<crate::geography::GroundSight>,
     published_cliffs: Option<PublishedCliffTopology>,
     pub(super) surveyed_continents: Option<Box<crate::geography::SurveyedContinentSight>>,
     pub(super) tracks_plot_changes: bool,
+}
+
+impl std::fmt::Debug for Sites {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Sites").finish_non_exhaustive()
+    }
 }
 
 struct PublishedCliffTopology {
@@ -375,7 +402,7 @@ struct PublishedCliffTopology {
 struct UnitPlacement {
     plot: PlotId,
     owner: PlayerId,
-    spy: bool,
+    kind: UnitKind,
 }
 
 impl From<&Unit> for UnitPlacement {
@@ -383,7 +410,7 @@ impl From<&Unit> for UnitPlacement {
         Self {
             plot: unit.plot,
             owner: unit.owner,
-            spy: unit.kind == UnitKind::Spy,
+            kind: unit.kind,
         }
     }
 }
@@ -394,6 +421,31 @@ fn index_site_plots<I>(entities: impl Iterator<Item = (I, PlotId)>) -> BTreeMap<
         sites.entry(plot).or_default().push(id);
     }
     sites
+}
+
+fn update_site<I: Copy + Ord>(
+    sites: &mut BTreeMap<PlotId, Vec<I>>,
+    id: I,
+    previous: Option<PlotId>,
+    next: Option<PlotId>,
+) {
+    if let Some(plot) = previous
+        && let std::collections::btree_map::Entry::Occupied(mut entry) = sites.entry(plot)
+    {
+        let ids = entry.get_mut();
+        if let Ok(index) = ids.binary_search(&id) {
+            ids.remove(index);
+        }
+        if ids.is_empty() {
+            entry.remove();
+        }
+    }
+    if let Some(plot) = next {
+        let ids = sites.entry(plot).or_default();
+        if let Err(index) = ids.binary_search(&id) {
+            ids.insert(index, id);
+        }
+    }
 }
 
 fn site_plots_match<I: Copy>(
@@ -433,6 +485,16 @@ impl Sites {
         for (id, unit) in game.units.iter() {
             result.add_unit(id, unit);
         }
+        result.city_sites = game
+            .cities
+            .iter()
+            .map(|(id, city)| (id, (city.owner, city.plot)))
+            .collect();
+        result.district_sites = game
+            .districts
+            .iter()
+            .map(|(id, district)| (id, district.plot))
+            .collect();
         result.cities = index_site_plots(game.cities.iter().map(|(id, city)| (id, city.plot)));
         result.districts = index_site_plots(
             game.districts
@@ -442,7 +504,215 @@ impl Sites {
         result
     }
 
+    pub(super) fn record_support_changes(
+        &mut self,
+        rules: &Ruleset,
+        game: &Game,
+        changes: &mut super::WorldChanges,
+    ) {
+        let wonders = &game.systems.geography.wonders;
+        let revision = wonders.revision();
+        if self.wonder_revision != Some(revision) {
+            self.wonder_revision = Some(revision);
+            let wonders: BTreeMap<_, _> = wonders
+                .iter()
+                .map(|(&id, wonder)| (id, (wonder.kind, wonder.tiles.clone())))
+                .collect();
+            for (id, (_, plots)) in wonders.iter().chain(&self.wonder_footprints) {
+                if wonders.get(id) != self.wonder_footprints.get(id) {
+                    changes.plots.extend(plots);
+                    changes.wonder_plots.extend(plots);
+                }
+            }
+            self.ground_sight =
+                crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), true);
+            self.wonder_footprints = wonders;
+        }
+        // Aircraft can change patrol or carrier assignments through their
+        // operational records without a unit placement.
+        let mut aircraft = BTreeSet::new();
+        for (&id, state) in &game.systems.air.aircraft {
+            aircraft.insert(id);
+            if let crate::air::Base::Carrier(carrier) = state.base {
+                aircraft.insert(carrier);
+            }
+        }
+        changes.units.extend(self.aircraft.iter().chain(&aircraft));
+        self.aircraft = aircraft;
+        for (actor, player) in game.players.iter() {
+            let capitals = (
+                player.capital,
+                player
+                    .capital_identity
+                    .map(|identity| identity.domination_city),
+            );
+            if let Some(before) = self
+                .capitals
+                .insert(actor, capitals)
+                .filter(|before| *before != capitals)
+            {
+                changes.cities.extend(
+                    [before.0, before.1, capitals.0, capitals.1]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+            if crate::fortifications::steel(game, actor) && self.urban_defenses.insert(actor) {
+                changes.cities.extend(&player.cities);
+            }
+            let next = crate::culture::empire_bonus(
+                game,
+                actor,
+                crate::culture::EmpireBonusKind::NavalSight,
+            );
+            if self
+                .naval_sight
+                .insert(actor, next)
+                .is_some_and(|previous| previous != next)
+            {
+                changes
+                    .units
+                    .extend(self.units_of(game, std::iter::once(actor)).filter_map(
+                        |(id, unit)| {
+                            rules
+                                .units
+                                .get(unit.kind)
+                                .is_some_and(|def| def.domain == crate::rules::Domain::Sea)
+                                .then_some(id)
+                        },
+                    ));
+            }
+        }
+    }
+
+    pub(super) fn apply_changes(
+        &mut self,
+        rules: &Ruleset,
+        game: &Game,
+        changes: &mut super::WorldChanges,
+    ) -> BTreeSet<PlotId> {
+        let mut dirty = changes.plots.clone();
+        for &id in &changes.units {
+            let next = game.units.get(id);
+            let sample = next.filter(|unit| unit.kind != UnitKind::Spy).map(|unit| {
+                (
+                    PublicUnit::new(rules, game, id, unit),
+                    foreign_unit_detectable(rules, game, id, unit, || false),
+                )
+            });
+            if self.unit_samples.get(&id) != sample.as_ref() {
+                dirty.extend(self.unit_samples.get(&id).map(|(unit, _)| unit.plot));
+                dirty.extend(sample.as_ref().map(|(unit, _)| unit.plot));
+                if let Some(sample) = sample {
+                    self.unit_samples.insert(id, sample);
+                } else {
+                    self.unit_samples.remove(&id);
+                }
+            }
+            let previous = self.unit_placements.get(&id);
+            if previous.map(|unit| (unit.plot, unit.kind))
+                != next.map(|unit| (unit.plot, unit.kind))
+            {
+                changes.gift_units.insert(id);
+            }
+            if let Some(previous) = self.unit_placements.get(&id)
+                && next.is_some_and(|unit| *previous == UnitPlacement::from(unit))
+            {
+                continue;
+            }
+            if let Some(unit) = next
+                && self
+                    .unit_placements
+                    .get(&id)
+                    .is_none_or(|previous| previous.owner != unit.owner)
+            {
+                changes.new_owners.insert(unit.owner);
+            }
+            if let Some(previous) = self.unit_placements.remove(&id)
+                && previous.kind != UnitKind::Spy
+            {
+                remove_from_bucket(&mut self.detector_owners, previous.owner, id);
+            }
+            if let Some(unit) = next {
+                self.add_unit(id, unit);
+            }
+        }
+        for &id in &changes.districts {
+            if let Some(district) = game.districts.get(id) {
+                changes.cities.insert(district.city);
+            }
+        }
+        for &id in &changes.cities {
+            let city = game.cities.get(id);
+            let next = city.map(|city| (city.owner, city.plot));
+            let previous = self.city_sites.get(&id).copied();
+            let sample = city.map(|city| PublicCity::new(rules, game, id, city));
+            if self.city_samples.get(&id) != sample.as_ref() {
+                dirty.extend(previous.map(|(_, plot)| plot));
+                dirty.extend(next.map(|(_, plot)| plot));
+                if let Some(sample) = sample {
+                    self.city_samples.insert(id, sample);
+                } else {
+                    self.city_samples.remove(&id);
+                }
+            }
+            if let Some((owner, _)) = next
+                && previous.is_none_or(|(prior, _)| prior != owner)
+            {
+                changes.new_owners.insert(owner);
+            }
+            if next != previous {
+                update_site(
+                    &mut self.cities,
+                    id,
+                    previous.map(|(_, plot)| plot),
+                    next.map(|(_, plot)| plot),
+                );
+                if let Some(next) = next {
+                    self.city_sites.insert(id, next);
+                } else {
+                    self.city_sites.remove(&id);
+                }
+                for &district in game
+                    .cities
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|city| &city.districts)
+                {
+                    changes.districts.insert(district);
+                }
+            }
+        }
+        for &id in &changes.districts {
+            let next = game.districts.get(id);
+            let previous = self.district_sites.get(&id).copied();
+            let plot = next.map(|district| district.plot);
+            dirty.extend(previous);
+            dirty.extend(plot);
+            if let Some(owner) = next
+                .and_then(|district| game.cities.get(district.city))
+                .map(|city| city.owner)
+            {
+                if self.district_owners.insert(id, owner) != Some(owner) {
+                    changes.new_owners.insert(owner);
+                }
+            } else {
+                self.district_owners.remove(&id);
+            }
+            if previous != plot {
+                update_site(&mut self.districts, id, previous, plot);
+                if let Some(plot) = plot {
+                    self.district_sites.insert(id, plot);
+                } else {
+                    self.district_sites.remove(&id);
+                }
+            }
+        }
+        dirty
+    }
+
     pub(super) fn reconcile_for_publication(&mut self, game: &Game) {
+        self.bases = None;
         self.ground_sight =
             crate::geography::GroundSight::rebuild(game, self.ground_sight.take(), true);
         // An activation commonly changes visible facts such as unit HP without
@@ -456,7 +726,7 @@ impl Sites {
             {
                 return true;
             }
-            if !previous.spy {
+            if previous.kind != UnitKind::Spy {
                 remove_from_bucket(&mut self.detector_owners, previous.owner, id);
             }
             false
@@ -482,6 +752,16 @@ impl Sites {
                     .map(|(id, district)| (id, district.plot)),
             );
         }
+        self.city_sites = game
+            .cities
+            .iter()
+            .map(|(id, city)| (id, (city.owner, city.plot)))
+            .collect();
+        self.district_sites = game
+            .districts
+            .iter()
+            .map(|(id, district)| (id, district.plot))
+            .collect();
     }
 
     pub(super) fn rebuild_after_contact(&mut self, game: &Game) {
@@ -495,7 +775,7 @@ impl Sites {
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {
         let placement = UnitPlacement::from(unit);
-        if !placement.spy {
+        if placement.kind != UnitKind::Spy {
             self.detector_owners
                 .entry(unit.owner)
                 .or_default()
@@ -527,6 +807,33 @@ impl Sites {
         true
     }
 
+    pub(super) fn scoped_cliff_changes(
+        &mut self,
+        board: &crate::hex::Board,
+        changed: &mut BTreeSet<(PlotId, PlotId)>,
+    ) -> bool {
+        let geometry = (board.width, board.height, board.wrap_x);
+        if let Some(previous) = self.published_cliffs.as_mut()
+            && previous.geometry == geometry
+            && previous.plot_count == board.plots.len()
+        {
+            changed.extend(
+                previous
+                    .edges
+                    .symmetric_difference(&board.cliff_edges)
+                    .copied(),
+            );
+            if !changed.is_empty() {
+                previous.edges.clone_from(&board.cliff_edges);
+            }
+            false
+        } else {
+            self.cliff_topology_changed(board);
+            true
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn update_units(
         &mut self,
         game: &Game,
@@ -541,7 +848,7 @@ impl Sites {
                 return false;
             };
             if placement.owner != unit.owner
-                || placement.spy != (unit.kind == UnitKind::Spy)
+                || (placement.kind == UnitKind::Spy) != (unit.kind == UnitKind::Spy)
                 || !changed_plots.contains(&placement.plot)
                 || !changed_plots.contains(&unit.plot)
             {
@@ -657,7 +964,9 @@ pub(super) struct Observer<'a> {
     /// Known plots reviewed during this publication, including transient sight.
     pub observed: ObservedPlots<'a, 'a>,
     pub sight_changed: bool,
+    pub lost: Option<&'a BTreeSet<PlotId>>,
     pub reconcile_roster: bool,
+    pub changed_entities: Option<&'a super::WorldChanges>,
     pub passage: Option<&'a PassageSight>,
     pub detector_partners: &'a [PlayerId],
     pub detects_in_passage: bool,
@@ -764,6 +1073,36 @@ impl Observer<'_> {
                 }
             }
         }
+        if let Some(changes) = self.changed_entities {
+            for &id in &changes.units {
+                if game
+                    .units
+                    .get(id)
+                    .is_some_and(|unit| unit.owner == self.actor)
+                {
+                    known.units.forget(id, |unit| unit.plot);
+                }
+            }
+            for &id in &changes.cities {
+                if game
+                    .cities
+                    .get(id)
+                    .is_some_and(|city| city.owner == self.actor)
+                {
+                    known.cities.forget(id, |city| city.plot);
+                }
+            }
+            for &id in &changes.districts {
+                if game
+                    .districts
+                    .get(id)
+                    .and_then(|district| game.cities.get(district.city))
+                    .is_some_and(|city| city.owner == self.actor)
+                {
+                    known.districts.forget(id, |district| district.plot);
+                }
+            }
+        }
         known.units.update(
             self,
             units,
@@ -827,7 +1166,9 @@ pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
             visible: &player.visible,
             observed: observed_marks.observe(&player.visible),
             sight_changed: false,
+            lost: None,
             reconcile_roster: false,
+            changed_entities: None,
             passage: None,
             detector_partners: &super::detector_partners(game, actor),
             detects_in_passage: false,

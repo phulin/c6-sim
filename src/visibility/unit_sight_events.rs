@@ -5,7 +5,7 @@ pub(super) struct UnitSightEvents {
     previous: BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>,
     incoming: BTreeMap<PlayerId, Vec<PlayerId>>,
     outgoing: BTreeMap<PlayerId, Vec<PlayerId>>,
-    stationary: Option<Vec<Option<SightPlots>>>,
+    stationary: Option<Vec<Option<Shared<BTreeSet<PlotId>>>>>,
     moved: BTreeMap<PlayerId, PublishedSight>,
 }
 
@@ -13,7 +13,7 @@ impl UnitSightEvents {
     pub(super) fn new(
         game: &Game,
         observers: &[PlayerSight],
-        stationary: Option<Vec<Option<SightPlots>>>,
+        stationary: Option<Vec<Option<Shared<BTreeSet<PlotId>>>>>,
         moved: BTreeMap<PlayerId, PublishedSight>,
     ) -> Self {
         let mut previous = BTreeMap::new();
@@ -51,7 +51,7 @@ impl UnitSightEvents {
                 && (self.stationary.as_ref().is_some_and(|sight| {
                     let partners = self.incoming.get(&recipient).into_iter().flatten().copied();
                     std::iter::once(recipient).chain(partners).any(|id| {
-                        matches!(sight.get(id.index()), Some(Some(base)) if base.contains(plot))
+                        matches!(sight.get(id.index()), Some(Some(base)) if base.contains(&plot))
                     })
                 }) || suzerain
                     .get(&recipient)

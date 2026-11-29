@@ -102,13 +102,18 @@ impl DecisionSession<'_> {
                 compiled,
             );
         }
-        let mut oracle = Simulator {
-            rules: Arc::clone(self.rules),
-            game: self.game.clone(),
-        };
-        crate::research_boosts::untrack(&mut oracle.game);
-        let command_description = format!("{command:?}");
-        let expected = oracle.execute(actor, command.clone());
+        let mut oracle = self.game.clone();
+        crate::research_boosts::untrack(&mut oracle);
+        let command_description =
+            format!("turn {} for {actor:?}: {command:?}", self.game.turn);
+        let expected = Simulator::execute_with_publication(
+            self.rules,
+            &mut oracle,
+            actor,
+            command.clone(),
+            &mut events::PublicationState::default(),
+            None,
+        );
         let actual = Simulator::execute_with_publication(
             self.rules,
             self.game,
@@ -123,10 +128,10 @@ impl DecisionSession<'_> {
             "publication changed the report for {actor:?} using {command_description}",
         );
         assert_eq!(
-            self.game.rng, oracle.game.rng,
+            self.game.rng, oracle.rng,
             "scoped publication changed RNG"
         );
-        assert_publication_equivalent(self.game, &oracle.game, &command_description);
+        assert_publication_equivalent(self.game, &oracle, &command_description);
         actual
     }
 
@@ -151,12 +156,46 @@ fn assert_publication_equivalent(actual: &Game, expected: &Game, context: &str) 
         serde_json::from_slice(&actual).expect("serialized game is an object");
     let expected: serde_json::Map<String, serde_json::Value> =
         serde_json::from_slice(&expected).expect("serialized game is an object");
-    // Report the affected top-level field without including a complete map or game.
+    fn first_difference<'a>(
+        before: &'a serde_json::Value,
+        after: &'a serde_json::Value,
+        path: String,
+    ) -> (String, &'a serde_json::Value, &'a serde_json::Value) {
+        match (before, after) {
+            (serde_json::Value::Object(before), serde_json::Value::Object(after)) => {
+                for key in before.keys().chain(after.keys()) {
+                    let before = before.get(key).unwrap_or(&serde_json::Value::Null);
+                    let after = after.get(key).unwrap_or(&serde_json::Value::Null);
+                    if before != after {
+                        return first_difference(before, after, format!("{path}.{key}"));
+                    }
+                }
+            }
+            (serde_json::Value::Array(before), serde_json::Value::Array(after)) => {
+                for (index, (before, after)) in before.iter().zip(after).enumerate() {
+                    if before != after {
+                        return first_difference(before, after, format!("{path}[{index}]"));
+                    }
+                }
+            }
+            _ => {}
+        }
+        (path, before, after)
+    }
+
     for field in actual.keys().chain(expected.keys()) {
-        assert!(
-            actual.get(field) == expected.get(field),
-            "scoped publication changed game field {field} during {context}",
-        );
+        let actual = actual.get(field).unwrap_or(&serde_json::Value::Null);
+        let expected = expected.get(field).unwrap_or(&serde_json::Value::Null);
+        if actual != expected {
+            let (path, actual, expected) = first_difference(actual, expected, field.clone());
+            let truncate =
+                |value: &serde_json::Value| value.to_string().chars().take(120).collect::<String>();
+            panic!(
+                "scoped publication changed game field {path} during {context}: {} != {}",
+                truncate(actual),
+                truncate(expected)
+            );
+        }
     }
 }
 
@@ -761,6 +800,9 @@ impl Simulator {
     /// or `C6_FULL_PUBLICATION=1` to use only the full publisher.
     pub fn decision_session(&mut self) -> DecisionSession<'_> {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
+        if force_full {
+            self.game.bookkeeping.sight_sites = None;
+        }
         let research = Compiled::new(&self.rules, &self.game);
         let boost_catalog = crate::research_boosts::IndexedTriggers::new(&self.rules);
         let resource_reveals =
@@ -784,7 +826,7 @@ impl Simulator {
             &mut self.game,
             actor,
             command,
-            &mut events::PublicationState::default(),
+            &mut events::PublicationState::standalone(),
             None,
         )
     }

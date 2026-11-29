@@ -515,6 +515,7 @@ pub struct GameBookkeeping {
     pub(crate) observed_plots: PlotBitmap,
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
     pub(crate) sight_coverage: crate::visibility::SightCoverage,
+    pub(crate) sight_sites: Option<Box<crate::visibility::intelligence::Sites>>,
 }
 
 impl Clone for GameBookkeeping {
@@ -528,6 +529,7 @@ impl Clone for GameBookkeeping {
             observed_plots: PlotBitmap::default(),
             short_sight: None,
             sight_coverage: Default::default(),
+            sight_sites: None,
         }
     }
 }

@@ -429,6 +429,20 @@ fn reveal_with_obstructions(
     });
 }
 
+pub(super) fn obstruction_facts(
+    rules: &Ruleset,
+    game: &Game,
+    ground: Option<&GroundSight>,
+    plot: PlotId,
+) -> u8 {
+    let tile = &game.board.plots[plot.index()];
+    let (height, woods) = target_obstruction(
+        tile,
+        ground.is_some_and(|ground| ground.is_mountain_wonder(plot)),
+    );
+    pack_target(height, woods) | (source_height(rules, game, tile, || height) << 3)
+}
+
 fn source_height(rules: &Ruleset, game: &Game, tile: &Plot, height: impl FnOnce() -> u8) -> u8 {
     if crate::query::movement::defensible_district_on_tile(rules, game, tile).is_some() {
         1

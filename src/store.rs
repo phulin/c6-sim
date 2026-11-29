@@ -44,6 +44,29 @@ impl StoreRevisionState {
     }
 }
 
+/// Record touched IDs while an exclusive publisher owns the world.
+#[derive(Clone, Debug)]
+pub(crate) struct MutationLog<I>(Option<Vec<I>>);
+
+impl<I> Default for MutationLog<I> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<I> MutationLog<I> {
+    pub(crate) fn record(&mut self, id: I) {
+        if let Some(ids) = &mut self.0 {
+            ids.push(id);
+        }
+    }
+
+    /// An untracked store has no previous authoritative sample.
+    pub(crate) fn take(&mut self) -> Option<Vec<I>> {
+        self.0.replace(Vec::new())
+    }
+}
+
 /// Stable monotonic IDs, with tombstones retained across serialization.
 #[derive(Clone, Debug, Serialize)]
 pub struct Store<I, T> {
@@ -54,6 +77,8 @@ pub struct Store<I, T> {
     marker: PhantomData<I>,
     #[serde(skip)]
     revision: StoreRevisionState,
+    #[serde(skip)]
+    mutations: MutationLog<I>,
 }
 impl<I, T> Default for Store<I, T> {
     fn default() -> Self {
@@ -62,6 +87,7 @@ impl<I, T> Default for Store<I, T> {
             live: 0,
             marker: PhantomData,
             revision: StoreRevisionState::default(),
+            mutations: MutationLog::default(),
         }
     }
 }
@@ -81,6 +107,7 @@ impl<'de, I, T: Deserialize<'de>> Deserialize<'de> for Store<I, T> {
             live,
             marker: PhantomData,
             revision: StoreRevisionState::default(),
+            mutations: MutationLog::default(),
         })
     }
 }
@@ -97,6 +124,7 @@ impl<I: Id, T> Store<I, T> {
         self.slots.push(Some(value));
         self.live += 1;
         self.revision.invalidate();
+        self.mutations.record(id);
         id
     }
     /// Allocate an ID for a record kept outside these slots.
@@ -113,6 +141,7 @@ impl<I: Id, T> Store<I, T> {
         *slot = Some(value);
         self.live += 1;
         self.revision.invalidate();
+        self.mutations.record(id);
     }
 
     pub fn get(&self, id: I) -> Option<&T> {
@@ -121,12 +150,14 @@ impl<I: Id, T> Store<I, T> {
     pub fn get_mut(&mut self, id: I) -> Option<&mut T> {
         let value = self.slots.get_mut(id.index())?.as_mut()?;
         self.revision.invalidate();
+        self.mutations.record(id);
         Some(value)
     }
     pub fn remove(&mut self, id: I) -> Option<T> {
         let value = self.slots.get_mut(id.index())?.take()?;
         self.live -= 1;
         self.revision.invalidate();
+        self.mutations.record(id);
         Some(value)
     }
     pub fn contains(&self, id: I) -> bool {
@@ -147,6 +178,11 @@ impl<I: Id, T> Store<I, T> {
             .iter_mut()
             .enumerate()
             .filter_map(|(i, v)| v.as_mut().map(|v| (I::from_index(i), v)))
+            .inspect(|&(id, _)| self.mutations.record(id))
+    }
+
+    pub(crate) fn take_changes(&mut self) -> Option<Vec<I>> {
+        self.mutations.take()
     }
     pub fn ids(&self) -> impl Iterator<Item = I> + '_ {
         self.iter().map(|(id, _)| id)

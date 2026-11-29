@@ -1,0 +1,481 @@
+//! Independent sight contributions and their overlapping coverage.
+use super::*;
+
+type Plots = Shared<BTreeSet<PlotId>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Footprint {
+    source: SightSource,
+    range: u32,
+}
+
+impl Footprint {
+    fn unit(
+        rules: &crate::rules::Ruleset,
+        game: &Game,
+        id: UnitId,
+        carrier_ranges: &BTreeMap<UnitId, u32>,
+    ) -> Option<(PlayerId, Self)> {
+        let unit = game.units.get(id)?;
+        let (source, definition) = SightSource::from_unit(rules, game, id, unit)?;
+        let range = crate::query::unit_sight_range_with_carriers(
+            rules,
+            game,
+            id,
+            unit,
+            definition,
+            Some(carrier_ranges),
+        )
+        .unwrap_or(2);
+        Some((unit.owner, Self { source, range }))
+    }
+
+    fn ground(plot: PlotId, range: u32) -> Self {
+        Self {
+            source: SightSource {
+                plot,
+                line: SightLine::Ground,
+            },
+            range,
+        }
+    }
+
+    fn plots(
+        self,
+        rules: &crate::rules::Ruleset,
+        game: &Game,
+        terrain: SightTerrain<'_>,
+    ) -> Box<[PlotId]> {
+        if let Some((cache, ground)) = terrain.short_footprints.zip(terrain.ground)
+            && !matches!(self.source.line, SightLine::Flying)
+            && stock_sight::applies(game, self.range)
+            && let Some(plots) = cache.get(
+                rules,
+                game,
+                ground,
+                self.source.plot,
+                self.range,
+                matches!(self.source.line, SightLine::ThroughWoods),
+            )
+        {
+            return plots.into();
+        }
+        let mut sight = SightPlots::new(game.board.plots.len());
+        reveal_exploration(
+            terrain,
+            rules,
+            game,
+            self.source,
+            self.range,
+            &mut sight,
+            true,
+        );
+        sight.plots.into_boxed_slice()
+    }
+
+    fn affected(self, game: &Game, obstructions: &BTreeSet<PlotId>) -> bool {
+        !matches!(self.source.line, SightLine::Flying)
+            && obstructions.iter().any(|&plot| {
+                game.board
+                    .distance(self.source.plot, plot)
+                    .is_some_and(|d| d <= self.range)
+            })
+    }
+}
+
+struct UnitSource {
+    owner: PlayerId,
+    footprint: Footprint,
+    plots: Box<[PlotId]>,
+    reveals_concealed: bool,
+}
+
+struct CitySource {
+    center: UnitSource,
+    shared_center: Plots,
+    territory: BTreeSet<PlotId>,
+}
+
+#[derive(Default)]
+pub(super) struct Changes {
+    pub(super) units: BTreeSet<UnitId>,
+    pub(super) cities: BTreeSet<CityId>,
+    pub(super) obstructions: BTreeSet<PlotId>,
+}
+
+#[derive(Default)]
+pub(super) struct Bases {
+    units: BTreeMap<UnitId, UnitSource>,
+    cities: BTreeMap<CityId, CitySource>,
+    people: BTreeMap<(PlayerId, PlotId), Box<[PlotId]>>,
+    owners: BTreeMap<PlayerId, OwnerCoverage>,
+    obstructions: Vec<u8>,
+    detector_changes: BTreeMap<PlayerId, BTreeSet<PlotId>>,
+}
+
+struct OwnerCoverage {
+    counts: Vec<usize>,
+    outside_board: BTreeMap<PlotId, usize>,
+    plots: Plots,
+    previous: Option<Plots>,
+    touched: BTreeSet<PlotId>,
+}
+
+impl OwnerCoverage {
+    fn new(plot_count: usize) -> Self {
+        Self {
+            counts: vec![0; plot_count],
+            outside_board: BTreeMap::new(),
+            plots: Plots::default(),
+            previous: None,
+            touched: BTreeSet::new(),
+        }
+    }
+
+    fn update(&mut self, plots: impl IntoIterator<Item = PlotId>, add: bool) {
+        for plot in plots {
+            let count = self
+                .counts
+                .get_mut(plot.index())
+                .unwrap_or_else(|| self.outside_board.entry(plot).or_default());
+            if add {
+                if *count == 0 {
+                    self.touched.insert(plot);
+                }
+                *count += 1;
+            } else {
+                *count = count.checked_sub(1).expect("present sight source");
+                if *count == 0 {
+                    self.touched.insert(plot);
+                    self.outside_board.remove(&plot);
+                }
+            }
+        }
+    }
+
+    fn count_at(&self, plot: PlotId) -> usize {
+        self.counts
+            .get(plot.index())
+            .or_else(|| self.outside_board.get(&plot))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn finish_changes(&mut self) {
+        let count_at = |plot: PlotId| {
+            self.counts
+                .get(plot.index())
+                .or_else(|| self.outside_board.get(&plot))
+                .copied()
+                .unwrap_or(0)
+        };
+        self.touched
+            .retain(|&plot| (count_at(plot) > 0) != self.plots.contains(&plot));
+        if !self.touched.is_empty() {
+            self.previous = Some(self.plots.clone());
+            for &plot in &self.touched {
+                if self
+                    .counts
+                    .get(plot.index())
+                    .copied()
+                    .unwrap_or_else(|| self.outside_board.get(&plot).copied().unwrap_or(0))
+                    > 0
+                {
+                    self.plots.insert(plot);
+                } else {
+                    self.plots.remove(&plot);
+                }
+            }
+        } else {
+            self.previous = None;
+        }
+    }
+}
+
+impl Bases {
+    pub(super) fn plots(&self, owner: PlayerId) -> Plots {
+        self.owners
+            .get(&owner)
+            .map_or_else(Plots::default, |coverage| coverage.plots.clone())
+    }
+
+    pub(super) fn stationary(
+        &self,
+        owners: &BTreeSet<PlayerId>,
+        excluded: &[UnitId],
+    ) -> Vec<Option<Plots>> {
+        let Some(last) = owners.last() else {
+            return Vec::new();
+        };
+        let mut stationary = vec![None; last.index() + 1];
+        let mut removed: BTreeMap<PlayerId, BTreeMap<PlotId, usize>> = BTreeMap::new();
+        let excluded: BTreeSet<_> = excluded.iter().copied().collect();
+        for id in excluded {
+            let Some(source) = self.units.get(&id) else {
+                continue;
+            };
+            if owners.contains(&source.owner) {
+                let counts = removed.entry(source.owner).or_default();
+                for &plot in source.plots.iter() {
+                    *counts.entry(plot).or_default() += 1;
+                }
+            }
+        }
+        for &owner in owners {
+            let mut plots = self.plots(owner);
+            if let Some((coverage, removed)) = self.owners.get(&owner).zip(removed.remove(&owner)) {
+                for (plot, count) in removed {
+                    if coverage.count_at(plot) == count {
+                        plots.remove(&plot);
+                    }
+                }
+            }
+            stationary[owner.index()] = Some(plots);
+        }
+        stationary
+    }
+
+    pub(super) fn city_center(&self, city: CityId) -> Option<Plots> {
+        self.cities
+            .get(&city)
+            .map(|source| source.shared_center.clone())
+    }
+
+    pub(super) fn touched(&self, owner: PlayerId, previous: &Plots) -> Option<&BTreeSet<PlotId>> {
+        let coverage = self.owners.get(&owner)?;
+        coverage
+            .previous
+            .as_ref()
+            .is_some_and(|plots| std::ptr::eq(&**plots, &**previous))
+            .then_some(&coverage.touched)
+    }
+
+    pub(super) fn detector_changes(&self, owner: PlayerId) -> impl Iterator<Item = PlotId> + '_ {
+        self.detector_changes
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .copied()
+    }
+
+    fn note_detector(
+        changed: &mut BTreeMap<PlayerId, BTreeSet<PlotId>>,
+        game: &Game,
+        source: &UnitSource,
+    ) {
+        let affected = changed.entry(source.owner).or_default();
+        affected.insert(source.footprint.source.plot);
+        let mut neighbors = [PlotId(0); 6];
+        affected.extend(
+            game.board
+                .neighbors_into(source.footprint.source.plot, &mut neighbors),
+        );
+        if source.reveals_concealed {
+            affected.extend(source.plots.iter().copied());
+        }
+    }
+
+    pub(super) fn additions(
+        &self,
+        game: &Game,
+        sites: &intelligence::Sites,
+        owner: PlayerId,
+        interests: Option<&SightInterests>,
+        previous: Option<&BTreeSet<PlotId>>,
+    ) -> Vec<UnitSightAddition> {
+        let Some(interests) = interests else {
+            return Vec::new();
+        };
+        let Some(player) = game.players.get(owner) else {
+            return Vec::new();
+        };
+        let major = player.alive && player.kind == PlayerKind::Major && interests.has_discoveries();
+        if !major && player.kind != PlayerKind::Barbarian {
+            return Vec::new();
+        }
+        let mut seen = PlotBitmap::new(game.board.plots.len());
+        let mut additions = Vec::new();
+        for (unit, _) in sites.units_of(game, std::iter::once(owner)) {
+            let Some(source) = self.units.get(&unit) else {
+                continue;
+            };
+            let scout = crate::npc::observes_unit_sight(game, unit);
+            for &plot in source.plots.iter() {
+                if !previous.is_some_and(|plots| plots.contains(&plot))
+                    && seen.insert(plot) != Some(false)
+                    && (scout || major && interests.contains(game, &plot))
+                {
+                    additions.push(UnitSightAddition { unit, owner, plot });
+                }
+            }
+        }
+        additions
+    }
+
+    pub(super) fn update(
+        &mut self,
+        rules: &crate::rules::Ruleset,
+        game: &Game,
+        terrain: SightTerrain<'_>,
+        carrier_ranges: &BTreeMap<UnitId, u32>,
+        mut changes: Changes,
+    ) {
+        self.detector_changes.clear();
+        let plot_count = game.board.plots.len();
+        let new_coverage = || OwnerCoverage::new(plot_count);
+        for owner in game.players.ids() {
+            self.owners.entry(owner).or_insert_with(new_coverage);
+        }
+        for coverage in self.owners.values_mut() {
+            coverage.touched.clear();
+        }
+        if self.obstructions.is_empty() {
+            self.obstructions = game
+                .board
+                .ids()
+                .map(|plot| stock_sight::obstruction_facts(rules, game, terrain.ground, plot))
+                .collect();
+            changes.obstructions.clear();
+        } else {
+            changes.obstructions.retain(|&plot| {
+                let Some(prior) = self.obstructions.get_mut(plot.index()) else {
+                    return false;
+                };
+                let next = stock_sight::obstruction_facts(rules, game, terrain.ground, plot);
+                let changed = next != *prior;
+                *prior = next;
+                changed
+            });
+        }
+        if !changes.obstructions.is_empty() {
+            changes
+                .units
+                .extend(self.units.iter().filter_map(|(&id, source)| {
+                    source
+                        .footprint
+                        .affected(game, &changes.obstructions)
+                        .then_some(id)
+                }));
+            changes
+                .cities
+                .extend(self.cities.iter().filter_map(|(&id, source)| {
+                    source
+                        .center
+                        .footprint
+                        .affected(game, &changes.obstructions)
+                        .then_some(id)
+                }));
+        }
+        for id in changes.units {
+            let next = Footprint::unit(rules, game, id, carrier_ranges);
+            let reveals_concealed = crate::tactics::reveals_concealed(rules, game, id);
+            if self.units.get(&id).is_some_and(|prior| {
+                next == Some((prior.owner, prior.footprint))
+                    && reveals_concealed == prior.reveals_concealed
+                    && !prior.footprint.affected(game, &changes.obstructions)
+            }) {
+                continue;
+            }
+            if let Some(prior) = self.units.remove(&id) {
+                Self::note_detector(&mut self.detector_changes, game, &prior);
+                self.owners
+                    .entry(prior.owner)
+                    .or_insert_with(new_coverage)
+                    .update(prior.plots.iter().copied(), false);
+            }
+            if let Some((owner, footprint)) = next {
+                let plots = footprint.plots(rules, game, terrain);
+                self.owners
+                    .entry(owner)
+                    .or_insert_with(new_coverage)
+                    .update(plots.iter().copied(), true);
+                let source = UnitSource {
+                    owner,
+                    footprint,
+                    plots,
+                    reveals_concealed,
+                };
+                Self::note_detector(&mut self.detector_changes, game, &source);
+                self.units.insert(id, source);
+            }
+        }
+        for id in changes.cities {
+            let next = game.cities.get(id);
+            if let Some(prior) = self.cities.get_mut(&id)
+                && let Some(city) = next
+                && city.owner == prior.center.owner
+                && city.plot == prior.center.footprint.source.plot
+                && !prior.center.footprint.affected(game, &changes.obstructions)
+            {
+                if city.territory != prior.territory {
+                    let coverage = self.owners.entry(city.owner).or_insert_with(new_coverage);
+                    coverage.update(prior.territory.difference(&city.territory).copied(), false);
+                    coverage.update(city.territory.difference(&prior.territory).copied(), true);
+                    prior.territory.clone_from(&city.territory);
+                }
+                continue;
+            }
+            if let Some(prior) = self.cities.remove(&id) {
+                self.owners
+                    .entry(prior.center.owner)
+                    .or_insert_with(new_coverage)
+                    .update(
+                        prior.center.plots.iter().copied().chain(prior.territory),
+                        false,
+                    );
+            }
+            if let Some(city) = next {
+                let owner = city.owner;
+                let footprint = Footprint::ground(city.plot, CITY_SIGHT_RANGE);
+                let plots = footprint.plots(rules, game, terrain);
+                self.owners
+                    .entry(owner)
+                    .or_insert_with(new_coverage)
+                    .update(
+                        plots.iter().copied().chain(city.territory.iter().copied()),
+                        true,
+                    );
+                let center = UnitSource {
+                    owner,
+                    footprint,
+                    plots,
+                    reveals_concealed: false,
+                };
+                let shared_center = center.plots.iter().copied().collect();
+                self.cities.insert(
+                    id,
+                    CitySource {
+                        center,
+                        shared_center,
+                        territory: city.territory.clone(),
+                    },
+                );
+            }
+        }
+        let people: BTreeSet<_> = crate::culture::all_people_sight_sources(game).collect();
+        self.people.retain(|&(owner, plot), plots| {
+            let footprint = Footprint::ground(plot, 2);
+            if people.contains(&(owner, plot)) && !footprint.affected(game, &changes.obstructions) {
+                return true;
+            }
+            self.owners
+                .entry(owner)
+                .or_insert_with(new_coverage)
+                .update(plots.iter().copied(), false);
+            false
+        });
+        for (owner, plot) in people {
+            self.people.entry((owner, plot)).or_insert_with(|| {
+                let plots = Footprint::ground(plot, 2).plots(rules, game, terrain);
+                self.owners
+                    .entry(owner)
+                    .or_insert_with(new_coverage)
+                    .update(plots.iter().copied(), true);
+                plots
+            });
+        }
+        for coverage in self.owners.values_mut() {
+            coverage.finish_changes();
+        }
+    }
+}

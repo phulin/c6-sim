@@ -60,6 +60,8 @@ pub struct NaturalWonderMap {
     instances: BTreeMap<WonderId, WonderInstance>,
     #[serde(skip)]
     occupancy: OnceLock<Shared<bookkeeping::NaturalWonderOccupancy>>,
+    #[serde(skip)]
+    revision: crate::store::StoreRevisionState,
 }
 
 impl From<BTreeMap<WonderId, WonderInstance>> for NaturalWonderMap {
@@ -67,6 +69,7 @@ impl From<BTreeMap<WonderId, WonderInstance>> for NaturalWonderMap {
         Self {
             instances,
             occupancy: OnceLock::new(),
+            revision: Default::default(),
         }
     }
 }
@@ -83,6 +86,7 @@ impl DerefMut for NaturalWonderMap {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // A mutable borrow can replace an instance or edit its footprint or kind.
         self.occupancy.take();
+        self.revision.invalidate();
         &mut self.instances
     }
 }
@@ -97,6 +101,10 @@ impl<'a> IntoIterator for &'a NaturalWonderMap {
 }
 
 impl NaturalWonderMap {
+    pub(crate) fn revision(&self) -> crate::store::StoreRevision {
+        self.revision.current()
+    }
+
     fn at(&self, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
         self.occupancy
             .get_or_init(|| bookkeeping::NaturalWonderOccupancy::new(&self.instances).into())
@@ -879,6 +887,10 @@ pub fn city_amenities(game: &Game, city: CityId) -> i32 {
     )
 }
 pub fn refresh_city_effects(game: &mut Game) {
+    refresh_city_effects_for(game, None);
+}
+
+fn refresh_city_effects_for(game: &mut Game, changed: Option<&BTreeSet<CityId>>) {
     if game
         .systems
         .geography
@@ -886,28 +898,37 @@ pub fn refresh_city_effects(game: &mut Game) {
         .values()
         .any(|wonder| wonder.kind == NaturalWonder::Pamukkale)
     {
-        let rewards: Vec<_> = game
-            .cities
-            .ids()
-            .map(|c| (c, current_city_amenities(game, c)))
-            .collect();
-        for (c, n) in rewards {
-            if n > 0 {
+        let cities: Vec<_> = changed.map_or_else(
+            || game.cities.ids().collect(),
+            |changed| changed.iter().copied().collect(),
+        );
+        for id in cities {
+            let amenities = current_city_amenities(game, id);
+            if amenities > 0 {
                 let stored = game
                     .systems
                     .geography
                     .pamukkale_amenities
-                    .entry(c)
+                    .entry(id)
                     .or_default();
-                *stored = (*stored).max(n);
+                *stored = (*stored).max(amenities);
             }
         }
     }
-    game.systems
-        .geography
-        .pamukkale_amenities
-        .retain(|id, _| game.cities.get(*id).is_some());
+    if let Some(changed) = changed {
+        for &id in changed {
+            if !game.cities.contains(id) {
+                game.systems.geography.pamukkale_amenities.remove(&id);
+            }
+        }
+    } else {
+        game.systems
+            .geography
+            .pamukkale_amenities
+            .retain(|id, _| game.cities.contains(*id));
+    }
 }
+
 /// Source hills and endpoint elevation matter; ray tie handling accepts either straight hex ray.
 /// This independent geometric model is deterministic and is not a reconstruction of native LOS.
 pub fn line_of_sight(game: &Game, from: PlotId, to: PlotId) -> bool {
@@ -1872,6 +1893,7 @@ pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
         &BTreeSet::new(),
         &BTreeSet::new(),
         None,
+        None,
     );
 }
 
@@ -1954,6 +1976,13 @@ fn visible_continents<'a>(
 /// session. The stamps are assigned during map setup.
 pub(crate) type SurveyedContinentSight = BTreeMap<PlayerId, Shared<BTreeSet<PlotId>>>;
 
+pub(crate) struct DiscoveryChanges<'a> {
+    pub(crate) observed: &'a BTreeMap<PlayerId, BTreeSet<PlotId>>,
+    pub(crate) units: &'a BTreeSet<UnitId>,
+    pub(crate) cities: &'a BTreeSet<CityId>,
+    pub(crate) wonder_plots: &'a BTreeSet<PlotId>,
+}
+
 pub(crate) fn refresh_discoveries_with_passage(
     rules: &Ruleset,
     game: &mut Game,
@@ -1962,34 +1991,36 @@ pub(crate) fn refresh_discoveries_with_passage(
     passage_players: &BTreeSet<PlayerId>,
     journey_sight: &BTreeSet<PlotId>,
     mut surveyed: Option<&mut SurveyedContinentSight>,
+    changes: Option<DiscoveryChanges<'_>>,
 ) {
-    refresh_city_effects(game);
     let sources = UnitGiftSources::new(game);
-    let has_passive_gifts = sources.fountain || !sources.adjacent.is_empty();
-    if has_passive_gifts {
-        let units: Vec<_> = game.units.ids().collect();
-        for unit in units {
-            let plot = game.units.get(unit).unwrap().plot;
-            grant_unit_abilities(rules, game, unit, plot, false, &sources);
+    if let Some(changes) = &changes {
+        settle_geographic_effects(rules, game, changes, &sources);
+    } else {
+        refresh_city_effects(game);
+        let has_passive_gifts = sources.fountain || !sources.adjacent.is_empty();
+        if has_passive_gifts {
+            let units: Vec<_> = game.units.ids().collect();
+            for unit in units {
+                let plot = game.units.get(unit).unwrap().plot;
+                grant_unit_abilities(rules, game, unit, plot, false, &sources);
+            }
         }
-    }
-    game.systems
-        .geography
-        .unit_gifts
-        .retain(|id, _| game.units.get(*id).is_some());
-    game.systems
-        .geography
-        .fjord_visits
-        .retain(|id, _| game.units.get(*id).is_some());
-    let gifts = &mut game.systems.geography.unit_gifts;
-    // Units with a rules definition get an empty entry even without a source.
-    // Compare counts after pruning because a removal can coincide with a new unit.
-    if !has_passive_gifts && gifts.len() != game.units.len() {
-        for (id, unit) in game.units.iter() {
-            if let std::collections::btree_map::Entry::Vacant(entry) = gifts.entry(id)
-                && rules.units.get(unit.kind).is_some()
-            {
-                entry.insert(BTreeSet::new());
+        game.systems
+            .geography
+            .unit_gifts
+            .retain(|id, _| game.units.contains(*id));
+        game.systems
+            .geography
+            .fjord_visits
+            .retain(|id, _| game.units.contains(*id));
+        let gifts = &mut game.systems.geography.unit_gifts;
+        // Undefined fixture units have no gift record.
+        if !has_passive_gifts && gifts.len() != game.units.len() {
+            for (id, unit) in game.units.iter() {
+                if rules.units.get(unit.kind).is_some() {
+                    gifts.entry(id).or_default();
+                }
             }
         }
     }
@@ -1997,13 +2028,21 @@ pub(crate) fn refresh_discoveries_with_passage(
         let p = game.players.get(actor).unwrap();
         let major = p.kind == PlayerKind::Major;
         let journey = passage_players.contains(&actor).then_some(journey_sight);
+        let added = changes
+            .as_ref()
+            .and_then(|changes| changes.observed.get(&actor));
         let geography = &mut game.systems.geography;
         for retired in geography.retired_wonders.values_mut() {
             if let std::collections::btree_map::Entry::Occupied(mut remembered) =
                 retired.remembered.entry(actor)
             {
                 remembered.get_mut().retain(|plot| {
-                    !p.visible.contains(plot) && !journey.is_some_and(|plots| plots.contains(plot))
+                    if let Some(added) = added {
+                        !added.contains(plot)
+                    } else {
+                        !p.visible.contains(plot)
+                            && !journey.is_some_and(|plots| plots.contains(plot))
+                    }
                 });
                 if remembered.get().is_empty() {
                     remembered.remove();
@@ -2019,8 +2058,8 @@ pub(crate) fn refresh_discoveries_with_passage(
                 .or_else(|| {
                     game.units
                         .iter()
-                        .find(|(_, u)| u.owner == actor)
-                        .map(|(_, u)| u.plot)
+                        .find(|(_, unit)| unit.owner == actor)
+                        .map(|(_, unit)| unit.plot)
                 });
             knowledge.home_continent =
                 home_plot.and_then(|plot| geography.continents.get(&plot).copied());
@@ -2051,7 +2090,12 @@ pub(crate) fn refresh_discoveries_with_passage(
                     && !needs_home
                     && new_continents.len() == remaining
             };
-            if let Some(previous) = previous {
+            if let Some(added) = added.filter(|_| !needs_home) {
+                added
+                    .iter()
+                    .filter_map(|plot| geography.continents.get(plot).copied())
+                    .any(&mut discover);
+            } else if let Some(previous) = previous {
                 if !same_sight {
                     p.visible
                         .difference(previous)
@@ -2114,17 +2158,25 @@ pub(crate) fn refresh_discoveries_with_passage(
         let visible = &game.players.get(actor).unwrap().visible;
         let geography = &game.systems.geography;
         let known = &geography.knowledge[&actor].wonders;
-        let seen: Vec<_> = geography
-            .wonders
-            .iter()
-            .filter(|(id, w)| {
-                !known.contains(id)
-                    && w.tiles.iter().any(|p| {
-                        visible.contains(p) || journey.is_some_and(|plots| plots.contains(p))
-                    })
-            })
-            .map(|(&id, _)| id)
-            .collect();
+        let seen: BTreeSet<_> = if let Some(added) = added {
+            added
+                .iter()
+                .filter_map(|&plot| geography.wonders.at(plot).map(|(id, _)| id))
+                .filter(|id| !known.contains(id))
+                .collect()
+        } else {
+            geography
+                .wonders
+                .iter()
+                .filter(|(id, wonder)| {
+                    !known.contains(id)
+                        && wonder.tiles.iter().any(|p| {
+                            visible.contains(p) || journey.is_some_and(|plots| plots.contains(p))
+                        })
+                })
+                .map(|(&id, _)| id)
+                .collect()
+        };
         for id in seen {
             if !register_natural_wonder_discovery(rules, game, actor, id) {
                 continue;
@@ -2168,6 +2220,34 @@ pub(crate) fn refresh_discoveries_with_passage(
         }
     }
 }
+fn settle_geographic_effects(
+    rules: &Ruleset,
+    game: &mut Game,
+    changes: &DiscoveryChanges<'_>,
+    sources: &UnitGiftSources,
+) {
+    // Wonder edits can affect a city without editing the city's territory.
+    refresh_city_effects_for(
+        game,
+        changes.wonder_plots.is_empty().then_some(changes.cities),
+    );
+    let mut units = changes.units.clone();
+    for &plot in changes.wonder_plots {
+        units.extend(game.units.units_at(plot).map(|(unit, _)| unit));
+        for neighbor in game.board.neighbors(plot) {
+            units.extend(game.units.units_at(neighbor).map(|(unit, _)| unit));
+        }
+    }
+    for unit in units {
+        if let Some(state) = game.units.get(unit) {
+            grant_unit_abilities(rules, game, unit, state.plot, false, sources);
+        } else {
+            game.systems.geography.unit_gifts.remove(&unit);
+            game.systems.geography.fjord_visits.remove(&unit);
+        }
+    }
+}
+
 pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     refresh_city_effects(game);
     let zhangye = game.systems.geography.wonders.values().any(|w| {

@@ -367,11 +367,11 @@ fn settle_effects(
 #[derive(Default)]
 pub(super) struct PublicationState {
     managed: bool,
+    incremental_sight: bool,
     tracking: bool,
     settled: bool,
     full_count: u64,
     scoped_count: u64,
-    sites: Option<crate::visibility::intelligence::Sites>,
     boost_catalog: Option<crate::research_boosts::IndexedTriggers>,
     resource_reveals: Option<ResourceRevealRequirements>,
 }
@@ -380,8 +380,6 @@ pub(super) struct PublicationState {
 pub(super) struct PublicationChanges {
     full: bool,
     followup_full: bool,
-    sight: BTreeSet<PlayerId>,
-    changed_entities: BTreeSet<PlotId>,
     moved_units: Vec<UnitId>,
     ordinary_move: Option<UnitId>,
     changed_plot: Option<PlotId>,
@@ -406,18 +404,9 @@ impl PublicationChanges {
         }
     }
 
-    fn record_placement(
-        &mut self,
-        game: &Game,
-        actor: PlayerId,
-        unit: UnitId,
-        from: PlotId,
-        to: PlotId,
-    ) {
+    fn record_placement(&mut self, game: &Game, unit: UnitId, from: PlotId, to: PlotId) {
         self.moved_units.push(unit);
         if !self.full {
-            self.sight.insert(actor);
-            self.changed_entities.extend([from, to]);
             self.city_center(game, from);
             self.city_center(game, to);
         }
@@ -425,12 +414,9 @@ impl PublicationChanges {
 
     fn event(&mut self, game: &Game, event: &GameEvent) {
         match *event {
-            GameEvent::UnitMoved {
-                actor,
-                unit,
-                from,
-                to,
-            } => self.record_placement(game, actor, unit, from, to),
+            GameEvent::UnitMoved { unit, from, to, .. } => {
+                self.record_placement(game, unit, from, to)
+            }
             // Semantic listeners can mutate remote actors and plots.
             _ => self.require_full(),
         }
@@ -441,7 +427,14 @@ impl PublicationState {
     pub(super) fn managed(managed: bool) -> Self {
         Self {
             managed,
-            sites: managed.then(crate::visibility::intelligence::Sites::for_decision_session),
+            incremental_sight: managed,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn standalone() -> Self {
+        Self {
+            incremental_sight: true,
             ..Self::default()
         }
     }
@@ -599,7 +592,7 @@ impl PublicationState {
             ordinary_move: Some(unit),
             ..PublicationChanges::default()
         };
-        if self.sites.is_none() || !self.settled {
+        if !self.managed || !self.settled {
             changes.require_full();
             return changes;
         }
@@ -622,8 +615,6 @@ impl PublicationState {
             changes.require_full();
             return changes;
         }
-        // A stopped step can temporarily add its attempted destination to visible.
-        changes.sight.insert(actor);
         changes
     }
 
@@ -638,7 +629,7 @@ impl PublicationState {
         let mut changes = self.movement(game, actor, unit, &[to]);
         changes.ordinary_move = None;
         for id in crate::tactics::movement_participants(game, unit) {
-            changes.record_placement(game, actor, id, from, to);
+            changes.record_placement(game, id, from, to);
         }
         changes
     }
@@ -660,7 +651,7 @@ impl PublicationState {
             trace,
             passage,
             changes,
-            self.sites.as_mut(),
+            self.incremental_sight || game.bookkeeping.sight_sites.is_some(),
             self.boost_catalog.as_ref(),
             self.resource_reveals.as_ref(),
         );
@@ -692,7 +683,7 @@ pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Ve
         trace,
         None,
         PublicationChanges::full(),
-        None,
+        false,
         None,
         None,
     );
@@ -704,7 +695,7 @@ fn publish(
     trace: &mut Vec<String>,
     mut passage: Option<&crate::visibility::PassageSight>,
     mut changes: PublicationChanges,
-    mut sites: Option<&mut crate::visibility::intelligence::Sites>,
+    incremental_sight: bool,
     boost_catalog: Option<&crate::research_boosts::IndexedTriggers>,
     resource_reveals: Option<&ResourceRevealRequirements>,
 ) -> (bool, bool) {
@@ -712,7 +703,6 @@ fn publish(
         && let Some(plot) = changes.changed_plot
     {
         crate::research_boosts::plot_changed(game, plot);
-        changes.changed_entities.insert(plot);
     }
     settle_effects(rules, game, trace, &mut changes);
     // Each city-state awards its first-meet envoys once. Each successful
@@ -724,49 +714,23 @@ fn publish(
             .ordinary_move
             .take()
             .filter(|unit| changes.moved_units.contains(unit));
-        if !changes.full
-            && (!changes.sight.is_empty()
-                || !changes.changed_entities.is_empty()
-                || passage.is_some())
-        {
-            let moved_units = std::mem::take(&mut changes.moved_units);
-            if sites.as_deref_mut().is_some_and(|sites| {
-                crate::visibility::refresh_visibility_for_changes(
-                    rules,
-                    game,
-                    passage,
-                    &std::mem::take(&mut changes.sight),
-                    &std::mem::take(&mut changes.changed_entities),
-                    &moved_units,
-                    sites,
-                    resource_reveals,
-                )
-            }) {
-                passage = None;
-            } else {
-                changes.moved_units = moved_units;
-                changes.require_full();
-            }
-        }
-        if changes.full {
-            let moved_units = std::mem::take(&mut changes.moved_units);
-            if let Some(sites) = sites.as_deref_mut() {
-                crate::visibility::refresh_visibility_with_sites(
-                    rules,
-                    game,
-                    passage.take(),
-                    &moved_units,
-                    sites,
-                    resource_reveals,
-                );
-            } else {
-                crate::visibility::refresh_visibility_with_passage(
-                    rules,
-                    game,
-                    passage.take(),
-                    &moved_units,
-                );
-            }
+        let moved_units = std::mem::take(&mut changes.moved_units);
+        if incremental_sight {
+            crate::visibility::publish_incremental(
+                rules,
+                game,
+                passage.take(),
+                None,
+                &moved_units,
+                resource_reveals,
+            );
+        } else if changes.full {
+            crate::visibility::refresh_visibility_with_passage(
+                rules,
+                game,
+                passage.take(),
+                &moved_units,
+            );
         }
         if let Some(unit) = ordinary_move {
             crate::query::movement::settle_zone_of_control_after_move(rules, game, unit);
@@ -862,9 +826,9 @@ pub(super) fn finish_if_no_surviving_majors(game: &mut Game, trace: &mut Vec<Str
 
 #[cfg(test)]
 mod publication_tests {
-    use crate::model::PolicyKind;
     use super::*;
     use crate::model::DistrictKind;
+    use crate::model::PolicyKind;
     use crate::model::{CivilizationKind, LeaderKind};
     use crate::{
         air::{Aircraft, Base},

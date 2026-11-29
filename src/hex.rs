@@ -360,6 +360,8 @@ pub struct Board {
     rivers_by_plot: OnceLock<Arc<BTreeMap<PlotId, PlotRivers>>>,
     #[serde(skip)]
     native_river_revision: StoreRevisionState,
+    #[serde(skip)]
+    plot_mutations: crate::store::MutationLog<PlotId>,
 }
 impl Board {
     pub fn new(width: u32, height: u32, wrap_x: bool, plot: crate::model::Plot) -> Self {
@@ -381,6 +383,7 @@ impl Board {
             native_river_flags: BTreeSet::new(),
             rivers_by_plot: OnceLock::new(),
             native_river_revision: StoreRevisionState::default(),
+            plot_mutations: Default::default(),
         }
     }
     pub fn geometry(&self) -> HexGeometry {
@@ -399,7 +402,13 @@ impl Board {
         self.plots.get(id.0 as usize)
     }
     pub fn get_mut(&mut self, id: PlotId) -> Option<&mut crate::model::Plot> {
-        self.plots.get_mut(id.0 as usize)
+        let plot = self.plots.get_mut(id.0 as usize)?;
+        self.plot_mutations.record(id);
+        Some(plot)
+    }
+
+    pub(crate) fn take_plot_changes(&mut self) -> Option<Vec<PlotId>> {
+        self.plot_mutations.take()
     }
     pub fn neighbors(&self, id: PlotId) -> Vec<PlotId> {
         let mut out = [PlotId(0); 6];
@@ -542,7 +551,7 @@ impl Board {
     fn refresh_river_flags(&mut self, plots: impl IntoIterator<Item = PlotId>) {
         for id in plots {
             let river = self.has_river(id);
-            self.plots[id.0 as usize].river = river;
+            self.get_mut(id).unwrap().river = river;
         }
     }
 
