@@ -1140,8 +1140,7 @@ fn local_move_invalidates_neighboring_navigation_and_distant_scout_routes() {
             role: Role::Scout { report: None },
         },
     );
-    let mut tree = Tournament::new(movers.to_vec());
-    tree.observe_baseline(&sim.player_view().unwrap());
+    let mut tree = Tournament::for_view(&sim.player_view().unwrap());
     for (index, &id) in movers.iter().enumerate() {
         let mut best = Best::default();
         best.offer(100, Candidate::Move(id, distant));
@@ -1149,16 +1148,65 @@ fn local_move_invalidates_neighboring_navigation_and_distant_scout_routes() {
     }
     sim.game.units.relocate(movers[0], to).unwrap();
     let view = sim.player_view().unwrap();
-    tree.apply_writes(
+    assert!(tree.apply_writes(
         &view,
         NpcDecisionChanges {
             units: vec![movers[0]],
             sight: NpcSightChanges::new(actor),
         },
         None,
-    );
+    ));
     assert!(tree.needs(Family::Move, 0));
     assert!(tree.needs(Family::Move, 1));
     assert!(!tree.needs(Family::Move, 2));
     assert!(tree.needs(Family::Move, 3));
+}
+
+#[test]
+fn observed_orders_update_the_ready_roster_and_unit_lifecycle_rebuilds_it() {
+    use super::{
+        borrowed::{Best, Candidate},
+        tournament::{Family, Tournament},
+    };
+    use crate::{engine::NpcDecisionChanges, model::StandingOrder, visibility::NpcSightChanges};
+
+    let mut sim = fixture();
+    let actor = actor_of(&sim, PlayerKind::Barbarian);
+    sim.game.active_player = actor;
+    let make_changes = |unit| NpcDecisionChanges {
+        units: vec![unit],
+        sight: NpcSightChanges::new(actor),
+    };
+    let first = place_npc_unit(&mut sim, actor, PlotId(0), UnitKind::Warrior, 100);
+    let second = place_npc_unit(&mut sim, actor, PlotId(1), UnitKind::Warrior, 100);
+    let mut tree = Tournament::for_view(&sim.player_view().unwrap());
+    let ready_ids = |tree: &Tournament| {
+        (0..tree.ready_len())
+            .map(|position| tree.ready_unit(position).1)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ready_ids(&tree), [first, second]);
+    let mut best = Best::default();
+    best.offer(100, Candidate::Move(first, PlotId(1)));
+    tree.refresh(Family::Move, 0, best);
+
+    sim.game.units.get_mut(first).unwrap().standing_order = StandingOrder::Hold;
+    assert!(tree.apply_writes(&sim.player_view().unwrap(), make_changes(first), None));
+    assert_eq!(ready_ids(&tree), [second]);
+    assert_eq!(tree.rank().count, 0);
+
+    sim.game.units.get_mut(first).unwrap().standing_order = StandingOrder::None;
+    assert!(tree.apply_writes(&sim.player_view().unwrap(), make_changes(first), None));
+    assert_eq!(ready_ids(&tree), [first, second]);
+    assert!(tree.needs(Family::Move, 0));
+
+    let enlisted = place_npc_unit(&mut sim, actor, PlotId(2), UnitKind::Warrior, 100);
+    assert!(!tree.apply_writes(&sim.player_view().unwrap(), make_changes(enlisted), None));
+    let mut tree = Tournament::for_view(&sim.player_view().unwrap());
+    assert_eq!(ready_ids(&tree), [first, second, enlisted]);
+
+    sim.game.units.remove(second).unwrap();
+    assert!(!tree.apply_writes(&sim.player_view().unwrap(), make_changes(second), None));
+    let tree = Tournament::for_view(&sim.player_view().unwrap());
+    assert_eq!(ready_ids(&tree), [first, enlisted]);
 }

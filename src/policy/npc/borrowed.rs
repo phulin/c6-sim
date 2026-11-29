@@ -129,35 +129,12 @@ impl NpcPolicy {
     ) -> OptionalChoice {
         let facts = view.npc_policy_facts();
         let current = self.activation.current == Some((view.turn(), view.player()));
-        let mut units: Vec<_> = view.owned_units().collect();
-        units.sort_unstable_by_key(|(id, _)| *id);
-        let rebuilding = tournament.as_ref().is_none_or(|tree| {
-            !tree
-                .units
-                .iter()
-                .copied()
-                .eq(units.iter().map(|&(id, _)| id))
-        });
+        let rebuilding = tournament.is_none();
+        let tree = tournament.get_or_insert_with(|| Tournament::for_view(view));
         if let Some(stats) = stats.as_deref_mut() {
             stats.rebuilds += usize::from(rebuilding);
-            stats.roster_units += units.len();
+            stats.roster_units += tree.units.len();
         }
-        if rebuilding {
-            *tournament = Some(Tournament::new(units.iter().map(|&(id, _)| id).collect()));
-        }
-        let tree = tournament.as_mut().unwrap();
-        let eligible: Vec<_> = units
-            .iter()
-            .map(|&(id, unit)| {
-                unit.hp > 0
-                    && unit.needs_orders()
-                    && unit_ready(&facts, id)
-                    && !view.npc_assigned_builder(id)
-                    && !view.npc_spent_free_city_defender(id)
-                    && !view.npc_assigned_city_defender(id)
-                    && !view.npc_free_city_worker(unit)
-            })
-            .collect();
         let allowed = |command: &Command| {
             Self::optional_useful(&facts, command)
                 && npc_unit_ready(command, |id| unit_ready(&facts, id))
@@ -215,9 +192,16 @@ impl NpcPolicy {
             Best::from_orders(strike_orders.into_iter().flatten(), &allowed, &score),
         );
 
-        for (index, &(id, state)) in units.iter().enumerate() {
-            if !eligible[index] {
-                tree.invalidate_unit(index, u8::MAX);
+        for position in 0..tree.ready_len() {
+            let (index, id) = tree.ready_unit(position);
+            let state = view.owned_unit(id).unwrap();
+            let eligible = unit_ready(&facts, id)
+                && !view.npc_assigned_builder(id)
+                && !view.npc_spent_free_city_defender(id)
+                && !view.npc_assigned_city_defender(id)
+                && !view.npc_free_city_worker(state);
+            tree.set_eligible(index, eligible);
+            if !eligible {
                 continue;
             }
             if tree.needs(Family::Hold, index) {
@@ -298,10 +282,12 @@ impl NpcPolicy {
         let used_moves = OnceCell::new();
         let founders = OnceCell::new();
         let mut movement_floor = tree.rank().score;
-        for (index, &(id, state)) in units.iter().enumerate() {
-            if !eligible[index] || !tree.needs(Family::Move, index) {
+        for position in 0..tree.ready_len() {
+            let (index, id) = tree.ready_unit(position);
+            if !tree.eligible(index) || !tree.needs(Family::Move, index) {
                 continue;
             }
+            let state = view.owned_unit(id).unwrap();
             let mut best = Best::default();
             let can_found = founders
                 .get_or_init(|| view.eligible_founders())
@@ -392,10 +378,9 @@ impl NpcPolicy {
             return OptionalChoice::Forced(skip, true);
         }
 
-        let units: Vec<_> = units
-            .into_iter()
-            .zip(eligible)
-            .filter_map(|(unit, eligible)| eligible.then_some(unit))
+        let units: Vec<_> = tree
+            .eligible_units()
+            .map(|id| (id, view.owned_unit(id).unwrap()))
             .collect();
         let work = units
             .iter()
@@ -496,12 +481,22 @@ pub(super) enum Candidate {
     Attack(UnitId, AttackMode, AttackTarget),
     Production(CityId, Production),
     Purchase(CityId, Production, Currency),
-    Order(Command),
+    Fortify(UnitId),
+    FortifyUntilHealed(UnitId),
+    RestAndRepair(UnitId),
+    Alert(UnitId),
+    Order(Box<Command>),
 }
 
 impl From<Command> for Candidate {
     fn from(command: Command) -> Self {
-        Self::Order(command)
+        match command {
+            Command::FortifyUnit { unit } => Self::Fortify(unit),
+            Command::FortifyUntilHealed { unit } => Self::FortifyUntilHealed(unit),
+            Command::RestAndRepair { unit } => Self::RestAndRepair(unit),
+            Command::AlertUnit { unit } => Self::Alert(unit),
+            _ => Self::Order(Box::new(command)),
+        }
     }
 }
 
@@ -526,7 +521,11 @@ impl Candidate {
                 item: item.clone(),
                 currency: *currency,
             },
-            Self::Order(command) => command.clone(),
+            Self::Fortify(unit) => Command::FortifyUnit { unit: *unit },
+            Self::FortifyUntilHealed(unit) => Command::FortifyUntilHealed { unit: *unit },
+            Self::RestAndRepair(unit) => Command::RestAndRepair { unit: *unit },
+            Self::Alert(unit) => Command::AlertUnit { unit: *unit },
+            Self::Order(command) => command.as_ref().clone(),
         }
     }
 }
@@ -563,7 +562,10 @@ impl Best {
         score: impl Fn(&Command) -> i64,
     ) {
         for command in orders.into_iter().filter(allowed) {
-            self.offer(score(&command), command.into());
+            let score = score(&command);
+            if score >= self.score {
+                self.offer(score, command.into());
+            }
         }
     }
 
