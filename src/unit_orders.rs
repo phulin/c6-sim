@@ -145,7 +145,7 @@ impl Plan {
                     operation: Some(operation),
                 } = order
                 {
-                    continue_operation(rules, game, self.unit, operation);
+                    continue_operation(rules, game, self.unit, operation, true);
                 }
             }
             OrderEffect::Hold => {
@@ -263,7 +263,8 @@ pub(crate) fn deactivate(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         })
         .collect();
     for (id, activity, operation) in orders {
-        if activity != WaitingActivity::Operation {
+        let newly_prepared = activity != WaitingActivity::Operation;
+        if newly_prepared {
             let unit = game.units.get(id).unwrap();
             let command = match operation {
                 WaitingOperation::Alert => Command::AlertUnit { unit: id },
@@ -283,7 +284,7 @@ pub(crate) fn deactivate(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 continue;
             }
         }
-        continue_operation(rules, game, id, operation);
+        continue_operation(rules, game, id, operation, newly_prepared);
     }
 }
 
@@ -342,18 +343,25 @@ fn cancel_waiting_operation(unit: &mut Unit, activity: WaitingActivity) {
     }
 }
 
-fn continue_operation(rules: &Ruleset, game: &mut Game, id: UnitId, operation: WaitingOperation) {
+fn continue_operation(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    operation: WaitingOperation,
+    newly_prepared: bool,
+) {
     let unit = game.units.get(id).unwrap();
     if !unit.movement.is_empty() {
         update_operation(rules, game, id, operation);
     }
-    let unit = game.units.get(id).unwrap();
-    if operation == WaitingOperation::Fortify && unit.fortified_turns >= 2 {
+    if operation == WaitingOperation::Fortify && game.units.get(id).unwrap().fortified_turns >= 2 {
         game.units.get_mut(id).unwrap().standing_order = StandingOrder::Waiting {
             activity: WaitingActivity::Sentry,
             operation: None,
         };
-    } else {
+    } else if operation != WaitingOperation::Alert || !newly_prepared {
+        // Alert preparation already checked the same sight and occupancy.
+        // The continuation above changes only activity and fortification.
         check_waiting_operation(rules, game, id, false);
     }
 }

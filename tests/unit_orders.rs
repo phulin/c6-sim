@@ -1896,6 +1896,35 @@ fn alert_concealment_detection_belongs_to_observer_not_another_unit() {
 }
 
 #[test]
+fn alert_rechecks_new_hostiles_when_reprepared_from_sentry() {
+    let mut sim = fixture();
+    let home = center(&sim);
+    let rival = PlayerId(1);
+    let observer = add(&mut sim, OWNER, UnitKind::Warrior, home);
+    let sentry = sim.game.units.get_mut(observer).unwrap();
+    sentry.fortified = true;
+    sentry.fortified_turns = 2;
+    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+    sim.execute(OWNER, Command::AlertUnit { unit: observer })
+        .unwrap();
+    assert_eq!(
+        standing_order(&sim, observer),
+        StandingOrder::Waiting {
+            activity: WaitingActivity::Sentry,
+            operation: Some(WaitingOperation::Alert),
+        }
+    );
+
+    let adjacent = sim.game.board.neighbors(home)[0];
+    let enemy = add(&mut sim, rival, UnitKind::Warrior, adjacent);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(enemy_disclosed(&sim, enemy));
+
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(standing_order(&sim, observer), StandingOrder::None);
+}
+
+#[test]
 fn alert_uses_shared_detection_within_its_own_sight_when_automation_runs() {
     let mut sim = fixture();
     let home = center(&sim);
