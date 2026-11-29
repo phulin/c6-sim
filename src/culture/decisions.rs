@@ -113,7 +113,7 @@ impl<'a> Decisions<'a> {
     pub(crate) fn scopes(&self) -> Vec<DecisionScope> {
         let mut scopes: Vec<_> = Class::ALL
             .into_iter()
-            .filter(|&class| self.may_recruit_or_pass(class))
+            .filter(|&class| self.recruitment_availabilities(class).next().is_some())
             .map(DecisionScope::Recruitment)
             .collect();
         scopes.extend(
@@ -394,14 +394,24 @@ impl<'a> Decisions<'a> {
         (!people::has_passed(self.game, self.actor, id)).then_some(id)
     }
 
-    fn may_recruit_or_pass(&self, class: Class) -> bool {
-        self.recruitment_availability(class, None).is_some()
-            || [Payment::Points, Payment::Gold, Payment::Faith]
-                .iter()
-                .any(|payment| {
-                    self.recruitment_availability(class, Some(payment))
-                        .is_some()
-                })
+    fn recruitment_availabilities(
+        &self,
+        class: Class,
+    ) -> impl Iterator<Item = (Option<Payment>, Availability)> + '_ {
+        let candidate = self.unpassed_candidate(class);
+        let quote = OnceCell::new();
+        [
+            None,
+            Some(Payment::Points),
+            Some(Payment::Gold),
+            Some(Payment::Faith),
+        ]
+        .into_iter()
+        .filter_map(move |payment| {
+            let availability =
+                self.candidate_recruitment_availability(candidate?, payment.as_ref(), &quote)?;
+            Some((payment, availability))
+        })
     }
 
     fn naturalist_enabled(&self) -> bool {
@@ -421,14 +431,27 @@ impl<'a> Decisions<'a> {
         class: Class,
         payment: Option<&Payment>,
     ) -> Option<Availability> {
-        let id = self.unpassed_candidate(class)?;
-        let definition = id.definition();
-        let quote = RecruitmentQuote::for_candidate(self.game, self.actor, id);
-        let people = &self.game.systems.culture.people_effects;
+        self.candidate_recruitment_availability(
+            self.unpassed_candidate(class)?,
+            payment,
+            &OnceCell::new(),
+        )
+    }
+
+    fn candidate_recruitment_availability(
+        &self,
+        id: PersonDefId,
+        payment: Option<&Payment>,
+        quote: &OnceCell<RecruitmentQuote>,
+    ) -> Option<Availability> {
         let Some(payment) = payment else {
             return people::stock_can_pass(self.rules, self.game, self.actor, id)
                 .then_some(Availability::Known);
         };
+        let definition = id.definition();
+        let class = definition.class;
+        let quote =
+            || quote.get_or_init(|| RecruitmentQuote::for_candidate(self.game, self.actor, id));
         if !crate::civilization::complete::can_earn_person(self.rules, self.player, class)
             || class == Class::Prophet
                 && (self.player.religion.is_some()
@@ -444,14 +467,17 @@ impl<'a> Decisions<'a> {
                     || !self.rules.units.contains_key(UnitKind::GreatProphet))
             || match payment {
                 Payment::Points => !people::stock_can_recruit_with_points(
-                    self.game, self.actor, definition, &quote,
+                    self.game,
+                    self.actor,
+                    definition,
+                    quote(),
                 ),
                 Payment::Gold | Payment::Faith => {
                     !people::can_patronize(self.game, id)
                         || !payment.can_afford(
                             self.player,
                             class,
-                            quote.price(self.rules, self.game, self.actor, payment),
+                            quote().price(self.rules, self.game, self.actor, payment),
                         )
                 }
             }
@@ -474,6 +500,7 @@ impl<'a> Decisions<'a> {
         if let Some(placement) = placement {
             return Some(eligibility_availability(placement));
         }
+        let people = &self.game.systems.culture.people_effects;
         if class != Class::Admiral && people.starting_plots.contains_key(&self.actor) {
             return people::recruitment_destination(self.rules, self.game, self.actor, class)
                 .map(|_| Availability::Known);
@@ -776,12 +803,16 @@ impl<'a> Decisions<'a> {
         let mut commands = Vec::new();
         match scope {
             DecisionScope::Recruitment(class) => {
-                commands.push(Command::Pass { class });
-                commands.extend(
-                    [Payment::Points, Payment::Gold, Payment::Faith]
-                        .into_iter()
-                        .map(|payment| Command::Recruit { class, payment }),
-                );
+                return self
+                    .recruitment_availabilities(class)
+                    .map(|(payment, availability)| DecisionChoice {
+                        command: match payment {
+                            Some(payment) => Command::Recruit { class, payment },
+                            None => Command::Pass { class },
+                        },
+                        availability,
+                    })
+                    .collect();
             }
             DecisionScope::Person(id) => {
                 let Some((person, definition)) = self.person(id) else {
@@ -926,4 +957,97 @@ fn same_park_plots(mut first: [PlotId; 4], mut second: [PlotId; 4]) -> bool {
     first.sort_unstable();
     second.sort_unstable();
     first == second && first.windows(2).all(|pair| pair[0] != pair[1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        engine::{Command as EngineCommand, Simulator},
+        setup::{GameConfig, new_game},
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn recruitment_scope_and_payment_order_follow_the_candidate_reservation() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let mut sim = Simulator::new(rules, game).unwrap();
+        let actor = sim.game.active_player;
+        let rival = sim.game.players.ids().find(|&id| id != actor).unwrap();
+        let settler = sim
+            .game
+            .units
+            .iter()
+            .find_map(|(id, unit)| {
+                (unit.owner == actor && unit.kind == UnitKind::Settler).then_some(id)
+            })
+            .unwrap();
+        sim.execute(
+            actor,
+            EngineCommand::FoundCity {
+                settler,
+                name: "Recruitment City".into(),
+            },
+        )
+        .unwrap();
+
+        let class = Class::Scientist;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.great_people_points.insert_class(class, 100_000);
+        player.gold.set_cents(100_000);
+        player.faith = 100_000.into();
+        let scope = DecisionScope::Recruitment(class);
+        let recruit = |payment| Command::Recruit { class, payment };
+
+        for (reservation, expected) in [
+            (
+                None,
+                vec![
+                    recruit(Payment::Points),
+                    recruit(Payment::Gold),
+                    recruit(Payment::Faith),
+                ],
+            ),
+            (
+                Some(actor),
+                vec![Command::Pass { class }, recruit(Payment::Points)],
+            ),
+            (Some(rival), vec![]),
+        ] {
+            sim.game
+                .systems
+                .culture
+                .people_effects
+                .races
+                .get_mut(&class)
+                .unwrap()
+                .reservation = reservation;
+            let decisions = Decisions::new(&sim.rules, &sim.game, actor, true).unwrap();
+            assert_eq!(decisions.scopes().contains(&scope), !expected.is_empty());
+            assert_eq!(
+                decisions
+                    .options(scope)
+                    .into_iter()
+                    .map(|choice| {
+                        assert_eq!(
+                            decisions.availability(&choice.command),
+                            Some(choice.availability)
+                        );
+                        choice.command
+                    })
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
 }
