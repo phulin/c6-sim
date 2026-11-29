@@ -1,4 +1,6 @@
 //! Ordinary unit attention and route orders.
+use std::collections::BTreeSet;
+
 use crate::model::UnitKind;
 use crate::{
     engine::Command,
@@ -241,6 +243,9 @@ fn set_route(game: &mut Game, id: UnitId, order: StandingOrder) {
         }
     }
     game.units.get_mut(id).unwrap().standing_order = order;
+    if order == StandingOrder::AutomateExploration {
+        game.bookkeeping.exploring_units.insert(id);
+    }
 }
 
 pub(crate) fn deactivate(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
@@ -794,26 +799,49 @@ pub(crate) fn exploration_stop_reason(
     }
 }
 
-pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
-    let wake: Vec<_> = game
-        .units
+fn automated_explorers(game: &Game) -> impl Iterator<Item = (UnitId, &Unit)> {
+    game.units
         .iter()
-        .filter_map(|(id, unit)| match unit.standing_order {
-            StandingOrder::AutomateExploration => {
-                exploration_stop_reason(rules, game, id, unit).map(|reason| (id, Some(reason)))
-            }
-            _ => None,
-        })
-        .collect();
-    for (id, reason) in wake {
-        let unit = game.units.get_mut(id).unwrap();
-        unit.resume_attention();
-        if let Some(reason) = reason {
-            events.push(format!(
-                "Unit {} ended Automate Exploration because {reason}",
-                id.0
-            ));
+        .filter(|(_, unit)| unit.standing_order == StandingOrder::AutomateExploration)
+}
+
+pub(crate) fn exploring_units(game: &Game) -> BTreeSet<UnitId> {
+    automated_explorers(game).map(|(id, _)| id).collect()
+}
+
+pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>, managed: bool) {
+    if managed {
+        let exploring = &mut game.bookkeeping.exploring_units;
+        if exploring.is_empty() {
+            return;
         }
+        exploring.retain(|&id| {
+            game.units
+                .get(id)
+                .is_some_and(|unit| unit.standing_order == StandingOrder::AutomateExploration)
+        });
+    }
+    let stop =
+        |(id, unit)| exploration_stop_reason(rules, game, id, unit).map(|reason| (id, reason));
+    let wake: Vec<_> = if managed {
+        game.bookkeeping
+            .exploring_units
+            .iter()
+            .map(|&id| (id, game.units.get(id).unwrap()))
+            .filter_map(stop)
+            .collect()
+    } else {
+        automated_explorers(game).filter_map(stop).collect()
+    };
+    for (id, reason) in wake {
+        game.units.get_mut(id).unwrap().resume_attention();
+        if managed {
+            game.bookkeeping.exploring_units.remove(&id);
+        }
+        events.push(format!(
+            "Unit {} ended Automate Exploration because {reason}",
+            id.0
+        ));
     }
 }
 

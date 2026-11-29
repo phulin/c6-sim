@@ -592,6 +592,7 @@ impl RiverBanks {
 #[derive(Debug, Default)]
 pub struct GameBookkeeping {
     pub(super) operating_building_districts: Option<OperatingBuildingDistricts>,
+    pub(crate) exploring_units: BTreeSet<UnitId>,
     districts: RwLock<Option<DistrictIndexCache>>,
     construction_plots: RwLock<Option<ConstructionPlotCache>>,
     city_work_plots: RwLock<Option<CityWorkPlots>>,
@@ -605,6 +606,7 @@ impl Clone for GameBookkeeping {
     fn clone(&self) -> Self {
         Self {
             operating_building_districts: None,
+            exploring_units: self.exploring_units.clone(),
             districts: RwLock::new(self.districts.read().unwrap().clone()),
             construction_plots: RwLock::new(self.construction_plots.read().unwrap().clone()),
             city_work_plots: RwLock::new(self.city_work_plots.read().unwrap().clone()),
@@ -618,6 +620,7 @@ impl Clone for GameBookkeeping {
 
 impl GameBookkeeping {
     pub(super) fn rebuild(game: &mut Game) {
+        game.bookkeeping.exploring_units = crate::unit_orders::exploring_units(game);
         *game.bookkeeping.districts.get_mut().unwrap() = Some(DistrictIndexCache::new(
             game,
             game.districts.revision(),

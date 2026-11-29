@@ -3590,6 +3590,60 @@ fn automate_exploration_stops_after_dedicated_sight_reveals_a_concealed_naval_un
 }
 
 #[test]
+fn managed_automation_wakes_in_the_nested_route_publication() {
+    let (mut fixture, line) = exploration_corridor(Terrain::Coast, Terrain::Grassland);
+    let unit = add(&mut fixture, OWNER, UnitKind::Galley, line[0]);
+    let enemy = add(&mut fixture, PlayerId(1), UnitKind::Privateer, line[3]);
+    fixture
+        .game
+        .diplomacy
+        .relation_mut(OWNER, PlayerId(1))
+        .at_war = true;
+    visibility::refresh_visibility(&fixture.rules, &mut fixture.game);
+    assert!(!visibility::unit_visible(
+        &fixture.rules,
+        &fixture.game,
+        OWNER,
+        enemy
+    ));
+
+    for warm in [false, true] {
+        let copy_fixture = || Simulator {
+            rules: fixture.rules.clone(),
+            game: fixture.game.clone(),
+        };
+        let mut managed = copy_fixture();
+        let mut oracle = copy_fixture();
+        let mut session = managed.decision_session();
+        if warm {
+            let command = Command::ChooseResearch {
+                technology: TechnologyId::AnimalHusbandry,
+            };
+            oracle.execute(OWNER, command.clone()).unwrap();
+            session.execute(OWNER, command).unwrap();
+        }
+
+        let command = Command::AutomateExploration { unit };
+        let expected = oracle.execute(OWNER, command.clone()).unwrap();
+        let actual = session.execute(OWNER, command).unwrap();
+        assert_eq!(actual.events, expected.events);
+        assert!(actual.events.contains(&format!(
+            "Unit {} ended Automate Exploration because a hostile unit is in sight",
+            unit.0
+        )));
+        let state = session.game().units.get(unit).unwrap();
+        assert_eq!(state.plot, line[2]);
+        assert_eq!(state.movement, MovementPoints::ONE);
+        assert_eq!(state.standing_order, StandingOrder::None);
+        drop(session);
+        assert_eq!(
+            managed.snapshot_json().unwrap(),
+            oracle.snapshot_json().unwrap()
+        );
+    }
+}
+
+#[test]
 fn automate_exploration_ignores_shared_sight_for_the_local_danger_stop() {
     let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
     let unit = add(&mut sim, OWNER, UnitKind::Warrior, line[0]);

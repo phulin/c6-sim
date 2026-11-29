@@ -374,6 +374,7 @@ pub(super) struct PublicationChanges {
     full: bool,
     followup_full: bool,
     managed_religion: bool,
+    managed_exploration: bool,
     trusted_tactics: bool,
     moved_units: Vec<UnitId>,
     ordinary_move: Option<UnitId>,
@@ -613,12 +614,15 @@ impl PublicationState {
             changes.require_full();
         }
         changes.managed_religion = self.managed;
+        changes.managed_exploration = self.managed;
         // After the first publication, the exclusive session's unit and city
         // lifecycles keep tactical records and escort membership current.
         changes.trusted_tactics = self.managed && self.full_count != 0;
         if self.managed && self.full_count == 0 {
             // A Game cloned out of another session may carry its derived cursor.
             game.cities.stop_secondary_changes();
+            // Public Game edits can add orders between exclusive sessions.
+            game.bookkeeping.exploring_units = crate::unit_orders::exploring_units(game);
         }
         let (full, followup_full) = publish(
             rules,
@@ -708,7 +712,7 @@ fn publish(
         if let Some(unit) = ordinary_move {
             crate::query::movement::settle_zone_of_control_after_move(rules, game, unit);
         }
-        crate::unit_orders::reconcile(rules, game, trace);
+        crate::unit_orders::reconcile(rules, game, trace, changes.managed_exploration);
         let awarded_envoy = game.systems.diplomacy.first_meet_envoys.len() > first_meets;
         if awarded_envoy {
             changes.require_full();
@@ -848,6 +852,123 @@ mod publication_tests {
         }
         assert!(state.settled);
         state
+    }
+
+    #[test]
+    fn managed_exploration_orders_can_be_woken_replaced_and_reenrolled() {
+        let rules = stock_ruleset();
+        let mut game = reconciliation_game(&rules, 0);
+        let actor = game.active_player;
+        let unit = game.players.get(actor).unwrap().units[0];
+        let start = game.units.get(unit).unwrap().plot;
+        let destination = game
+            .board
+            .neighbors(start)
+            .into_iter()
+            .find(|plot| {
+                game.players
+                    .get(actor)
+                    .unwrap()
+                    .known_plots
+                    .contains_key(plot)
+            })
+            .unwrap();
+        game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
+        let mut state = managed_baseline(&rules, &mut game);
+        for (command, enrolled) in [
+            (Command::AutomateExploration { unit }, true),
+            (Command::WakeUnit { unit }, false),
+            (Command::AutomateExploration { unit }, true),
+            (Command::MoveTo { unit, destination }, false),
+            (Command::AutomateExploration { unit }, true),
+        ] {
+            let report = Simulator::execute_with_publication(
+                &rules, &mut game, actor, command, &mut state, None,
+            )
+            .unwrap();
+            assert!(report.events.is_empty());
+            assert_eq!(game.bookkeeping.exploring_units.contains(&unit), enrolled);
+            assert_eq!(game.units.get(unit).unwrap().plot, start);
+        }
+    }
+
+    #[test]
+    fn managed_publication_reseeds_raw_exploration_orders_and_wakes_them_in_unit_order() {
+        use crate::model::StandingOrder;
+
+        let rules = stock_ruleset();
+        let mut game = reconciliation_game(&rules, 0);
+        managed_baseline(&rules, &mut game).stop(&mut game);
+        let actor = game.active_player;
+        let units = game.players.get(actor).unwrap().units.clone();
+        let mut explorers = [units[0], units[1]];
+        explorers.sort();
+        for &unit in explorers.iter().rev() {
+            game.units.get_mut(unit).unwrap().standing_order = StandingOrder::AutomateExploration;
+        }
+        game.players.get_mut(actor).unwrap().known_plots = game
+            .board
+            .plots
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, tile)| (PlotId::from_index(index), tile))
+            .collect();
+        game.players.get_mut(actor).unwrap().discovered = game
+            .players
+            .get(actor)
+            .unwrap()
+            .known_plots
+            .keys()
+            .copied()
+            .collect();
+        assert!(game.bookkeeping.exploring_units.is_empty());
+
+        let saved = serde_json::to_string(&game).unwrap();
+        assert!(!saved.contains("\"bookkeeping\""));
+        let loaded: Game = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.bookkeeping.exploring_units, explorers.into());
+        let expected = explorers.map(|unit| {
+            format!(
+                "Unit {} ended Automate Exploration because the map is charted",
+                unit.0
+            )
+        });
+
+        for mut game in [game, loaded] {
+            let mut state = PublicationState::managed(true);
+            assert!(
+                Simulator::execute_with_publication(
+                    &rules,
+                    &mut game,
+                    actor,
+                    Command::SkipUnit {
+                        unit: UnitId(u32::MAX)
+                    },
+                    &mut state,
+                    None,
+                )
+                .is_err()
+            );
+            assert_eq!(state.counts(), (0, 0));
+            let mut events = Vec::new();
+            state.publish(
+                &rules,
+                &mut game,
+                &mut events,
+                None,
+                PublicationChanges::full(),
+            );
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| event.contains("ended Automate Exploration"))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                expected.each_ref().map(String::as_str)
+            );
+            assert!(game.bookkeeping.exploring_units.is_empty());
+        }
     }
 
     #[test]
