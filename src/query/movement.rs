@@ -333,8 +333,12 @@ pub(super) fn truth_zone_of_control(
 }
 
 pub(crate) fn member_can_attack(rules: &Ruleset, unit: &Unit) -> bool {
+    can_attack_with_definition(unit, rules.units.get(unit.kind))
+}
+
+fn can_attack_with_definition(unit: &Unit, definition: Option<&UnitDef>) -> bool {
     !matches!(unit.kind, UnitKind::Missionary | UnitKind::Guru)
-        && rules.units.get(unit.kind).is_some_and(|definition| {
+        && definition.is_some_and(|definition| {
             definition.melee > 0
                 || definition.ranged > 0
                 || definition.bombard > 0
@@ -2187,14 +2191,13 @@ pub(crate) fn stock_operation_landing_mode(
 }
 
 fn fact_member_landing<'a>(
-    rules: &Ruleset,
-    facts: Facts<'a>,
+    edge: &RouteEdgeFacts<'a, '_>,
     (id, unit, def): (UnitId, &Unit, &UnitDef),
-    (plot, tile, bridge): (PlotId, &'a Plot, crate::bridges::Step),
     (published, mode): (bool, RouteLanding),
     capabilities: impl FnOnce() -> Option<super::MovementCapabilities>,
     occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
 ) -> Landing {
+    let (rules, facts, plot, tile) = (edge.rules, edge.facts, edge.to, edge.destination);
     let operation = matches!(mode, RouteLanding::OperationReachability { .. });
     let assault = matches!(
         mode,
@@ -2202,8 +2205,12 @@ fn fact_member_landing<'a>(
     );
     let defensive_district = if operation {
         stock_enemy_defensive_district(rules, facts.game, facts.actor(), plot, tile)
-    } else {
+    } else if edge.actual_terrain {
         facts.stock_enemy_defensive_district(rules, plot)
+    } else if edge.visible() {
+        stock_enemy_defensive_district(rules, facts.game, facts.actor(), plot, tile)
+    } else {
+        None
     };
     if defensive_district.is_some_and(|district| {
         !assault && mode != RouteLanding::AttackPlacement
@@ -2213,6 +2220,7 @@ fn fact_member_landing<'a>(
         return Landing::Blocked;
     }
     let water = super::is_water(tile);
+    let bridge = edge.bridge();
     // Ordinary land entry only needs capabilities for an Archaeologist's
     // closed-border exception.
     let caps = (def.domain == Domain::Sea
@@ -2232,7 +2240,14 @@ fn fact_member_landing<'a>(
                 tile,
             )
         } else {
-            facts.protected(rules, tile, plot)
+            edge.visible()
+                && stock_neutral_defensive_district_blocks_entry(
+                    rules,
+                    facts.game,
+                    facts.actor(),
+                    plot,
+                    tile,
+                )
         }
     };
     if !assault && protected()
@@ -2259,11 +2274,11 @@ fn fact_member_landing<'a>(
     {
         return Landing::Blocked;
     }
-    if !operation && !facts.visible(plot) {
+    if !operation && !edge.visible() {
         return Landing::Open;
     }
-    if facts
-        .wonder(plot)
+    if edge
+        .wonder()
         .is_some_and(|wonder| !crate::geography::definition(wonder).passable)
         || !assault
             && if operation {
@@ -2271,7 +2286,7 @@ fn fact_member_landing<'a>(
                     .and_then(|id| facts.game.cities.get(id))
                     .is_some_and(|city| city.plot == plot && city.owner != unit.owner)
             } else {
-                facts.foreign_city(plot, published)
+                facts.visible_foreign_city(plot, published)
             }
         || !facts.territorial_entry(rules, unit, caps.as_ref(), tile.owner)
     {
@@ -2285,6 +2300,8 @@ fn fact_member_landing<'a>(
     let arriving_on_deck = def.domain == Domain::Land && !embarked;
     let deck = if operation {
         crate::bridges::deck(rules, facts.game, plot)
+    } else if !edge.actual_terrain {
+        facts.deck_on(rules, plot, tile)
     } else {
         facts.deck(rules, plot)
     };
@@ -2385,11 +2402,24 @@ fn fact_step_cost_with_terrain<'a>(
     tunnel: impl Fn() -> bool,
     terrain: impl FnOnce() -> Option<StepTerrain<'a>>,
 ) -> Option<StepCost> {
+    price_step(unit, profile, adjacent, tunnel, terrain, || {
+        StepPricing::for_unit(rules, facts.game, id)
+    })
+}
+
+fn price_step<'a>(
+    unit: &Unit,
+    profile: &StepCostProfile,
+    adjacent: bool,
+    tunnel: impl Fn() -> bool,
+    terrain: impl FnOnce() -> Option<StepTerrain<'a>>,
+    pricing: impl FnOnce() -> StepPricing,
+) -> Option<StepCost> {
     if !adjacent && tunnel() {
         return Some(StepCost::tunnel(false));
     }
     let step = terrain()?;
-    let pricing = StepPricing::for_unit(rules, facts.game, id);
+    let pricing = pricing();
     let mut ordinary = step_cost(unit, profile, &step, pricing, false);
     if adjacent && matches!(pricing, StepPricing::Formation { .. }) {
         ordinary.adjacent_tunnel_operational = tunnel().then_some(true);
@@ -2467,6 +2497,8 @@ pub(crate) struct RouteEdgeFacts<'a, 'r> {
     operation_placement: bool,
     source: OnceCell<Option<&'a Plot>>,
     bridge: OnceCell<crate::bridges::Step>,
+    visible: OnceCell<bool>,
+    wonder: OnceCell<Option<NaturalWonder>>,
 }
 
 impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
@@ -2487,6 +2519,8 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             operation_placement: false,
             source: OnceCell::new(),
             bridge: OnceCell::new(),
+            visible: OnceCell::new(),
+            wonder: OnceCell::new(),
         }
     }
 
@@ -2516,9 +2550,17 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             self.facts.bridge_step_with_tiles(
                 self.rules,
                 (self.from, self.source()),
-                (self.to, self.destination),
+                (self.to, Some(self.destination)),
             )
         })
+    }
+
+    fn visible(&self) -> bool {
+        *self.visible.get_or_init(|| self.facts.visible(self.to))
+    }
+
+    fn wonder(&self) -> Option<NaturalWonder> {
+        *self.wonder.get_or_init(|| self.facts.wonder(self.to))
     }
 
     fn terrain(
@@ -2531,19 +2573,28 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             return truth_step_terrain(self.rules, self.facts.game, unit, self.to, domain).ok();
         }
         let from = self.source()?;
+        let bridge = if profile.land_transition {
+            self.bridge()
+        } else {
+            crate::bridges::Step::default()
+        };
+        let embark_facility = profile.land_transition && !bridge.stock() && {
+            let (from_water, to_water) = bridge.cliff_surfaces(
+                unit.embarked,
+                super::is_water(from),
+                super::is_water(self.destination),
+            );
+            from_water != to_water
+                && (self.facts.embark_facility(self.from) || self.facts.embark_facility(self.to))
+        };
         Some(StepTerrain {
             from,
             to: self.destination,
             // Both remembered endpoints are present.
             river_crossing: self.facts.game.board.is_river_crossing(self.from, self.to),
-            natural_wonder: self.facts.wonder(self.to),
-            embark_facility: self.facts.embark_facility(self.from)
-                || self.facts.embark_facility(self.to),
-            bridge: if profile.land_transition {
-                self.bridge()
-            } else {
-                crate::bridges::Step::default()
-            },
+            natural_wonder: self.wonder(),
+            embark_facility,
+            bridge,
         })
     }
 }
@@ -2591,10 +2642,8 @@ impl<'r> RouteMemberFacts<'r> {
             return Landing::Blocked;
         }
         fact_member_landing(
-            rules,
-            facts,
+            edge,
             (self.id, unit, self.definition),
-            (to, edge.destination, edge.bridge()),
             flags,
             || {
                 *self
@@ -2728,27 +2777,6 @@ fn stock_route_controller<'a>(
     Some((first, mover, domain))
 }
 
-fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
-    let definition = rules.units.get(unit.kind)?;
-    fact_embarked_after_for_domain(rules, facts, unit, definition.domain, to)
-}
-
-fn fact_embarked_after_for_domain(
-    rules: &Ruleset,
-    facts: Facts<'_>,
-    unit: &Unit,
-    domain: Domain,
-    to: PlotId,
-) -> Option<bool> {
-    let water = super::is_water(facts.tile(to)?);
-    Some(
-        domain == Domain::Land
-            && facts
-                .bridge_step(rules, unit.plot, to)
-                .land_arrives_embarked(unit.embarked, water),
-    )
-}
-
 pub(crate) fn fact_affordability(
     rules: &Ruleset,
     facts: Facts<'_>,
@@ -2759,34 +2787,30 @@ pub(crate) fn fact_affordability(
     let Some(unit) = facts.owned_unit(id) else {
         return Affordability::Unaffordable;
     };
-    if !crate::unit_orders::has_route_domain(rules, unit) {
+    let Some(definition) = crate::unit_orders::route_definition(rules, unit) else {
         return Affordability::Unaffordable;
-    }
+    };
     let Some(geometry) = facts.geometry() else {
         return Affordability::Unresolved;
     };
     let escort = facts.escort(id);
-    let query = StepQuery {
+    let Ok(query) = StepQuery::new(
         rules,
         facts,
         geometry,
-        id,
-        unit,
-        group: escort.ok().flatten(),
+        PreparedStepMember::new(id, unit, Some(definition)),
+        escort.ok().flatten(),
         published,
+    ) else {
+        return Affordability::Unaffordable;
     };
     let adjacent = geometry.distance(unit.plot, to) == Some(1);
-    let tunnels = fact_tunnel_exits(facts, unit.plot, rules, id);
     let assessed = query
-        .affordability(
-            RouteEdge {
-                to,
-                adjacent,
-                tunnel: tunnels.contains(&to),
-            },
-            |id| facts.owned_unit(id),
-            false,
-        )
+        .affordability(RouteEdge {
+            to,
+            adjacent,
+            tunnel: query.tunnel_exits().contains(&to),
+        })
         .affordability();
     if escort.is_err() {
         assessed.and(Affordability::Unresolved)
@@ -2795,322 +2819,466 @@ pub(crate) fn fact_affordability(
     }
 }
 
-#[derive(Clone, Copy)]
+struct PreparedStepMember<'a, 'r> {
+    id: UnitId,
+    unit: &'a Unit,
+    definition: Option<&'r UnitDef>,
+    capabilities: OnceCell<Option<super::MovementCapabilities>>,
+    cliff_checks: OnceCell<bool>,
+    profile: OnceCell<Option<StepCostProfile>>,
+    pricing: OnceCell<StepPricing>,
+    full_movement: OnceCell<Option<MovementPoints>>,
+    can_attack: bool,
+}
+
+impl<'a, 'r> PreparedStepMember<'a, 'r> {
+    fn new(id: UnitId, unit: &'a Unit, definition: Option<&'r UnitDef>) -> Self {
+        Self {
+            id,
+            unit,
+            definition,
+            capabilities: OnceCell::new(),
+            cliff_checks: OnceCell::new(),
+            profile: OnceCell::new(),
+            pricing: OnceCell::new(),
+            full_movement: OnceCell::new(),
+            can_attack: can_attack_with_definition(unit, definition),
+        }
+    }
+
+    fn capabilities(
+        &self,
+        rules: &Ruleset,
+        facts: Facts<'_>,
+    ) -> Option<super::MovementCapabilities> {
+        *self
+            .capabilities
+            .get_or_init(|| facts.capabilities(rules, self.id))
+    }
+
+    fn cliff_checks(&self, rules: &Ruleset) -> bool {
+        *self
+            .cliff_checks
+            .get_or_init(|| crate::cliffs::land_shore_checks(rules, self.unit))
+    }
+
+    fn arrives_embarked(&self, edge: &RouteEdgeFacts<'_, '_>) -> Option<bool> {
+        // The affordability-only query can receive a roster without route landing admission.
+        let definition = self
+            .definition
+            .or_else(|| edge.rules.units.get(self.unit.kind))?;
+        Some(
+            definition.domain == Domain::Land
+                && super::is_water(edge.destination)
+                && edge
+                    .bridge()
+                    .land_arrives_embarked(self.unit.embarked, true),
+        )
+    }
+
+    fn cost(
+        &self,
+        edge: &RouteEdgeFacts<'_, '_>,
+        adjacent: bool,
+        tunnel: bool,
+    ) -> Option<StepCost> {
+        let (rules, facts) = (edge.rules, edge.facts);
+        let tunnel = tunnel
+            && self
+                .capabilities(rules, facts)
+                .is_some_and(|caps| caps.domain == Domain::Land);
+        if !adjacent && !tunnel {
+            return None;
+        }
+        let profile = self
+            .profile
+            .get_or_init(|| StepCostProfile::read(rules, facts.game, self.id))
+            .as_ref()?;
+        price_step(
+            self.unit,
+            profile,
+            adjacent,
+            || tunnel,
+            || edge.terrain(self.unit, self.definition?.domain, &profile.base),
+            || {
+                *self
+                    .pricing
+                    .get_or_init(|| StepPricing::for_unit(rules, facts.game, self.id))
+            },
+        )
+    }
+}
+
 struct StepQuery<'a, 'r> {
     rules: &'r Ruleset,
     facts: Facts<'a>,
     geometry: HexGeometry,
     id: UnitId,
     unit: &'a Unit,
+    first: PreparedStepMember<'a, 'r>,
+    companions: Vec<PreparedStepMember<'a, 'r>>,
     group: Option<tactics::EscortGroup<'a>>,
     published: bool,
+    ready: OnceCell<bool>,
+    source: OnceCell<Option<&'a Plot>>,
+    source_visible: OnceCell<bool>,
+    source_movement_bonus: OnceCell<i32>,
+    group_has_moved: OnceCell<bool>,
 }
 
-impl<'a> StepQuery<'a, '_> {
-    fn members(self) -> impl Iterator<Item = UnitId> {
-        self.group
-            .into_iter()
-            .flat_map(tactics::EscortGroup::members)
-            .chain((self.group.is_none()).then_some(self.id))
-    }
-
-    fn co_located(self, own_unit: impl Fn(UnitId) -> Option<&'a Unit>) -> bool {
-        self.group.is_none_or(|group| {
-            group
-                .members()
-                .all(|peer| own_unit(peer).is_some_and(|unit| unit.plot == self.unit.plot))
+impl<'a, 'r> StepQuery<'a, 'r> {
+    fn new(
+        rules: &'r Ruleset,
+        facts: Facts<'a>,
+        geometry: HexGeometry,
+        selected: PreparedStepMember<'a, 'r>,
+        group: Option<tactics::EscortGroup<'a>>,
+        published: bool,
+    ) -> Result<Self, &'static str> {
+        let (id, unit) = (selected.id, selected.unit);
+        let (first, companions) = if let Some(group) = group {
+            let read = |member| {
+                let peer = facts
+                    .owned_unit(member)
+                    .filter(|peer| peer.plot == unit.plot)?;
+                let definition = crate::unit_orders::route_definition(rules, peer);
+                Some(PreparedStepMember::new(member, peer, definition))
+            };
+            // Keep the selected member's facts when it is the anchor or a companion.
+            let mut selected = Some(selected);
+            let mut prepared = group.members().map(|member| {
+                if member == id {
+                    selected.take()
+                } else {
+                    read(member)
+                }
+                .ok_or("movement requires all escort members on the same tile")
+            });
+            (
+                prepared.next().unwrap()?,
+                prepared.collect::<Result<_, _>>()?,
+            )
+        } else {
+            (selected, Vec::new())
+        };
+        Ok(Self {
+            rules,
+            facts,
+            geometry,
+            id,
+            unit,
+            first,
+            companions,
+            group,
+            published,
+            ready: OnceCell::new(),
+            source: OnceCell::new(),
+            source_visible: OnceCell::new(),
+            source_movement_bonus: OnceCell::new(),
+            group_has_moved: OnceCell::new(),
         })
     }
 
-    fn has_movement(self) -> bool {
-        !ordinary_move_stopped(self.rules, self.facts.game, self.id)
-            && !super::remaining_movement(self.rules, self.facts.game, self.id).is_empty()
+    fn members(&self) -> impl Iterator<Item = &PreparedStepMember<'a, 'r>> {
+        std::iter::once(&self.first).chain(&self.companions)
     }
 
-    fn stock_group(self) -> Option<tactics::EscortGroup<'a>> {
-        self.group
+    fn current_member(&self) -> &PreparedStepMember<'a, 'r> {
+        if self.first.id == self.id {
+            &self.first
+        } else {
+            self.companions
+                .iter()
+                .find(|member| member.id == self.id)
+                .unwrap()
+        }
+    }
+
+    fn opening_movement(&self) -> bool {
+        !ordinary_move_stopped(self.rules, self.facts.game, self.id)
+            && !super::remaining_movement(self.rules, self.facts.game, self.id).is_empty()
+            && (self.group.is_some() || !self.unit.movement.is_empty())
+    }
+
+    fn can_step(&self) -> bool {
+        *self.ready.get_or_init(|| {
+            self.opening_movement()
+                && (self.group.is_none()
+                    || tactics::compatible_escort_members(
+                        self.rules,
+                        self.first.unit,
+                        self.first.unit.embarked,
+                        self.companions
+                            .iter()
+                            .map(|member| (member.unit, member.unit.embarked)),
+                    ))
+        })
+    }
+
+    fn source(&self) -> Option<&'a Plot> {
+        *self.source.get_or_init(|| self.facts.tile(self.unit.plot))
+    }
+
+    fn tunnel_exits(&self) -> Vec<PlotId> {
+        // Route definitions and movement capabilities assign land to the same units.
+        if self
+            .current_member()
+            .definition
+            .is_none_or(|definition| definition.domain != Domain::Land)
+        {
+            return Vec::new();
+        }
+        crate::movement::portals::known_exits(
+            self.rules,
+            self.facts.game,
+            self.facts.actor,
+            self.unit.plot,
+            |plot| {
+                if plot == self.unit.plot {
+                    self.source()
+                } else {
+                    self.facts.tile(plot)
+                }
+            },
+        )
+    }
+
+    fn cliff_blocked(
+        &self,
+        to: PlotId,
+        destination: Option<&Plot>,
+        bridge: impl Fn() -> crate::bridges::Step,
+    ) -> bool {
+        if !self.facts.known_cliff(self.unit.plot, to) {
+            return false;
+        }
+        self.members().any(|member| {
+            member.cliff_checks(self.rules)
+                && crate::cliffs::shore_blocked(
+                    self.facts.game,
+                    member.unit.owner,
+                    (self.unit.plot, to),
+                    (self.source(), destination),
+                    bridge(),
+                    member.unit.embarked,
+                )
+        })
+    }
+
+    fn unknown_cliff_blocked(&self, to: PlotId) -> bool {
+        let bridge = OnceCell::new();
+        self.cliff_blocked(to, None, || {
+            *bridge.get_or_init(|| {
+                self.facts.bridge_step_with_tiles(
+                    self.rules,
+                    (self.unit.plot, self.source()),
+                    (to, None),
+                )
+            })
+        })
     }
 
     fn assess(
-        self,
-        to: PlotId,
-        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+        &self,
+        route: RouteEdge,
         occupants: impl Fn(&mut OccupantTest<'a, '_>) -> bool,
-        tunnels: &[PlotId],
         quote_remaining: bool,
-        cost_profile: &OnceCell<Option<StepCostProfile>>,
     ) -> StepAssessment {
-        let adjacent = self.geometry.distance(self.unit.plot, to) == Some(1);
-        let tunnel = tunnels.contains(&to);
-        if !adjacent && !tunnel {
+        if !route.adjacent && !route.tunnel {
             return StepAssessment::Blocked;
         }
-        if self.members().any(|member| {
-            own_unit(member).is_some_and(|unit| {
-                self.stock_group().is_none() && unit.movement.is_empty()
-                    || !adjacent
-                        && !self
-                            .rules
-                            .units
-                            .get(unit.kind)
-                            .is_some_and(|definition| definition.domain == Domain::Land)
-                    || crate::unit_orders::route_definition(self.rules, unit).is_none_or(|def| {
-                        self.facts.cliff(self.rules, unit, to)
-                            || self.facts.tile(to).is_some_and(|tile| {
-                                let bridge = self.facts.bridge_step(self.rules, unit.plot, to);
-                                !fact_member_landing(
-                                    self.rules,
-                                    self.facts,
-                                    (member, unit, def),
-                                    (to, tile, bridge),
-                                    (self.published, RouteLanding::Move),
-                                    || self.facts.capabilities(self.rules, member),
-                                    &occupants,
-                                )
-                                .can_stop()
-                            })
+        let Some(edge) = self.edge(route.to) else {
+            return if self.unknown_cliff_blocked(route.to)
+                || self.members().any(|member| {
+                    member.definition.is_none_or(|definition| {
+                        !route.adjacent && definition.domain != Domain::Land
                     })
-            })
-        }) {
-            return StepAssessment::Blocked;
-        }
-        // Navigation construction has already found every escort member at the origin.
-        self.step_affordability(
-            RouteEdge {
-                to,
-                adjacent,
-                tunnel,
-            },
-            &own_unit,
-            quote_remaining,
-            true,
-            Some(cost_profile),
-        )
-    }
-
-    fn escort_compatible(
-        self,
-        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
-        embarked_after: impl Fn(&Unit) -> Option<bool>,
-    ) -> bool {
-        let Some(group) = self.group else {
-            return true;
+                }) {
+                StepAssessment::Blocked
+            } else {
+                StepAssessment::Conditional
+            };
         };
-        let at = |id| {
-            let unit = own_unit(id)?;
-            Some((unit, embarked_after(unit)?))
-        };
-        let Some((anchor, embarked)) = at(group.anchor) else {
-            return false;
-        };
-        if group.companions.iter().any(|&peer| at(peer).is_none()) {
-            return false;
-        }
-        tactics::compatible_escort_members(
-            self.rules,
-            anchor,
-            embarked,
-            group.companions.iter().copied().filter_map(at),
-        )
-    }
-
-    fn affordability(
-        self,
-        edge: RouteEdge,
-        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
-        quote_remaining: bool,
-    ) -> StepAssessment {
-        if !self.has_movement()
-            || !self.co_located(&own_unit)
-            || self.members().any(|id| {
-                own_unit(id).is_some_and(|member| {
-                    self.stock_group().is_none() && member.movement.is_empty()
-                        || self.facts.cliff(self.rules, member, edge.to)
+        if self.cliff_blocked(route.to, Some(edge.destination), || edge.bridge())
+            || self.members().any(|member| {
+                member.definition.is_none_or(|definition| {
+                    !route.adjacent && definition.domain != Domain::Land
+                        || !fact_member_landing(
+                            &edge,
+                            (member.id, member.unit, definition),
+                            (self.published, RouteLanding::Move),
+                            || member.capabilities(self.rules, self.facts),
+                            &occupants,
+                        )
+                        .can_stop()
                 })
             })
         {
             return StepAssessment::Blocked;
         }
-        let complete = self.group.is_none() || self.members().all(|peer| own_unit(peer).is_some());
-        self.step_affordability(edge, own_unit, quote_remaining, complete, None)
+        self.step_affordability(route, &edge, quote_remaining)
     }
 
-    // The caller already checked co-location, movement and cliffs.
+    fn edge(&self, to: PlotId) -> Option<RouteEdgeFacts<'a, 'r>> {
+        let destination = self.facts.tile(to)?;
+        let mut edge = RouteEdgeFacts::new(self.rules, self.facts, self.unit.plot, to, destination);
+        edge.source = OnceCell::from(self.source());
+        Some(edge)
+    }
+
+    fn affordability(&self, route: RouteEdge) -> StepAssessment {
+        if !self.opening_movement() {
+            return StepAssessment::Blocked;
+        }
+        let Some(edge) = self.edge(route.to) else {
+            return if self.unknown_cliff_blocked(route.to) {
+                StepAssessment::Blocked
+            } else {
+                StepAssessment::Conditional
+            };
+        };
+        if self.cliff_blocked(route.to, Some(edge.destination), || edge.bridge()) {
+            StepAssessment::Blocked
+        } else {
+            self.step_affordability(route, &edge, false)
+        }
+    }
+
     fn step_affordability(
-        self,
+        &self,
         RouteEdge {
             to,
             adjacent,
             tunnel,
         }: RouteEdge,
-        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+        edge: &RouteEdgeFacts<'a, 'r>,
         quote_remaining: bool,
-        complete: bool,
-        cost_profile: Option<&OnceCell<Option<StepCostProfile>>>,
     ) -> StepAssessment {
-        let current = self.facts.visible(self.unit.plot) && self.facts.visible(to);
-
-        let cost = |member| {
-            let unit = own_unit(member)?;
-            let tunnel = tunnel
-                && self
-                    .facts
-                    .capabilities(self.rules, member)
-                    .is_some_and(|caps| caps.domain == Domain::Land);
-            if adjacent && !current || !adjacent && !tunnel {
-                return None;
-            }
-            let read_profile = || StepCostProfile::read(self.rules, self.facts.game, member);
-            let single_edge_profile;
-            let profile = if let Some(profile) = cost_profile.filter(|_| member == self.id) {
-                profile.get_or_init(read_profile).as_ref()?
-            } else {
-                single_edge_profile = read_profile()?;
-                &single_edge_profile
+        let (rules, facts) = (self.rules, self.facts);
+        if self.group.is_some() {
+            let Some(anchor) = self.first.arrives_embarked(edge) else {
+                return StepAssessment::Blocked;
             };
-            let cost = fact_step_cost_with_profile(
-                self.rules,
-                self.facts,
-                (member, unit, profile),
-                to,
-                adjacent,
-                || tunnel,
-            )?;
-            Some(cost)
+            if self
+                .companions
+                .iter()
+                .any(|member| member.arrives_embarked(edge).is_none())
+                || !tactics::compatible_escort_members(
+                    rules,
+                    self.first.unit,
+                    anchor,
+                    self.companions
+                        .iter()
+                        .filter_map(|member| Some((member.unit, member.arrives_embarked(edge)?))),
+                )
+            {
+                return StepAssessment::Blocked;
+            }
+        }
+        if !edge.visible()
+            || !*self
+                .source_visible
+                .get_or_init(|| facts.visible(self.unit.plot))
+        {
+            // Remembered terrain can block entry. Only current terrain can quote a budget.
+            return StepAssessment::Conditional;
+        }
+        let Some(source) = edge.source() else {
+            return StepAssessment::Conditional;
         };
-        let mut combined = if complete {
-            let mut roster = self.members();
-            roster.next().and_then(cost).and_then(|first| {
-                roster.try_fold(first, |combined, member| {
+        let delta = if facts.game.systems.congress.competitions.is_empty() {
+            0
+        } else {
+            let source_bonus = self
+                .source_movement_bonus
+                .get_or_init(|| facts.movement_bonus(self.unit.owner, source));
+            facts.movement_bonus(self.unit.owner, edge.destination) - source_bonus
+        };
+        let cost = |member: &PreparedStepMember<'_, '_>| member.cost(edge, adjacent, tunnel);
+        let mut combined = cost(&self.first)
+            .and_then(|first| {
+                self.companions.iter().try_fold(first, |combined, member| {
                     Some(combined.combine(cost(member)?))
                 })
             })
-        } else {
-            cost(self.id)
-        }
-        .and_then(StepCost::with_tunnel);
+            .and_then(StepCost::with_tunnel);
         if quote_remaining
-            && !formation_ignores_zone_of_control(self.rules, self.facts.game, self.id)
+            && !formation_ignores_zone_of_control(rules, facts.game, self.id)
             && let Some(cost) = combined.as_mut()
-            && let Some(mover) = own_unit(control_member(self.facts.game, self.id))
-            && let Some(domain) = current_control_domain(self.rules, self.facts.game, self.id)
+            && let Some(mover) = facts.owned_unit(control_member(facts.game, self.id))
+            && let Some(domain) = current_control_domain(rules, facts.game, self.id)
         {
             cost.stop = stock_fact_zone_of_control(
-                self.rules,
-                self.facts,
+                rules,
+                facts,
                 self.published,
                 (self.id, mover),
                 (to, Some(to)),
                 domain,
             );
         }
-        if complete
-            && self.group.is_some()
-            && self.facts.tile(to).is_some()
-            && !self.escort_compatible(&own_unit, |peer| {
-                fact_embarked_after(self.rules, self.facts, peer, to)
-            })
-        {
-            return StepAssessment::Blocked;
-        }
-        let delta = current
-            .then(|| {
-                self.facts.movement_delta(
-                    self.unit.owner,
-                    self.facts.tile(self.unit.plot)?,
-                    self.facts.tile(to)?,
-                )
-            })
-            .flatten();
-        if let Some(group) = self.stock_group() {
-            let Some(delta) = delta.filter(|_| complete) else {
-                return StepAssessment::Conditional;
-            };
-            let budget = formation_movement(self.rules, self.facts.game, group, delta, |id| {
-                own_unit(id).unwrap()
+
+        let (budget, has_moved) = if let Some(group) = self.group {
+            let member = |id| self.members().find(|member| member.id == id).unwrap();
+            (
+                formation_movement(rules, facts.game, group, delta, |id| member(id).unit),
+                *self
+                    .group_has_moved
+                    .get_or_init(|| group.has_moved(rules, facts.game)),
+            )
+        } else {
+            let full = *self.first.full_movement.get_or_init(|| {
+                self.unit
+                    .movement_start
+                    .or_else(|| facts.full_movement(rules, self.id))
             });
-            let can_attack = self
-                .members()
-                .filter_map(&own_unit)
-                .any(|unit| member_can_attack(self.rules, unit));
-            combined = combined.map(|cost| cost.stock_settlement(budget, can_attack));
-            return match formation_affordability(
-                combined,
+            let budget = self.unit.movement.with_whole_bonus(delta);
+            (
                 budget,
-                group.has_moved(self.rules, self.facts.game),
-            ) {
-                Affordability::Unaffordable => StepAssessment::Blocked,
-                Affordability::Unresolved => StepAssessment::Conditional,
-                Affordability::Affordable => {
-                    let cost = combined.unwrap();
-                    let remaining = group.movement_allowance(self.rules, self.facts.game, |id| {
-                        let unit = own_unit(id).unwrap();
-                        let embarked = fact_embarked_after(self.rules, self.facts, unit, to)
-                            .unwrap_or(unit.embarked);
-                        let cap =
-                            fact_transition_cap(self.rules, self.facts, id, unit, to, embarked);
+                tactics::escort_movement_marked(facts.game, self.id)
+                    || full.is_some_and(|full| budget < full.with_whole_bonus(delta)),
+            )
+        };
+        combined = combined.map(|cost| {
+            cost.stock_settlement(budget, self.members().any(|member| member.can_attack))
+        });
+        match formation_affordability(combined, budget, has_moved) {
+            Affordability::Unaffordable => StepAssessment::Blocked,
+            Affordability::Unresolved => StepAssessment::Conditional,
+            Affordability::Affordable => {
+                let cost = combined.unwrap();
+                let remaining = if let Some(group) = self.group {
+                    group.movement_allowance(rules, facts.game, |id| {
+                        let member = self.members().find(|member| member.id == id).unwrap();
+                        let unit = member.unit;
+                        let embarked = member.arrives_embarked(edge).unwrap_or(unit.embarked);
+                        let cap = fact_transition_cap(rules, facts, id, unit, to, embarked);
                         let budget = unit.movement.with_whole_bonus(delta);
                         super::effective_personal_movement(
-                            self.rules,
-                            self.facts.game,
+                            rules,
+                            facts.game,
                             id,
                             unit,
                             cost.remaining_after_cap(budget, cap),
                         )
-                    });
-                    StepAssessment::Known { remaining }
-                }
-            };
-        }
-        let mut result = Affordability::Affordable;
-        let mut remaining = None;
-        for (id, unit) in self
-            .members()
-            .filter_map(|id| own_unit(id).map(|unit| (id, unit)))
-        {
-            let Some(delta) = delta else {
-                return StepAssessment::Conditional;
-            };
-            let full = unit
-                .movement_start
-                .or_else(|| self.facts.full_movement(self.rules, id));
-            let budget = unit.movement.with_whole_bonus(delta);
-            {
-                combined = combined
-                    .map(|cost| cost.stock_settlement(budget, member_can_attack(self.rules, unit)));
-            }
-            result = result.and(personal_step_affordability(
-                self.rules,
-                self.facts.game,
-                id,
-                combined,
-                budget,
-                full.map(|allowance| allowance.with_whole_bonus(delta)),
-            ));
-            if id == self.id {
-                let cap = if quote_remaining {
-                    fact_embarked_after(self.rules, self.facts, unit, to).and_then(|embarked| {
-                        fact_transition_cap(self.rules, self.facts, id, unit, to, embarked)
                     })
                 } else {
-                    None
+                    let cap = if quote_remaining {
+                        self.first.arrives_embarked(edge).and_then(|embarked| {
+                            fact_transition_cap(rules, facts, self.id, self.unit, to, embarked)
+                        })
+                    } else {
+                        None
+                    };
+                    cost.remaining_after_cap(budget, cap)
                 };
-                remaining = combined.map(|cost| cost.remaining_after_cap(budget, cap));
+                StepAssessment::Known { remaining }
             }
-        }
-        match result {
-            Affordability::Unaffordable => StepAssessment::Blocked,
-            _ if !complete => StepAssessment::Conditional,
-            Affordability::Unresolved => StepAssessment::Conditional,
-            Affordability::Affordable => remaining
-                .map_or(StepAssessment::Conditional, |remaining| {
-                    StepAssessment::Known { remaining }
-                }),
         }
     }
 
-    fn move_to_suggestions(self) -> Vec<PlotId> {
-        let Some(caps) = self.facts.capabilities(self.rules, self.id) else {
+    fn move_to_suggestions(&self) -> Vec<PlotId> {
+        let Some(caps) = self.current_member().capabilities(self.rules, self.facts) else {
             return vec![];
         };
         let origin = self.unit.plot;
@@ -3184,16 +3352,5 @@ fn known_tunnel(
             }
         })
         .contains(&to)
-    })
-}
-fn fact_tunnel_exits(facts: Facts<'_>, origin: PlotId, rules: &Ruleset, id: UnitId) -> Vec<PlotId> {
-    if !facts
-        .capabilities(rules, id)
-        .is_some_and(|caps| caps.domain == Domain::Land)
-    {
-        return Vec::new();
-    }
-    crate::movement::portals::known_exits(rules, facts.game, facts.actor, origin, |id| {
-        facts.tile(id)
     })
 }

@@ -132,14 +132,13 @@ impl<'a> Facts<'a> {
 
     pub fn deck(self, rules: &Ruleset, plot: PlotId) -> bool {
         self.tile(plot)
-            .zip(self.wonder_site(plot))
-            .is_some_and(|(tile, site)| {
-                tile.terrain == Terrain::Coast
-                    && tile.wonder.as_ref() == Some(&site.kind)
-                    && site.status == crate::production::ConstructionStatus::Complete
-                    && crate::bridges::is_bridge(rules, site.kind)
-                    && matches!(site.layout, WonderLayout::Bridge { .. })
-            })
+            .is_some_and(|tile| self.deck_on(rules, plot, tile))
+    }
+
+    pub(super) fn deck_on(self, rules: &Ruleset, plot: PlotId, tile: &Plot) -> bool {
+        tile.terrain == Terrain::Coast
+            && tile.wonder.is_some()
+            && crate::bridges::disclosed_deck(rules, Some(tile), self.wonder_site(plot))
     }
 
     pub fn bridge_step(self, rules: &Ruleset, from: PlotId, to: PlotId) -> crate::bridges::Step {
@@ -150,14 +149,18 @@ impl<'a> Facts<'a> {
         self,
         rules: &Ruleset,
         (from, source): (PlotId, Option<&'a Plot>),
-        (to, destination): (PlotId, &'a Plot),
+        (to, destination): (PlotId, Option<&'a Plot>),
     ) -> crate::bridges::Step {
+        // Shore information on a bridge step matters only when a deck exists.
+        if ![source, destination]
+            .into_iter()
+            .flatten()
+            .any(|tile| tile.terrain == Terrain::Coast && tile.wonder.is_some())
+        {
+            return crate::bridges::Step::default();
+        }
         let tile = |plot| {
-            if plot == from {
-                source
-            } else {
-                Some(destination)
-            }
+            if plot == from { source } else { destination }
         };
         crate::bridges::disclosed_step(rules, self.game.board.geometry(), from, to, tile, |plot| {
             let tile = tile(plot)?;
@@ -232,21 +235,26 @@ impl<'a> Facts<'a> {
         to: PlotId,
         edge: impl FnOnce() -> (Option<&'a Plot>, Option<&'a Plot>, crate::bridges::Step),
     ) -> bool {
-        let Self { game, player, .. } = self;
+        let Self { game, .. } = self;
         let from = unit.plot;
-        player.known_cliff_edges.get(&crate::cliffs::edge(from, to)) == Some(&true)
-            && crate::cliffs::land_shore_checks(rules, unit)
-            && {
-                let (source, destination, bridge) = edge();
-                crate::cliffs::shore_blocked(
-                    game,
-                    unit.owner,
-                    (from, to),
-                    (source, destination),
-                    bridge,
-                    unit.embarked,
-                )
-            }
+        self.known_cliff(from, to) && crate::cliffs::land_shore_checks(rules, unit) && {
+            let (source, destination, bridge) = edge();
+            crate::cliffs::shore_blocked(
+                game,
+                unit.owner,
+                (from, to),
+                (source, destination),
+                bridge,
+                unit.embarked,
+            )
+        }
+    }
+
+    pub(super) fn known_cliff(self, from: PlotId, to: PlotId) -> bool {
+        self.player
+            .known_cliff_edges
+            .get(&crate::cliffs::edge(from, to))
+            == Some(&true)
     }
 
     pub fn embark_facility(self, plot: PlotId) -> bool {
@@ -314,15 +322,6 @@ impl<'a> Facts<'a> {
         border_permission(false, war, open, exempt)
     }
 
-    pub fn protected(self, rules: &Ruleset, tile: &Plot, plot: PlotId) -> bool {
-        {
-            return self.visible(plot)
-                && super::stock_neutral_defensive_district_blocks_entry(
-                    rules, self.game, self.actor, plot, tile,
-                );
-        }
-    }
-
     pub(crate) fn stock_enemy_defensive_district(
         self,
         rules: &Ruleset,
@@ -335,11 +334,11 @@ impl<'a> Facts<'a> {
     }
 
     pub fn foreign_city(self, plot: PlotId, published: bool) -> bool {
-        let Self { game, actor, .. } = self;
+        self.visible(plot) && self.visible_foreign_city(plot, published)
+    }
 
-        if !self.visible(plot) {
-            return false;
-        }
+    pub(super) fn visible_foreign_city(self, plot: PlotId, published: bool) -> bool {
+        let Self { game, actor, .. } = self;
         if published && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
             return knowledge
                 .current_cities_at(plot)
@@ -543,7 +542,6 @@ pub(crate) struct Navigation<'a> {
     query: StepQuery<'a, 'a>,
     player: &'a Player,
     tunnels: OnceCell<Vec<PlotId>>,
-    cost_profile: OnceCell<Option<StepCostProfile>>,
 }
 
 impl<'a> Navigation<'a> {
@@ -563,29 +561,23 @@ impl<'a> Navigation<'a> {
             .owned_unit(id)
             .filter(|unit| unit.hp > 0)
             .ok_or("unit is not owned")?;
-        if !crate::unit_orders::has_route_domain(rules, unit) {
-            return Err("unit requires a domain-specific movement order");
-        }
+        let definition = crate::unit_orders::route_definition(rules, unit)
+            .ok_or("unit requires a domain-specific movement order")?;
         if crate::trade::is_active_trader(game, id) {
             return Err("unit is not owned");
         }
-        let query = StepQuery {
+        let query = StepQuery::new(
             rules,
             facts,
-            geometry: game.board.geometry(),
-            id,
-            unit,
-            group: facts.escort(id)?,
-            published: true,
-        };
-        if !query.co_located(|id| facts.owned_unit(id)) {
-            return Err("movement requires all escort members on the same tile");
-        }
+            game.board.geometry(),
+            PreparedStepMember::new(id, unit, Some(definition)),
+            facts.escort(id)?,
+            true,
+        )?;
         Ok(Self {
             query,
             player,
             tunnels: OnceCell::new(),
-            cost_profile: OnceCell::new(),
         })
     }
 
@@ -595,10 +587,7 @@ impl<'a> Navigation<'a> {
     }
 
     fn tunnels(&self) -> &[PlotId] {
-        self.tunnels.get_or_init(|| {
-            let query = self.query;
-            fact_tunnel_exits(query.facts, query.unit.plot, query.rules, query.id)
-        })
+        self.tunnels.get_or_init(|| self.query.tunnel_exits())
     }
 
     pub(crate) fn destinations(&self) -> Vec<PlotId> {
@@ -609,18 +598,40 @@ impl<'a> Navigation<'a> {
         &self,
         mut include: impl FnMut(PlotId) -> bool,
     ) -> Vec<PlotId> {
-        if !self.can_step() {
+        if !self.query.can_step() {
             return Vec::new();
         }
-        let query = self.query;
-        let adjacent = query.geometry.neighbors(query.unit.plot);
+        let query = &self.query;
+        let mut neighbors = [PlotId(0); 6];
+        let adjacent = query
+            .geometry
+            .neighbors_into(query.unit.plot, &mut neighbors);
         let tunnels = self.tunnels();
         adjacent
             .iter()
             .copied()
-            .chain(tunnels.iter().copied().filter(|to| !adjacent.contains(to)))
-            .filter(|&to| include(to))
-            .filter(|&to| self.assess_destination(to, false) != StepAssessment::Blocked)
+            .map(|to| RouteEdge {
+                to,
+                adjacent: true,
+                tunnel: tunnels.contains(&to),
+            })
+            .chain(
+                tunnels
+                    .iter()
+                    .copied()
+                    .filter(|to| !adjacent.contains(to))
+                    .map(|to| RouteEdge {
+                        to,
+                        adjacent: false,
+                        tunnel: true,
+                    }),
+            )
+            .filter(|edge| include(edge.to))
+            .filter(|edge| {
+                edge.adjacent || edge.to != query.unit.plot && query.geometry.hex(edge.to).is_some()
+            })
+            .filter(|&edge| self.assess_edge(edge, false) != StepAssessment::Blocked)
+            .map(|edge| edge.to)
             .collect()
     }
 
@@ -632,35 +643,34 @@ impl<'a> Navigation<'a> {
         self.assess(to, true)
     }
 
-    fn can_step(&self) -> bool {
-        let query = self.query;
-        query.has_movement()
-            && query.escort_compatible(|id| query.facts.owned_unit(id), |unit| Some(unit.embarked))
-    }
-
     fn assess(&self, to: PlotId, quote_remaining: bool) -> StepAssessment {
-        if !self.can_step() {
+        let query = &self.query;
+        if !query.can_step() || query.unit.plot == to {
             return StepAssessment::Blocked;
         }
-        self.assess_destination(to, quote_remaining)
+        let Some(distance) = query.geometry.distance(query.unit.plot, to) else {
+            return StepAssessment::Blocked;
+        };
+        self.assess_edge(
+            RouteEdge {
+                to,
+                adjacent: distance == 1,
+                tunnel: self.tunnels().contains(&to),
+            },
+            quote_remaining,
+        )
     }
 
-    fn assess_destination(&self, to: PlotId, quote_remaining: bool) -> StepAssessment {
-        let query = self.query;
-        if query.geometry.hex(to).is_none() || query.unit.plot == to {
-            return StepAssessment::Blocked;
-        }
+    fn assess_edge(&self, edge: RouteEdge, quote_remaining: bool) -> StepAssessment {
+        let query = &self.query;
         query.assess(
-            to,
-            |id| query.facts.owned_unit(id),
+            edge,
             |test| {
                 query
                     .facts
-                    .units_at_with_publication(query.rules, to, query.published, test)
+                    .units_at_with_publication(query.rules, edge.to, query.published, test)
             },
-            self.tunnels(),
             quote_remaining,
-            &self.cost_profile,
         )
     }
 
@@ -868,6 +878,56 @@ mod tests {
             .filter(|&plot| plot != to)
             .collect();
         assert_eq!(navigation.destinations_where(|plot| plot != to), expected);
+    }
+
+    #[test]
+    fn naval_escort_distinguishes_visible_fogged_and_blocked_arrivals() {
+        use crate::{research::membership::TechnologyId, tactics::EscortMembership};
+
+        let (rules, mut game, from, visible) = fixture();
+        let neighbors = game.board.neighbors(from);
+        let mut other_neighbors = neighbors.into_iter().filter(|&plot| plot != visible);
+        let fogged = other_neighbors.next().unwrap();
+        let occupied = other_neighbors.next().unwrap();
+        for plot in [from, visible, fogged, occupied] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        game.players
+            .get_mut(ACTOR)
+            .unwrap()
+            .technologies
+            .insert(TechnologyId::Shipbuilding);
+        let ship = unit(&mut game, ACTOR, UnitKind::Jong, from);
+        let passenger = unit(&mut game, ACTOR, UnitKind::Warrior, from);
+        game.units.get_mut(passenger).unwrap().embarked = true;
+        let blocker = unit(&mut game, ACTOR, UnitKind::Warrior, occupied);
+        game.units.get_mut(blocker).unwrap().embarked = true;
+        let roster = &mut game.systems.tactics.units;
+        roster.entry(ship).or_default().escort = Some(EscortMembership::Anchor {
+            companions: vec![passenger],
+        });
+        roster.entry(passenger).or_default().escort =
+            Some(EscortMembership::Companion { anchor: ship });
+        game.rebuild_bookkeeping();
+        refresh_visibility(&rules, &mut game);
+        let player = game.players.get_mut(ACTOR).unwrap();
+        assert!(player.known_plots.contains_key(&fogged));
+        player.visible.remove(&fogged);
+
+        for id in [ship, passenger] {
+            let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
+            assert_eq!(navigation.destinations(), vec![visible, fogged]);
+            assert_eq!(
+                navigation.step(visible),
+                StepAssessment::Known {
+                    remaining: MovementPoints::ONE
+                },
+            );
+            assert_eq!(navigation.step(fogged), StepAssessment::Conditional);
+            assert_eq!(navigation.step(occupied), StepAssessment::Blocked);
+            assert!(navigation.accepts_step(fogged));
+            assert!(!navigation.accepts_step(occupied));
+        }
     }
 
     #[test]
