@@ -286,42 +286,49 @@ fn land_crossings(
         })
 }
 
-pub(crate) fn has_pending_plots(rules: &Ruleset, game: &Game) -> bool {
+pub(crate) fn has_available_names(rules: &Ruleset, game: &Game) -> bool {
     let names = &game.systems.geography.river_names;
-    if game.board.river_registrations().is_empty()
+    if game.board.river_edges.is_empty()
+        || game.board.river_registrations().is_empty()
         || names.len() == game.board.rivers().len()
-        || if uses_stock_names(rules) {
-            names.len() >= usize::from(STOCK_NAME_COUNT)
-                && names
-                    .values()
-                    .filter(|name| name.stock_name_ordinal().is_some())
-                    .count()
-                    == usize::from(STOCK_NAME_COUNT)
-        } else {
-            names.len() >= catalog(rules).len()
-        }
     {
         return false;
     }
-    land_crossings(&game.board, |river| !names.contains_key(&river))
-        .next()
-        .is_some()
+    if uses_stock_names(rules) {
+        names.len() < usize::from(STOCK_NAME_COUNT)
+            || names
+                .values()
+                .filter(|name| name.stock_name_ordinal().is_some())
+                .count()
+                != usize::from(STOCK_NAME_COUNT)
+    } else {
+        names.len() < catalog(rules).len()
+    }
+}
+
+pub(crate) fn has_unnamed_land_crossing(game: &Game) -> bool {
+    land_crossings(&game.board, |river| {
+        !game.systems.geography.river_names.contains_key(&river)
+    })
+    .next()
+    .is_some()
 }
 
 pub(crate) fn pending_at(game: &Game, plot: PlotId) -> impl Iterator<Item = RiverId> + '_ {
     let board = &game.board;
     let names = &game.systems.geography.river_names;
-    let bank_is_land = land(board, plot);
-    board
-        .river_crossings_at(plot)
-        .iter()
-        .filter_map(move |&(opposite, river)| {
-            (bank_is_land
-                && !names.contains_key(&river)
-                && land(board, opposite)
-                && board.is_river_crossing(plot, opposite))
-            .then_some(river)
-        })
+    let banks = board.river_crossings_at(plot);
+    let banks = if !banks.is_empty() && land(board, plot) {
+        banks
+    } else {
+        &[]
+    };
+    banks.iter().filter_map(move |&(opposite, river)| {
+        (!names.contains_key(&river)
+            && land(board, opposite)
+            && board.is_river_crossing(plot, opposite))
+        .then_some(river)
+    })
 }
 
 pub(crate) fn records_at(
@@ -594,25 +601,25 @@ mod tests {
         assert_eq!(border.opposite(&game.board), None);
         game.board
             .register_native_river_edge(border, RiverFlow::South, pending);
-        assert!(has_pending_plots(&rules, &game));
+        assert!(has_unnamed_land_crossing(&game));
         game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
-        assert!(!has_pending_plots(&rules, &game));
+        assert!(!has_unnamed_land_crossing(&game));
         assert!(pending_at(&game, PlotId(5)).next().is_none());
         game.board.clear_native_river_flags_at(PlotId(0));
         game.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Grassland;
-        assert!(!has_pending_plots(&rules, &game));
+        assert!(!has_unnamed_land_crossing(&game));
         discover_at(&rules, &mut game, actor, PlotId(5));
         assert_eq!(game.rng.gameplay, expected_rng.gameplay);
 
         game.board
             .register_native_river_edge(wrapped, RiverFlow::North, pending);
-        assert!(has_pending_plots(&rules, &game));
+        assert!(has_unnamed_land_crossing(&game));
         discover_at(&rules, &mut game, actor, PlotId(5));
         assert_eq!(game.systems.geography.river_names[&named], record);
         let discovered = &game.systems.geography.river_names[&pending];
         assert_eq!(discovered.discoverer, actor);
         assert_eq!(discovered.banks, BTreeSet::from([PlotId(0), PlotId(5)]));
-        assert!(!has_pending_plots(&rules, &game));
+        assert!(!has_unnamed_land_crossing(&game));
 
         assert!(discovered.stock_name_ordinal().is_some());
         expected_rng.gameplay.below(1).unwrap();

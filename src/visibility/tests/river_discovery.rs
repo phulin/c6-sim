@@ -197,6 +197,52 @@ fn river_names_follow_ordered_passage_and_a_return_from_fog() {
 }
 
 #[test]
+fn river_names_accept_a_waypoint_without_final_unit_sight_of_the_bank() {
+    let mut rules = crate::rules::Ruleset::stock();
+    let keys = ["Nile", "Po"];
+    rules.river_names = Some(keys.map(|name| river_name(name, None)).to_vec());
+    let mut game = sight_scenario(&rules, 0);
+    let actor = PlayerId(0);
+    let mover = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Warrior);
+    publish_incremental(&rules, &mut game, None, None, &[], None);
+    let remote = RiverId(5);
+    let crossed = RiverId(8);
+    assert!(game.board.set_river_id(PlotId(1), PlotId(2), remote));
+    assert!(game.board.set_river_id(PlotId(7), PlotId(8), crossed));
+    game.units.relocate(mover, PlotId(14)).unwrap();
+    let passage = PassageSight {
+        actor,
+        participants: vec![mover],
+        waypoints: vec![crate::query::movement::TransitWaypoint {
+            plot: PlotId(7),
+            embarked: 0,
+        }],
+    };
+    let mut oracle = game.clone();
+    refresh_visibility_with_passage(&rules, &mut oracle, Some(&passage), &[]);
+    let mut expected = game.rng.gameplay.clone();
+    let chosen = expected.below(keys.len() as u32).unwrap() as usize;
+    publish_incremental(&rules, &mut game, Some(&passage), None, &[], None);
+    assert_eq!(
+        serde_json::to_vec(&game).unwrap(),
+        serde_json::to_vec(&oracle).unwrap()
+    );
+    let names = &game.systems.geography.river_names;
+    assert_eq!(names[&crossed].name_key(), Some(keys[chosen]));
+    assert_eq!(names[&crossed].discoverer, actor);
+    assert!(!names.contains_key(&remote));
+    assert!(
+        !game
+            .players
+            .get(actor)
+            .unwrap()
+            .visible
+            .contains(&PlotId(7))
+    );
+    assert_eq!(game.rng.gameplay, expected);
+}
+
+#[test]
 fn river_names_prefer_discoverers_and_reserve_other_major_names() {
     let mut rules = crate::rules::Ruleset::stock();
     rules.river_names = Some(vec![

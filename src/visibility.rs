@@ -898,7 +898,7 @@ struct SightInterests {
 impl SightInterests {
     fn new(rules: &crate::rules::Ruleset, game: &mut Game) -> Self {
         Self {
-            rivers: river_names::has_pending_plots(rules, game),
+            rivers: river_names::has_available_names(rules, game),
             volcanoes: crate::environment::pending_volcanoes(rules, game),
             deserts: terrain_territories::has_pending_territories(game),
             water: geography::has_pending_water(game),
@@ -906,7 +906,11 @@ impl SightInterests {
     }
 
     fn has_discoveries(&self) -> bool {
-        self.rivers || !self.volcanoes.is_empty() || self.deserts || self.water
+        self.rivers || self.has_other_discoveries()
+    }
+
+    fn has_other_discoveries(&self) -> bool {
+        !self.volcanoes.is_empty() || self.deserts || self.water
     }
 
     fn contains(&self, game: &Game, plot: &PlotId) -> bool {
@@ -942,6 +946,12 @@ impl SightInterests {
 struct PublishedSight {
     plots: Shared<SightMembership>,
     additions: Vec<UnitSightAddition>,
+}
+
+impl PublishedSight {
+    fn has_additions(&self) -> bool {
+        !self.additions.is_empty()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1219,13 +1229,23 @@ fn refresh(
         .keys()
         .any(|&unit| crate::npc::observes_unit_sight(game, unit));
     let sight_interests = (discoveries || scout_reports).then_some(&interests);
-    let tracks_passage = passage.is_some_and(|p| {
+    let may_track_passage = passage.is_some_and(|p| {
         !p.waypoints.is_empty()
-            && (discoveries
+            && (interests.has_other_discoveries()
                 || scout_reports
                     && p.participants
                         .iter()
-                        .any(|&unit| crate::npc::observes_unit_sight(game, unit)))
+                        .any(|&unit| crate::npc::observes_unit_sight(game, unit))
+                || interests.rivers
+                    && game.players.get(p.actor).is_some_and(|player| {
+                        player.kind == PlayerKind::Major
+                            // A stationary scout can contribute final sight during
+                            // another Barbarian unit's passage. Keep the exact
+                            // geography gate for that scout's existing coverage.
+                            || scout_reports
+                                && player.kind == PlayerKind::Barbarian
+                                && river_names::has_unnamed_land_crossing(game)
+                    }))
     });
     let mut base_sight = if let Some(bases) = cached_bases.as_ref() {
         let mut current: Vec<_> = needed_bases
@@ -1245,7 +1265,7 @@ fn refresh(
                         .untracked_coverage
                         .as_ref()
                         .is_some_and(|coverage| coverage.uses_visible(owner, previous)))
-                && (!follows_waypoint || tracks_passage);
+                && (!follows_waypoint || may_track_passage);
             current[owner.index()] = Some(PublishedSight {
                 plots: bases.plots(owner).clone(),
                 additions: bases.additions(
@@ -1314,6 +1334,33 @@ fn refresh(
             waypoint_sight.push(known);
         }
     }
+    let moved_sight = sight_interests.map(|interests| {
+        let passage_units = passage
+            .into_iter()
+            .flat_map(|p| p.participants.iter().copied());
+        collect_moved_unit_sight(
+            rules,
+            game,
+            passage_units.chain(moved_units.iter().copied()),
+            terrain,
+            &carrier_ranges,
+            interests,
+        )
+    });
+    // Stationary coverage only participates when an ordered source can add a plot
+    // during the passage or in the actor's final view.
+    let tracks_passage = may_track_passage
+        && passage.is_some_and(|p| {
+            waypoint_sight.iter().any(PublishedSight::has_additions)
+                || moved_sight
+                    .as_ref()
+                    .and_then(|moved| moved.get(&p.actor))
+                    .is_some_and(PublishedSight::has_additions)
+                || base_sight
+                    .get(p.actor.index())
+                    .and_then(Option::as_ref)
+                    .is_some_and(PublishedSight::has_additions)
+        });
     let assault_reveals =
         city_state_assault_reveals::Source::new(rules, game, passage, moved_units).and_then(
             |source| {
@@ -1393,26 +1440,24 @@ fn refresh(
         });
         (observer, plots)
     });
-    let sight_events = sight_interests.map(|interests| {
-        let passage_units = passage
-            .into_iter()
-            .flat_map(|p| p.participants.iter().copied());
-        let moved = collect_moved_unit_sight(
-            rules,
-            game,
-            passage_units.chain(moved_units.iter().copied()),
-            terrain,
-            &carrier_ranges,
-            interests,
-        );
-        UnitSightEvents::new(
-            game,
-            &sharing,
-            recalculating_observers().chain(passage.map(|passage| passage.actor)),
-            stationary_sight.filter(|_| tracks_passage),
-            moved,
-        )
-    });
+    let sight_events = moved_sight
+        .filter(|moved| {
+            moved.values().any(PublishedSight::has_additions)
+                || waypoint_sight.iter().any(PublishedSight::has_additions)
+                || base_sight
+                    .iter()
+                    .flatten()
+                    .any(PublishedSight::has_additions)
+        })
+        .map(|moved| {
+            UnitSightEvents::new(
+                game,
+                &sharing,
+                recalculating_observers().chain(passage.map(|passage| passage.actor)),
+                stationary_sight.filter(|_| tracks_passage),
+                moved,
+            )
+        });
     if let Some(events) = &sight_events {
         for owner in events.moved_owners() {
             work.entry(owner).or_default();
@@ -3463,7 +3508,7 @@ mod tests {
     }
 
     #[test]
-    fn scout_can_report_from_unchanged_sight_after_an_untracked_barbarian_passage() {
+    fn scout_reports_from_unchanged_sight_only_after_an_untracked_barbarian_passage() {
         use crate::npc::{Camp, CampKind, CampTribeName, CampTribeNameVariant, CampUnit, Role};
 
         let mut rules = crate::rules::Ruleset::stock();
@@ -3528,19 +3573,36 @@ mod tests {
                 embarked: 0,
             }],
         };
-        let mut full = game.clone();
-        refresh_visibility_with_passage(&rules, &mut full, Some(&passage), &[mover]);
-        publish_incremental(&rules, &mut game, Some(&passage), None, &[mover], None);
+        let report_after_passage = |rules: &crate::rules::Ruleset, mut game: Game| {
+            let mut full = game.clone();
+            refresh_visibility_with_passage(rules, &mut full, Some(&passage), &[mover]);
+            publish_incremental(rules, &mut game, Some(&passage), None, &[mover], None);
+            assert_eq!(
+                serde_json::to_vec(&game).unwrap(),
+                serde_json::to_vec(&full).unwrap()
+            );
+            assert!(game.systems.geography.river_names.is_empty());
+            game.systems.npc.units[&scout].role
+        };
+        let report = Role::Scout {
+            report: Some(crate::npc::RaidTarget { city, plot: center }),
+        };
+        let mut remote_river = game.clone();
+        assert_eq!(report_after_passage(&rules, game), report);
+
+        rules.river_names = Some(vec![river_names::RiverNameDefinition {
+            key: "Nile".into(),
+            name: "Nile".into(),
+            civilizations: Vec::new(),
+        }]);
+        let (bank, opposite) = (PlotId(9), PlotId(10));
+        assert!(remote_river.board.set_river_id(bank, opposite, RiverId(1)));
         assert_eq!(
-            serde_json::to_vec(&game).unwrap(),
-            serde_json::to_vec(&full).unwrap()
+            report_after_passage(&rules, remote_river.clone()),
+            Role::Scout { report: None }
         );
-        assert_eq!(
-            game.systems.npc.units[&scout].role,
-            Role::Scout {
-                report: Some(crate::npc::RaidTarget { city, plot: center }),
-            }
-        );
+        remote_river.board.get_mut(opposite).unwrap().terrain = crate::model::Terrain::Coast;
+        assert_eq!(report_after_passage(&rules, remote_river), report);
     }
 
     #[test]
