@@ -21,6 +21,7 @@ mod great_person_points;
 mod movement;
 mod national_yield;
 mod pillage_reward;
+pub mod recipient;
 mod strategic_resource_income;
 mod tile_purchase_cost;
 mod tourism;
@@ -126,10 +127,7 @@ impl ItemProductionModifier {
     }
 
     pub(crate) fn percent(&self) -> Option<i32> {
-        match self.operation {
-            Operation::AddPercent(Value::Production(percent)) => Some(percent),
-            _ => None,
-        }
+        recipient::OrderProductionRate::from_operation(self.operation).map(|rate| rate.0)
     }
 }
 
@@ -236,10 +234,7 @@ impl WonderProductionModifier {
     }
 
     pub(crate) fn percent(&self) -> Option<i32> {
-        match self.operation {
-            Operation::AddPercent(Value::Production(percent)) => Some(percent),
-            _ => None,
-        }
+        recipient::OrderProductionRate::from_operation(self.operation).map(|rate| rate.0)
     }
 }
 

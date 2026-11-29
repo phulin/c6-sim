@@ -2,14 +2,14 @@
 //!
 //! The evaluator matches production rules against domain state and explicit facts.
 //! The adapter resolves world facts.
-use crate::model::{CivilizationKind, GovernmentKind, LeaderKind};
-use crate::model::UnitKind;
+use crate::model::{CivilizationKind, GovernmentKind, LeaderKind, UnitKind};
 use crate::{
     diplomacy::CityStateCategory,
     ids::PlotId,
     model::{City, DistrictKind, Era, Key, Player, ResourceKind, WonderKind},
     modifier::{
-        Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target, Value,
+        Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target,
+        recipient::OrderProductionRate,
     },
     ordinary_content::{PolicyEffect, ProductionSelector},
     production::{government_factor_q8, mul_q8, percent_q8},
@@ -171,10 +171,7 @@ impl UnitProductionModifier {
     }
 
     fn percent(&self) -> Option<i32> {
-        match self.operation {
-            Operation::AddPercent(Value::Production(percent)) => Some(percent),
-            _ => None,
-        }
+        OrderProductionRate::from_operation(self.operation).map(|rate| rate.0)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

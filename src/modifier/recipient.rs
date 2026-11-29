@@ -1,0 +1,518 @@
+//! Modifier declarations grouped by the entity whose calculation reads the effect.
+//!
+//! A policy, belief, installed building or other grant source owns the declaration.
+//! Source identity and lifetime are resolved by the caller's grant and evaluation logic.
+
+use super::{
+    AdjacentPlotCondition, BuildingYieldCondition, CombatRecipientCondition,
+    DistrictAdjacencyYieldCopy, FounderYieldScope, ItemProductionSelector, LandTraining, Operation,
+    StrategicResourceSource, TradeRouteCondition, TradeRouteEndpoint, TradeRouteResourceSelector,
+    UnitAcquisitionSource, UpgradeCostChannel, Value, YieldChannel,
+};
+use crate::{
+    culture::Class,
+    diplomacy::CityStateCategory,
+    engine::Currency,
+    model::{
+        BuildingKind, DistrictKind, Feature, ImprovementKind, Production, ResourceKind, Terrain,
+        UnitKind,
+    },
+    ordinary_content::{CityCondition as CityFact, TradeScope},
+    production_rules::UnitSelector,
+    research::membership::{CivicId, TechnologyId},
+    rules::{Domain, FlightTourismSource, ResourceClass, Ruleset, UnitClass},
+    yields::Yields,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Modifier {
+    Player(PlayerModifier),
+    City(CityModifier),
+    District(DistrictModifier),
+    Building(BuildingModifier),
+    Unit(UnitModifier),
+    Plot(PlotModifier),
+    TradeRoute(TradeRouteModifier),
+}
+
+/// One typed effect, applied once when every listed condition matches.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "C: Deserialize<'de>, V: Deserialize<'de>")
+)]
+pub struct Adjustment<C, V> {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<C>,
+    pub value: V,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayerCondition {
+    HasTechnology(TechnologyId),
+    HasCivic(CivicId),
+    AtWar,
+    SuzeraintiesAtLeast {
+        category: CityStateCategory,
+        minimum: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GreatPersonPoints {
+    pub class: Class,
+    /// Points in hundredths.
+    pub hundredths: i32,
+}
+
+/// Recurring national yields, in hundredths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NationalYield {
+    Gold(i32),
+    Science(i32),
+    Culture(i32),
+    Faith(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CityStateYield {
+    GoldPerAssignedEnvoy(i32),
+    YieldPerSuzerainty(NationalYield),
+    SciencePercentPerSuzerainty(i32),
+    CulturePercentPerSuzerainty(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayerTourismSource {
+    All,
+    ArtAndArtifacts,
+    Music,
+    SeasideResorts,
+    PeacefulConcerts,
+    IncomingFromRivals,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum PlayerModifier {
+    TradeCapacity(Adjustment<PlayerCondition, i32>),
+    RecurringSciencePercent(Adjustment<PlayerCondition, i32>),
+    RecurringCulturePercent(Adjustment<PlayerCondition, i32>),
+    CityStateYields(CityStateYield),
+    FounderYields {
+        scope: FounderYieldScope,
+        per_group: NationalYield,
+    },
+    TourismPercent {
+        scope: PlayerTourismSource,
+        percent: i32,
+    },
+    GreatPersonPoints(Adjustment<PlayerCondition, GreatPersonPoints>),
+    RenewablePowerPercent(Adjustment<PlayerCondition, i32>),
+    StrategicResourceIncome {
+        resources: Vec<ResourceKind>,
+        source: StrategicResourceSource,
+        per_deposit: i32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CityCondition {
+    Owner(PlayerCondition),
+    City(CityFact),
+    SameCity,
+    SourceCityPowered,
+    WithinSourceRadius(u32),
+    OperatingDistrictOnRiver(DistrictKind),
+    PlacedSpecialtyDistrictsAtLeast(u32),
+    LoyaltyAtLeast(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CityAdjacencySource {
+    SourceBuildingDistrict,
+    OperatingDistrictFamily(DistrictKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CityTourismSource {
+    NationalParks,
+    Improvements,
+    Religious,
+    Relics,
+    SeasideResorts,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum CityModifier {
+    FlatYields(Adjustment<CityCondition, Yields>),
+    /// Applies to the city's yield calculation. Production includes all orders and processes.
+    YieldPercent(Adjustment<CityCondition, Yields>),
+    Housing(Adjustment<CityCondition, i32>),
+    Amenities(Adjustment<CityCondition, i32>),
+    Loyalty(Adjustment<CityCondition, i32>),
+    GrowthPercent(Adjustment<CityCondition, i32>),
+    DefenseStrength(Adjustment<CityCondition, i32>),
+    RangedStrikeStrength(Adjustment<CityCondition, i32>),
+    GreatPersonPoints(Adjustment<CityCondition, GreatPersonPoints>),
+    /// Credits the city with a district's live adjacency yield.
+    CopyDistrictAdjacencyYield {
+        adjacency: CityAdjacencySource,
+        copy: DistrictAdjacencyYieldCopy,
+    },
+    /// Credits the city using the base yield of each operating building in the family.
+    CopyOperatingBuildingYield {
+        family: BuildingKind,
+        from: YieldChannel,
+        to: YieldChannel,
+    },
+    TourismPercent {
+        scope: CityTourismSource,
+        adjustment: Adjustment<CityCondition, i32>,
+    },
+    /// Positive values lower the price of an eligible border tile purchase.
+    BorderTileGoldDiscountPercent(Adjustment<CityCondition, i32>),
+    /// A price adjustment for an eligible unit purchase in the specified currency.
+    UnitPurchaseCostPercent {
+        unit: UnitSelector,
+        currency: Currency,
+        adjustment: Adjustment<CityCondition, i32>,
+    },
+    /// Positive defense reduces the foreign Spy's effective rank.
+    ForeignSpyDefense(Adjustment<CityCondition, i32>),
+    /// Applies after city Production is calculated, to the matched order's progress only.
+    ProductionOrderPercent {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditions: Vec<CityCondition>,
+        selector: ProductionOrderSelector,
+        rate: OrderProductionRate,
+    },
+}
+
+/// Percentage points applied to production work on an order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OrderProductionRate(pub i32);
+
+impl OrderProductionRate {
+    pub(crate) fn from_operation(operation: Operation) -> Option<Self> {
+        match operation {
+            Operation::AddPercent(Value::Production(percent)) => Some(Self(percent)),
+            _ => None,
+        }
+    }
+}
+
+/// Selects from a city's production orders. The caller resolves any repair or conversion context.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProductionOrderSelector {
+    Units(UnitSelector),
+    Items(ItemProductionSelector),
+    /// All Buildings, Districts, and World Wonders.
+    Infrastructure,
+}
+
+impl ProductionOrderSelector {
+    pub fn matches(&self, rules: &Ruleset, order: &Production) -> bool {
+        match (self, order) {
+            (Self::Units(selector), Production::Unit(order)) => rules
+                .units
+                .get(order.kind)
+                .is_some_and(|definition| selector.matches(order.kind, definition)),
+            (Self::Units(_), _) => false,
+            (Self::Items(selector), _) => selector.matches(rules, order),
+            (Self::Infrastructure, _) => matches!(
+                order,
+                Production::Building(_) | Production::District { .. } | Production::Wonder { .. }
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DistrictCondition {
+    Family(DistrictKind),
+    City(CityCondition),
+    Terrain(Terrain),
+    AppealAtLeast(i16),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum DistrictModifier {
+    FlatYields(Adjustment<DistrictCondition, Yields>),
+    AdjacencyPercent(Adjustment<DistrictCondition, i32>),
+    /// Adds the stated yield for each neighboring plot that meets the condition.
+    AdjacencyPerPlot {
+        family: DistrictKind,
+        adjacent: AdjacentPlotCondition,
+        yields: Yields,
+    },
+    GreatPersonPoints(Adjustment<DistrictCondition, GreatPersonPoints>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuildingCondition {
+    Family(BuildingKind),
+    DistrictFamily(DistrictKind),
+    City(CityFact),
+}
+
+/// Effects assessed for an installed building.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum BuildingModifier {
+    FlatYields(Adjustment<BuildingCondition, Yields>),
+    YieldPercent {
+        district: DistrictKind,
+        condition: BuildingYieldCondition,
+        channel: YieldChannel,
+        percent: i32,
+    },
+    GreatPersonPoints(Adjustment<BuildingCondition, GreatPersonPoints>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitDefinitionCondition {
+    Domain(Domain),
+    Class(UnitClass),
+    Kind(UnitKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitCondition {
+    Owner(PlayerCondition),
+    Definition(UnitDefinitionCondition),
+    Terrain(Terrain),
+    OtherThanSourceUnit,
+    WithinSourceRadius(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitCombatCondition {
+    Unit(UnitCondition),
+    Encounter(CombatRecipientCondition),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActivationMovementCondition {
+    Unit(UnitCondition),
+    FriendlyTerritory,
+    EnemyTerritory,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitTrainingCondition {
+    Definition(UnitDefinitionCondition),
+    TrainedInSourceCity,
+    LandTraining(LandTraining),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitAcquisitionCondition {
+    Definition(UnitDefinitionCondition),
+    CanImprove,
+    AcquisitionSource(UnitAcquisitionSource),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitMaintenanceCondition {
+    MilitaryCombatUnit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum UnitModifier {
+    CombatStrength(Adjustment<UnitCombatCondition, i32>),
+    ReligiousStrength(Adjustment<UnitCondition, i32>),
+    Movement(Adjustment<UnitCondition, i32>),
+    ActivationMovement(Adjustment<ActivationMovementCondition, i32>),
+    StartMovement(Adjustment<UnitCondition, u8>),
+    Healing(Adjustment<UnitCondition, i32>),
+    SiegeRange(Adjustment<UnitCondition, i32>),
+    SiegeStrength(Adjustment<UnitCondition, i32>),
+    TrainingExperiencePercent(Adjustment<UnitTrainingCondition, i32>),
+    AcquiredBuildCharges(Adjustment<UnitAcquisitionCondition, u32>),
+    AcquiredReligiousCharges(Adjustment<UnitAcquisitionCondition, u32>),
+    OffensiveSpyRank(i32),
+    SpyMissionDurationPercent(i32),
+    GoldMaintenanceReduction(Adjustment<UnitMaintenanceCondition, i32>),
+    GoldMaintenanceSurcharge(Adjustment<UnitMaintenanceCondition, i32>),
+    UpgradeCostDiscountPercent {
+        channel: UpgradeCostChannel,
+        percent: i32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlotCondition {
+    Owner(PlayerCondition),
+    Terrain(Terrain),
+    HasFeature(Feature),
+    ExcludesFeature(Feature),
+    Lake,
+    OperatingImprovement(ImprovementKind),
+    NoImprovement,
+    Freshwater,
+    ResourceClass(ResourceClass),
+    ExtractingResourceClass(ResourceClass),
+    VolcanicSoil,
+    AppealAtLeast(i16),
+    WithinSourceRadius(u32),
+    AnyOf(Vec<Vec<PlotCondition>>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlotModifier {
+    FlatYields(Adjustment<PlotCondition, Yields>),
+    YieldPercent(Adjustment<PlotCondition, Yields>),
+    Appeal(Adjustment<PlotCondition, i32>),
+    Amenities(Adjustment<PlotCondition, i32>),
+    /// Recurring Tourism in hundredths.
+    FlatTourism(Adjustment<PlotCondition, i32>),
+    TourismFromYieldAfterFlight {
+        improvement: ImprovementKind,
+        yield_source: FlightTourismSource,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TradeRouteInfrastructure {
+    OriginOperatingDistricts(DistrictKind),
+    OriginOperatingBuildingsInDistrict(DistrictKind),
+    DestinationOperatingSpecialtyDistricts,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum TradeRouteModifier {
+    FlatYields {
+        endpoint: TradeRouteEndpoint,
+        scope: TradeScope,
+        adjustment: Adjustment<TradeRouteCondition, Yields>,
+    },
+    YieldPercent {
+        scope: TradeScope,
+        percent: i32,
+    },
+    /// Adjusts outgoing Tourism sent to a civilization with an active route.
+    OutgoingTourismPercent(i32),
+    OriginGoldPerResource {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditions: Vec<TradeRouteCondition>,
+        resource: TradeRouteResourceSelector,
+        /// Gold in hundredths.
+        gold: i32,
+    },
+    OriginGoldPerInfrastructure {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditions: Vec<TradeRouteCondition>,
+        infrastructure: TradeRouteInfrastructure,
+        /// Gold in hundredths.
+        gold: i32,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::PlotId;
+    use crate::model::{DistrictLayout, UnitFormation, UnitOrder};
+
+    #[test]
+    fn production_order_selectors_match_orders_and_their_definitions() {
+        let rules = Ruleset::stock();
+        let builder = Production::Unit(UnitOrder::from(UnitKind::Builder));
+        let swordsman_corps = Production::Unit(UnitOrder::new(
+            UnitKind::Swordsman,
+            UnitFormation::CorpsOrFleet,
+        ));
+        let campus = Production::District {
+            kind: DistrictKind::Campus,
+            plot: PlotId(0),
+            layout: DistrictLayout::default(),
+        };
+        let library = Production::Building(BuildingKind::Library);
+        let builders = ProductionOrderSelector::Units(UnitSelector::Key(UnitKind::Builder));
+        let district_orders =
+            ProductionOrderSelector::Items(ItemProductionSelector::Districts(vec![
+                DistrictKind::Campus,
+            ]));
+
+        assert!(builders.matches(&rules, &builder));
+        assert!(
+            ProductionOrderSelector::Units(UnitSelector::All).matches(&rules, &swordsman_corps)
+        );
+        assert!(!builders.matches(&rules, &swordsman_corps));
+        assert!(!builders.matches(&rules, &campus));
+        assert!(district_orders.matches(&rules, &campus));
+        assert!(!district_orders.matches(&rules, &library));
+        assert!(ProductionOrderSelector::Infrastructure.matches(&rules, &library));
+        assert!(!ProductionOrderSelector::Infrastructure.matches(&rules, &builder));
+    }
+
+    #[test]
+    fn representations_keep_order_production_separate_from_city_and_building_yields() {
+        let declarations = [
+            Modifier::City(CityModifier::ProductionOrderPercent {
+                conditions: vec![CityCondition::City(CityFact::Capital)],
+                selector: ProductionOrderSelector::Items(ItemProductionSelector::Buildings(vec![
+                    BuildingKind::Library,
+                ])),
+                rate: OrderProductionRate(30),
+            }),
+            Modifier::City(CityModifier::YieldPercent(Adjustment {
+                conditions: vec![],
+                value: Yields {
+                    production: 30,
+                    ..Yields::ZERO
+                },
+            })),
+            Modifier::Building(BuildingModifier::FlatYields(Adjustment {
+                conditions: vec![BuildingCondition::Family(BuildingKind::Library)],
+                value: Yields {
+                    science: 100,
+                    ..Yields::ZERO
+                },
+            })),
+        ];
+        for declaration in declarations {
+            let json = serde_json::to_value(&declaration).unwrap();
+            assert_eq!(
+                serde_json::from_value::<Modifier>(json).unwrap(),
+                declaration
+            );
+        }
+    }
+
+    #[test]
+    fn typed_rules_reject_conditions_and_effects_of_other_recipients() {
+        for json in [
+            serde_json::json!({"Unit": {"Movement": {
+                "conditions": [{"City": "Capital"}], "value": 2
+            }}}),
+            serde_json::json!({"Plot": {"BorderTileGoldDiscountPercent": {"value": 20}}}),
+            serde_json::json!({"City": {"ProductionOrderPercent": {
+                "selector": {"Units": "All"}, "rate": 25, "source": "policy"
+            }}}),
+        ] {
+            assert!(serde_json::from_value::<Modifier>(json).is_err());
+        }
+    }
+
+    #[test]
+    fn production_rate_decoder_rejects_flat_yields_and_other_percentages() {
+        assert_eq!(
+            OrderProductionRate::from_operation(Operation::AddPercent(Value::Production(-50))),
+            Some(OrderProductionRate(-50)),
+        );
+        for operation in [
+            Operation::Add(Value::Production(30)),
+            Operation::AddPercent(Value::Science(30)),
+        ] {
+            assert_eq!(OrderProductionRate::from_operation(operation), None);
+        }
+    }
+}
