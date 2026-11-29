@@ -92,31 +92,29 @@ pub(super) const POWER_PLANT_KINDS: [BuildingKind; 3] = [
 
 #[derive(Debug)]
 pub(super) struct BuildingFamilies {
-    by_base: [Vec<BuildingKind>; BuildingKind::ALL.len()],
-    power_plants: Vec<BuildingKind>,
+    by_base: [u128; BuildingKind::ALL.len()],
+    power_plants: u128,
 }
 
 impl BuildingFamilies {
     pub(super) fn new(rules: &Ruleset) -> Self {
         let mut families = Self {
-            by_base: std::array::from_fn(|_| Vec::new()),
-            power_plants: Vec::new(),
+            by_base: [0; BuildingKind::ALL.len()],
+            power_plants: 0,
         };
         for &kind in BuildingKind::ALL {
             let base = building_base(rules, kind);
-            families.by_base[base.index()].push(kind);
+            families.by_base[base.index()] |= kind.membership_bit();
             if POWER_PLANT_KINDS.contains(&base) {
-                families.power_plants.push(kind);
+                families.power_plants |= kind.membership_bit();
             }
         }
         families
     }
 
     pub(super) fn aliases(&self) -> impl Iterator<Item = (BuildingKind, BuildingKind)> + '_ {
-        self.by_base.iter().enumerate().flat_map(|(base, kinds)| {
-            kinds
-                .iter()
-                .map(move |&kind| (kind, BuildingKind::ALL[base]))
+        self.by_base.iter().enumerate().flat_map(|(base, &kinds)| {
+            BuildingKind::in_membership_mask(kinds).map(move |kind| (kind, BuildingKind::ALL[base]))
         })
     }
 }
@@ -348,14 +346,14 @@ impl<'a> Evaluation<'a> {
 
     pub(super) fn operating_building_count(&self, kind: BuildingKind) -> u32 {
         if let Some((buildings, families)) = self.building_inputs {
-            return buildings.count(self.actor, &families.by_base[kind.index()]);
+            return buildings.count(self.actor, families.by_base[kind.index()]);
         }
         self.operating_buildings().tallies[kind.index()]
     }
 
     fn power_plant_district_count(&self) -> u32 {
         if let Some((buildings, families)) = self.building_inputs {
-            return buildings.count(self.actor, &families.power_plants);
+            return buildings.count(self.actor, families.power_plants);
         }
         self.operating_buildings().power_plant_districts
     }
@@ -405,12 +403,11 @@ impl<'a> Evaluation<'a> {
             })
         };
         if let Some((buildings, families)) = self.building_inputs {
-            let university_kinds = &families.by_base[BuildingKind::University.index()];
-            return buildings.count(self.actor, university_kinds) != 0
-                && buildings
-                    .districts(self.actor, university_kinds)
-                    .filter_map(|id| self.game.districts.get(id))
-                    .any(|district| by_mountain(district.plot));
+            let university_kinds = families.by_base[BuildingKind::University.index()];
+            return buildings
+                .districts(self.actor, university_kinds)
+                .filter_map(|id| self.game.districts.get(id))
+                .any(|district| by_mountain(district.plot));
         }
         if let Some(buildings) = self.buildings.get() {
             return buildings.university_plots.iter().copied().any(by_mountain);

@@ -188,14 +188,56 @@ impl<I: Id> Bitmap<I> {
     }
 }
 
+/// Nonempty exact-kind lists packed in kind order. An intersection with
+/// `present` skips all absent aliases before touching the district lists.
+#[derive(Debug, Default)]
+struct OperatingBuildingKinds {
+    present: u128,
+    districts: Vec<Vec<DistrictId>>,
+}
+
+impl OperatingBuildingKinds {
+    fn position(&self, bit: u128) -> usize {
+        (self.present & (bit - 1)).count_ones() as usize
+    }
+
+    fn ids(&self, kind: BuildingKind) -> &[DistrictId] {
+        &self.districts[self.position(kind.membership_bit())]
+    }
+
+    fn insert(&mut self, kind: BuildingKind, id: DistrictId) {
+        let bit = kind.membership_bit();
+        let position = self.position(bit);
+        if self.present & bit == 0 {
+            self.present |= bit;
+            self.districts.insert(position, vec![id]);
+        } else {
+            let ids = &mut self.districts[position];
+            let index = ids.binary_search(&id).expect_err("new operating district");
+            ids.insert(index, id);
+        }
+    }
+
+    fn remove(&mut self, kind: BuildingKind, id: DistrictId) {
+        let bit = kind.membership_bit();
+        let position = self.position(bit);
+        let ids = &mut self.districts[position];
+        let index = ids.binary_search(&id).expect("indexed district");
+        ids.remove(index);
+        if ids.is_empty() {
+            self.present &= !bit;
+            self.districts.remove(position);
+        }
+    }
+}
+
 /// Operating districts by exact building kind, sampled at publication boundaries.
 /// Rules queries choose which kinds to combine, so the index can serve any Ruleset.
 #[derive(Debug, Default)]
 pub(crate) struct OperatingBuildingDistricts {
     cities: BTreeMap<CityId, (PlayerId, Vec<DistrictId>)>,
-    districts: BTreeMap<DistrictId, (PlayerId, u128)>,
-    by_owner:
-        BTreeMap<PlayerId, crate::rules::stock_kinds::KindMap<BuildingKind, BTreeSet<DistrictId>>>,
+    districts: Vec<Option<(PlayerId, u128)>>,
+    by_owner: Vec<OperatingBuildingKinds>,
     changed_cities: Vec<CityId>,
     changed_districts: Vec<DistrictId>,
 }
@@ -217,9 +259,14 @@ impl OperatingBuildingDistricts {
                 .changed_cities
                 .extend(game.cities.ids().chain(index.cities.keys().copied()));
             index.changed_districts.clear();
+            let indexed_districts = index
+                .districts
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, entry)| entry.as_ref().map(|_| DistrictId::from_index(slot)));
             index
                 .changed_districts
-                .extend(game.districts.ids().chain(index.districts.keys().copied()));
+                .extend(game.districts.ids().chain(indexed_districts));
         }
         index.changed_cities.sort_unstable();
         index.changed_cities.dedup();
@@ -265,7 +312,7 @@ impl OperatingBuildingDistricts {
                 };
                 (kinds != 0).then_some((owner, kinds))
             });
-            let previous = index.districts.get(&id).copied();
+            let previous = index.districts.get(id.index()).copied().flatten();
             if previous == current {
                 continue;
             }
@@ -273,12 +320,9 @@ impl OperatingBuildingDistricts {
                 let kept = current
                     .filter(|&(other, _)| owner == other)
                     .map_or(0, |(_, kinds)| kinds);
-                let buildings = index.by_owner.get_mut(&owner).expect("indexed owner");
+                let buildings = &mut index.by_owner[owner.index()];
                 for kind in BuildingKind::in_membership_mask(kinds & !kept) {
-                    buildings
-                        .get_mut(kind)
-                        .expect("indexed building")
-                        .remove(&id);
+                    buildings.remove(kind, id);
                     changed.push((owner, kind));
                 }
             }
@@ -286,60 +330,63 @@ impl OperatingBuildingDistricts {
                 let kept = previous
                     .filter(|&(other, _)| owner == other)
                     .map_or(0, |(_, kinds)| kinds);
-                let buildings = index.by_owner.entry(owner).or_default();
+                if index.by_owner.len() <= owner.index() {
+                    index
+                        .by_owner
+                        .resize_with(owner.index() + 1, Default::default);
+                }
+                let buildings = &mut index.by_owner[owner.index()];
                 for kind in BuildingKind::in_membership_mask(kinds & !kept) {
-                    buildings.get_or_insert_with(kind, BTreeSet::new).insert(id);
+                    buildings.insert(kind, id);
                     changed.push((owner, kind));
                 }
-                index.districts.insert(id, (owner, kinds));
-            } else {
-                index.districts.remove(&id);
             }
+            if index.districts.len() <= id.index() {
+                index.districts.resize(id.index() + 1, None);
+            }
+            index.districts[id.index()] = current;
         }
         changed
     }
 
     /// Count each district once even if it contains more than one requested kind.
-    pub(crate) fn count(&self, owner: PlayerId, kinds: &[BuildingKind]) -> u32 {
-        let Some(buildings) = self.by_owner.get(&owner) else {
+    pub(crate) fn count(&self, owner: PlayerId, family: u128) -> u32 {
+        let Some(buildings) = self.by_owner.get(owner.index()) else {
             return 0;
         };
-        let mut total = 0;
-        for (index, &kind) in kinds.iter().enumerate() {
-            let Some(districts) = buildings.get(kind) else {
-                continue;
-            };
-            total += if total == 0 {
-                districts.len()
-            } else {
-                districts
-                    .iter()
-                    .filter(|id| {
-                        !kinds[..index].iter().any(|&kind| {
-                            buildings
-                                .get(kind)
-                                .is_some_and(|previous| previous.contains(id))
-                        })
-                    })
-                    .count()
-            };
+        let mut kinds = BuildingKind::in_membership_mask(buildings.present & family);
+        let Some(first) = kinds.next() else {
+            return 0;
+        };
+        let mut total = buildings.ids(first).len();
+        let mut seen = first.membership_bit();
+        for kind in kinds {
+            total += buildings
+                .ids(kind)
+                .iter()
+                .filter(|id| {
+                    let (_, membership) = self.districts[id.index()].expect("indexed district");
+                    membership & seen == 0
+                })
+                .count();
+            seen |= kind.membership_bit();
         }
         total as u32
     }
 
-    pub(crate) fn districts<'a>(
-        &'a self,
+    /// Visit each exact kind in order, with the district IDs for that kind in order.
+    pub(crate) fn districts(
+        &self,
         owner: PlayerId,
-        kinds: &'a [BuildingKind],
-    ) -> impl Iterator<Item = DistrictId> + 'a {
-        let buildings = self.by_owner.get(&owner);
-        kinds.iter().flat_map(move |&kind| {
-            buildings
-                .and_then(|map| map.get(kind))
-                .into_iter()
-                .flatten()
-                .copied()
-        })
+        family: u128,
+    ) -> impl Iterator<Item = DistrictId> + '_ {
+        self.by_owner
+            .get(owner.index())
+            .into_iter()
+            .flat_map(move |buildings| {
+                BuildingKind::in_membership_mask(buildings.present & family)
+                    .flat_map(move |kind| buildings.ids(kind).iter().copied())
+            })
     }
 }
 

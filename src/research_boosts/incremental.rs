@@ -1481,7 +1481,7 @@ mod tests {
         let markets = |game: &Game, actor| {
             game.operating_building_districts()
                 .unwrap()
-                .count(actor, &[BuildingKind::Market])
+                .count(actor, BuildingKind::Market.membership_bit())
         };
         assert_eq!(markets(&game, old_owner), 0);
         assert_eq!(markets(&game, new_owner), 1);
@@ -1627,6 +1627,118 @@ mod tests {
                 assert_eq!(evaluate::matches(&evaluation, &condition), expected);
                 assert_eq!(evaluate::matches(&selected, &condition), expected);
             }
+            assert_eq!(serde_json::to_vec(&branch).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn many_implicit_building_aliases_keep_one_count_per_operating_district() {
+        let (mut rules, mut game) = fixture();
+        let actor = PlayerId(1);
+        let base = BuildingKind::University;
+        let aliases: Vec<_> = BuildingKind::ALL
+            .iter()
+            .copied()
+            .filter(|&kind| kind != base)
+            .collect();
+        for &kind in &aliases {
+            rules.buildings.remove(kind);
+            rules.unique_content.buildings.insert(
+                kind,
+                crate::civilization::UniqueBuilding {
+                    constructible: false,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(base),
+                },
+            );
+        }
+        let city = game.cities.insert(City {
+            owner: actor,
+            ..City::default()
+        });
+        game.players.get_mut(actor).unwrap().cities.push(city);
+        let mountain = game.board.neighbors(PlotId(0))[0];
+        game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+
+        let mut districts = Vec::new();
+        for (offset, &kind) in aliases.iter().enumerate() {
+            let mut district = District {
+                city,
+                ..District::default()
+            };
+            district.buildings.install(kind);
+            if offset % 2 == 0 {
+                district.buildings.install(base);
+            }
+            districts.push(game.districts.insert(district));
+        }
+        // The game can store its links in a different order than district IDs.
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .extend(districts.iter().rev().copied());
+
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        let assert_counts = |game: &Game, count| {
+            let player = game.players.get(actor).unwrap();
+            for standing in [None, standing_counts(game)] {
+                let evaluation = evaluate::Evaluation::new(
+                    &rules,
+                    game,
+                    actor,
+                    player,
+                    evaluate::PlotSources::Board,
+                    None,
+                )
+                .with_standing_counts(standing);
+                assert_eq!(evaluation.operating_building_count(base), count);
+                assert!(evaluate::matches(
+                    &evaluation,
+                    &Condition::UniversityByMountain
+                ));
+            }
+        };
+        assert_counts(&game, districts.len() as u32);
+
+        let first = aliases[0];
+        let order = |game: &Game| {
+            game.operating_building_districts()
+                .unwrap()
+                .districts(actor, first.membership_bit() | base.membership_bit())
+                .collect::<Vec<_>>()
+        };
+        let base_districts: Vec<_> = districts.iter().step_by(2).copied().collect();
+        assert_eq!(
+            order(&game),
+            std::iter::once(districts[0])
+                .chain(base_districts.iter().copied())
+                .collect::<Vec<_>>()
+        );
+        game.districts
+            .get_mut(districts[0])
+            .unwrap()
+            .buildings
+            .set_pillaged(first, true);
+        reconcile_buildings(&mut game);
+        assert_eq!(order(&game), base_districts);
+        assert_counts(&game, districts.len() as u32);
+
+        let last = districts.pop().unwrap();
+        let district = game.districts.get_mut(last).unwrap();
+        district.pillaged = true;
+        reconcile_buildings(&mut game);
+        assert_counts(&game, districts.len() as u32);
+
+        let wire = serde_json::to_vec(&game).unwrap();
+        for mut branch in [game.clone(), serde_json::from_slice(&wire).unwrap()] {
+            assert!(branch.operating_building_districts().is_none());
+            assert_counts(&branch, districts.len() as u32);
+            track(&mut branch);
+            assert!(begin_standing_pass(&rules, &mut branch));
+            assert_counts(&branch, districts.len() as u32);
             assert_eq!(serde_json::to_vec(&branch).unwrap(), wire);
         }
     }
