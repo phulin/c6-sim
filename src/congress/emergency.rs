@@ -1595,6 +1595,7 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
                 borders.insert(key, baseline.unwrap_or(relation.open_borders));
                 relation.at_war = false;
                 relation.open_borders = true;
+                crate::visibility::city_state_war_sight_changed(game, actor, other);
             }
         }
     }

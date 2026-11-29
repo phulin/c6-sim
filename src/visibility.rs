@@ -490,7 +490,16 @@ pub(crate) fn refresh_visibility_for_owners(
     moved_units: &[UnitId],
 ) {
     if game.bookkeeping.sight_sites.is_some() {
-        publish_incremental(rules, game, passage, Some(owners), moved_units, None);
+        let managed_relationships = game.bookkeeping.sight_suzerainty_changes.is_some();
+        publish_incremental_with_relationship_changes(
+            rules,
+            game,
+            passage,
+            Some(owners),
+            moved_units,
+            None,
+            managed_relationships,
+        );
         return;
     }
     let mut sites = intelligence::Sites::new(game);
@@ -555,6 +564,7 @@ struct WorldChanges {
     new_owners: BTreeMap<PlayerId, OwnershipChanges>,
     city_sites_changed: bool,
     gift_units: BTreeSet<UnitId>,
+    suzerainty_changes: Option<BTreeSet<PlayerId>>,
 }
 
 #[derive(Clone, Default)]
@@ -611,7 +621,46 @@ impl WorldChanges {
     }
 }
 
-/// Publish from the edited entities and terrain recorded by authoritative stores.
+pub(crate) fn city_state_sight_changed(game: &mut Game, owner: PlayerId) {
+    if let Some(changes) = &mut game.bookkeeping.sight_suzerainty_changes
+        && game
+            .players
+            .get(owner)
+            .is_some_and(|player| player.kind == PlayerKind::CityState)
+    {
+        changes.insert(owner);
+    }
+}
+
+pub(crate) fn city_state_war_sight_changed(game: &mut Game, a: PlayerId, b: PlayerId) {
+    city_state_sight_changed(game, a);
+    city_state_sight_changed(game, b);
+}
+
+pub(crate) fn player_sight_life_changed(game: &mut Game, actor: PlayerId) {
+    let Some(changes) = &mut game.bookkeeping.sight_suzerainty_changes else {
+        return;
+    };
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    match player.kind {
+        PlayerKind::CityState => {
+            changes.insert(actor);
+        }
+        PlayerKind::Major => {
+            changes.extend(player.envoys.keys().copied());
+            changes.extend(player.governors.iter().filter_map(|governor| {
+                if governor.kind != crate::diplomacy::GovernorKind::Amani {
+                    return None;
+                }
+                game.cities.get(governor.city?).map(|city| city.owner)
+            }));
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn publish_incremental(
     rules: &crate::rules::Ruleset,
     game: &mut Game,
@@ -620,6 +669,31 @@ pub(crate) fn publish_incremental(
     moved_units: &[UnitId],
     resource_reveals: Option<&ResourceRevealRequirements>,
 ) {
+    publish_incremental_with_relationship_changes(
+        rules,
+        game,
+        passage,
+        owners,
+        moved_units,
+        resource_reveals,
+        false,
+    );
+}
+
+/// Publish from the edited entities and terrain recorded by authoritative stores.
+pub(crate) fn publish_incremental_with_relationship_changes(
+    rules: &crate::rules::Ruleset,
+    game: &mut Game,
+    passage: Option<&PassageSight>,
+    owners: Option<&BTreeSet<PlayerId>>,
+    moved_units: &[UnitId],
+    resource_reveals: Option<&ResourceRevealRequirements>,
+    managed_relationships: bool,
+) {
+    let suzerainty_changes = std::mem::replace(
+        &mut game.bookkeeping.sight_suzerainty_changes,
+        managed_relationships.then(BTreeSet::new),
+    );
     let previous = game.bookkeeping.sight_sites.take();
     let mut sites =
         previous.unwrap_or_else(|| Box::new(intelligence::Sites::for_decision_session()));
@@ -631,6 +705,9 @@ pub(crate) fn publish_incremental(
                 .is_some_and(|ground| ground.geometry == geometry)
     }) {
         changes.merge(std::mem::take(&mut sites.pending));
+        if managed_relationships {
+            changes.suzerainty_changes = suzerainty_changes;
+        }
         sites.record_support_changes(rules, game, &mut changes);
         sites.apply_changes(rules, game, &mut changes);
         let dirty = std::mem::take(&mut changes.plots);
@@ -2746,6 +2823,70 @@ mod tests {
             serde_json::to_value(game).unwrap(),
             serde_json::to_value(full).unwrap()
         );
+    }
+
+    #[test]
+    fn managed_suzerainty_reads_only_dirty_city_states() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 1);
+        let (actor, city_state) = (PlayerId(0), PlayerId(3));
+        let unit = add_sight_unit(&mut game, actor, PlotId(3), UnitKind::Warrior);
+        let center = PlotId(14);
+        let city = game.cities.insert(City {
+            owner: city_state,
+            plot: center,
+            territory: [center].into(),
+            ..Default::default()
+        });
+        game.players.get_mut(city_state).unwrap().cities.push(city);
+        game.board.get_mut(center).unwrap().city = Some(city);
+        let players: BTreeSet<_> = game.players.ids().collect();
+        for (_, player) in game.players.iter_mut() {
+            player.met.extend(&players);
+        }
+
+        let check = |game: &mut Game, managed, visible, reconciliations| {
+            let mut oracle = game.clone();
+            refresh_visibility(&rules, &mut oracle);
+            publish_incremental_with_relationship_changes(
+                &rules,
+                game,
+                None,
+                None,
+                &[],
+                None,
+                managed,
+            );
+            let sites = game.bookkeeping.sight_sites.as_ref().unwrap();
+            let sharing = sites.sharing.as_ref().unwrap();
+            assert_eq!(sharing.suzerainty_reconciliations, reconciliations);
+            assert_eq!(
+                game.players.get(actor).unwrap().visible.contains(&center),
+                visible
+            );
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&oracle).unwrap()
+            );
+        };
+
+        check(&mut game, true, false, 1);
+        crate::diplomacy::grant_envoys(&rules, &mut game, actor, city_state, 3);
+        check(&mut game, true, true, 1);
+        game.units.relocate(unit, PlotId(4)).unwrap();
+        check(&mut game, true, true, 1);
+        crate::diplomacy::enact_emergency_war(&mut game, actor, city_state);
+        check(&mut game, true, false, 1);
+        crate::diplomacy::grant_envoys(&rules, &mut game, actor, city_state, 3);
+        check(&mut game, true, false, 1);
+        crate::diplomacy::peace_after_liberation(&mut game, actor, city_state);
+        check(&mut game, true, true, 1);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .envoys
+            .remove(&city_state);
+        check(&mut game, false, false, 2);
     }
 
     #[test]

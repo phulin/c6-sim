@@ -297,7 +297,9 @@ fn unlink_unit_levies(game: &mut Game, unit: UnitId) {
 pub(crate) fn defeat_major_at_turn_limit(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
     let player = game.players.get_mut(owner).unwrap();
     player.alive = false;
-    for unit in player.units.clone() {
+    let units = player.units.clone();
+    crate::visibility::player_sight_life_changed(game, owner);
+    for unit in units {
         remove_unit(rules, game, unit);
     }
     remove_unplaced_owner_units(game, owner, false);
@@ -404,6 +406,7 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
         crate::resources::note_city_state_luxury_change(game, owner);
     }
     if was_alive {
+        crate::visibility::player_sight_life_changed(game, owner);
         {
             crate::diplomacy::advance_levies(rules, game);
             clear_stock_wars(game, owner);
@@ -790,6 +793,7 @@ impl CityTransfer {
             player.alive = true;
             if revived {
                 let kind = player.kind;
+                crate::visibility::player_sight_life_changed(game, recipient);
                 if matches!(kind, PlayerKind::Major | PlayerKind::CityState) {
                     game.flow.revived_players.insert(recipient);
                 }
@@ -1329,6 +1333,9 @@ fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
 }
 
 fn clear_governors(game: &mut Game, city: CityId) {
+    if let Some(city) = game.cities.get(city) {
+        crate::visibility::city_state_sight_changed(game, city.owner);
+    }
     for (_, player) in game.players.iter_mut() {
         for governor in &mut player.governors {
             governor.established_departures.remove(&city);

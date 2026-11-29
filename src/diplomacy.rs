@@ -1096,6 +1096,13 @@ pub(crate) fn advance_stock_governor_activation(
     });
     let previous = peaceful_suzerains(game, pending_amani_host, game.turn);
     let established = advance_stock_governors(game, actor);
+    for &(kind, city) in &established {
+        if kind == GovernorKind::Amani
+            && let Some(city) = game.cities.get(city)
+        {
+            crate::visibility::city_state_sight_changed(game, city.owner);
+        }
+    }
     if let Some(host) = pending_amani_host {
         let newly_suzerain = previous.is_empty() && suzerain(game, host) == Some(actor);
         settle_suzerainty_change(rules, game, previous, events);
@@ -1892,6 +1899,7 @@ pub(crate) fn remove_city_state_envoys(
     {
         record_envoy_presence(&mut game.systems.diplomacy, actor, city_state, *envoys);
         *envoys = envoys.saturating_sub(count);
+        crate::visibility::city_state_sight_changed(game, city_state);
         settle_suzerainty_change(rules, game, previous, &mut Vec::new());
         crate::environment::refresh_cardiff_power(rules, game, city_state);
     }
@@ -1921,6 +1929,7 @@ pub(crate) fn replace_city_state_envoys(
             clear_city_state_envoys(&mut game.systems.diplomacy, id, p, city_state);
         }
     }
+    crate::visibility::city_state_sight_changed(game, city_state);
     settle_suzerainty_change(rules, game, previous, &mut Vec::new());
     crate::environment::refresh_cardiff_power(rules, game, city_state);
 }
@@ -2051,6 +2060,9 @@ fn apply_envoy_placement(
     let previous = *envoys;
     *envoys = if direct { actual } else { previous + actual };
     let added = envoys.saturating_sub(previous);
+    if *envoys != previous {
+        crate::visibility::city_state_sight_changed(game, city_state);
+    }
     record_envoy_presence(&mut game.systems.diplomacy, actor, city_state, actual);
     if !direct || added > 0 {
         crate::religion::on_envoys_added(game, actor, city_state, added);

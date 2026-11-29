@@ -808,6 +808,15 @@ impl GovernorPlan {
         }
         .map(|city| city.map(|city| (city, has_renewable_subsidizer(game, city))));
         let previous = peaceful_suzerains(game, hosts.into_iter().flatten(), game.turn);
+        if let GovernorChange::Promote {
+            promotion: Promotion::Puppeteer,
+            ..
+        } = change
+        {
+            for host in hosts.into_iter().flatten() {
+                crate::visibility::city_state_sight_changed(game, host);
+            }
+        }
         match change {
             GovernorChange::Appoint(GovernorPlacement {
                 city,
@@ -875,6 +884,15 @@ fn apply_assignment(
         unassign_city_governor(game, actor, placement.city, kind);
     }
 
+    if kind == GovernorKind::Amani {
+        let previous = game.players.get(actor).unwrap().governors[governor].city;
+        let next = destination.as_ref().map(|placement| placement.city);
+        for city in [previous, next].into_iter().flatten() {
+            if let Some(owner) = game.cities.get(city).map(|city| city.owner) {
+                crate::visibility::city_state_sight_changed(game, owner);
+            }
+        }
+    }
     let p = game.players.get_mut(actor).unwrap();
     let g = &mut p.governors[governor];
     g.begin_tracking_stock_establishment(game.turn);
@@ -950,6 +968,11 @@ pub(crate) fn neutralize_assigned_governor(
     {
         city.governor = None;
     }
+    if kind == GovernorKind::Amani
+        && let Some(city) = game.cities.get(city)
+    {
+        crate::visibility::city_state_sight_changed(game, city.owner);
+    }
     if lost_renewable_bonus {
         crate::environment::refresh_city_free_power(rules, game, city);
     }
@@ -972,6 +995,28 @@ pub(crate) fn neutralizable_governor(game: &Game, city: CityId) -> Option<&Gover
         .governors
         .iter()
         .find(|g| g.city == Some(city))
+}
+
+/// Deadline-based saves can still have Amani assignments that predate stock tenure.
+pub(crate) fn note_legacy_amani_establishment(game: &mut Game) {
+    let Some(changes) = &mut game.bookkeeping.sight_suzerainty_changes else {
+        return;
+    };
+    for (_, player) in game
+        .players
+        .iter()
+        .filter(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+    {
+        for governor in &player.governors {
+            if governor.kind == GovernorKind::Amani
+                && governor.stock_establishment.is_none()
+                && governor.established_turn == game.turn
+                && let Some(city) = governor.city.and_then(|city| game.cities.get(city))
+            {
+                changes.insert(city.owner);
+            }
+        }
+    }
 }
 
 /// Reconstruct the stock clock at the saved round when loading a deadline-based game.

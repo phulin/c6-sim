@@ -455,6 +455,7 @@ impl PublicationState {
     pub(super) fn stop(&mut self, game: &mut Game) {
         if self.managed {
             game.cities.stop_secondary_changes();
+            game.bookkeeping.sight_suzerainty_changes = None;
         }
         if self.tracking {
             crate::research_boosts::untrack(game);
@@ -621,6 +622,7 @@ impl PublicationState {
         if self.managed && self.full_count == 0 {
             // A Game cloned out of another session may carry its derived cursor.
             game.cities.stop_secondary_changes();
+            game.bookkeeping.sight_suzerainty_changes = None;
             // Public Game edits can add orders between exclusive sessions.
             game.bookkeeping.exploring_units = crate::unit_orders::exploring_units(game);
         }
@@ -631,6 +633,7 @@ impl PublicationState {
             passage,
             changes,
             self.incremental_sight || game.bookkeeping.sight_sites.is_some(),
+            self.managed,
             self.boost_catalog.as_ref(),
             self.resource_reveals.as_ref(),
         );
@@ -663,6 +666,7 @@ pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Ve
         None,
         PublicationChanges::full(),
         false,
+        false,
         None,
         None,
     );
@@ -675,6 +679,7 @@ fn publish(
     mut passage: Option<&crate::visibility::PassageSight>,
     mut changes: PublicationChanges,
     incremental_sight: bool,
+    managed_relationships: bool,
     boost_catalog: Option<&crate::research_boosts::IndexedTriggers>,
     resource_reveals: Option<&ResourceRevealRequirements>,
 ) -> (bool, bool) {
@@ -693,13 +698,14 @@ fn publish(
             .filter(|unit| changes.moved_units.contains(unit));
         let moved_units = std::mem::take(&mut changes.moved_units);
         if incremental_sight {
-            crate::visibility::publish_incremental(
+            crate::visibility::publish_incremental_with_relationship_changes(
                 rules,
                 game,
                 passage.take(),
                 None,
                 &moved_units,
                 resource_reveals,
+                managed_relationships,
             );
         } else if changes.full {
             crate::visibility::refresh_visibility_with_passage(

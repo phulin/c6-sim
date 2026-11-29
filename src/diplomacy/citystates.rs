@@ -2305,6 +2305,7 @@ fn is_stock_original_city_state_capital(game: &Game, city: CityId, city_state: P
 }
 
 fn clear_received_envoys(game: &mut Game, owner: PlayerId, except: Option<PlayerId>) {
+    crate::visibility::city_state_sight_changed(game, owner);
     for (actor, player) in game
         .players
         .iter_mut()
