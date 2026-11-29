@@ -2054,7 +2054,8 @@ fn visible_continents<'a>(
 pub(crate) type SurveyedContinentSight = BTreeMap<PlayerId, Shared<SightMembership>>;
 
 pub(crate) struct DiscoveryChanges<'a> {
-    pub(crate) observed: &'a BTreeMap<PlayerId, BTreeSet<PlotId>>,
+    /// Newly observed plots in ascending order with duplicates removed.
+    pub(crate) observed: &'a BTreeMap<PlayerId, Vec<PlotId>>,
     pub(crate) units: &'a BTreeSet<UnitId>,
     pub(crate) cities: &'a BTreeSet<CityId>,
     pub(crate) wonder_plots: &'a BTreeSet<PlotId>,
@@ -2115,7 +2116,7 @@ pub(crate) fn refresh_discoveries_with_passage(
             {
                 remembered.get_mut().retain(|plot| {
                     if let Some(added) = added {
-                        !added.contains(plot)
+                        added.binary_search(plot).is_err()
                     } else {
                         !p.visible.contains(plot)
                             && !journey.is_some_and(|plots| plots.contains(plot))

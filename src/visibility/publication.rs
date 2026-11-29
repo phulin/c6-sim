@@ -19,8 +19,9 @@ impl VisibleObservers {
         self.plots.fill(0);
         self.sparse.clear();
         for (actor, player) in game.players.iter() {
+            let bit = 1u64.checked_shl(actor.0);
             for plot in player.visible.iter() {
-                self.add(actor, plot);
+                self.add(actor, plot, bit);
             }
         }
     }
@@ -48,18 +49,10 @@ impl VisibleObservers {
         }
     }
 
-    pub(super) fn update(
-        &mut self,
-        actor: PlayerId,
-        gained: &BTreeSet<PlotId>,
-        lost: &BTreeSet<PlotId>,
-    ) {
+    pub(super) fn update(&mut self, actor: PlayerId, gained: &[PlotId], lost: &[PlotId]) {
+        let bit = 1u64.checked_shl(actor.0);
         for &plot in lost {
-            if let Some((observers, bit)) = self
-                .plots
-                .get_mut(plot.index())
-                .zip(1u64.checked_shl(actor.0))
-            {
+            if let Some((observers, bit)) = self.plots.get_mut(plot.index()).zip(bit) {
                 *observers &= !bit;
             } else if let std::collections::btree_map::Entry::Occupied(mut row) =
                 self.sparse.entry(plot)
@@ -71,16 +64,12 @@ impl VisibleObservers {
             }
         }
         for &plot in gained {
-            self.add(actor, plot);
+            self.add(actor, plot, bit);
         }
     }
 
-    fn add(&mut self, actor: PlayerId, plot: PlotId) {
-        if let Some((observers, bit)) = self
-            .plots
-            .get_mut(plot.index())
-            .zip(1u64.checked_shl(actor.0))
-        {
+    fn add(&mut self, actor: PlayerId, plot: PlotId, bit: Option<u64>) {
+        if let Some((observers, bit)) = self.plots.get_mut(plot.index()).zip(bit) {
             *observers |= bit;
         } else {
             self.sparse.entry(plot).or_default().insert(actor);
@@ -339,9 +328,8 @@ mod tests {
         let outside = PlotId(9);
         let early = PlayerId(3);
         let late = PlayerId(71);
-        visible.add(early, on_board);
-        visible.add(late, on_board);
-        visible.add(late, outside);
+        visible.update(early, &[on_board], &[]);
+        visible.update(late, &[on_board, outside], &[]);
         assert!(visible.contains(early, on_board));
         assert!(visible.contains(late, outside));
 
@@ -350,7 +338,7 @@ mod tests {
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[&late].plots, BTreeSet::from([on_board, outside]));
 
-        visible.update(late, &BTreeSet::new(), &BTreeSet::from([on_board, outside]));
+        visible.update(late, &[], &[on_board, outside]);
         assert_eq!(
             visible.observers_at(on_board).collect::<Vec<_>>(),
             vec![early]

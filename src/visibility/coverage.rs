@@ -3,7 +3,7 @@ use crate::{
     ids::{Id, PlayerId, PlotId},
     model::{Shared, SightMembership},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Contributor {
@@ -17,8 +17,10 @@ type Sources = BTreeMap<Contributor, Plots>;
 
 #[derive(Default)]
 pub(super) struct PlotChanges {
-    pub(super) gained: BTreeSet<PlotId>,
-    pub(super) lost: BTreeSet<PlotId>,
+    // The membership differences and retained count crossings both emit
+    // unique plot IDs in ascending order.
+    pub(super) gained: Vec<PlotId>,
+    pub(super) lost: Vec<PlotId>,
 }
 
 impl PlotChanges {
@@ -111,6 +113,7 @@ impl SightCoverage {
         })
     }
 
+    /// Touched plots must be the ordered, unique crossings for the given base.
     pub(super) fn publish_changes<'a>(
         &mut self,
         actor: PlayerId,
@@ -130,9 +133,9 @@ impl SightCoverage {
                 if let Some(changed) = touched(Contributor::Player(actor), previous) {
                     for &plot in changed {
                         if own.contains(&plot) {
-                            changes.gained.insert(plot);
+                            changes.gained.push(plot);
                         } else {
-                            changes.lost.insert(plot);
+                            changes.lost.push(plot);
                         }
                     }
                 } else {
@@ -257,10 +260,10 @@ impl ObserverCoverage {
                 .is_some_and(|&n| n != 0);
             if has_sight {
                 visible.insert(plot);
-                changes.gained.insert(plot);
+                changes.gained.push(plot);
             } else {
                 visible.remove(&plot);
-                changes.lost.insert(plot);
+                changes.lost.push(plot);
             }
         }
         changes
@@ -326,8 +329,8 @@ mod tests {
             },
         );
         assert!(std::ptr::eq(&*second, &*moved));
-        assert_eq!(changes.gained, BTreeSet::from([gained]));
-        assert_eq!(changes.lost, BTreeSet::from([lost]));
+        assert_eq!(changes.gained, [gained]);
+        assert_eq!(changes.lost, [lost]);
 
         let (shared, changes) = coverage.publish_changes(
             actor,
@@ -341,7 +344,7 @@ mod tests {
             panic!("expected shared observer coverage");
         };
         assert_eq!(observer.counts[kept.index()], 2);
-        assert_eq!(changes.gained, BTreeSet::from([foreign]));
+        assert_eq!(changes.gained, [foreign]);
         assert!(changes.lost.is_empty());
 
         let (alone, changes) = coverage.publish_changes(
@@ -353,7 +356,44 @@ mod tests {
         );
         assert!(std::ptr::eq(&*second, &*alone));
         assert!(changes.gained.is_empty());
-        assert_eq!(changes.lost, BTreeSet::from([foreign]));
+        assert_eq!(changes.lost, [foreign]);
+    }
+
+    #[test]
+    fn base_crossings_match_ordered_membership_differences_across_board_domains() {
+        let [lost, gained, unchanged, lost_outside, gained_outside] =
+            [1, 3, 5, 100, u32::MAX].map(PlotId);
+        let mut previous = SightMembership::with_plot_count(8);
+        previous.extend([lost_outside, unchanged, lost]);
+        let previous = previous.into();
+        let mut next = SightMembership::with_plot_count(128);
+        next.extend([gained_outside, unchanged, gained]);
+        let next: Plots = next.into();
+        let expected = PlotChanges::between(&previous, &next);
+
+        let mut crossings = vec![
+            gained_outside,
+            unchanged,
+            lost_outside,
+            gained,
+            unchanged,
+            lost,
+        ];
+        retain_sight_crossings(&mut crossings);
+        let mut coverage = SightCoverage::default();
+        let actor = PlayerId(0);
+        let (_, changes) = coverage.publish_changes(
+            actor,
+            128,
+            &previous,
+            [(Contributor::Player(actor), next)].into_iter(),
+            |_, _| Some(&crossings),
+        );
+
+        assert_eq!(changes.gained, [gained, gained_outside]);
+        assert_eq!(changes.lost, [lost, lost_outside]);
+        assert_eq!(changes.gained, expected.gained);
+        assert_eq!(changes.lost, expected.lost);
     }
 
     #[test]
@@ -428,6 +468,6 @@ mod tests {
         );
         assert_eq!(*initial, SightMembership::from([local, remote]));
         assert_eq!(*final_view, SightMembership::from([local]));
-        assert_eq!(changes.lost, BTreeSet::from([remote]));
+        assert_eq!(changes.lost, [remote]);
     }
 }

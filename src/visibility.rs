@@ -1198,7 +1198,7 @@ fn refresh(
     let mut cliff_sight = None;
     let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     let mut geography_observers = Vec::with_capacity(work.len());
-    let mut geography_plots = BTreeMap::<_, BTreeSet<PlotId>>::new();
+    let mut geography_plots = BTreeMap::new();
     let mut roster_changes = world_changes
         .as_deref_mut()
         .map_or_else(BTreeMap::new, |changes| {
@@ -1249,7 +1249,7 @@ fn refresh(
         let partners = observer_sharing.partners();
         let passage_for_player =
             passage.filter(|p| id == p.actor || partners.clone().any(|partner| partner == p.actor));
-        let new_visible = recalculation.map(|contributors| {
+        let recalculated_sight = recalculation.map(|contributors| {
             // Partners can still need the frozen base after its owner publishes sight.
             let base = &mut base_sight[id.index()];
             let mut visible = if shared_bases.contains(&id) {
@@ -1290,10 +1290,9 @@ fn refresh(
                 (visible, None)
             }
         });
-        let plot_changes = new_visible
-            .as_ref()
-            .and_then(|(_, changes)| changes.as_ref());
-        let new_visible = new_visible.as_ref().map(|(sight, _)| sight);
+        let (new_visible, plot_changes) = recalculated_sight.unzip();
+        let plot_changes = plot_changes.flatten();
+        let new_visible = new_visible.as_ref();
         let visible = new_visible
             .as_ref()
             .map_or(&*observer.visible, |sight| &*sight.plots);
@@ -1305,32 +1304,6 @@ fn refresh(
             observed
         });
         let observed = glimpsed.as_ref().unwrap_or(visible);
-        if let Some(changes) = geography_delta {
-            let mut added =
-                plot_changes.map_or_else(BTreeSet::new, |changes| changes.gained.clone());
-            if passage_for_player.is_some() {
-                added.extend(journey_sight.iter());
-            }
-            added.extend(
-                changes
-                    .wonder_plots
-                    .iter()
-                    .filter(|plot| observed.contains(plot)),
-            );
-            let home_pending = home_sources.contains(&id)
-                && game
-                    .systems
-                    .geography
-                    .knowledge
-                    .get(&id)
-                    .is_none_or(|state| state.home_continent.is_none());
-            if !added.is_empty() || home_pending {
-                geography_observers.push(id);
-                geography_plots.insert(id, added);
-            }
-        } else if changed_entities.is_none() || recalculate || passage_for_player.is_some() {
-            geography_observers.push(id);
-        }
         let major_observer = observer.alive && observer.kind == PlayerKind::Major;
         let discovering_sites = major_observer && discoveries;
         let reporting_scouts = scout_reports && observer.kind == PlayerKind::Barbarian;
@@ -1399,7 +1372,7 @@ fn refresh(
                     }
                 }
                 if !sight_reused || glimpsed.is_some() {
-                    if let Some(changes) = plot_changes {
+                    if let Some(changes) = &plot_changes {
                         dirty.extend(changes.gained.iter().copied());
                         if glimpsed.is_some() {
                             dirty.extend(
@@ -1427,7 +1400,7 @@ fn refresh(
                     intelligence::ObservedPlots::Changed,
                 ),
                 sight_changed: recalculate,
-                lost: plot_changes.map(|changes| &changes.lost),
+                lost: plot_changes.as_ref().map(|changes| changes.lost.as_slice()),
                 reconcile_roster: changed_entities.is_none(),
                 roster_changes: roster_changes.get(&id),
                 passage: passage_for_player,
@@ -1446,7 +1419,7 @@ fn refresh(
             observed.difference(&observer.discovered).collect()
         } else if sight_reused && glimpsed.is_none() {
             Vec::new()
-        } else if let Some(changes) = plot_changes {
+        } else if let Some(changes) = &plot_changes {
             changes
                 .gained
                 .iter()
@@ -1484,7 +1457,7 @@ fn refresh(
                 requirements.hidden(&observer.technologies, grants)
             });
         let reveal_changed = observer_work.resources_changed;
-        if targeted && let Some(changes) = plot_changes {
+        if targeted && let Some(changes) = &plot_changes {
             visible_observers
                 .as_mut()
                 .unwrap()
@@ -1522,7 +1495,7 @@ fn refresh(
                         record_cliffs(&waypoint.plots);
                     }
                 }
-                if !refresh_all_cliffs && let Some(changes) = plot_changes {
+                if !refresh_all_cliffs && let Some(changes) = &plot_changes {
                     record_cliff_edges_from(
                         &game.board,
                         visible,
@@ -1568,6 +1541,41 @@ fn refresh(
                 player.visible = visible.plots.clone();
             }
             player.met.extend(new_contacts.iter().copied());
+        }
+        if let Some(changes) = geography_delta {
+            let mut added = plot_changes.map_or_else(Vec::new, |changes| changes.gained);
+            let gained_count = added.len();
+            if passage_for_player.is_some() {
+                added.extend(journey_sight.iter());
+            }
+            if !changes.wonder_plots.is_empty() {
+                let visible = &*game.players.get(id).unwrap().visible;
+                let observed = glimpsed.as_ref().unwrap_or(visible);
+                added.extend(
+                    changes
+                        .wonder_plots
+                        .iter()
+                        .copied()
+                        .filter(|plot| observed.contains(plot)),
+                );
+            }
+            if added.len() != gained_count {
+                added.sort_unstable();
+                added.dedup();
+            }
+            let home_pending = home_sources.contains(&id)
+                && game
+                    .systems
+                    .geography
+                    .knowledge
+                    .get(&id)
+                    .is_none_or(|state| state.home_continent.is_none());
+            if !added.is_empty() || home_pending {
+                geography_observers.push(id);
+                geography_plots.insert(id, added);
+            }
+        } else if changed_entities.is_none() || recalculate || passage_for_player.is_some() {
+            geography_observers.push(id);
         }
         if let Some((_, plots)) = assault_reveals.take_if(|(actor, _)| *actor == id) {
             for plot in plots {

@@ -173,17 +173,20 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
         mut could_remain_undetected: impl FnMut(&T) -> bool,
     ) {
         if observer.sight_changed {
-            let lost: Vec<_> = if let Some(lost) = observer.lost {
-                lost.iter().copied().collect()
+            let fallback;
+            let lost = if let Some(lost) = observer.lost {
+                lost
             } else {
-                self.current_by_plot
+                fallback = self
+                    .current_by_plot
                     .keys()
                     .filter(|plot| !observer.visible.contains(plot))
                     .copied()
-                    .collect()
+                    .collect::<Vec<_>>();
+                &fallback
             };
             for plot in lost {
-                if let Some(ids) = self.current_by_plot.remove(&plot) {
+                if let Some(ids) = self.current_by_plot.remove(plot) {
                     for id in ids {
                         self.current.remove(&id);
                     }
@@ -1012,7 +1015,7 @@ pub(super) struct Observer<'a> {
     /// Known plots reviewed during this publication, including transient sight.
     pub observed: ObservedPlots<'a>,
     pub sight_changed: bool,
-    pub lost: Option<&'a BTreeSet<PlotId>>,
+    pub lost: Option<&'a [PlotId]>,
     pub reconcile_roster: bool,
     pub roster_changes: Option<&'a super::OwnershipChanges>,
     pub passage: Option<&'a PassageSight>,
