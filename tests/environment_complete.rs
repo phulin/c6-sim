@@ -196,6 +196,115 @@ fn industrial_zone_logistics_powers_the_city_while_selected() {
 }
 
 #[test]
+fn regional_industry_tracks_coverage_power_and_live_ownership() {
+    let rules = Ruleset::stock();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            city_state_pool: Some(vec!["mexico_city".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.board = c6_sim::hex::Board::new(24, 8, true, Plot::default());
+    let actor = game.active_player;
+    let rival = game
+        .players
+        .iter()
+        .find(|(id, player)| *id != actor && player.kind == PlayerKind::Major)
+        .unwrap()
+        .0;
+    let mexico_city = *game.systems.diplomacy.city_states.keys().next().unwrap();
+    game.players.get_mut(actor).unwrap().civilization =
+        Some(PlayerCivilization::Major(CivilizationKind::England));
+    let mut add_city = |plot| {
+        game.cities.insert(City {
+            owner: actor,
+            plot: PlotId(plot),
+            power: CityPower {
+                required: 2,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    };
+    let recipient = add_city(24);
+    let near = add_city(46);
+    let far = add_city(33);
+    let near_site = add_power_test_district(
+        &mut game,
+        near,
+        PlotId(47),
+        DistrictKind::IndustrialZone,
+        Some(BuildingKind::Factory),
+    );
+    let far_site = add_power_test_district(
+        &mut game,
+        far,
+        PlotId(32),
+        DistrictKind::IndustrialZone,
+        Some(BuildingKind::ElectronicsFactory),
+    );
+    for (site, plant) in [
+        (near_site, BuildingKind::OilPowerPlant),
+        (far_site, BuildingKind::NuclearPowerPlant),
+    ] {
+        game.districts
+            .get_mut(site)
+            .unwrap()
+            .buildings
+            .install(plant);
+    }
+    let regional = |game: &Game| {
+        let yields = regional_yields(&rules, game, recipient);
+        (yields.production, yields.science)
+    };
+    assert_eq!(regional(&game), (600, 0));
+    for city in [near, far] {
+        game.cities.get_mut(city).unwrap().production =
+            Some(Production::Project(ProjectKind::IndustrialZoneLogistics));
+    }
+    assert_eq!(regional(&game), (1_300, 0));
+
+    let player = game.players.get_mut(actor).unwrap();
+    player.envoys.insert(mexico_city, 3);
+    assert_eq!(regional(&game), (1_600, 300));
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .governors
+        .push(Governor {
+            city: Some(recipient),
+            promotions: [Promotion::VerticalIntegration].into(),
+            established_turn: game.turn,
+            ..Governor::new(GovernorKind::Magnus)
+        });
+    assert_eq!(regional(&game), (2_900, 300));
+
+    let district = game.districts.get_mut(near_site).unwrap();
+    // Intact buildings still count when the completed district is pillaged.
+    district.pillaged = true;
+    district.buildings.set_pillaged(BuildingKind::Factory, true);
+    assert_eq!(regional(&game), (1_900, 300));
+    game.districts.get_mut(near_site).unwrap().construction =
+        c6_sim::production::ConstructionStatus::Placed;
+    assert_eq!(regional(&game), (1_600, 300));
+
+    game.cities.get_mut(far).unwrap().owner = rival;
+    assert_eq!(regional(&game), (0, 0));
+    game.cities.get_mut(far).unwrap().owner = actor;
+    assert_eq!(regional(&game), (1_600, 300));
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .remove(&mexico_city);
+    assert_eq!(regional(&game), (0, 0));
+}
+
+#[test]
 fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
     use c6_sim::{Command, MovementPoints};
 

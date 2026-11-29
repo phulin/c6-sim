@@ -3,6 +3,7 @@ use crate::model::BuildingKind;
 use crate::model::CivilizationKind;
 use crate::model::ImprovementKind;
 use reactors::NUCLEAR_PLANT;
+use std::cell::OnceCell;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CityPower {
@@ -540,11 +541,18 @@ pub fn effective_power(_rules: &Ruleset, game: &Game, city: CityId) -> Power {
 pub(crate) struct ActorPowerLookup<'a> {
     game: &'a Game,
     actor: PlayerId,
+    regional_sources: OnceCell<Option<Shared<Vec<RegionalYieldSource>>>>,
+    regional_radius: OnceCell<u32>,
 }
 
 impl<'a> ActorPowerLookup<'a> {
     pub(crate) fn new(_rules: &Ruleset, game: &'a Game, actor: PlayerId) -> Self {
-        Self { game, actor }
+        Self {
+            game,
+            actor,
+            regional_sources: OnceCell::new(),
+            regional_radius: OnceCell::new(),
+        }
     }
 
     fn power(&self, city: CityId) -> Power {
@@ -559,6 +567,29 @@ impl<'a> ActorPowerLookup<'a> {
 
     pub(crate) fn is_powered(&self, city: CityId) -> bool {
         self.power(city).is_powered()
+    }
+
+    fn regional_sources_reaching(
+        &self,
+        plot: PlotId,
+    ) -> impl Iterator<Item = &RegionalYieldSource> {
+        self.regional_sources
+            .get_or_init(|| {
+                self.game
+                    .bookkeeping
+                    .regional_yield_sources(self.game, self.actor)
+            })
+            .iter()
+            .flat_map(|sources| sources.iter())
+            .filter(move |source| {
+                let radius = *self
+                    .regional_radius
+                    .get_or_init(|| power_radius(self.game, self.actor));
+                self.game
+                    .board
+                    .distance(source.plot, plot)
+                    .is_some_and(|distance| distance <= radius)
+            })
     }
 }
 
@@ -606,6 +637,38 @@ fn describe_power(rules: &Ruleset, game: &Game, id: CityId, city: &City) -> Powe
     }
     result
 }
+
+const REGIONAL_FACTORIES: [BuildingKind; 2] =
+    [BuildingKind::Factory, BuildingKind::ElectronicsFactory];
+
+#[derive(Debug)]
+pub(crate) struct RegionalYieldSource {
+    city: CityId,
+    plot: PlotId,
+    factories: [bool; 2],
+    oil_plant: bool,
+    nuclear_plant: bool,
+}
+
+impl RegionalYieldSource {
+    pub(crate) fn from_district(district: &District) -> Option<Self> {
+        if district.buildings.is_empty() || !power_building_district_eligible(district) {
+            return None;
+        }
+        let intact = |kind| district.buildings.is_unpillaged(kind);
+        let factories = REGIONAL_FACTORIES.map(intact);
+        let oil_plant = intact(BuildingKind::OilPowerPlant);
+        let nuclear_plant = intact(BuildingKind::NuclearPowerPlant);
+        (factories.contains(&true) || oil_plant || nuclear_plant).then_some(Self {
+            city: district.city,
+            plot: district.plot,
+            factories,
+            oil_plant,
+            nuclear_plant,
+        })
+    }
+}
+
 pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
@@ -640,7 +703,6 @@ pub(super) fn regional_yields_with_power(
     local_coal_production: i32,
 ) -> Yields {
     let stacks = crate::diplomacy::regional_industrial_stacks(game, city);
-    let radius = 6 + crate::diplomacy::citystate_regional_range(game, c.owner);
 
     let england = std::cell::LazyCell::new(|| {
         game.players
@@ -650,33 +712,23 @@ pub(super) fn regional_yields_with_power(
     let mut factories = Vec::new();
     let mut plants = Vec::new();
     let mut plant_science = 0;
-    for (_, d) in game.districts.iter().filter(|(_, d)| {
-        power_building_district_eligible(d)
-            && game
-                .cities
-                .get(d.city)
-                .is_some_and(|source| source.owner == c.owner)
-            && game
-                .board
-                .distance(d.plot, c.plot)
-                .is_some_and(|n| n <= radius)
-    }) {
-        for factory in [BuildingKind::Factory, BuildingKind::ElectronicsFactory] {
-            if d.buildings.is_unpillaged(factory) {
-                let bonus = if power.is_powered(d.city) {
+    for source in power.regional_sources_reaching(c.plot) {
+        for (factory, present) in REGIONAL_FACTORIES.into_iter().zip(source.factories) {
+            if present {
+                let bonus = if power.is_powered(source.city) {
                     let extra = powered_building_yields(factory, rules.buildings.get(factory));
                     english_powered_yield(extra.production, *england)
                 } else {
                     0
                 };
-                factories.push((d.city, 300i32.saturating_add(bonus)));
+                factories.push((source.city, 300i32.saturating_add(bonus)));
             }
         }
-        if d.buildings.is_unpillaged(BuildingKind::OilPowerPlant) {
-            plants.push((d.city, 300));
+        if source.oil_plant {
+            plants.push((source.city, 300));
         }
-        if d.buildings.is_unpillaged(BuildingKind::NuclearPowerPlant) {
-            plants.push((d.city, 400));
+        if source.nuclear_plant {
+            plants.push((source.city, 400));
             plant_science = plant_science.max(300);
         }
     }

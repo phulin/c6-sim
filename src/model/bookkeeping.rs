@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     civilization::is_building,
+    environment::RegionalYieldSource,
     geography::{NaturalWonder, WonderId, WonderInstance},
     hex::{Board, HexGeometry},
     production::{district_completed, district_operational},
@@ -254,6 +255,7 @@ struct DistrictIndex {
     // direct occupancy lookup, and City::districts keeps city append order.
     by_kind: DistrictsByKind,
     by_owner: BTreeMap<PlayerId, DistrictsByKind>,
+    regional_yield_sources: BTreeMap<PlayerId, Shared<Vec<RegionalYieldSource>>>,
     city_owners: BTreeMap<CityId, Option<PlayerId>>,
 }
 
@@ -261,6 +263,7 @@ impl DistrictIndex {
     fn new(game: &Game) -> Self {
         let mut by_kind = DistrictsByKind::new();
         let mut by_owner = BTreeMap::<_, DistrictsByKind>::new();
+        let mut regional_yield_sources = BTreeMap::<_, Vec<_>>::new();
         let mut city_owners = BTreeMap::new();
         for (_, district) in game.districts.iter() {
             let completed = district_completed(district);
@@ -279,6 +282,12 @@ impl DistrictIndex {
                     .entry(district.kind)
                     .or_default()
                     .insert(district.plot, completed, operating);
+                if let Some(source) = RegionalYieldSource::from_district(district) {
+                    regional_yield_sources
+                        .entry(owner)
+                        .or_default()
+                        .push(source);
+                }
             }
         }
         for plots in by_kind
@@ -290,6 +299,10 @@ impl DistrictIndex {
         Self {
             by_kind,
             by_owner,
+            regional_yield_sources: regional_yield_sources
+                .into_iter()
+                .map(|(owner, sources)| (owner, sources.into()))
+                .collect(),
             city_owners,
         }
     }
@@ -660,7 +673,7 @@ impl GameBookkeeping {
         &self,
         game: &Game,
         owner: Option<PlayerId>,
-        query: impl FnOnce(Option<&DistrictsByKind>) -> T,
+        query: impl FnOnce(&DistrictIndex) -> T,
     ) -> T {
         let districts = game.districts.revision();
         let cities = owner.map(|_| game.cities.revision());
@@ -668,7 +681,7 @@ impl GameBookkeeping {
         if let Some(cache) = current.as_ref().filter(|cache| {
             cache.districts == districts && cities.is_none_or(|revision| cache.cities == revision)
         }) {
-            return query(cache.index.kinds(owner));
+            return query(&cache.index);
         }
         drop(current);
         let mut current = self.districts.write().unwrap();
@@ -680,7 +693,7 @@ impl GameBookkeeping {
             )
         });
         cache.refresh(game, districts, cities);
-        query(cache.index.kinds(owner))
+        query(&cache.index)
     }
 
     pub(crate) fn any_district_plot(
@@ -691,8 +704,9 @@ impl GameBookkeeping {
         membership: DistrictMembership,
         matches: impl FnMut(PlotId) -> bool,
     ) -> bool {
-        self.with_districts(game, owner, |kinds| {
-            kinds
+        self.with_districts(game, owner, |index| {
+            index
+                .kinds(owner)
                 .and_then(|kinds| kinds.get(&kind))
                 .is_some_and(|plots| plots.get(membership).iter().copied().any(matches))
         })
@@ -706,8 +720,8 @@ impl GameBookkeeping {
         mut kind_matches: impl FnMut(DistrictKind) -> bool,
         mut plot_matches: impl FnMut(PlotId) -> bool,
     ) -> bool {
-        self.with_districts(game, owner, |kinds| {
-            kinds.is_some_and(|kinds| {
+        self.with_districts(game, owner, |index| {
+            index.kinds(owner).is_some_and(|kinds| {
                 kinds.iter().any(|(&kind, plots)| {
                     let plots = plots.get(membership);
                     !plots.is_empty()
@@ -715,6 +729,16 @@ impl GameBookkeeping {
                         && plots.iter().copied().any(&mut plot_matches)
                 })
             })
+        })
+    }
+
+    pub(crate) fn regional_yield_sources(
+        &self,
+        game: &Game,
+        owner: PlayerId,
+    ) -> Option<Shared<Vec<RegionalYieldSource>>> {
+        self.with_districts(game, Some(owner), |index| {
+            index.regional_yield_sources.get(&owner).cloned()
         })
     }
 }
