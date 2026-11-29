@@ -868,7 +868,11 @@ pub fn flood_at(game: &Game, plot: PlotId) -> bool {
         .environment
         .hazards
         .get(&plot)
-        .is_some_and(HazardMetadata::coastal_flooded)
+        .is_some_and(|hazard| coastal_flood_at(game, plot, hazard))
+}
+
+pub(super) fn coastal_flood_at(game: &Game, plot: PlotId, hazard: &HazardMetadata) -> bool {
+    hazard.coastal_flooded()
         && !game.cities.iter().any(|(city, c)| {
             c.territory.contains(&plot)
                 && buildings(game, city).any(|b| b == BuildingKind::FloodBarrier)

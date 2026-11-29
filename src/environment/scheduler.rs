@@ -688,7 +688,7 @@ mod tests {
             }),
         );
         assert_eq!(river_flood_count(&game, river), 1);
-        assert_eq!(great_bath_faith(&game, bath), 100);
+        assert_eq!(great_bath_faith(&game, bath, game.board.get(bath)), 100);
         assert!(game.systems.environment.hazards.is_empty());
         assert!(!game.board.get(bath).unwrap().route_pillaged);
 
@@ -699,7 +699,7 @@ mod tests {
             .remove("explicit_river_flood_history");
         let mut loaded: Game = serde_json::from_value(save).unwrap();
         initialize_river_flood_history(&mut loaded);
-        assert_eq!(great_bath_faith(&loaded, bath), 100);
+        assert_eq!(great_bath_faith(&loaded, bath, loaded.board.get(bath)), 100);
         assert_eq!(
             flood_tickets(&loaded),
             [
@@ -713,7 +713,7 @@ mod tests {
         loaded.rng.gameplay = Rng::stock_gameplay(1);
         on_round(&rules, &mut loaded);
         assert_eq!(river_flood_count(&loaded, river), 2);
-        assert_eq!(great_bath_faith(&loaded, bath), 200);
+        assert_eq!(great_bath_faith(&loaded, bath, loaded.board.get(bath)), 200);
         assert!(!loaded.board.get(bath).unwrap().route_pillaged);
     }
 

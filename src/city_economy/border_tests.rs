@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
+    environment::HazardMetadata,
     geography::{NaturalWonder, WonderId, WonderInstance},
     hex::Board,
+    model::{WonderKind, WonderSite},
+    production::ConstructionStatus,
     research::membership::TechnologyId,
     rules::{ImprovementAdjacencyEffect, ImprovementAdjacencySource},
     setup::{GameConfig, new_game},
@@ -96,6 +99,8 @@ fn scoped_border_scores_match_full_board_queries() {
         };
         game.systems.geography.wonders.clear();
         game.systems.air.fallout.clear();
+        game.systems.environment.hazards.clear();
+        game.world.wonder_sites.clear();
         for i in 0..game.board.plots.len() as u32 {
             let plot = PlotId(i);
             let distance = game.board.distance(center, plot).unwrap();
@@ -120,14 +125,46 @@ fn scoped_border_scores_match_full_board_queries() {
             if i % 7 == 0 {
                 tile.feature = Some(Feature::Ice);
             }
+            if i % 17 == 1 {
+                tile.feature = Some(Feature::Floodplains);
+            }
             if i % 11 == 0 {
                 game.systems.air.fallout.insert(plot, game.turn + 1);
+            }
+            if i % 19 == 4 {
+                game.systems.environment.hazards.insert(
+                    plot,
+                    HazardMetadata {
+                        fertility: Yields {
+                            production: 300,
+                            ..Yields::ZERO
+                        },
+                        flooded: i % 2 == 0,
+                        drought_until: if i % 3 == 0 { game.turn + 1 } else { 0 },
+                        fire_until: if i % 5 == 0 { game.turn + 1 } else { 0 },
+                        fallout_until: if i % 7 == 0 { game.turn + 1 } else { 0 },
+                        ..Default::default()
+                    },
+                );
+            }
+            if i % 17 == 14 {
+                game.world.wonder_sites.insert(
+                    plot,
+                    WonderSite {
+                        city: CityId(0),
+                        kind: WonderKind::Pyramids,
+                        layout: Default::default(),
+                        status: ConstructionStatus::Placed,
+                        admitted_feature: None,
+                    },
+                );
             }
             if distance == 0 || distance <= 4 && i % 3 == 0 {
                 tile.owner = Some(actor);
                 city.territory.insert(plot);
             } else if i % 13 == 0 {
                 tile.owner = Some(rival);
+                city.territory.insert(plot);
             }
         }
         let at = |q, r| game.board.id_at(Hex { q, r }).unwrap();
@@ -212,5 +249,10 @@ fn scoped_border_scores_match_full_board_queries() {
             assert!(!choices.is_empty());
             assert_eq!(stock_border_tile_choices(&rules, &game, &city), choices);
         }
+
+        for index in 0..game.board.plots.len() as u32 {
+            game.board.get_mut(PlotId(index)).unwrap().owner = Some(actor);
+        }
+        assert!(stock_border_tile_choices(&rules, &game, &city).is_empty());
     }
 }

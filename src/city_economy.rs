@@ -1244,6 +1244,13 @@ fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId
 }
 
 const STOCK_BORDER_RADIUS: i32 = 5;
+const STOCK_BORDER_SOURCE_RADIUS: i32 = STOCK_BORDER_RADIUS + 1;
+
+fn stock_border_column(q: i32) -> u16 {
+    let first = (-STOCK_BORDER_RADIUS).max(-q - STOCK_BORDER_RADIUS);
+    let last = STOCK_BORDER_RADIUS.min(-q + STOCK_BORDER_RADIUS);
+    ((1_u16 << (last - first + 1)) - 1) << (first + STOCK_BORDER_SOURCE_RADIUS)
+}
 
 fn stock_border_frontier(
     board: &crate::hex::Board,
@@ -1251,10 +1258,9 @@ fn stock_border_frontier(
     city: &City,
     origin: Hex,
 ) -> [u16; (2 * STOCK_BORDER_RADIUS + 1) as usize] {
-    const RADIUS: i32 = STOCK_BORDER_RADIUS;
-    const SOURCE_RADIUS: i64 = (RADIUS + 1) as i64;
+    const SOURCE_RADIUS: i32 = STOCK_BORDER_SOURCE_RADIUS;
     // Each axial q offset has one bit per r offset in the search radius.
-    let mut frontier = [0; (2 * RADIUS + 1) as usize];
+    let mut owned = [0_u16; (2 * SOURCE_RADIUS + 1) as usize];
     for &plot in &city.territory {
         let Some(source) = board
             .get(plot)
@@ -1265,25 +1271,25 @@ fn stock_border_frontier(
         };
         let mut q = i64::from(source.q) - i64::from(origin.q);
         let r = source.r - origin.r;
-        if board.wrap_x && q.abs() > SOURCE_RADIUS {
+        if board.wrap_x && q.abs() > i64::from(SOURCE_RADIUS) {
             q -= q.signum() * i64::from(board.width);
         }
         if q.abs()
             .max(i64::from(r).abs())
             .max((q + i64::from(r)).abs())
-            > SOURCE_RADIUS
+            > i64::from(SOURCE_RADIUS)
         {
             continue;
         }
-        for direction in Hex::DIRECTIONS {
-            let q = q as i32 + direction.q;
-            let r = r + direction.r;
-            if q.abs().max(r.abs()).max((q + r).abs()) <= RADIUS {
-                frontier[(q + RADIUS) as usize] |= 1 << (r + RADIUS);
-            }
-        }
+        owned[(q as i32 + SOURCE_RADIUS) as usize] |= 1 << (r + SOURCE_RADIUS);
     }
-    frontier
+    std::array::from_fn(|index| {
+        let [west, center, east] = [owned[index], owned[index + 1], owned[index + 2]];
+        // Shift whole columns along the six axial directions, then remove owned plots
+        // and clip to the radius-five hexagon. Both fringe columns can supply neighbors.
+        let adjacent = west | (west >> 1) | (center >> 1) | (center << 1) | east | (east << 1);
+        adjacent & !center & stock_border_column(index as i32 - STOCK_BORDER_RADIUS)
+    })
 }
 
 fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<PlotId> {
@@ -1305,16 +1311,12 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
     let mut choices = Vec::new();
     for dq in -RADIUS..=RADIUS {
         let mut candidates = frontier.as_ref().map_or_else(
-            || {
-                let first = (-RADIUS).max(-dq - RADIUS);
-                let last = RADIUS.min(-dq + RADIUS);
-                ((1_u16 << (last - first + 1)) - 1) << (first + RADIUS)
-            },
+            || stock_border_column(dq),
             |rows| rows[(dq + RADIUS) as usize],
         );
         // Visit increasing axial offsets to preserve the order of tied plots.
         while candidates != 0 {
-            let dr = candidates.trailing_zeros() as i32 - RADIUS;
+            let dr = candidates.trailing_zeros() as i32 - STOCK_BORDER_SOURCE_RADIUS;
             candidates &= candidates - 1;
             let hex = Hex {
                 q: origin.q + dq,
@@ -1435,7 +1437,7 @@ impl<'a> BorderScoring<'a> {
         {
             Yields::ZERO
         } else {
-            query::border_plot_yields(
+            query::unclaimed_border_plot_yields(
                 self.rules,
                 self.game,
                 plot,
@@ -1531,16 +1533,13 @@ pub(crate) fn settle_borders(
     } else {
         BorderSettlement::default()
     };
-    {
-        clear_border_nomination(game, city);
-        let next = draw_border_tile(rules, game, city);
-        game.systems
-            .city_economy
-            .cities
-            .entry(city)
-            .or_default()
-            .next_border_tile = next;
-    }
+    let next = draw_border_tile(rules, game, city);
+    game.systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default()
+        .next_border_tile = next;
     settlement
 }
 

@@ -761,8 +761,8 @@ pub(crate) fn city_yield_adjustment_with_power(
     result += ages::dedication_district_yields(rules, game, c);
     result
 }
-fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
-    if game.board.get(plot).is_some_and(floodplain)
+fn great_bath_faith(game: &Game, plot: PlotId, tile: Option<&Plot>) -> i32 {
+    if tile.is_some_and(floodplain)
         && game
             .world
             .operational_wonder(WonderKind::GreatBath)
@@ -788,7 +788,7 @@ fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
 /// Player-facing hazard details for a plot whose visibility has been checked.
 pub(crate) fn observed_hazard(game: &Game, plot: PlotId) -> Option<HazardMetadata> {
     let hazard = game.systems.environment.hazards.get(&plot);
-    let faith = great_bath_faith(game, plot);
+    let faith = great_bath_faith(game, plot, game.board.get(plot));
     if hazard.is_none() && faith == 0 {
         return None;
     }
@@ -803,8 +803,42 @@ pub(crate) fn observed_hazard(game: &Game, plot: PlotId) -> Option<HazardMetadat
 }
 
 pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
-    let faith = great_bath_faith(game, plot);
-    let Some(h) = game.systems.environment.hazards.get(&plot) else {
+    let hazard = game.systems.environment.hazards.get(&plot);
+    let faith = great_bath_faith(game, plot, game.board.get(plot));
+    yield_adjustment(game, plot, hazard, faith, || {
+        hazard.is_some_and(|hazard| coastal_flood_at(game, plot, hazard))
+    })
+}
+
+/// The plot has passed the fallout and coastal flooding checks for border scoring.
+pub(crate) struct BorderPlotEnvironment<'a>(Option<&'a HazardMetadata>);
+
+impl<'a> BorderPlotEnvironment<'a> {
+    pub(crate) fn read(game: &'a Game, plot: PlotId) -> Option<Self> {
+        let hazard = game.systems.environment.hazards.get(&plot);
+        if hazard.is_some_and(|h| h.fallout_until > game.turn)
+            || (!game.systems.air.fallout.is_empty() && crate::air::fallout_at(game, plot))
+            || hazard.is_some_and(|h| coastal_flood_at(game, plot, h))
+        {
+            return None;
+        }
+        Some(Self(hazard))
+    }
+
+    pub(crate) fn yield_adjustment(&self, game: &Game, plot: PlotId, tile: &Plot) -> Yields {
+        let faith = great_bath_faith(game, plot, Some(tile));
+        yield_adjustment(game, plot, self.0, faith, || false)
+    }
+}
+
+fn yield_adjustment(
+    game: &Game,
+    plot: PlotId,
+    hazard: Option<&HazardMetadata>,
+    faith: i32,
+    flooded: impl FnOnce() -> bool,
+) -> Yields {
+    let Some(h) = hazard else {
         return Yields {
             faith,
             ..Yields::ZERO
@@ -815,7 +849,7 @@ pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
     if h.drought_active(game.turn) && !drought_food_protected(game, plot) {
         y.food -= 100;
     }
-    if h.fire_until > game.turn || h.fallout_until > game.turn || flood_at(game, plot) {
+    if h.fire_until > game.turn || h.fallout_until > game.turn || flooded() {
         y.food -= 200;
         y.production -= 100;
     }
