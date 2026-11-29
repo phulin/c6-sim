@@ -31,7 +31,7 @@ use crate::formation_production::pricing::{
     research_scaled_unit_production, stock_unit_production, uses_stock_formations,
     uses_stock_nihang_basis,
 };
-use crate::geography::{CityPlotWonders, PlotWonders};
+use crate::geography::{NaturalWonderYieldSources, PlotWonders, wonder_yield_sources};
 use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
     Target, WonderChannel, city_modifiers, city_state_production,
@@ -584,7 +584,7 @@ enum PlotYieldScope<'a, 'g> {
     #[default]
     Board,
     City {
-        wonders: &'a CityPlotWonders,
+        wonders: &'a NaturalWonderYieldSources,
         buildings: &'a crate::ordinary_content::PreparedPlotBuildingYields<'g>,
     },
     Border(
@@ -594,7 +594,7 @@ enum PlotYieldScope<'a, 'g> {
 }
 
 pub(crate) struct BorderPlotFacts<'a> {
-    pub(crate) wonders: Option<&'a PlotWonders>,
+    pub(crate) wonders: Option<PlotWonders>,
     pub(crate) neighbors: &'a [PlotId],
 }
 
@@ -675,7 +675,7 @@ fn tile_yields_after_hazards(
     }
     let prepared_wonders = match &context.scope {
         PlotYieldScope::Board => None,
-        PlotYieldScope::City { wonders, .. } => wonders.at(plot),
+        PlotYieldScope::City { wonders, .. } => wonders.at(game, plot, p),
         PlotYieldScope::Border(facts, _) => facts.wonders,
     };
     let on_board = matches!(context.scope, PlotYieldScope::Board);
@@ -4449,7 +4449,7 @@ fn worked_plot_yields_with_sources<'a>(
             traits,
         })
     });
-    let wonders = LazyCell::new(|| CityPlotWonders::new(game, city));
+    let wonders = LazyCell::new(|| wonder_yield_sources(game));
     let buildings = crate::ordinary_content::PreparedPlotBuildingYields::new(rules, game, id, city);
     move |plot| {
         composed_plot_yields_in_city(

@@ -11,7 +11,7 @@ pub(crate) mod specialists;
 
 use crate::{
     diplomacy::border_expulsion::{AccessLoss, relocate},
-    geography::{self, CityPlotWonders},
+    geography::{self, NaturalWonderYieldSources},
     hex::{Hex, HexGeometry},
     ids::*,
     model::{improvement_ownership, *},
@@ -1318,8 +1318,7 @@ fn stock_border_tile_choices(rules: &Ruleset, game: &Game, city: &City) -> Vec<P
             if !(1..=RADIUS as u32).contains(&distance) {
                 continue;
             }
-            let scoring =
-                scoring.get_or_insert_with(|| BorderScoring::new(rules, game, city, geometry));
+            let scoring = scoring.get_or_insert_with(|| BorderScoring::new(rules, game, city));
             let Some(score) = scoring.tile_score(plot, tile, distance, adjacent, best_score) else {
                 continue;
             };
@@ -1339,22 +1338,17 @@ struct BorderScoring<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     city: &'a City,
-    wonders: CityPlotWonders,
+    wonders: Shared<NaturalWonderYieldSources>,
     resource_visibility: [Option<bool>; ResourceKind::ALL.len()],
 }
 
 impl<'a> BorderScoring<'a> {
-    fn new(rules: &'a Ruleset, game: &'a Game, city: &'a City, geometry: HexGeometry) -> Self {
+    fn new(rules: &'a Ruleset, game: &'a Game, city: &'a City) -> Self {
         Self {
             rules,
             game,
             city,
-            wonders: CityPlotWonders::within_radius(
-                game,
-                geometry,
-                city.plot,
-                STOCK_BORDER_RADIUS as u32,
-            ),
+            wonders: geography::wonder_yield_sources(game),
             resource_visibility: [None; ResourceKind::ALL.len()],
         }
     }
@@ -1376,7 +1370,7 @@ impl<'a> BorderScoring<'a> {
         best_score: i64,
     ) -> Option<i64> {
         let resource = self.revealed_resource(tile);
-        let wonders = self.wonders.at(plot).copied();
+        let wonders = self.wonders.at(self.game, plot, tile);
         let wonder = wonders.and_then(|entry| entry.kind);
         let mut score = 200 * i64::from(distance);
         if resource.is_some() {
@@ -1402,10 +1396,7 @@ impl<'a> BorderScoring<'a> {
                 plot,
                 tile,
                 resource,
-                BorderPlotFacts {
-                    wonders: wonders.as_ref(),
-                    neighbors,
-                },
+                BorderPlotFacts { wonders, neighbors },
             )
         };
         let yield_total: i64 = [

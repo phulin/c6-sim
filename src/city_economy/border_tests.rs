@@ -212,7 +212,7 @@ fn scoped_border_scores_match_full_board_queries() {
                 technologies.remove(&TechnologyId::BronzeWorking);
             }
             let geometry = game.board.geometry();
-            let mut scoring = BorderScoring::new(&rules, &game, &city, geometry);
+            let mut scoring = BorderScoring::new(&rules, &game, &city);
             let origin = geometry.hex(center).unwrap();
             let mut best = i64::MAX;
             let mut choices = Vec::new();

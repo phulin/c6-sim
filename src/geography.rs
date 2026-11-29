@@ -319,11 +319,7 @@ pub(crate) fn remove_wonder(game: &mut Game, id: WonderId) {
     );
 }
 
-/// Natural Wonder identity and yields on plots that can enter a city query.
-#[derive(Default)]
-pub(crate) struct CityPlotWonders {
-    plots: Vec<(PlotId, PlotWonders)>,
-}
+pub(crate) use bookkeeping::NaturalWonderYieldSources;
 
 #[derive(Clone, Copy)]
 pub(crate) struct PlotWonders {
@@ -331,114 +327,22 @@ pub(crate) struct PlotWonders {
     pub(crate) yields: Yields,
 }
 
-impl CityPlotWonders {
-    pub(crate) fn new(game: &Game, city: &City) -> Self {
-        let Some((first, last)) = city.territory.first().zip(city.territory.last()) else {
-            return Self::default();
-        };
-        // A neighbor is within one row plus at most one wrapped row's worth of columns.
-        let offset = game.board.width.saturating_mul(2).saturating_sub(1);
-        Self::prepare(
-            game,
-            PlotId(first.0.saturating_sub(offset)),
-            PlotId(last.0.saturating_add(offset)),
-            |plot| city.territory.contains(&plot),
-            |plot| city.territory.contains(&plot),
-        )
-    }
+pub(crate) fn wonder_yield_sources(game: &Game) -> Shared<NaturalWonderYieldSources> {
+    game.systems
+        .geography
+        .wonders
+        .occupancy()
+        .yield_sources(&game.board)
+}
 
-    pub(crate) fn within_radius(
-        game: &Game,
-        geometry: HexGeometry,
-        center: PlotId,
-        radius: u32,
-    ) -> Self {
-        // Border scoring can look up wonder identity one step beyond a candidate.
-        let width = game.board.width;
-        let row = center.0 / width;
-        let fringe = radius.saturating_add(1);
-        let end = row
-            .saturating_add(fringe)
-            .saturating_add(1)
-            .min(game.board.height);
-        let within = |plot, radius| {
-            geometry
-                .distance(center, plot)
-                .is_some_and(|distance| distance <= radius)
-        };
-        Self::prepare(
-            game,
-            PlotId(row.saturating_sub(fringe) * width),
-            PlotId(end * width - 1),
-            |plot| within(plot, fringe),
-            |plot| within(plot, radius),
-        )
-    }
-
-    fn prepare(
-        game: &Game,
-        first: PlotId,
-        last: PlotId,
-        includes_site: impl Fn(PlotId) -> bool,
-        includes_recipient: impl Fn(PlotId) -> bool,
-    ) -> Self {
-        let mut effects = Vec::new();
-        let mut neighbors = [PlotId(0); 6];
-        for (site, (id, kind)) in game
-            .systems
-            .geography
-            .wonders
-            .occupancy()
-            .in_plot_range(first, last)
-        {
-            if includes_site(site) {
-                effects.push((site, id, kind, true));
-            }
-            if kind == NaturalWonder::TorresDelPaine
-                || definition(kind).adjacent_yields != Yields::ZERO
-            {
-                effects.extend(
-                    game.board
-                        .neighbors_into(site, &mut neighbors)
-                        .iter()
-                        .copied()
-                        .filter(|&plot| includes_recipient(plot))
-                        .map(|plot| (plot, id, kind, false)),
-                );
-            }
+impl NaturalWonderYieldSources {
+    pub(crate) fn at(&self, game: &Game, plot: PlotId, tile: &Plot) -> Option<PlotWonders> {
+        let (kind, adjacent) = self.sources_at(plot)?;
+        let mut yields = intrinsic_wonder_yields(game, kind);
+        for &(_, source, count) in adjacent {
+            add_adjacent_wonder_yields(&mut yields, source, count, || tile);
         }
-        // Apply each instance in WonderId order, using its number of touching footprint plots.
-        effects.sort_unstable_by_key(|&(plot, id, _, _)| (plot, id));
-        let mut plots = Vec::new();
-        for effects in effects.chunk_by(|a, b| a.0 == b.0) {
-            let plot = effects[0].0;
-            let kind = effects
-                .iter()
-                .find_map(|&(_, _, kind, on_site)| on_site.then_some(kind));
-            let mut yields = intrinsic_wonder_yields(game, kind);
-            for instance in effects.chunk_by(|a, b| a.1 == b.1) {
-                if !instance.iter().any(|&(_, _, _, on_site)| on_site) {
-                    add_adjacent_wonder_yields(
-                        &mut yields,
-                        game,
-                        plot,
-                        instance[0].2,
-                        instance.len(),
-                    );
-                }
-            }
-            plots.push((plot, PlotWonders { kind, yields }));
-        }
-        Self { plots }
-    }
-
-    pub(crate) fn at(&self, plot: PlotId) -> Option<&PlotWonders> {
-        let index = self.plots.binary_search_by_key(&plot, |site| site.0).ok()?;
-        Some(&self.plots[index].1)
-    }
-
-    pub(crate) fn kind_at(&self, plot: PlotId) -> Option<NaturalWonder> {
-        self.at(plot).and_then(|wonder| wonder.kind)
+        Some(PlotWonders { kind, yields })
     }
 }
 
@@ -865,7 +769,7 @@ fn tile_yields_from_wonders<'a>(
     let mut y = intrinsic_wonder_yields(game, on_plot);
     for (_, w, n) in adjacent {
         if !w.tiles.contains(&plot) {
-            add_adjacent_wonder_yields(&mut y, game, plot, w.kind, n);
+            add_adjacent_wonder_yields(&mut y, w.kind, n, || game.board.get(plot).unwrap());
         }
     }
     y
@@ -880,18 +784,17 @@ fn intrinsic_wonder_yields(game: &Game, on_plot: Option<NaturalWonder>) -> Yield
     y
 }
 
-fn add_adjacent_wonder_yields(
+fn add_adjacent_wonder_yields<'a>(
     y: &mut Yields,
-    game: &Game,
-    plot: PlotId,
     kind: NaturalWonder,
     count: usize,
+    tile: impl FnOnce() -> &'a Plot,
 ) {
     *y += definition(kind)
         .adjacent_yields
         .scale_percent(count as i32 * 100);
     if kind == NaturalWonder::TorresDelPaine {
-        let t = game.board.get(plot).unwrap();
+        let t = tile();
         let (base_food, base_prod) = match t.terrain {
             Terrain::Grassland => (2, 0),
             Terrain::Plains => (1, 1),
@@ -2741,7 +2644,7 @@ mod tests {
     }
 
     #[test]
-    fn prepared_city_wonders_match_direct_yields_on_overlapping_wrapped_footprints() {
+    fn wonder_yield_sources_match_direct_yields_on_overlapping_wrapped_footprints() {
         let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         for (width, wrap) in [(1, true), (2, true), (9, true), (9, false)] {
@@ -2802,8 +2705,7 @@ mod tests {
                 territory: [center, a, PlotId(width - 1)].into(),
                 ..City::default()
             };
-            let city_wonders = CityPlotWonders::new(&game, &city);
-            let border_wonders = CityPlotWonders::within_radius(&game, geometry, center, 5);
+            let wonders = wonder_yield_sources(&game);
 
             let expected = Yields {
                 food: 200,
@@ -2813,11 +2715,17 @@ mod tests {
                 culture: 400,
                 faith: 0,
             };
-            assert_eq!(city_wonders.at(center).unwrap().yields, expected);
+            assert_eq!(
+                wonders
+                    .at(&game, center, game.board.get(center).unwrap())
+                    .unwrap()
+                    .yields,
+                expected
+            );
             for &plot in &city.territory {
                 assert_eq!(
-                    city_wonders
-                        .at(plot)
+                    wonders
+                        .at(&game, plot, game.board.get(plot).unwrap())
                         .map_or(Yields::ZERO, |wonder| wonder.yields),
                     tile_yields(&rules, &game, plot),
                 );
@@ -2826,13 +2734,13 @@ mod tests {
                 match geometry.distance(center, plot).unwrap() {
                     distance @ 0..=6 => {
                         assert_eq!(
-                            border_wonders.kind_at(plot),
+                            wonders.kind_at(plot),
                             natural_wonder_at(&game, plot).map(|(_, kind)| kind),
                         );
                         if distance <= 5 {
                             assert_eq!(
-                                border_wonders
-                                    .at(plot)
+                                wonders
+                                    .at(&game, plot, game.board.get(plot).unwrap())
                                     .map_or(Yields::ZERO, |wonder| wonder.yields),
                                 tile_yields(&rules, &game, plot),
                             );
@@ -2842,6 +2750,125 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn wonder_yield_sources_track_topology_and_keep_live_yields() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(4, 3, true, Plot::default());
+        let recipient = PlotId(4);
+        let seam = PlotId(7);
+        let sparse = PlotId(u32::MAX);
+        let eye = WonderId(8);
+        let torres = WonderId(u32::MAX);
+        game.systems.geography.wonders = BTreeMap::from([
+            (
+                eye,
+                WonderInstance {
+                    kind: NaturalWonder::EyeOfTheSahara,
+                    tiles: [recipient, sparse].into(),
+                },
+            ),
+            (
+                torres,
+                WonderInstance {
+                    kind: NaturalWonder::TorresDelPaine,
+                    tiles: [seam].into(),
+                },
+            ),
+        ])
+        .into();
+        let sources = wonder_yield_sources(&game);
+        assert_eq!(sources.kind_at(sparse), Some(NaturalWonder::EyeOfTheSahara));
+        assert_eq!(
+            sources.sources_at(recipient).unwrap().1,
+            &[(torres, NaturalWonder::TorresDelPaine, 1)]
+        );
+
+        let yields = |game: &Game, sources: &NaturalWonderYieldSources| {
+            sources
+                .at(game, recipient, game.board.get(recipient).unwrap())
+                .unwrap()
+                .yields
+        };
+        let ancient = yields(&game, &sources);
+        game.world.era = Era::Atomic;
+        let tile = game.board.get_mut(recipient).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.hills = true;
+        let unchanged = wonder_yield_sources(&game);
+        assert!(std::ptr::eq(&*sources, &*unchanged));
+        assert_eq!(yields(&game, &unchanged).science, ancient.science + 300);
+        assert_eq!(yields(&game, &unchanged).gold, ancient.gold + 100);
+        assert_eq!(
+            yields(&game, &unchanged),
+            tile_yields(&rules, &game, recipient)
+        );
+
+        let mut edited = game.clone();
+        edited.board.wrap_x = false;
+        let unwrapped = wonder_yield_sources(&edited);
+        assert!(unwrapped.sources_at(recipient).unwrap().1.is_empty());
+        assert_eq!(sources.sources_at(recipient).unwrap().1.len(), 1);
+
+        edited.board.wrap_x = true;
+        edited.board.height = 1;
+        assert!(
+            wonder_yield_sources(&edited)
+                .sources_at(recipient)
+                .unwrap()
+                .1
+                .is_empty()
+        );
+        edited.board.height = 3;
+        edited.board.width = 2;
+        assert!(
+            wonder_yield_sources(&edited)
+                .sources_at(recipient)
+                .unwrap()
+                .1
+                .is_empty()
+        );
+        edited.board.width = 4;
+        assert_eq!(
+            wonder_yield_sources(&edited)
+                .sources_at(recipient)
+                .unwrap()
+                .1
+                .len(),
+            1
+        );
+
+        // Only a source with physical storage emits. Its targets are geometry IDs.
+        edited.board.plots = vec![Plot::default(); 5].into();
+        let shortened = wonder_yield_sources(&edited);
+        assert_eq!(shortened.kind_at(seam), Some(NaturalWonder::TorresDelPaine));
+        assert!(shortened.sources_at(recipient).unwrap().1.is_empty());
+        assert_ne!(
+            yields(&edited, &shortened),
+            tile_yields(&rules, &edited, recipient)
+        );
+
+        let wonders = &mut edited.systems.geography.wonders;
+        wonders.get_mut(&torres).unwrap().tiles = [PlotId(0)].into();
+        wonders.get_mut(&eye).unwrap().kind = NaturalWonder::Yosemite;
+        let changed = wonder_yield_sources(&edited);
+        assert_eq!(changed.kind_at(seam), None);
+        assert_eq!(changed.kind_at(recipient), Some(NaturalWonder::Yosemite));
+        assert_eq!(changed.sources_at(recipient).unwrap().1.len(), 1);
+        // The map remains a transparent ID-to-instance map in saves.
+        let saved = serde_json::to_value(&edited.systems.geography.wonders).unwrap();
+        assert_eq!(saved.as_object().unwrap().len(), 2);
+        edited.systems.geography.wonders = serde_json::from_value(saved).unwrap();
+        let loaded = wonder_yield_sources(&edited);
+        assert_eq!(yields(&edited, &changed), yields(&edited, &loaded));
+        edited.systems.geography.wonders = NaturalWonderMap::default();
+        assert!(
+            wonder_yield_sources(&edited)
+                .sources_at(recipient)
+                .is_none()
+        );
     }
 
     #[test]

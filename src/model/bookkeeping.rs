@@ -29,6 +29,7 @@ pub(crate) type PlotBitmap = Bitmap<PlotId>;
 pub(crate) struct NaturalWonderOccupancy {
     plots: Box<[(PlotId, (WonderId, NaturalWonder))]>,
     has_torres_del_paine: bool,
+    yield_sources: RwLock<Option<Shared<NaturalWonderYieldSources>>>,
 }
 
 impl NaturalWonderOccupancy {
@@ -45,6 +46,7 @@ impl NaturalWonderOccupancy {
         Self {
             plots: plots.into_boxed_slice(),
             has_torres_del_paine,
+            yield_sources: RwLock::default(),
         }
     }
 
@@ -74,16 +76,143 @@ impl NaturalWonderOccupancy {
         })
     }
 
-    pub(crate) fn in_plot_range(
+    pub(crate) fn yield_sources(&self, board: &Board) -> Shared<NaturalWonderYieldSources> {
+        // Board geometry is publicly mutable and an occupancy can be shared by clones.
+        let geometry = (board.width, board.height, board.wrap_x, board.plots.len());
+        let sources = self.yield_sources.read().unwrap();
+        if let Some(sources) = sources
+            .as_ref()
+            .filter(|sources| sources.geometry == geometry)
+        {
+            return sources.clone();
+        }
+        drop(sources);
+        let mut sources = self.yield_sources.write().unwrap();
+        let current = sources.get_or_insert_with(|| self.collect_yield_sources(board, geometry));
+        if current.geometry != geometry {
+            *current = self.collect_yield_sources(board, geometry);
+        }
+        current.clone()
+    }
+
+    fn collect_yield_sources(
         &self,
-        first: PlotId,
-        last: PlotId,
-    ) -> impl Iterator<Item = (PlotId, (WonderId, NaturalWonder))> + '_ {
-        let start = self.plots.partition_point(|site| site.0 < first);
-        self.plots[start..]
-            .iter()
-            .copied()
-            .take_while(move |site| site.0 <= last)
+        board: &Board,
+        geometry: (u32, u32, bool, usize),
+    ) -> Shared<NaturalWonderYieldSources> {
+        use crate::{geography::definition, yields::Yields};
+
+        let mut effects = Vec::new();
+        let mut neighbors = [PlotId(0); 6];
+        for &(site, (id, kind)) in &self.plots {
+            effects.push((site, id, kind, true));
+            if kind == NaturalWonder::TorresDelPaine
+                || definition(kind).adjacent_yields != Yields::ZERO
+            {
+                // Keep every emitted edge, including aliases on a narrow wrapped board.
+                effects.extend(
+                    board
+                        .neighbors_into(site, &mut neighbors)
+                        .iter()
+                        .map(|&plot| (plot, id, kind, false)),
+                );
+            }
+        }
+        effects.sort_unstable_by_key(|&(plot, id, _, _)| (plot, id));
+        let mut plots = Vec::new();
+        let mut adjacent = Vec::new();
+        for effects in effects.chunk_by(|a, b| a.0 == b.0) {
+            let start = adjacent.len();
+            let mut on_site = None;
+            for instance in effects.chunk_by(|a, b| a.1 == b.1) {
+                let (_, id, kind, _) = instance[0];
+                if instance.iter().any(|&(_, _, _, on_site)| on_site) {
+                    on_site.get_or_insert((id, kind));
+                } else {
+                    adjacent.push((id, kind, instance.len()));
+                }
+            }
+            plots.push((effects[0].0, on_site, start..adjacent.len()));
+        }
+        let overflow_start = plots.partition_point(|&(plot, _, _)| plot.0 < WONDER_DIRECTORY_PLOTS);
+        let mut pages = Vec::<PlotWonderPage>::new();
+        for (index, &(plot, _, _)) in plots[..overflow_start].iter().enumerate() {
+            let page = (plot.0 / u64::BITS) as usize;
+            if pages.len() <= page {
+                pages.resize_with(page + 1, PlotWonderPage::default);
+            }
+            let page = &mut pages[page];
+            if page.occupied == 0 {
+                page.first = index;
+            }
+            page.occupied |= 1 << (plot.0 % u64::BITS);
+        }
+        NaturalWonderYieldSources {
+            geometry,
+            pages: pages.into_boxed_slice(),
+            overflow_start,
+            plots: plots.into_boxed_slice(),
+            adjacent: adjacent.into_boxed_slice(),
+        }
+        .into()
+    }
+}
+
+// The directory covers stock board IDs. Larger IDs still use the sparse rows.
+const WONDER_DIRECTORY_PLOTS: u32 = 8192;
+
+#[derive(Debug, Default)]
+struct PlotWonderPage {
+    occupied: u64,
+    first: usize,
+}
+
+type PlotWonderSources = (
+    PlotId,
+    Option<(WonderId, NaturalWonder)>,
+    std::ops::Range<usize>,
+);
+
+/// Geometry-dependent incidences shared by city yield and border queries.
+#[derive(Debug)]
+pub(crate) struct NaturalWonderYieldSources {
+    geometry: (u32, u32, bool, usize),
+    pages: Box<[PlotWonderPage]>,
+    overflow_start: usize,
+    plots: Box<[PlotWonderSources]>,
+    adjacent: Box<[(WonderId, NaturalWonder, usize)]>,
+}
+
+impl NaturalWonderYieldSources {
+    #[inline]
+    fn plot(&self, plot: PlotId) -> Option<&PlotWonderSources> {
+        if plot.0 >= WONDER_DIRECTORY_PLOTS {
+            let overflow = &self.plots[self.overflow_start..];
+            let index = overflow.binary_search_by_key(&plot, |site| site.0).ok()?;
+            return Some(&overflow[index]);
+        }
+        let page = self.pages.get((plot.0 / u64::BITS) as usize)?;
+        let bit = 1 << (plot.0 % u64::BITS);
+        if page.occupied & bit == 0 {
+            return None;
+        }
+        let rank = (page.occupied & (bit - 1)).count_ones() as usize;
+        Some(&self.plots[page.first + rank])
+    }
+
+    pub(crate) fn kind_at(&self, plot: PlotId) -> Option<NaturalWonder> {
+        self.plot(plot)?.1.map(|(_, kind)| kind)
+    }
+
+    pub(crate) fn sources_at(
+        &self,
+        plot: PlotId,
+    ) -> Option<(Option<NaturalWonder>, &[(WonderId, NaturalWonder, usize)])> {
+        let (_, on_site, adjacent) = self.plot(plot)?;
+        Some((
+            on_site.map(|(_, kind)| kind),
+            &self.adjacent[adjacent.clone()],
+        ))
     }
 }
 
