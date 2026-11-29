@@ -929,6 +929,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
     game.bookkeeping.sight_sites = Some(sites);
 }
 
+#[derive(Default)]
 struct SightInterests {
     rivers: bool,
     volcanoes: BTreeSet<PlotId>,
@@ -1261,7 +1262,32 @@ fn refresh(
             shared_bases.insert(partner);
         }
     }
-    let interests = SightInterests::new(rules, game);
+    // When publication can use the changed-footprint journal, an unchanged
+    // source only contributes ordered discoveries during a passage.
+    let interests = if tracked_observers
+        && let Some(bases) = managed_bases
+        && passage.is_none_or(|passage| passage.waypoints.is_empty())
+        && !moved_units
+            .iter()
+            .copied()
+            .chain(
+                passage
+                    .into_iter()
+                    .flat_map(|passage| passage.participants.iter().copied()),
+            )
+            .any(|unit| {
+                game.units
+                    .get(unit)
+                    .and_then(|unit| game.players.get(unit.owner))
+                    .is_some_and(|owner| owner.kind == PlayerKind::Major)
+            })
+        && !bases.has_changed_major_unit_sources(game, &needed_bases)
+    {
+        crate::environment::prepare_volcano_discovery(game);
+        SightInterests::default()
+    } else {
+        SightInterests::new(rules, game)
+    };
     let discoveries = interests.has_discoveries();
     let scout_reports = game
         .systems
@@ -2867,6 +2893,94 @@ mod tests {
 
     mod river_discovery;
     mod volcano_discovery;
+
+    #[test]
+    fn city_only_publication_registers_legacy_volcano_and_unit_sight_names_water() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        game.map_size = MapSize::Duel;
+        let actor = PlayerId(0);
+        game.players.get_mut(actor).unwrap().civilization =
+            Some(PlayerCivilization::Major(CivilizationKind::America));
+        let (volcano, lake) = (PlotId(2), PlotId(10));
+        game.board.get_mut(volcano).unwrap().terrain = Terrain::Mountain;
+        game.board.get_mut(lake).unwrap().terrain = Terrain::Coast;
+        game.systems.environment.hazards.clear();
+        game.systems
+            .environment
+            .hazards
+            .entry(volcano)
+            .or_default()
+            .volcano = true;
+        game.systems.environment.volcano_sites = Some(Vec::new());
+        geography::initialize_water_territories(&mut game);
+        crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner: actor,
+                founder: actor,
+                plot: PlotId(1),
+                ..City::default()
+            },
+        );
+
+        let mut expected = game.rng.gameplay.clone();
+        publish_incremental_with_relationship_changes(
+            &rules,
+            &mut game,
+            None,
+            None,
+            &[],
+            None,
+            true,
+        );
+        game.systems.environment.volcano_sites = None;
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
+        publish_incremental_with_relationship_changes(
+            &rules,
+            &mut game,
+            None,
+            None,
+            &[],
+            None,
+            true,
+        );
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        assert!(game.players.get(actor).unwrap().visible.contains(&volcano));
+        let site = game.systems.environment.volcano_sites.as_ref().unwrap()[0];
+        assert_eq!(site.plot, volcano);
+        assert!(site.discoverer.is_none());
+        assert!(geography::pending_water_at(&game, lake));
+        assert_eq!(game.rng.gameplay, expected);
+
+        add_sight_unit(&mut game, actor, PlotId(8), UnitKind::Warrior);
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
+        publish_incremental_with_relationship_changes(
+            &rules,
+            &mut game,
+            None,
+            None,
+            &[],
+            None,
+            true,
+        );
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        let state = &game.systems.geography.water_territories;
+        let name = state.territories[&state.plots[&lake]].name.unwrap();
+        assert_eq!(name.discoverer, actor);
+        let names = [24, 30, 42, 79, 89, 101, 126, 139, 140, 142, 160, 162, 193];
+        let ordinal = names[expected.below(names.len() as u32).unwrap() as usize];
+        assert_eq!(name.name_ordinal.ordinal(), ordinal);
+        assert_eq!(game.rng.gameplay, expected);
+    }
 
     #[test]
     fn aircraft_reconciliation_and_disclosed_patrol_sight_accept_named_and_bound_units() {

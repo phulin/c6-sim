@@ -325,6 +325,20 @@ impl Bases {
         }
     }
 
+    pub(super) fn has_changed_major_unit_sources(
+        &self,
+        game: &Game,
+        needed: &BTreeSet<PlayerId>,
+    ) -> bool {
+        self.changed_unit_footprints.iter().any(|&(owner, _)| {
+            needed.contains(&owner)
+                && game
+                    .players
+                    .get(owner)
+                    .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+        })
+    }
+
     pub(super) fn additions(
         &self,
         game: &Game,

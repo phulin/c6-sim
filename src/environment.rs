@@ -60,7 +60,7 @@ use scheduler::{SelectedEvent, draw_world_event};
 pub use storm_tracks::{CitizenName, StormEndpoint, StormTrack};
 use volcanoes::volcanic_footprint;
 pub use volcanoes::{VolcanoActivity, VolcanoSite, volcano_activity};
-pub(crate) use volcanoes::{discover_volcano, pending_volcanoes};
+pub(crate) use volcanoes::{discover_volcano, pending_volcanoes, prepare_volcano_discovery};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Age {

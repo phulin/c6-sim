@@ -126,6 +126,14 @@ pub(super) fn register_authored_sites(game: &mut Game) {
         .extend(new_sites.into_iter().map(VolcanoSite::new));
 }
 
+pub(crate) fn prepare_volcano_discovery(game: &mut Game) {
+    if game.systems.environment.volcano_sites.is_none() {
+        register_authored_sites(game);
+    } else {
+        game.systems.environment.hazards.volcanoes();
+    }
+}
+
 pub(crate) fn pending_volcanoes(_rules: &Ruleset, game: &mut Game) -> BTreeSet<PlotId> {
     if game.systems.environment.volcano_sites.is_none() {
         register_authored_sites(game);
