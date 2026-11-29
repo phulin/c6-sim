@@ -56,9 +56,9 @@ pub(super) fn retain_sight_crossings(plots: &mut Vec<PlotId>) {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct SightCoverage(BTreeMap<PlayerId, Plots>);
+pub(super) struct UntrackedCoverage(BTreeMap<PlayerId, Plots>);
 
-impl SightCoverage {
+impl UntrackedCoverage {
     pub(super) fn retain(&mut self, mut live: impl FnMut(PlayerId) -> bool) {
         self.0.retain(|&actor, _| live(actor));
     }

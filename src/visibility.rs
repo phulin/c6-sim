@@ -32,7 +32,6 @@ mod stock_sight;
 mod unit_sight_events;
 pub mod world_rankings;
 
-pub(crate) use coverage::SightCoverage;
 pub(crate) use opening::discover_opening_geography;
 use publication::{ObserverInputs, ObserverPlan, SightRecalculation, route_plots};
 pub(crate) use sharing::RelationshipChanges;
@@ -763,6 +762,12 @@ pub(crate) fn advance_relationship_sight_clock(game: &mut Game) {
     }
 }
 
+pub(crate) fn free_cities_observer_added(game: &mut Game, actor: PlayerId) {
+    if let Some(changes) = &mut game.bookkeeping.sight_relationship_changes {
+        changes.new_free_cities = Some(actor);
+    }
+}
+
 pub(crate) fn player_sight_life_changed(game: &mut Game, actor: PlayerId) {
     let Some(changes) = &mut game.bookkeeping.sight_relationship_changes else {
         return;
@@ -1143,11 +1148,17 @@ fn refresh(
             changes,
         );
     }
-    let mut coverage = std::mem::take(&mut game.bookkeeping.sight_coverage);
     // Freeze sharing alongside the base footprints. Reconcile effects caused by
     // first contacts in the next publication, after the current observers finish.
     let sharing_changes = sharing.reconcile(game, world_changes.as_deref());
-    if sharing_changes.roster {
+    let tracked_observers = world_changes
+        .as_deref()
+        .is_some_and(|changes| changes.relationships.is_some());
+    let remember_untracked_coverage =
+        world_changes.is_some() && game.bookkeeping.sight_relationship_changes.is_none();
+    if sharing_changes.roster
+        && let Some(coverage) = &mut observer_history.untracked_coverage
+    {
         coverage.retain(|actor| game.players.contains(actor));
     }
     let moved_owners: BTreeSet<_> = moved_units
@@ -1171,7 +1182,6 @@ fn refresh(
         game,
         &mut observer_history,
         ObserverInputs {
-            coverage: &coverage,
             sharing: &sharing,
             sharing_changes,
             managed_bases,
@@ -1230,7 +1240,11 @@ fn refresh(
             // except participants whose final footprints are in moved sight.
             // Without stationary sight, the final scan can report unchanged sources.
             let changed_only = world_changes.is_some()
-                && coverage.uses_visible(owner, previous)
+                && (tracked_observers
+                    || observer_history
+                        .untracked_coverage
+                        .as_ref()
+                        .is_some_and(|coverage| coverage.uses_visible(owner, previous)))
                 && (!follows_waypoint || tracks_passage);
             current[owner.index()] = Some(PublishedSight {
                 plots: bases.plots(owner).clone(),
@@ -1269,6 +1283,12 @@ fn refresh(
         })
         .collect()
     };
+    let mut untracked_coverage = observer_history.untracked_coverage.take();
+    if remember_untracked_coverage {
+        untracked_coverage.get_or_insert_with(Default::default);
+    } else {
+        untracked_coverage = None;
+    }
     let mut waypoint_sight = Vec::new();
     let mut journey_sight = SightMembership::default();
     if passage.is_some() {
@@ -1502,7 +1522,9 @@ fn refresh(
                     );
                     (plots, None)
                 };
-            coverage.remember(id, &plots);
+            if let Some(coverage) = &mut untracked_coverage {
+                coverage.remember(id, &plots);
+            }
             visible.plots = plots;
             (visible, changes)
         });
@@ -1868,7 +1890,6 @@ fn refresh(
     }
     game.systems.entity_knowledge = entity_knowledge;
     game.bookkeeping.short_sight = short_sight;
-    game.bookkeeping.sight_coverage = coverage;
     sites.bases = cached_bases;
     if world_changes.is_some() {
         if !targeted {
@@ -1878,6 +1899,7 @@ fn refresh(
         }
         observer_history.visible = visible_observers;
     }
+    observer_history.untracked_coverage = untracked_coverage;
     sites.observer_history = observer_history;
     if world_changes.is_some() {
         sites.sharing = Some(sharing);
@@ -3413,7 +3435,9 @@ mod tests {
             None
         );
         game.players.get_mut(ally).unwrap().team = None;
-        check(&mut game, &[actor, ally], false, false);
+        // Returning to raw publication has to reestablish untracked row identities.
+        let roster: Vec<_> = game.players.ids().collect();
+        check(&mut game, &roster, false, false);
         check(&mut game, &[], false, true);
 
         game.turn += 1;
@@ -3649,6 +3673,134 @@ mod tests {
         assert_eq!(
             game.players.get(actor).unwrap().known_plots[&mine].resource,
             None
+        );
+    }
+
+    #[test]
+    fn managed_publication_initializes_runtime_free_cities_without_scanning_observers() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let existing = crate::lifecycle::free_cities_recipient(&game).unwrap().0;
+        game.players.remove(existing).unwrap();
+        let owner = PlayerId(0);
+        let distant = PlayerId(1);
+        let center = PlotId(2);
+        add_sight_unit(&mut game, distant, PlotId(15), UnitKind::Warrior);
+        let city = crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner,
+                founder: owner,
+                plot: center,
+                population: 1,
+                territory: [center].into(),
+                ..City::default()
+            },
+        );
+        let district = game.insert_district(District {
+            city,
+            kind: DistrictKind::CityCenter,
+            plot: center,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let tile = game.board.get_mut(center).unwrap();
+        tile.city = Some(city);
+        tile.district = Some(district);
+        tile.resource = Some(ResourceKind::Iron);
+
+        let publish = |game: &mut Game| {
+            publish_incremental_with_relationship_changes(
+                &rules,
+                game,
+                None,
+                None,
+                &[],
+                None,
+                true,
+            );
+        };
+        publish(&mut game);
+
+        let check = |game: &mut Game, processed: &[PlayerId]| {
+            let mut oracle = game.clone();
+            refresh_visibility(&rules, &mut oracle);
+            publish(game);
+            let sites = game.bookkeeping.sight_sites.as_ref().unwrap();
+            assert_eq!(sites.sharing.as_ref().unwrap().roster_checks, 1);
+            assert_eq!(sites.observer_history.untracked_rows_checked, 0);
+            assert_eq!(sites.observer_history.processed, processed);
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&oracle).unwrap()
+            );
+        };
+        check(&mut game, &[]);
+        crate::lifecycle::FreeCityTransfer::prepare(&rules, &game, city)
+            .unwrap()
+            .apply(&rules, &mut game);
+        let recipient = game.cities.get(city).unwrap().owner;
+        assert!(recipient > existing);
+        check(&mut game, &[owner, recipient]);
+        assert!(
+            game.players
+                .get(recipient)
+                .unwrap()
+                .visible
+                .contains(&center)
+        );
+        assert!(
+            game.systems
+                .entity_knowledge
+                .for_player(recipient)
+                .is_some()
+        );
+        assert_eq!(
+            game.players.get(recipient).unwrap().known_plots[&center].resource,
+            None
+        );
+        game.board.get_mut(center).unwrap().road = crate::RouteTier::Ancient;
+        check(&mut game, &[recipient]);
+    }
+
+    #[test]
+    fn untracked_publication_repairs_raw_visibility_knowledge_and_roster_edits() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let observer = PlayerId(0);
+        let other = PlayerId(1);
+        let plot = PlotId(2);
+        add_sight_unit(&mut game, observer, plot, UnitKind::Warrior);
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+
+        let player = game.players.get_mut(observer).unwrap();
+        player.visible.clear();
+        player.visible.insert(PlotId(16));
+        game.players.remove(other).unwrap();
+        game.systems.entity_knowledge = Default::default();
+        let mut oracle = game.clone();
+        refresh_visibility(&rules, &mut oracle);
+
+        publish_incremental(&rules, &mut game, None, None, &[], None);
+        let sites = game.bookkeeping.sight_sites.as_ref().unwrap();
+        let visible = sites.observer_history.visible.as_ref().unwrap();
+        assert!(visible.contains(observer, plot));
+        assert!(!visible.contains(observer, PlotId(16)));
+        assert!(
+            !sites
+                .sharing
+                .as_ref()
+                .unwrap()
+                .observers
+                .contains_key(&other)
+        );
+        assert_eq!(
+            sites.observer_history.untracked_rows_checked,
+            game.players.len()
+        );
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&oracle).unwrap()
         );
     }
 

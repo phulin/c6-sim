@@ -105,6 +105,9 @@ pub(super) fn route_plots(
 pub(super) struct ObserverHistory {
     resources: Vec<Option<ResourceMask>>,
     pub(super) visible: Option<VisibleObservers>,
+    pub(super) untracked_coverage: Option<coverage::UntrackedCoverage>,
+    #[cfg(test)]
+    pub(super) untracked_rows_checked: usize,
     #[cfg(test)]
     pub(super) processed: Vec<PlayerId>,
 }
@@ -118,11 +121,21 @@ impl ObserverHistory {
         &mut self,
         game: &Game,
         requirements: &ResourceRevealRequirements,
-        tracked_changes: Option<&[(PlayerId, ResourceDisclosure)]>,
+        changes: Option<&WorldChanges>,
         work: &mut BTreeMap<PlayerId, ObserverWork>,
     ) {
-        if let Some(changes) = tracked_changes {
-            for &(actor, ref change) in changes {
+        if let Some(changes) = changes
+            && let Some(relationships) = &changes.relationships
+        {
+            if let Some(actor) = relationships.new_free_cities {
+                let player = game.players.get(actor).unwrap();
+                if self.resources.len() <= actor.index() {
+                    self.resources.resize(actor.index() + 1, None);
+                }
+                self.resources[actor.index()] =
+                    Some(hidden_resources(requirements, game, actor, player));
+            }
+            for &(actor, ref change) in &changes.sight_support.resource_disclosures {
                 let Some(Some(hidden)) = self.resources.get_mut(actor.index()) else {
                     continue;
                 };
@@ -155,7 +168,6 @@ impl ObserverHistory {
 }
 
 pub(super) struct ObserverInputs<'a> {
-    pub(super) coverage: &'a SightCoverage,
     pub(super) sharing: &'a Sharing,
     pub(super) sharing_changes: SharingChanges,
     pub(super) managed_bases: Option<&'a base_sight::Bases>,
@@ -180,7 +192,6 @@ impl ObserverPlan {
         inputs: ObserverInputs<'_>,
     ) -> Self {
         let ObserverInputs {
-            coverage,
             sharing,
             sharing_changes,
             managed_bases,
@@ -194,7 +205,10 @@ impl ObserverPlan {
         } = inputs;
         let mut visible_observers = history.visible.take();
         #[cfg(test)]
-        history.processed.clear();
+        {
+            history.processed.clear();
+            history.untracked_rows_checked = 0;
+        }
         let mut work = BTreeMap::<PlayerId, ObserverWork>::new();
         if let Some(bases) = managed_bases {
             let plot_count = game.board.plots.len();
@@ -236,21 +250,46 @@ impl ObserverPlan {
             for &owner in moved_owners {
                 touch(owner, &[]);
             }
-            let tracked_resources = world_changes
-                .filter(|changes| changes.relationships.is_some() && !sharing_changes.roster)
-                .map(|changes| changes.sight_support.resource_disclosures.as_slice());
-            history.reconcile_resources(game, requirements, tracked_resources, &mut work);
+            history.reconcile_resources(game, requirements, world_changes, &mut work);
             let mut rebuild_observers = sharing_changes.roster;
-            for (id, player) in game.players.iter() {
-                // Cold publication rebuilds the roster and base sight. An observer
-                // that lost all sources can still have its previous coverage cached.
-                let invalid = sharing_changes.roster || !coverage.uses_visible(id, &player.visible);
-                if invalid || changed_entities.is_none() {
+            if changed_entities.is_none() {
+                // Bootstrap every row, including observers who lost all sight sources.
+                for id in game.players.ids() {
                     work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
                 }
-                rebuild_observers |= invalid;
-                if !targeted || game.systems.entity_knowledge.for_player(id).is_none() {
-                    work.entry(id).or_default();
+            } else if let Some(relationships) =
+                world_changes.and_then(|changes| changes.relationships.as_ref())
+            {
+                // Within the exclusive session, this publisher owns visible sight
+                // and entity knowledge. Lifecycle adds an empty Free Cities row.
+                if let Some(id) = relationships.new_free_cities {
+                    work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
+                }
+                if !targeted {
+                    for id in game.players.ids() {
+                        work.entry(id).or_default();
+                    }
+                }
+            } else {
+                // The standalone incremental helper also accepts raw Game edits.
+                // Compare the published rows to find replaced sight or knowledge.
+                for (id, player) in game.players.iter() {
+                    #[cfg(test)]
+                    {
+                        history.untracked_rows_checked += 1;
+                    }
+                    let invalid = sharing_changes.roster
+                        || !history
+                            .untracked_coverage
+                            .as_ref()
+                            .is_some_and(|coverage| coverage.uses_visible(id, &player.visible));
+                    if invalid {
+                        work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
+                        rebuild_observers = true;
+                    }
+                    if !targeted || game.systems.entity_knowledge.for_player(id).is_none() {
+                        work.entry(id).or_default();
+                    }
                 }
             }
             if targeted {

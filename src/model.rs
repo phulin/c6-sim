@@ -2765,7 +2765,6 @@ impl Game {
         }
         self.bookkeeping.sight_sites = None;
         self.bookkeeping.short_sight = None;
-        self.bookkeeping.sight_coverage = Default::default();
         bookkeeping::GameBookkeeping::rebuild(self);
         if let Some(geometry) =
             HexGeometry::new(self.board.width, self.board.height, self.board.wrap_x)

@@ -643,9 +643,11 @@ impl FreeCityTransfer {
         game: &mut Game,
         before_transfer: impl FnOnce(&mut Game, PlayerId),
     ) {
-        let recipient = self
-            .existing
-            .unwrap_or_else(|| game.players.insert(free_cities_player()));
+        let recipient = self.existing.unwrap_or_else(|| {
+            let actor = game.players.insert(free_cities_player());
+            crate::visibility::free_cities_observer_added(game, actor);
+            actor
+        });
         crate::diplomacy::first_impressions::bind_free_cities(game, recipient);
         before_transfer(game, recipient);
         CityTransfer {

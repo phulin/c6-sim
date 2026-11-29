@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Debug, Default)]
 pub(crate) struct RelationshipChanges {
+    pub(super) new_free_cities: Option<PlayerId>,
     pub(crate) city_states: BTreeSet<PlayerId>,
     pub(super) military: bool,
     pub(super) detectors: bool,
@@ -17,6 +18,8 @@ pub(super) struct Sharing {
     military: Vec<SharingPair>,
     pub(super) military_expiration: Option<u32>,
     pub(super) emergency_expiration: Option<u32>,
+    #[cfg(test)]
+    pub(super) roster_checks: usize,
     #[cfg(test)]
     pub(super) alliance_reconciliations: usize,
     #[cfg(test)]
@@ -50,17 +53,27 @@ impl Sharing {
     pub(super) fn reconcile(
         &mut self,
         game: &Game,
-        cities: Option<&WorldChanges>,
+        world: Option<&WorldChanges>,
     ) -> SharingChanges {
         let mut changes = SharingChanges::default();
-        changes.roster = !self.observers.keys().copied().eq(game.players.ids());
-        if changes.roster {
-            for actor in game.players.ids() {
+        let relationships = world.and_then(|changes| changes.relationships.as_ref());
+        if let Some(dirty) = relationships {
+            if let Some(actor) = dirty.new_free_cities {
                 self.observers.entry(actor).or_default();
+            }
+        } else {
+            #[cfg(test)]
+            {
+                self.roster_checks += 1;
+            }
+            changes.roster = !self.observers.keys().copied().eq(game.players.ids());
+            if changes.roster {
+                for actor in game.players.ids() {
+                    self.observers.entry(actor).or_default();
+                }
             }
         }
 
-        let relationships = cities.and_then(|changes| changes.relationships.as_ref());
         if changes.roster || relationships.is_none_or(|dirty| dirty.detectors) {
             self.update_detectors(game, &mut changes);
         }
@@ -85,7 +98,7 @@ impl Sharing {
                 }
             }
         }
-        if let Some(cities) = cities.filter(|changes| changes.city_sites_changed) {
+        if let Some(cities) = world.filter(|changes| changes.city_sites_changed) {
             for &city in &cities.cities {
                 self.update_city(city, game.cities.get(city), &mut changes.sight);
             }
