@@ -3,7 +3,7 @@ use crate::model::BuildingKind;
 use crate::model::CivilizationKind;
 use crate::model::ImprovementKind;
 use reactors::NUCLEAR_PLANT;
-use std::cell::OnceCell;
+use std::cell::{LazyCell, OnceCell};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CityPower {
@@ -178,8 +178,7 @@ fn plan_dispatch(
             (stock > 0).then_some((plant, stock as u32))
         })
         .collect();
-    let income =
-        std::cell::LazyCell::new(|| crate::unit_economy::resource_income(rules, game, actor));
+    let income = LazyCell::new(|| crate::unit_economy::resource_income(rules, game, actor));
     fuels.sort_by(|&(a, stock_a), &(b, stock_b)| {
         (b.conversion(), stock_b)
             .cmp(&(a.conversion(), stock_a))
@@ -192,31 +191,63 @@ fn plan_dispatch(
             .then_with(|| b.cmp(&a))
     });
 
-    let radius = power_radius(game, actor);
+    let Some((&(first_plant, mut first_stock), other_fuels)) = fuels.split_first() else {
+        return (power, dispatch);
+    };
+    let radius = LazyCell::new(|| power_radius(game, actor));
+    let mut dispatch_plant = |source, stock: &mut u32| {
+        let paid = dispatch_source(game, &player.cities, source, *radius, stock, &mut power);
+        if paid.fuel_spent > 0 {
+            dispatch.generation.push(paid);
+        }
+    };
 
-    for (plant, mut stock) in fuels {
-        let sources = owner_cities(game, actor).flat_map(|(city, c)| {
-            c.districts.iter().filter_map(move |&district| {
-                let d = game.districts.get(district)?;
-                (d.city == city
-                    && power_building_district_eligible(d)
-                    && d.buildings.is_unpillaged(plant.building()))
-                .then_some(PowerSource {
-                    district,
-                    city,
-                    plot: d.plot,
-                    plant,
-                })
-            })
-        });
-        for source in sources {
+    let first_building = first_plant.building().membership_bit();
+    let other_buildings = other_fuels.iter().fold(0, |mask, (plant, _)| {
+        mask | plant.building().membership_bit()
+    });
+    let mut active_buildings = first_building | other_buildings;
+    let mut pending = [const { Vec::new() }; PowerPlant::ALL.len()];
+    // Dispatch the first fuel as its plants are found. Save later fuels' sources
+    // in the same city and district order, then dispatch them by fuel priority.
+    'discovery: for (city, c) in owner_cities(game, actor) {
+        for &district in &c.districts {
+            let Some(d) = game.districts.get(district) else {
+                continue;
+            };
+            let plants = d.buildings.membership_mask(false) & active_buildings;
+            if plants == 0 || d.city != city || !power_building_district_eligible(d) {
+                continue;
+            }
+            let source = |plant| PowerSource {
+                district,
+                city,
+                plot: d.plot,
+                plant,
+            };
+            if plants & first_building != 0 {
+                dispatch_plant(source(first_plant), &mut first_stock);
+                if first_stock == 0 {
+                    active_buildings = other_buildings;
+                    if active_buildings == 0 {
+                        break 'discovery;
+                    }
+                }
+            }
+            if plants & other_buildings != 0 {
+                for &(plant, _) in other_fuels {
+                    if plants & plant.building().membership_bit() != 0 {
+                        pending[plant as usize].push(source(plant));
+                    }
+                }
+            }
+        }
+    }
+    for &(plant, mut stock) in other_fuels {
+        for &source in &pending[plant as usize] {
+            dispatch_plant(source, &mut stock);
             if stock == 0 {
                 break;
-            }
-            let paid =
-                dispatch_source(game, &player.cities, source, radius, &mut stock, &mut power);
-            if paid.fuel_spent > 0 {
-                dispatch.generation.push(paid);
             }
         }
     }
@@ -1261,6 +1292,67 @@ mod tests {
                 ..Yields::ZERO
             }
         );
+    }
+
+    #[test]
+    fn dispatch_preserves_saved_source_order_with_equal_fuel_stocks() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let mut add_city = |plot| {
+            game.cities.insert(City {
+                owner: actor,
+                plot: PlotId(plot),
+                ..City::default()
+            })
+        };
+        let coal_later = add_city(1);
+        let coal_first = add_city(2);
+        let oil = add_city(3);
+        let player = game.players.get_mut(actor).unwrap();
+        player.cities = vec![coal_first, coal_later, oil];
+        player.resources.insert(ResourceKind::Coal, 1);
+        player.resources.insert(ResourceKind::Oil, 1);
+
+        let mut add_plant = |city, plot, plant| {
+            let district = game.districts.insert(District {
+                city,
+                plot: PlotId(plot),
+                kind: DistrictKind::IndustrialZone,
+                buildings: [plant].into(),
+                ..District::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(district);
+            district
+        };
+        add_plant(coal_later, 10, BuildingKind::CoalPowerPlant);
+        add_plant(coal_first, 11, BuildingKind::CoalPowerPlant);
+        let preferred_coal = add_plant(coal_first, 12, BuildingKind::CoalPowerPlant);
+        let oil_plant = add_plant(oil, 13, BuildingKind::OilPowerPlant);
+        game.cities.get_mut(coal_first).unwrap().districts.reverse();
+        let loads = [coal_first, coal_later, oil]
+            .into_iter()
+            .map(|city| {
+                (
+                    city,
+                    Power {
+                        demand: 4,
+                        supplied: 0,
+                    },
+                )
+            })
+            .collect();
+        let (power, dispatch) = plan_dispatch(&rules, &game, actor, loads);
+
+        let sources: Vec<_> = dispatch
+            .generation
+            .iter()
+            .map(|g| g.source.district)
+            .collect();
+        assert_eq!(sources, [oil_plant, preferred_coal]);
+        assert_eq!(power[&oil].supplied, 4);
+        assert_eq!(power[&coal_first].supplied, 4);
+        assert_eq!(power[&coal_later].supplied, 0);
     }
 
     #[test]
