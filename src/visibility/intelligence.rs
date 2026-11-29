@@ -695,9 +695,11 @@ impl Sites {
         }
         for &id in &changes.districts {
             if let Some(district) = game.districts.get(id) {
-                changes.cities.insert(district.city);
+                changes.cities.push(district.city);
             }
         }
+        changes.cities.sort_unstable();
+        changes.cities.dedup();
         for &id in &changes.cities {
             let city = game.cities.get(id);
             let next = city.map(|city| (city.owner, city.plot));
@@ -772,6 +774,8 @@ impl Sites {
                 }
             }
         }
+        dirty.sort_unstable();
+        dirty.dedup();
     }
 
     pub(super) fn reconcile_for_publication(&mut self, game: &Game) {
@@ -1260,7 +1264,7 @@ mod tests {
         game.units.relocate(unit, to).unwrap();
         let changes = apply(&mut sites, &game);
         assert_eq!(changes.gift_units, BTreeSet::from([unit]));
-        assert_eq!(changes.plots, BTreeSet::from([from, to]));
+        assert_eq!(changes.plots, [from, to]);
         assert!(changes.new_owners.is_empty());
         assert_eq!(sites.detector_owners[&actor], BTreeSet::from([unit]));
 
@@ -1306,7 +1310,7 @@ mod tests {
 
         game.players.get_mut(actor).unwrap().capital = Some(capital);
         let changes = record(&mut sites, &game);
-        assert_eq!(changes.cities, BTreeSet::from([old_capital, capital]));
+        assert_eq!(changes.cities, [old_capital, capital]);
         assert!(changes.units.is_empty());
 
         game.players
@@ -1322,10 +1326,7 @@ mod tests {
             .or_default()
             .insert(EmpireBonusKind::NavalSight, 1);
         let changes = record(&mut sites, &game);
-        assert_eq!(
-            changes.cities,
-            BTreeSet::from([old_capital, capital, other_city])
-        );
+        assert_eq!(changes.cities, [old_capital, capital, other_city]);
         assert_eq!(changes.units, [naval]);
 
         let changes = record(&mut sites, &game);
@@ -1333,6 +1334,69 @@ mod tests {
         assert!(changes.units.is_empty());
         game.systems.culture.people_effects.empire.remove(&actor);
         assert_eq!(record(&mut sites, &game).units, [naval]);
+    }
+
+    #[test]
+    fn merged_world_changes_publish_each_city_and_plot_in_id_order() {
+        use crate::model::{City, District};
+
+        let rules = Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (unit_from, first_center, district_plot, second_center, unit_to) =
+            (PlotId(1), PlotId(3), PlotId(5), PlotId(7), PlotId(9));
+        let unit = add_sight_unit(&mut game, actor, unit_from, UnitKind::Warrior);
+        let mut sites = Sites::new(&game);
+        assert!(WorldChanges::take(&mut game).is_none());
+        let mut initial = WorldChanges::take(&mut game).unwrap();
+        initial.units.push(unit);
+        sites.apply_changes(&rules, &game, &mut initial);
+
+        let first = game.cities.insert(City {
+            owner: actor,
+            plot: first_center,
+            ..City::default()
+        });
+        let second = game.cities.insert(City {
+            owner: actor,
+            plot: second_center,
+            ..City::default()
+        });
+        let district = game.districts.insert(District {
+            city: first,
+            plot: district_plot,
+            ..District::default()
+        });
+        game.cities.get_mut(first).unwrap().districts.push(district);
+        game.board.get_mut(second_center).unwrap().city = Some(second);
+        game.board.get_mut(first_center).unwrap().city = Some(first);
+        game.units.relocate(unit, unit_to).unwrap();
+        let pending = WorldChanges::take(&mut game).unwrap();
+
+        game.cities.get_mut(second).unwrap().population = 2;
+        game.cities.get_mut(first).unwrap().population = 2;
+        game.board.get_mut(district_plot).unwrap().district = Some(district);
+        game.board.get_mut(first_center).unwrap().city = Some(first);
+        game.units.relocate(unit, first_center).unwrap();
+        game.units.relocate(unit, unit_to).unwrap();
+        let mut changes = WorldChanges::take(&mut game).unwrap();
+        changes.merge(pending);
+        sites.apply_changes(&rules, &game, &mut changes);
+
+        assert_eq!(changes.units, [unit]);
+        assert_eq!(changes.cities, [first, second]);
+        assert_eq!(changes.new_owners[&actor].cities, [first, second]);
+        assert_eq!(changes.districts, [district]);
+        assert_eq!(
+            changes.plots,
+            [
+                unit_from,
+                first_center,
+                district_plot,
+                second_center,
+                unit_to
+            ]
+        );
     }
 
     #[test]

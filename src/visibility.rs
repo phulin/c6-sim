@@ -528,12 +528,13 @@ pub(crate) fn refresh_visibility_for_changes(
         return false;
     }
     let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
+    let changed_entities: Vec<_> = changed_entities.iter().copied().collect();
     refresh(
         rules,
         game,
         passage,
         Some(owners),
-        Some(changed_entities),
+        Some(&changed_entities),
         moved_units,
         sites,
         refresh_all_cliffs,
@@ -546,9 +547,9 @@ pub(crate) fn refresh_visibility_for_changes(
 #[derive(Default)]
 struct WorldChanges {
     units: Vec<UnitId>,
-    cities: BTreeSet<CityId>,
+    cities: Vec<CityId>,
     districts: Vec<DistrictId>,
-    plots: BTreeSet<PlotId>,
+    plots: Vec<PlotId>,
     wonder_plots: BTreeSet<PlotId>,
     cliff_edges: BTreeSet<(PlotId, PlotId)>,
     new_owners: BTreeMap<PlayerId, OwnershipChanges>,
@@ -602,9 +603,9 @@ impl WorldChanges {
         let plots = game.board.take_plot_changes();
         Some(Self {
             units: units?,
-            cities: cities?.into_iter().collect(),
+            cities: cities?,
             districts: districts?,
-            plots: plots?.into_iter().collect(),
+            plots: plots?,
             ..Self::default()
         })
     }
@@ -875,7 +876,7 @@ fn refresh(
     game: &mut Game,
     passage: Option<&PassageSight>,
     changed_owners: Option<&BTreeSet<PlayerId>>,
-    changed_entities: Option<&BTreeSet<PlotId>>,
+    changed_entities: Option<&[PlotId]>,
     moved_units: &[UnitId],
     sites: &mut intelligence::Sites,
     refresh_all_cliffs: bool,
@@ -902,9 +903,7 @@ fn refresh(
     if world_changes.is_some() || sites.tracks_plot_changes && changed_entities.is_some() {
         let (all_units, all_cities);
         let mut moved_sources;
-        let no_cities = BTreeSet::new();
-        let no_plots = BTreeSet::new();
-        let plots = changed_entities.unwrap_or(&no_plots);
+        let plots = changed_entities.unwrap_or_default();
         let changes = if let Some(changes) = world_changes.as_deref() {
             base_sight::Changes {
                 units: &changes.units,
@@ -913,11 +912,11 @@ fn refresh(
             }
         } else if cached_bases.is_none() {
             all_units = game.units.ids().collect::<Vec<_>>();
-            all_cities = game.cities.ids().collect();
+            all_cities = game.cities.ids().collect::<Vec<_>>();
             base_sight::Changes {
                 units: &all_units,
                 cities: &all_cities,
-                plots: &no_plots,
+                plots: &[],
             }
         } else {
             moved_sources = moved_units.to_vec();
@@ -925,7 +924,7 @@ fn refresh(
             moved_sources.dedup();
             base_sight::Changes {
                 units: &moved_sources,
-                cities: &no_cities,
+                cities: &[],
                 plots,
             }
         };
@@ -1687,13 +1686,16 @@ fn refresh(
                 .as_mut()
         });
     let mut post_contact_units = BTreeSet::new();
-    let mut post_contact_cities = BTreeSet::new();
+    let mut post_contact_cities = Vec::new();
     if let Some(changes) = geography_delta {
         if !sites.pending.gift_units.is_empty() {
             post_contact_units.extend(changes.gift_units.iter().chain(&sites.pending.gift_units));
         }
         if !sites.pending.cities.is_empty() {
-            post_contact_cities.extend(changes.cities.iter().chain(&sites.pending.cities));
+            post_contact_cities.extend_from_slice(&changes.cities);
+            post_contact_cities.extend_from_slice(&sites.pending.cities);
+            post_contact_cities.sort_unstable();
+            post_contact_cities.dedup();
         }
     }
     crate::geography::refresh_discoveries_with_passage(

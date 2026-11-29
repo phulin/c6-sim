@@ -99,8 +99,8 @@ struct CitySource {
 
 pub(super) struct Changes<'a> {
     pub(super) units: &'a [UnitId],
-    pub(super) cities: &'a BTreeSet<CityId>,
-    pub(super) plots: &'a BTreeSet<PlotId>,
+    pub(super) cities: &'a [CityId],
+    pub(super) plots: &'a [PlotId],
 }
 
 #[derive(Default)]
@@ -428,15 +428,16 @@ impl Bases {
             }));
             units.sort_unstable();
             units.dedup();
-            cities
-                .to_mut()
-                .extend(self.cities.iter().filter_map(|(&id, source)| {
-                    source
-                        .center
-                        .footprint
-                        .affected(game, obstructions)
-                        .then_some(id)
-                }));
+            let cities = cities.to_mut();
+            cities.extend(self.cities.iter().filter_map(|(&id, source)| {
+                source
+                    .center
+                    .footprint
+                    .affected(game, obstructions)
+                    .then_some(id)
+            }));
+            cities.sort_unstable();
+            cities.dedup();
         }
         for &id in units.iter() {
             let next = Footprint::unit(rules, game, id, carrier_ranges);

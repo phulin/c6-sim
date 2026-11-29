@@ -950,7 +950,7 @@ pub fn refresh_city_effects(game: &mut Game) {
     refresh_city_effects_for(game, None);
 }
 
-fn refresh_city_effects_for(game: &mut Game, changed: Option<&BTreeSet<CityId>>) {
+fn refresh_city_effects_for(game: &mut Game, changed: Option<&[CityId]>) {
     if game
         .systems
         .geography
@@ -958,10 +958,8 @@ fn refresh_city_effects_for(game: &mut Game, changed: Option<&BTreeSet<CityId>>)
         .values()
         .any(|wonder| wonder.kind == NaturalWonder::Pamukkale)
     {
-        let cities: Vec<_> = changed.map_or_else(
-            || game.cities.ids().collect(),
-            |changed| changed.iter().copied().collect(),
-        );
+        let cities: Vec<_> =
+            changed.map_or_else(|| game.cities.ids().collect(), |changed| changed.to_vec());
         for id in cities {
             let amenities = current_city_amenities(game, id);
             if amenities > 0 {
@@ -2057,7 +2055,7 @@ pub(crate) struct DiscoveryChanges<'a> {
     /// Newly observed plots in ascending order with duplicates removed.
     pub(crate) observed: &'a BTreeMap<PlayerId, Vec<PlotId>>,
     pub(crate) units: &'a BTreeSet<UnitId>,
-    pub(crate) cities: &'a BTreeSet<CityId>,
+    pub(crate) cities: &'a [CityId],
     pub(crate) wonder_plots: &'a BTreeSet<PlotId>,
 }
 

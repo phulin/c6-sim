@@ -133,7 +133,7 @@ pub(super) struct ObserverInputs<'a> {
     pub(super) requirements: &'a ResourceRevealRequirements,
     pub(super) targeted: bool,
     pub(super) changed_owners: Option<&'a BTreeSet<PlayerId>>,
-    pub(super) changed_entities: Option<&'a BTreeSet<PlotId>>,
+    pub(super) changed_entities: Option<&'a [PlotId]>,
     pub(super) world_changes: Option<&'a WorldChanges>,
     pub(super) moved_owners: &'a BTreeSet<PlayerId>,
     pub(super) passage: Option<&'a PassageSight>,

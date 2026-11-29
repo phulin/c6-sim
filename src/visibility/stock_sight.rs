@@ -11,7 +11,6 @@ use crate::{
 };
 use std::{
     cmp::Ordering,
-    collections::BTreeSet,
     sync::{Mutex, OnceLock},
 };
 
@@ -105,7 +104,7 @@ impl ShortFootprints {
         rules: &Ruleset,
         game: &Game,
         ground: &GroundSight,
-        changed: Option<&BTreeSet<PlotId>>,
+        changed: Option<&[PlotId]>,
     ) {
         let geometry = ground.geometry;
         let plot_count = game.board.plots.len();
@@ -205,7 +204,7 @@ impl FootprintObstructions {
         rules: &Ruleset,
         game: &Game,
         ground: &GroundSight,
-        changed: Option<&BTreeSet<PlotId>>,
+        changed: Option<&[PlotId]>,
     ) -> bool {
         let target_changed = |plot: PlotId, fact| {
             let tile = &game.board.plots[plot.index()];
