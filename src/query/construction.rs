@@ -3877,14 +3877,16 @@ pub(super) fn truth_can_place_district(
     )
 }
 pub(crate) fn uses_stock_surface_recruitment(rules: &Ruleset, key: UnitKind) -> bool {
-    rules.units.get(key).is_some_and(|definition| {
-        definition.domain != Domain::Air
-            && definition.class != UnitClass::Religious
-            && matches!(
-                definition.acquisition,
-                UnitAcquisition::Trainable | UnitAcquisition::PurchaseOnly
-            )
-    })
+    rules.units.get(key).is_some_and(stock_surface_recruitment)
+}
+
+fn stock_surface_recruitment(definition: &UnitDef) -> bool {
+    definition.domain != Domain::Air
+        && definition.class != UnitClass::Religious
+        && matches!(
+            definition.acquisition,
+            UnitAcquisition::Trainable | UnitAcquisition::PurchaseOnly
+        )
 }
 
 fn stock_military_district(kind: DistrictKind, domain: Domain) -> bool {
