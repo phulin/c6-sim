@@ -472,14 +472,25 @@ fn visible_units(
     opening_only: bool,
 ) -> Vec<(UnitSightingId, UnitSighting)> {
     let player = game.players.get(actor).expect("active observer exists");
+    let Some((&first, &last)) = player.visible.first().zip(player.visible.last()) else {
+        return Vec::new();
+    };
+    let mut visible_ids = Vec::new();
+    for (plot, ids) in game.units.units_by_plot().range(first..=last) {
+        if player.visible.contains(plot) && game.board.get(*plot).is_some() {
+            visible_ids.extend_from_slice(ids);
+        }
+    }
+    // Stock sighting IDs are owner-local. Keep global unit order so that
+    // sightings sharing a stock ID enter their bucket in the same order.
+    visible_ids.sort_unstable();
+
     let opening = uses_opening_city_build(game);
-    game.units
-        .iter()
-        .filter_map(|(id, unit)| {
-            if unit.hp <= 0
-                || !player.visible.contains(&unit.plot)
-                || game.board.get(unit.plot).is_none()
-            {
+    visible_ids
+        .into_iter()
+        .filter_map(|id| {
+            let unit = game.units.get(id).expect("plot resident exists");
+            if unit.hp <= 0 {
                 return None;
             }
             let source = if opening_only {
@@ -605,9 +616,11 @@ mod tests {
     use super::*;
     use crate::{
         Command, Simulator,
+        hex::Board,
         ids::CityId,
-        model::{MapSize, Production},
+        model::{MapSize, Plot, Production, UnitStore},
         setup::{GameConfig, MapProfile, new_game},
+        tactics::PromotionId,
     };
     use std::sync::Arc;
 
@@ -745,6 +758,78 @@ mod tests {
                 (sim.game.units.get(trained).unwrap().plot, 100, 1)
             );
         }
+    }
+
+    #[test]
+    fn indexed_sightings_follow_current_occupancy_and_global_unit_order() {
+        let (sim, actor, _) = founded_preslav();
+        let mut game = sim.game;
+        let rival = game.players.ids().find(|&id| id != actor).unwrap();
+        game.board = Board::new(8, 3, false, Plot::default());
+        game.units = UnitStore::new_stock();
+        let mut place = |owner, kind, plot, hp| {
+            game.units.insert(Unit {
+                owner,
+                kind,
+                plot: PlotId(plot),
+                hp,
+                ..Unit::default()
+            })
+        };
+        let first = place(rival, UnitKind::Warrior, 6, 75);
+        let second = place(actor, UnitKind::Warrior, 0, 100);
+        let moved = place(rival, UnitKind::Builder, 4, 100);
+        let concealed = place(rival, UnitKind::WarriorMonk, 3, 100);
+        place(rival, UnitKind::Warrior, 4, 100);
+        place(rival, UnitKind::Warrior, 6, 0);
+        place(rival, UnitKind::Warrior, 24, 100);
+
+        game.units.get_mut(moved).unwrap().plot = PlotId(1);
+        game.units
+            .get_mut(concealed)
+            .unwrap()
+            .promotions
+            .insert_id(PromotionId::TwilightVeil);
+        game.players.get_mut(actor).unwrap().visible = [0, 1, 3, 6, 24].map(PlotId).into();
+
+        let shared_id = UnitSightingId::read(&game, first);
+        assert_eq!(shared_id, UnitSightingId::read(&game, second));
+        let summarize = |opening_only| {
+            visible_units(&sim.rules, &game, actor, opening_only)
+                .into_iter()
+                .map(|(id, sighting)| {
+                    let seen = sighting.last_seen.unwrap();
+                    (id, sighting.owner, seen.plot, seen.hp, sighting.source)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            summarize(false),
+            [
+                (shared_id, rival, PlotId(6), 75, SightingSource::Both),
+                (shared_id, actor, PlotId(0), 100, SightingSource::Both),
+                (
+                    UnitSightingId::read(&game, moved),
+                    rival,
+                    PlotId(1),
+                    100,
+                    SightingSource::TargetsOnly,
+                ),
+            ]
+        );
+        assert_eq!(
+            summarize(true),
+            [
+                (shared_id, rival, PlotId(6), 75, SightingSource::OpeningOnly),
+                (
+                    shared_id,
+                    actor,
+                    PlotId(0),
+                    100,
+                    SightingSource::OpeningOnly
+                ),
+            ]
+        );
     }
 
     #[test]
