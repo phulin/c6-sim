@@ -1,6 +1,6 @@
 use crate::{
     geography::NaturalWonder,
-    hex::{Board, Hex},
+    hex::Board,
     ids::{Id, PlotId},
     model::{Feature, Terrain},
     query::is_water,
@@ -229,35 +229,45 @@ fn near_river_plots(board: &Board) -> Vec<bool> {
 
 fn near_ice_plots(board: &Board) -> Vec<bool> {
     // The area fraction uses a fixed-point value of 1/256.
-    let radius = (board.plots.len() / 256).min(24) as i32;
-    let mut near_ice = vec![false; board.plots.len()];
+    let plot_count = board.plots.len();
+    let radius = (plot_count / 256).min(24) as u32;
     if radius == 0 {
-        return near_ice;
+        return vec![false; plot_count];
     }
 
     let geometry = board.geometry();
-    for ice in board
-        .ids()
-        .filter(|&plot| board.plots[plot.index()].feature == Some(Feature::Ice))
-    {
-        let center = geometry.hex(ice).unwrap();
-        let min_dr = (-radius).max(-center.r);
-        let max_dr = radius.min(board.height as i32 - 1 - center.r);
-        for dr in min_dr..=max_dr {
-            let r = center.r + dr;
-            // A hex radius bounds each of dq, dr, and dq + dr.
-            for dq in (-radius).max(-radius - dr)..=radius.min(radius - dr) {
-                if let Some(plot) = geometry.id_at(Hex {
-                    q: center.q + dq,
-                    r,
-                }) && plot != ice
-                {
-                    near_ice[plot.index()] = true;
-                }
-            }
+    // Each span adds coverage at its start and removes it just past its end.
+    let mut changes = vec![0i32; plot_count + 1];
+    for (index, plot) in board.plots.iter().enumerate() {
+        if plot.feature != Some(Feature::Ice) {
+            continue;
         }
+        assert!(index < geometry.plot_count());
+        let ice = PlotId(index as u32);
+        geometry.visit_radius_row_spans(
+            ice,
+            radius,
+            PlotId(0)..=PlotId(u32::MAX),
+            |first, last| {
+                changes[first.index()] += 1;
+                changes[last.index() + 1] -= 1;
+            },
+        );
+
+        // Cancel only this source's coverage of its own plot, even across a wrapped seam.
+        changes[index] -= 1;
+        changes[index + 1] += 1;
     }
-    near_ice
+
+    let mut coverage = 0;
+    changes
+        .into_iter()
+        .take(plot_count)
+        .map(|change| {
+            coverage += change;
+            coverage > 0
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -762,16 +772,25 @@ mod tests {
     #[test]
     fn near_ice_plots_match_board_distances_at_edges() {
         for wrap_x in [false, true] {
-            for (width, height) in [(15, 15), (16, 16), (44, 26), (84, 54), (2, 384), (1, 6401)] {
+            for (width, height) in [
+                (15, 15),
+                (16, 16),
+                (44, 26),
+                (84, 54),
+                (3, 389),
+                (2, 384),
+                (1, 6401),
+            ] {
                 let mut board = Board::new(width, height, wrap_x, Plot::default());
                 let radius = (board.plots.len() / 256).min(24) as u32;
                 let ice = [
                     PlotId(0),
                     PlotId(width - 1),
+                    PlotId(width),
                     PlotId(width * height / 2),
                     PlotId(width * height - 1),
                 ];
-                for count in [0, 1, ice.len()] {
+                for count in [0, 1, 3, ice.len()] {
                     for plot in &ice[..count] {
                         board.plots[plot.index()].feature = Some(Feature::Ice);
                     }
