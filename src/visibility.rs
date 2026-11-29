@@ -638,6 +638,18 @@ impl WorldChanges {
         self.gift_units.append(&mut other.gift_units);
     }
 
+    fn has_input_changes(&self) -> bool {
+        // The untracked city transfer marker belongs to standalone publication.
+        !self.units.is_empty()
+            || !self.cities.is_empty()
+            || !self.districts.is_empty()
+            || !self.plots.is_empty()
+            || !self.sight_support.cities.is_empty()
+            || !self.sight_support.naval_sight_owners.is_empty()
+            || !self.sight_support.aircraft.is_empty()
+            || !self.sight_support.resource_disclosures.is_empty()
+    }
+
     fn take(game: &mut Game) -> Option<Self> {
         let units = game.units.take_changes();
         let cities = game.cities.take_changes();
@@ -865,7 +877,9 @@ pub(crate) fn publish_incremental_with_relationship_changes(
                 .ground_sight()
                 .is_some_and(|ground| ground.geometry == geometry)
     }) {
-        changes.merge(std::mem::take(&mut sites.pending));
+        if let Some(post_contact) = sites.post_contact.take() {
+            changes.merge(*post_contact);
+        }
         if managed_relationships {
             changes.relationships = relationships;
         }
@@ -886,6 +900,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
             Some(&mut changes),
         );
     } else {
+        sites.post_contact = None;
         sites.reconcile_for_publication(game);
         sites.sharing = None;
         let refresh_all_cliffs = sites.cliff_topology_changed(&game.board);
@@ -1920,7 +1935,9 @@ fn refresh(
         // A first encounter can change suzerainty and its associated holdings.
         if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
             if world_changes.is_some() {
-                if let Some(mut changes) = WorldChanges::take(game) {
+                if let Some(mut changes) =
+                    WorldChanges::take(game).filter(WorldChanges::has_input_changes)
+                {
                     sites.apply_changes(rules, game, &mut changes);
                     if targeted {
                         route_plots(
@@ -1939,7 +1956,11 @@ fn refresh(
                         contact_plots.extend(&changes.plots);
                     }
                     merge_ownership(&mut roster_changes, changes.new_owners.clone());
-                    sites.pending.merge(changes);
+                    if let Some(post_contact) = &mut sites.post_contact {
+                        post_contact.merge(changes);
+                    } else {
+                        sites.post_contact = Some(Box::new(changes));
+                    }
                 }
             } else {
                 sites.rebuild_after_contact(game);
@@ -1986,13 +2007,13 @@ fn refresh(
         });
     let mut post_contact_units = BTreeSet::new();
     let mut post_contact_cities = Vec::new();
-    if let Some(changes) = geography_delta {
-        if !sites.pending.gift_units.is_empty() {
-            post_contact_units.extend(changes.gift_units.iter().chain(&sites.pending.gift_units));
+    if let (Some(changes), Some(post_contact)) = (geography_delta, &sites.post_contact) {
+        if !post_contact.gift_units.is_empty() {
+            post_contact_units.extend(changes.gift_units.iter().chain(&post_contact.gift_units));
         }
-        if !sites.pending.cities.is_empty() {
+        if !post_contact.cities.is_empty() {
             post_contact_cities.extend_from_slice(&changes.cities);
-            post_contact_cities.extend_from_slice(&sites.pending.cities);
+            post_contact_cities.extend_from_slice(&post_contact.cities);
             post_contact_cities.sort_unstable();
             post_contact_cities.dedup();
         }
@@ -5029,6 +5050,129 @@ mod tests {
         );
         assert!(game.players.get(actor).unwrap().visible.contains(&center));
         assert!(!game.players.get(ally).unwrap().visible.contains(&center));
+    }
+
+    #[test]
+    fn first_contact_carries_expelled_levy_sight_to_the_next_publication() {
+        use crate::{
+            diplomacy::{self, Command::LevyArmy},
+            research::membership::CivicId,
+        };
+
+        let rules = crate::rules::Ruleset::stock();
+        let (actor, controller, city_state) = (PlayerId(0), PlayerId(1), PlayerId(3));
+        let (center, border, old_sight) = (PlotId(8), PlotId(15), PlotId(17));
+        for managed in [false, true] {
+            let mut game = sight_scenario(&rules, 1);
+            let scout = add_sight_unit(&mut game, actor, PlotId(1), UnitKind::Scout);
+            add_sight_unit(&mut game, controller, PlotId(2), UnitKind::Warrior);
+            let city = crate::lifecycle::insert_city(
+                &mut game,
+                City {
+                    owner: city_state,
+                    founder: city_state,
+                    plot: center,
+                    population: 1,
+                    territory: BTreeSet::from([center, border]),
+                    ..Default::default()
+                },
+            );
+            game.board.get_mut(center).unwrap().city = Some(city);
+            let levy = add_sight_unit(&mut game, city_state, border, UnitKind::Warrior);
+            for (major, count) in [(actor, 2), (controller, 3)] {
+                let player = game.players.get_mut(major).unwrap();
+                player.envoys.insert(city_state, count);
+                player.civics.insert(CivicId::EarlyEmpire);
+            }
+            // The controller's contact is already recorded, but the first-contact
+            // award remains available for the scout to tip the Envoy count into a tie.
+            for (a, b) in [(controller, city_state), (city_state, controller)] {
+                game.players.get_mut(a).unwrap().met.insert(b);
+            }
+            let price = diplomacy::levy_price(&rules, &game, controller, city_state);
+            game.players
+                .get_mut(controller)
+                .unwrap()
+                .gold
+                .set_cents(price + 1);
+            diplomacy::apply_checked(&rules, &mut game, controller, LevyArmy { city_state })
+                .unwrap();
+            assert_eq!(game.units.get(levy).unwrap().owner, controller);
+            let sees =
+                |game: &Game, owner, plot| game.players.get(owner).unwrap().visible.contains(&plot);
+            let known_levy = |game: &Game| {
+                game.systems
+                    .entity_knowledge
+                    .for_player(city_state)
+                    .unwrap()
+                    .units
+                    .last_seen(levy)
+                    .is_some()
+            };
+            let publish = |game: &mut Game, moved_units: &[UnitId]| {
+                publish_incremental_with_relationship_changes(
+                    &rules,
+                    game,
+                    None,
+                    None,
+                    moved_units,
+                    None,
+                    managed,
+                );
+            };
+            publish(&mut game, &[]);
+            assert_eq!(diplomacy::suzerain(&game, city_state), Some(controller));
+            assert!(!game.players.get(actor).unwrap().met.contains(&city_state));
+            assert!(sees(&game, controller, old_sight));
+            assert!(!sees(&game, city_state, old_sight));
+            assert!(known_levy(&game));
+
+            game.units.relocate(scout, PlotId(6)).unwrap();
+            let mut raw = game.clone();
+            refresh_visibility(&rules, &mut raw);
+            publish(&mut game, &[scout]);
+            assert_eq!(
+                game.systems.diplomacy.first_meet_envoys.get(&city_state),
+                Some(&actor)
+            );
+            assert_eq!(diplomacy::suzerain(&game, city_state), None);
+            let returned = game.units.get(levy).unwrap();
+            assert_eq!(returned.owner, city_state);
+            assert_ne!(returned.plot, border);
+            assert_eq!(game.board.get(returned.plot).unwrap().owner, None);
+            assert!(game.systems.diplomacy.levies[0].returned);
+            let carried = game
+                .bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .post_contact
+                .as_ref()
+                .unwrap();
+            assert!(carried.units.contains(&levy));
+            assert!(sees(&game, controller, old_sight));
+            assert!(!known_levy(&game));
+            assert_eq!(
+                serde_json::to_vec(&game).unwrap(),
+                serde_json::to_vec(&raw).unwrap()
+            );
+
+            refresh_visibility(&rules, &mut raw);
+            publish(&mut game, &[]);
+            assert!(!sees(&game, controller, old_sight));
+            assert!(
+                game.bookkeeping
+                    .sight_sites
+                    .as_ref()
+                    .unwrap()
+                    .post_contact
+                    .is_none()
+            );
+            assert_eq!(
+                serde_json::to_vec(&game).unwrap(),
+                serde_json::to_vec(&raw).unwrap()
+            );
+        }
     }
 
     #[test]

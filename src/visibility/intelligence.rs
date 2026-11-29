@@ -363,7 +363,8 @@ impl EntityKnowledge {
 #[derive(Default)]
 pub(crate) struct Sites {
     pub(super) bases: Option<super::base_sight::Bases>,
-    pub(super) pending: super::WorldChanges,
+    /// Mutations applied to this index during contact, carried to the next sight refresh.
+    pub(super) post_contact: Option<Box<super::WorldChanges>>,
     pub(super) sharing: Option<super::Sharing>,
     wonder_revision: Option<crate::store::StoreRevision>,
     wonder_footprints:
