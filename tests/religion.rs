@@ -723,6 +723,36 @@ fn assert_theological_damage(
 }
 
 #[test]
+fn inquisition_grants_theological_strength_in_owned_territory() {
+    use c6_sim::research::membership::CivicId;
+    let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let owner = PlayerId(0);
+    game.world.era = Era::Classical;
+    game.systems.environment.eras.entry(owner).or_default().age = c6_sim::environment::Age::Dark;
+    let player = game.players.get_mut(owner).unwrap();
+    player.government = Some(GovernmentKind::Democracy);
+    player
+        .civics
+        .extend([CivicId::CodeOfLaws, CivicId::Democracy]);
+
+    let science = c6_sim::query::recurring_science_percent(&rules, &game, owner);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .policies
+        .insert(PolicyKind::Inquisition);
+    assert_eq!(
+        c6_sim::query::recurring_science_percent(&rules, &game, owner),
+        science - 25
+    );
+    assert_theological_damage(&rules, &game, attacker, defender, 0);
+
+    let from = game.units.get(attacker).unwrap().plot;
+    game.board.get_mut(from).unwrap().owner = Some(owner);
+    assert_theological_damage(&rules, &game, attacker, defender, 15);
+}
+
+#[test]
 fn theological_holy_ground_uses_the_defenders_territory_and_live_majority() {
     let (rules, mut game, attacker, defender) = theological_combat_fixture();
     let foreign = game.players.get(PlayerId(1)).unwrap().cities[0];

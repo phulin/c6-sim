@@ -307,11 +307,15 @@ fn regional_building_policy_requires_a_known_building_and_a_regional_amenity_rul
             },
         ),
     ] {
-        rules
+        let effect = rules
             .policies
             .get_mut(PolicyKind::SportsMedia)
             .unwrap()
-            .effects[1] = PolicyEffect::RegionalBuildingModifier {
+            .effects
+            .iter_mut()
+            .find(|effect| matches!(effect, PolicyEffect::RegionalBuildingModifier { .. }))
+            .unwrap();
+        *effect = PolicyEffect::RegionalBuildingModifier {
             building: building.into(),
             rule,
         };
