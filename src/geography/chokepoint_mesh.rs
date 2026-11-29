@@ -36,10 +36,20 @@ struct Edge {
     length: f32,
 }
 
+#[derive(Clone, Copy)]
+struct RowEdge {
+    edge: EdgeId,
+    low: i32,
+    high: i32,
+}
+
 struct Segment {
     vertices: Range<Vertex>,
     // Bridge trials traverse (r, q) order, while candidates use the planar range.
     vertices_by_row: Vec<Vertex>,
+    // Only edges whose row intervals overlap the bridge can cross it.
+    edges_by_row: Vec<RowEdge>,
+    #[cfg(test)]
     edges: Vec<EdgeId>,
     faces: Vec<Face>,
 }
@@ -104,9 +114,13 @@ impl Builder {
         }
         let mut vertices_by_row: Vec<_> = vertices.clone().collect();
         vertices_by_row.sort_unstable_by_key(|&vertex| self.coordinate_key(vertex));
+        let mut edges_by_row: Vec<_> = edges.iter().map(|&edge| self.row_edge(edge)).collect();
+        edges_by_row.sort_unstable_by_key(|edge| edge.low);
         Segment {
             vertices,
             vertices_by_row,
+            edges_by_row,
+            #[cfg(test)]
             edges,
             faces,
         }
@@ -156,10 +170,14 @@ impl Builder {
 
     fn merge(&mut self, mut left: Segment, mut right: Segment) -> Segment {
         let mut bridges = Vec::new();
+        #[cfg(test)]
+        let mut ordered_bridges = Vec::new();
         let mut faces = Vec::new();
         if let Some([mut l, mut r]) = self.initial_bridge(&left, &right) {
             let mut old_bridge = self.add_edge(l, r);
-            bridges.push(old_bridge);
+            bridges.push(self.row_edge(old_bridge));
+            #[cfg(test)]
+            ordered_bridges.push(old_bridge);
             loop {
                 let [dq, dr] = difference(self.vertices[l], self.vertices[r]);
                 let bridge_dot_factors = [3.0 * horizontal(dq, dr), 2.25 * dr];
@@ -189,7 +207,9 @@ impl Builder {
                     faces.push([candidate.edge, bridge, old_bridge]);
                     bridge
                 };
-                bridges.push(new_bridge);
+                bridges.push(self.row_edge(new_bridge));
+                #[cfg(test)]
+                ordered_bridges.push(new_bridge);
                 old_bridge = new_bridge;
             }
         }
@@ -201,14 +221,23 @@ impl Builder {
         left.vertices.end = right.vertices.end;
         left.vertices_by_row =
             self.merge_vertex_rows(&left.vertices_by_row, &right.vertices_by_row);
-        left.edges.extend(bridges);
-        left.edges.extend(right.edges);
+        bridges.sort_unstable_by_key(|edge| edge.low);
+        left.edges_by_row = merge_edge_rows(&left.edges_by_row, &right.edges_by_row, &bridges);
+        #[cfg(test)]
+        {
+            left.edges.extend(ordered_bridges);
+            left.edges.extend(right.edges);
+        }
         left.faces.extend(faces);
         left.faces.extend(right.faces);
         left
     }
 
     fn retain_active(&self, segment: &mut Segment) {
+        segment
+            .edges_by_row
+            .retain(|edge| self.edges[edge.edge].active);
+        #[cfg(test)]
         segment.edges.retain(|&edge| self.edges[edge].active);
         segment.faces.retain(|face| self.face_is_active(face));
     }
@@ -243,18 +272,6 @@ impl Builder {
     fn initial_bridge(&self, left: &Segment, right: &Segment) -> Option<[Vertex; 2]> {
         let left_vertices = &left.vertices_by_row;
         let right_vertices = &right.vertices_by_row;
-        // Only edges with overlapping row ranges can intersect a bridge.
-        // Index the lower endpoints once for all the bridges tried by this merge.
-        let mut edges_by_row: Vec<_> = left
-            .edges
-            .iter()
-            .chain(&right.edges)
-            .map(|&edge| {
-                let ends @ [a, b] = self.edge_coordinates(edge);
-                (a.r.min(b.r), a.r.max(b.r), ends)
-            })
-            .collect();
-        edges_by_row.sort_unstable_by_key(|edge| edge.0);
         let mut left_index = 0;
         let mut right_index = 0;
         loop {
@@ -262,11 +279,17 @@ impl Builder {
             let r = right_vertices[right_index];
             let bridge @ [a, b] = [self.vertices[l], self.vertices[r]];
             let (low, high) = (a.r.min(b.r), a.r.max(b.r));
-            let end = edges_by_row.partition_point(|edge| edge.0 <= high);
-            if !edges_by_row[..end]
-                .iter()
-                .any(|&(_, edge_high, edge)| edge_high >= low && crosses(bridge, edge))
-            {
+            let obstructed = [&left.edges_by_row, &right.edges_by_row]
+                .into_iter()
+                .any(|edges| {
+                    edges
+                        .iter()
+                        .take_while(|edge| edge.low <= high)
+                        .any(|edge| {
+                            edge.high >= low && crosses(bridge, self.edge_coordinates(edge.edge))
+                        })
+                });
+            if !obstructed {
                 return Some([l, r]);
             }
             match (
@@ -347,12 +370,55 @@ impl Builder {
         self.edges[edge].ends.map(|vertex| self.vertices[vertex])
     }
 
+    fn row_edge(&self, edge: EdgeId) -> RowEdge {
+        let [a, b] = self.edge_coordinates(edge);
+        RowEdge {
+            edge,
+            low: a.r.min(b.r),
+            high: a.r.max(b.r),
+        }
+    }
+
     fn face_coordinates(&self, [first, second, _]: Face) -> [Hex; 3] {
         let [a, b] = self.edges[first].ends;
         let [u, v] = self.edges[second].ends;
         let c = if u == a || u == b { v } else { u };
         [a, b, c].map(|vertex| self.vertices[vertex])
     }
+}
+
+fn merge_edge_rows(
+    mut left: &[RowEdge],
+    mut right: &[RowEdge],
+    mut bridges: &[RowEdge],
+) -> Vec<RowEdge> {
+    let mut merged = Vec::with_capacity(left.len() + right.len() + bridges.len());
+    let mut push = |edge: RowEdge| {
+        while let Some((&bridge, remaining)) = bridges.split_first() {
+            if bridge.low >= edge.low {
+                break;
+            }
+            merged.push(bridge);
+            bridges = remaining;
+        }
+        merged.push(edge);
+    };
+    while let (Some((&l, next_left)), Some((&r, next_right))) =
+        (left.split_first(), right.split_first())
+    {
+        if l.low < r.low {
+            push(l);
+            left = next_left;
+        } else {
+            push(r);
+            right = next_right;
+        }
+    }
+    for &edge in left.iter().chain(right) {
+        push(edge);
+    }
+    merged.extend_from_slice(bridges);
+    merged
 }
 
 fn orientation(a: Hex, b: Hex, c: Hex) -> i64 {
@@ -478,6 +544,12 @@ mod tests {
         assert_eq!(builder.initial_bridge(&left, &right), Some([2, 4]));
         let merged = builder.merge(left, right);
         assert_eq!(merged.vertices_by_row, [4, 5, 2, 0, 3, 1]);
+        assert!(merged.edges_by_row.is_sorted_by_key(|edge| edge.low));
+        let mut row_edges: Vec<_> = merged.edges_by_row.iter().map(|edge| edge.edge).collect();
+        row_edges.sort_unstable();
+        let mut ordered_edges = merged.edges.clone();
+        ordered_edges.sort_unstable();
+        assert_eq!(row_edges, ordered_edges);
         let faces: Vec<_> = merged
             .faces
             .iter()
