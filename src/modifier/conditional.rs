@@ -28,7 +28,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    cell::{LazyCell, OnceCell},
+    cell::{Cell, LazyCell, OnceCell},
     cmp::Reverse,
     collections::BTreeMap,
 };
@@ -2842,29 +2842,53 @@ struct RegionalBuildingSource {
     value: (u32, i32),
 }
 
+fn intact_amenity_buildings(district: &District, non_sources: u128) -> u128 {
+    let candidates = district.buildings.membership_mask(false) & !non_sources;
+    if candidates != 0 && crate::production::district_completed(district) {
+        candidates
+    } else {
+        0
+    }
+}
+
 fn regional_building_sources<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
+    non_sources: &'a Cell<u128>,
 ) -> impl Iterator<Item = RegionalBuildingSource> + 'a {
     game.cities
         .iter()
         .filter(move |(_, city)| city.owner == owner)
-        .flat_map(move |(city, _)| {
-            intact_building_definitions(rules, game, city).flat_map(
-                move |(_, plot, building, definition)| {
-                    regional_building_values(definition).map(move |value| RegionalBuildingSource {
-                        city,
-                        plot,
+        .flat_map(move |(city, state)| {
+            state.districts.iter().filter_map(move |&id| {
+                let district = game.districts.get(id)?;
+                (district.city == city).then_some(district)
+            })
+        })
+        .flat_map(move |district| {
+            BuildingKind::in_membership_mask(intact_amenity_buildings(district, non_sources.get()))
+                .flat_map(move |building| {
+                    let mut values = rules
+                        .buildings
+                        .get(building)
+                        .into_iter()
+                        .flat_map(regional_building_values)
+                        .peekable();
+                    if values.peek().is_none() {
+                        non_sources.set(non_sources.get() | building.membership_bit());
+                    }
+                    values.map(move |value| RegionalBuildingSource {
+                        city: district.city,
+                        plot: district.plot,
                         building,
                         value,
                     })
-                },
-            )
+                })
         })
 }
 
-/// Discover operating regional grants once for a group of city Amenity queries.
+/// Discover regional grants from intact buildings once for a group of city Amenity queries.
 pub(crate) struct RegionalBuildingAmenities<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
@@ -2885,9 +2909,9 @@ impl<'a> RegionalBuildingAmenities<'a> {
     }
 
     pub(crate) fn for_city(&self, city: CityId, plot: PlotId) -> i32 {
-        let sources = self
-            .sources
-            .get_or_init(|| regional_building_sources(self.rules, self.game, self.owner).collect());
+        let sources = self.sources.get_or_init(|| {
+            regional_building_sources(self.rules, self.game, self.owner, &Cell::new(0)).collect()
+        });
         regional_amenities_from_sources(
             self.rules,
             &self.game.board,
@@ -2938,7 +2962,7 @@ pub(crate) fn regional_building_amenities(rules: &Ruleset, game: &Game, city: Ci
             plot: recipient.plot,
         },
         || *range_bonus,
-        regional_building_sources(rules, game, owner),
+        regional_building_sources(rules, game, owner, &Cell::new(0)),
     )
 }
 
@@ -3081,23 +3105,29 @@ impl<'a> PoweredBuildingAmenities<'a> {
     fn discover_sources(&self) -> BTreeMap<BuildingKind, Vec<PoweredAmenityGrant>> {
         let mut buildings = BTreeMap::new();
         let mut families = BTreeMap::<_, Vec<_>>::new();
+        let mut non_sources = 0;
         for (_, district) in self.game.districts.iter() {
-            if district.buildings.is_empty()
-                || !self
-                    .game
+            let candidates = intact_amenity_buildings(district, non_sources);
+            let owned = LazyCell::new(|| {
+                self.game
                     .cities
                     .get(district.city)
                     .is_some_and(|city| city.owner == self.owner)
-            {
-                continue;
-            }
-            for key in district.intact_buildings() {
-                let Some(building) = buildings
-                    .entry(key)
-                    .or_insert_with(|| powered_amenity_building(self.rules, key))
-                else {
-                    continue;
+            });
+            for key in BuildingKind::in_membership_mask(candidates) {
+                let building = match buildings.entry(key) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let Some(building) = powered_amenity_building(self.rules, key) else {
+                            non_sources |= key.membership_bit();
+                            continue;
+                        };
+                        entry.insert(building)
+                    }
                 };
+                if !*owned {
+                    break;
+                }
                 let grants = families.entry(building.family).or_default();
                 for &(radius, amount) in &building.grants {
                     grants.push(PoweredAmenityGrant {
