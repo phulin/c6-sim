@@ -175,8 +175,9 @@ pub(crate) use escorts::{
     EscortGroup, active_group as active_escort, compatible_members as compatible_escort_members,
     group_from as escort_group_from, lends_movement as grants_escort_movement,
     linked as is_escorted, mark_movement as mark_escort_movement, moved_into_zone_of_control,
-    movement_marked as escort_movement_marked, participants as movement_participants,
-    set_zone_of_control_stop, shared_movement as escort_movement_allowance,
+    movement_allowance_for_members, movement_marked as escort_movement_marked,
+    participants as movement_participants, set_zone_of_control_stop,
+    shared_movement as escort_movement_allowance,
 };
 pub use escorts::{
     EscortMembership, detach_unit, escort, escort_compatible, escort_members, reciprocal_escort,

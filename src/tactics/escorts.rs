@@ -449,21 +449,28 @@ impl EscortGroup<'_> {
         game: &Game,
         individual: impl Fn(UnitId) -> MovementPoints,
     ) -> MovementPoints {
-        let mut slowest = individual(self.anchor);
-        let mut provider = lends_movement(rules, game, self.anchor).then_some(slowest);
-        for &member in self.companions {
-            let movement = individual(member);
-            slowest = slowest.min(movement);
-            if lends_movement(rules, game, member) {
-                provider = Some(provider.map_or(movement, |current| current.max(movement)));
-            }
-        }
-        match provider {
-            Some(provider) => slowest.max(provider),
+        movement_allowance_for_members(
+            self.members()
+                .map(|member| (individual(member), lends_movement(rules, game, member))),
+        )
+    }
+}
 
-            None => slowest,
+pub(crate) fn movement_allowance_for_members(
+    members: impl IntoIterator<Item = (MovementPoints, bool)>,
+) -> MovementPoints {
+    let mut members = members.into_iter();
+    let Some((mut slowest, lends)) = members.next() else {
+        return MovementPoints::ZERO;
+    };
+    let mut provider = lends.then_some(slowest);
+    for (movement, lends) in members {
+        slowest = slowest.min(movement);
+        if lends {
+            provider = Some(provider.map_or(movement, |current| current.max(movement)));
         }
     }
+    slowest.max(provider.unwrap_or(slowest))
 }
 
 pub(crate) fn movement_marked(game: &Game, id: UnitId) -> bool {

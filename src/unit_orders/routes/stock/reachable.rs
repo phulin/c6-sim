@@ -1,4 +1,4 @@
-use super::{StockOpen, StockPriority, StockScore, Travel, stock_adjacent};
+use super::{StockOpen, StockPriority, StockScore, Travel};
 #[cfg(test)]
 use crate::model::UnitKind;
 #[cfg(test)]
@@ -14,7 +14,7 @@ use crate::{
     rules::{Domain, Ruleset, StockUnitLocationLayer},
     unit_orders::{
         hold_placement,
-        routes::{Goal, PlotCache, RouteSearch, route_edges},
+        routes::{Candidate, Goal, PlotCache, RouteSearch, route_edges},
     },
 };
 #[cfg(test)]
@@ -69,7 +69,7 @@ pub(crate) fn stock_free_city_wander_destinations(
         {
             continue;
         }
-        let occupants = &search.occupants[plot];
+        let occupants = search.occupants(plot);
         if !occupants.iter().any(|unit| facts.at_war(unit.owner))
             && !hold_placement::route_plot_full(rules, facts, &search.members, plot, occupants)
         {
@@ -274,19 +274,14 @@ fn traverse(
         });
         let controlled = plot != origin.plot
             && if operation {
-                movement::stock_operation_route_controlled(rules, game, &search.members, plot)
+                search.controller().is_some_and(|control| {
+                    control.operation(rules, game, &search.members, plot, parent.embarked)
+                })
             } else {
-                movement::stock_route_controlled(
-                    rules,
-                    facts,
-                    false,
-                    &search.members,
-                    (plot, None),
-                    None,
-                )
+                search.controlled((plot, None), parent.embarked)
             };
-        let mut surrounding = [PlotId(0); 6];
-        let adjacent = stock_adjacent(geometry, plot, &mut surrounding);
+        let mut surrounding = [crate::hex::MovementNeighbor::EMPTY; 6];
+        let adjacent = geometry.movement_neighbors_into::<true>(plot, &mut surrounding);
         for edge in route_edges(adjacent, &[]) {
             let revealed = facts.player.discovered.contains(&edge.to);
             if operation && !revealed {
@@ -295,7 +290,13 @@ fn traverse(
             if attack_origins && game.board.get(edge.to).is_none_or(query::is_water) {
                 continue;
             }
-            let Some((position, landing, cost)) = search.quote(edge, true) else {
+            let Some(Candidate {
+                position,
+                landing,
+                cost,
+                ..
+            }) = search.quote(edge, true, None)
+            else {
                 continue;
             };
             if attack_origins && position.embarked != 0 {
@@ -310,7 +311,8 @@ fn traverse(
                 hostile_district(rules, facts, tile) || hostile_combat(child).is_some()
             } else {
                 landing == Landing::StopOnly
-                    || search.occupants[child]
+                    || search
+                        .occupants(child)
                         .iter()
                         .any(|unit| facts.at_war(unit.owner))
             };

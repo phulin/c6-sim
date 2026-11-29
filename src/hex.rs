@@ -9,6 +9,44 @@ use std::sync::{Arc, OnceLock};
 mod movement_edges;
 use movement_edges::MovementEdges;
 pub(crate) use movement_edges::TileMovement;
+
+/// Selects the canonical edge owner and its slot relative to this directed step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MovementEdgeSlot {
+    FromEast,
+    FromSouth,
+    FromDiagonal,
+    ToEast,
+    ToSouth,
+    ToDiagonal,
+}
+
+impl MovementEdgeSlot {
+    fn indices(self, from: PlotId, to: PlotId) -> (usize, usize) {
+        let (owner, side) = match self {
+            Self::FromEast => (from, 0),
+            Self::FromSouth => (from, 1),
+            Self::FromDiagonal => (from, 2),
+            Self::ToEast => (to, 0),
+            Self::ToSouth => (to, 1),
+            Self::ToDiagonal => (to, 2),
+        };
+        (owner.0 as usize, side)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MovementNeighbor {
+    pub(crate) plot: PlotId,
+    pub(crate) slot: MovementEdgeSlot,
+}
+
+impl MovementNeighbor {
+    pub(crate) const EMPTY: Self = Self {
+        plot: PlotId(0),
+        slot: MovementEdgeSlot::FromEast,
+    };
+}
 mod plot_storage;
 pub use plot_storage::PlotStorage;
 
@@ -254,10 +292,38 @@ impl HexGeometry {
         self.neighbors_into(id, &mut out).to_vec()
     }
     pub(crate) fn neighbors_into<'a>(&self, id: PlotId, out: &'a mut [PlotId; 6]) -> &'a [PlotId] {
+        let mut len = 0;
+        self.visit_neighbors::<false>(id, |plot, _| {
+            out[len] = plot;
+            len += 1;
+        });
+        &out[..len]
+    }
+
+    /// The stock order starts at the southeast side. Both orders skip wrapped duplicates.
+    pub(crate) fn movement_neighbors_into<'a, const STOCK: bool>(
+        &self,
+        id: PlotId,
+        out: &'a mut [MovementNeighbor; 6],
+    ) -> &'a [MovementNeighbor] {
+        let mut len = 0;
+        self.visit_neighbors::<STOCK>(id, |plot, slot| {
+            out[len] = MovementNeighbor { plot, slot };
+            len += 1;
+        });
+        &out[..len]
+    }
+
+    #[inline]
+    fn visit_neighbors<const STOCK: bool>(
+        &self,
+        id: PlotId,
+        mut visit: impl FnMut(PlotId, MovementEdgeSlot),
+    ) {
         let width = self.width;
         let row = id.0 / width;
         if row >= self.height {
-            return &[];
+            return;
         }
         let column = id.0 % width;
         let east = if column + 1 < width {
@@ -281,32 +347,89 @@ impl HexGeometry {
         };
 
         let row_start = id.0 - column;
-        let mut len = 0;
-        let mut push = |start, column| {
-            if let Some(column) = column {
-                out[len] = PlotId(start + column);
-                len += 1;
-            }
+        let below = row_start.wrapping_add(width);
+        let has_below = row + 1 < self.height;
+        let down = |next_column: u32| {
+            (
+                PlotId(below + next_column),
+                if next_column == column {
+                    MovementEdgeSlot::FromSouth
+                } else {
+                    MovementEdgeSlot::FromDiagonal
+                },
+            )
         };
 
-        // Match Hex::DIRECTIONS in odd-row offset coordinates.
-        push(row_start, east);
+        let collapsed_south = STOCK && self.wrap_x && width == 1;
+        if STOCK
+            && has_below
+            && let Some(next) = east_diagonal.or(collapsed_south.then_some(column))
+        {
+            let (plot, side) = down(next);
+            visit(plot, side);
+        }
+        if let Some(next) = east {
+            let plot = PlotId(row_start + next);
+            visit(
+                plot,
+                if width == 2 && plot < id {
+                    MovementEdgeSlot::ToEast
+                } else {
+                    MovementEdgeSlot::FromEast
+                },
+            );
+        }
         if row > 0 {
             let above = row_start - width;
-            push(above, east_diagonal);
-            push(above, west_diagonal);
+            for next in [east_diagonal, west_diagonal].into_iter().flatten() {
+                let plot = PlotId(above + next);
+                visit(
+                    plot,
+                    if next == column {
+                        MovementEdgeSlot::ToSouth
+                    } else {
+                        MovementEdgeSlot::ToDiagonal
+                    },
+                );
+            }
         }
         // A two-column wrapped row has only one horizontal neighbor.
-        if west != east {
-            push(row_start, west);
+        if west != east
+            && let Some(next) = west
+        {
+            let plot = PlotId(row_start + next);
+            visit(
+                plot,
+                if width == 2 && id < plot {
+                    MovementEdgeSlot::FromEast
+                } else {
+                    MovementEdgeSlot::ToEast
+                },
+            );
         }
-        if row + 1 < self.height {
-            let below = row_start + width;
-            push(below, west_diagonal);
-            push(below, east_diagonal);
+        if has_below {
+            if !collapsed_south && let Some(next) = west_diagonal {
+                let (plot, side) = down(next);
+                visit(plot, side);
+            }
+            if !STOCK && let Some(next) = east_diagonal {
+                let (plot, side) = down(next);
+                visit(plot, side);
+            }
         }
-        &out[..len]
     }
+    pub(crate) fn movement_edge_slot(self, a: PlotId, b: PlotId) -> Option<MovementEdgeSlot> {
+        let (owner, side) = self.movement_edge_index(a, b)?;
+        Some(match (owner == a.0 as usize, side) {
+            (true, 0) => MovementEdgeSlot::FromEast,
+            (true, 1) => MovementEdgeSlot::FromSouth,
+            (true, _) => MovementEdgeSlot::FromDiagonal,
+            (false, 0) => MovementEdgeSlot::ToEast,
+            (false, 1) => MovementEdgeSlot::ToSouth,
+            (false, _) => MovementEdgeSlot::ToDiagonal,
+        })
+    }
+
     /// Own horizontal edges to the east, and downward edges on the upper row.
     /// A wrapped pair that collapses to one neighbor has one canonical slot.
     fn movement_edge_index(self, a: PlotId, b: PlotId) -> Option<(usize, usize)> {
@@ -865,6 +988,47 @@ impl Board {
                 )
             })
             .unwrap_or_else(|| self.river_edges.contains(&river_edge(a, b)))
+    }
+    pub(crate) fn movement_river(
+        &self,
+        from: PlotId,
+        to: PlotId,
+        slot: Option<MovementEdgeSlot>,
+    ) -> bool {
+        self.plots
+            .movement_edges()
+            .filter(|table| table.rivers_match(&self.river_edges))
+            .and_then(|table| {
+                slot.and_then(|slot| {
+                    table.edge_at(
+                        (self.width, self.height, self.wrap_x),
+                        slot.indices(from, to),
+                        MovementEdges::RIVER,
+                    )
+                })
+            })
+            .unwrap_or_else(|| self.river_edges.contains(&river_edge(from, to)))
+    }
+
+    pub(crate) fn movement_cliff(
+        &self,
+        from: PlotId,
+        to: PlotId,
+        slot: Option<MovementEdgeSlot>,
+    ) -> bool {
+        self.plots
+            .movement_edges()
+            .filter(|table| table.cliffs_match(&self.cliff_edges))
+            .and_then(|table| {
+                slot.and_then(|slot| {
+                    table.edge_at(
+                        (self.width, self.height, self.wrap_x),
+                        slot.indices(from, to),
+                        MovementEdges::CLIFF,
+                    )
+                })
+            })
+            .unwrap_or_else(|| self.cliff_edges.contains(&crate::cliffs::edge(from, to)))
     }
     pub fn has_river(&self, id: PlotId) -> bool {
         self.river_edges.iter().any(|&(a, b)| a == id || b == id) || self.has_border_river(id)
