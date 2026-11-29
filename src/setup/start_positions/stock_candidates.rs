@@ -82,23 +82,72 @@ pub(super) struct StockMajorStartCandidates<'a> {
     pub(super) wonders: &'a BTreeMap<WonderId, WonderInstance>,
 }
 
+struct StartYields {
+    yields: Yields,
+    doubles_terrain: bool,
+}
+
+impl StartYields {
+    fn add_adjacent_wonder(&mut self, kind: NaturalWonder) {
+        // Adjacent tiles of the same Natural Wonder each contribute.
+        self.yields += definition(kind).adjacent_yields;
+        self.doubles_terrain |= kind == NaturalWonder::TorresDelPaine;
+    }
+
+    fn finish(self, tile: &Plot, wonder: Option<NaturalWonder>) -> Yields {
+        if self.doubles_terrain && wonder.is_none() {
+            self.yields
+                + terrain_feature_yields(&Plot {
+                    terrain: tile.terrain,
+                    hills: tile.hills,
+                    ..Plot::default()
+                })
+        } else {
+            self.yields
+        }
+    }
+}
+
 impl StockMajorStartCandidates<'_> {
     /// Score a plot before admission, including any regional position penalty.
     pub(super) fn fertility(&self, plot: PlotId, region: Option<RegionBounds>) -> Option<u32> {
         let tile = self.board.get(plot)?;
-        let mut ring = [PlotId(0); 6];
-        let ring = self.board.neighbors_into(plot, &mut ring);
-        if matches!(tile.terrain, Terrain::Mountain | Terrain::Snow)
-            || ring
-                .iter()
-                .any(|&id| self.board.get(id).unwrap().feature == Some(Feature::Ice))
-        {
+        if matches!(tile.terrain, Terrain::Mountain | Terrain::Snow) {
             return Some(0);
         }
-
-        let mut adjacent_wonders = ring.iter().filter_map(|&id| self.wonder(id)).peekable();
-        let adjacent_wonder_bonus = i64::from(adjacent_wonders.peek().is_some());
-        let yields = self.plot_yields(plot, tile, adjacent_wonders);
+        let wonder = self.wonder(plot);
+        let mut start_yields = self.start_yields(tile, wonder);
+        let can_have_freshwater = is_passable_land(tile) && start_yields.is_some();
+        let mut freshwater =
+            can_have_freshwater && (tile.river || provides_freshwater(tile, wonder));
+        let mut adjacent_water = [PlotId(0); 6];
+        let mut water_count = 0;
+        let mut mountains = 0;
+        let mut adjacent_wonder = false;
+        let mut ring = [PlotId(0); 6];
+        for &id in self.board.neighbors_into(plot, &mut ring) {
+            let neighbor = self.board.get(id).unwrap();
+            if neighbor.feature == Some(Feature::Ice) {
+                return Some(0);
+            }
+            let nearby_wonder = self.wonder(id);
+            if let Some(kind) = nearby_wonder {
+                adjacent_wonder = true;
+                if let Some(yields) = &mut start_yields {
+                    yields.add_adjacent_wonder(kind);
+                }
+            }
+            mountains += i64::from(neighbor.terrain == Terrain::Mountain);
+            if can_have_freshwater && !freshwater {
+                freshwater = provides_freshwater(neighbor, nearby_wonder);
+                if is_water(neighbor) {
+                    adjacent_water[water_count] = id;
+                    water_count += 1;
+                }
+            }
+        }
+        let freshwater = freshwater || self.has_adjacent_lake(&adjacent_water[..water_count]);
+        let yields = start_yields.map_or(Yields::ZERO, |yields| yields.finish(tile, wonder));
         let non_gold = [
             yields.food,
             yields.production,
@@ -110,13 +159,10 @@ impl StockMajorStartCandidates<'_> {
         .map(|value| i64::from(value) / 100)
         .sum::<i64>();
         let mut score = i64::from(yields.gold) / 100 + 2 * non_gold;
-        score += 2 * i64::from(self.freshwater(plot, tile, ring));
+        score += 2 * i64::from(freshwater);
         score += i64::from(tile.river);
-        score += ring
-            .iter()
-            .filter(|&&id| self.board.get(id).unwrap().terrain == Terrain::Mountain)
-            .count() as i64;
-        score += adjacent_wonder_bonus;
+        score += mountains;
+        score += i64::from(adjacent_wonder);
         if deposit(self.rules, tile).is_some_and(|def| def.class == ResourceClass::Luxury)
             || matches!(
                 tile.resource,
@@ -140,44 +186,34 @@ impl StockMajorStartCandidates<'_> {
 
     pub(super) fn omniscient_yields(&self, plot: PlotId) -> Option<Yields> {
         let tile = self.board.get(plot)?;
+        let wonder = self.wonder(plot);
+        let Some(mut yields) = self.start_yields(tile, wonder) else {
+            return Some(Yields::ZERO);
+        };
         let mut ring = [PlotId(0); 6];
-        let adjacent_wonders = self
+        for kind in self
             .board
             .neighbors_into(plot, &mut ring)
             .iter()
-            .filter_map(|&id| self.wonder(id));
-        Some(self.plot_yields(plot, tile, adjacent_wonders))
+            .filter_map(|&id| self.wonder(id))
+        {
+            yields.add_adjacent_wonder(kind);
+        }
+        Some(yields.finish(tile, wonder))
     }
 
-    fn plot_yields(
-        &self,
-        plot: PlotId,
-        tile: &Plot,
-        adjacent_wonders: impl Iterator<Item = NaturalWonder>,
-    ) -> Yields {
-        if !self.passable(plot, tile) {
-            return Yields::ZERO;
+    fn start_yields(&self, tile: &Plot, wonder: Option<NaturalWonder>) -> Option<StartYields> {
+        if !passable_with_wonder(tile, wonder) {
+            return None;
         }
-        let wonder = self.wonder(plot);
-        let mut yields = wonder.map_or_else(
+        let yields = wonder.map_or_else(
             || terrain_feature_yields(tile),
             |kind| definition(kind).yields,
         ) + deposit(self.rules, tile).map_or(Yields::ZERO, |def| def.yields);
-
-        // Startup also counts adjacent tiles of the same Natural Wonder.
-        let mut doubles_terrain = false;
-        for kind in adjacent_wonders {
-            yields += definition(kind).adjacent_yields;
-            doubles_terrain |= kind == NaturalWonder::TorresDelPaine;
-        }
-        if doubles_terrain && wonder.is_none() {
-            yields += terrain_feature_yields(&Plot {
-                terrain: tile.terrain,
-                hills: tile.hills,
-                ..Plot::default()
-            });
-        }
-        yields
+        Some(StartYields {
+            yields,
+            doubles_terrain: false,
+        })
     }
 
     /// A later selector visits plots in fertility order and retains the first
@@ -251,11 +287,7 @@ impl StockMajorStartCandidates<'_> {
     }
 
     pub(super) fn passable(&self, plot: PlotId, tile: &Plot) -> bool {
-        (is_passable_land(tile) || is_water(tile))
-            && tile.feature != Some(Feature::Ice)
-            && self
-                .wonder(plot)
-                .is_none_or(|kind| definition(kind).passable)
+        passable_with_wonder(tile, self.wonder(plot))
     }
 
     fn freshwater(&self, plot: PlotId, tile: &Plot, ring: &[PlotId]) -> bool {
@@ -264,15 +296,33 @@ impl StockMajorStartCandidates<'_> {
             && (tile.river
                 || ring.iter().copied().chain([plot]).any(|id| {
                     let neighbor = self.board.get(id).unwrap();
-                    neighbor.feature == Some(Feature::Oasis)
-                        || self
-                            .wonder(id)
-                            .is_some_and(|kind| definition(kind).freshwater)
-                        || (is_water(neighbor)
-                            && lake_from_water_knowledge(self.board.geometry(), id, |water| {
-                                self.board.get(water).map(is_water)
-                            }) == Some(true))
+                    provides_freshwater(neighbor, self.wonder(id))
+                        || (is_water(neighbor) && self.is_lake(self.board.geometry(), id))
                 }))
+    }
+
+    fn has_adjacent_lake(&self, water: &[PlotId]) -> bool {
+        let Some((&first, rest)) = water.split_first() else {
+            return false;
+        };
+        let geometry = self.board.geometry();
+        if self.is_lake(geometry, first) {
+            return true;
+        }
+        let mut previous = first;
+        for &plot in rest {
+            // Adjacent water plots belong to the same body.
+            if geometry.distance(previous, plot) != Some(1) && self.is_lake(geometry, plot) {
+                return true;
+            }
+            previous = plot;
+        }
+        false
+    }
+
+    fn is_lake(&self, geometry: HexGeometry, plot: PlotId) -> bool {
+        lake_from_water_knowledge(geometry, plot, |id| self.board.get(id).map(is_water))
+            == Some(true)
     }
 
     fn admits_ring(
@@ -308,6 +358,16 @@ impl StockMajorStartCandidates<'_> {
             && desert + allowance <= 2
             && snow + allowance <= 1
     }
+}
+
+fn passable_with_wonder(tile: &Plot, wonder: Option<NaturalWonder>) -> bool {
+    (is_passable_land(tile) || is_water(tile))
+        && tile.feature != Some(Feature::Ice)
+        && wonder.is_none_or(|kind| definition(kind).passable)
+}
+
+fn provides_freshwater(tile: &Plot, wonder: Option<NaturalWonder>) -> bool {
+    tile.feature == Some(Feature::Oasis) || wonder.is_some_and(|kind| definition(kind).freshwater)
 }
 
 pub(super) fn axial_scan(
@@ -578,6 +638,51 @@ mod tests {
             grade_and_score(&board),
             (Some(Fallback(Separated)), Some(0))
         );
+    }
+
+    #[test]
+    fn fertility_checks_separate_water_bodies_across_the_wrapped_seam() {
+        let mut board = board();
+        let rules = Ruleset::stock();
+        let empty = BTreeMap::new();
+        let center = at(&board, 0, 12);
+        let score = |board: &Board| {
+            StockMajorStartCandidates {
+                board,
+                rules: &rules,
+                wonders: &empty,
+            }
+            .fertility(center, None)
+        };
+
+        for x in 1..=9 {
+            let water = at(&board, x, 12);
+            terrain(&mut board, water, Terrain::Ocean);
+        }
+        let ice = at(&board, 9, 12);
+        board.get_mut(ice).unwrap().feature = Some(Feature::Ice);
+        let second_sea_plot = offset(&board, center, 1, -1);
+        terrain(&mut board, second_sea_plot, Terrain::Coast);
+        assert_eq!(score(&board), Some(4));
+
+        let lake = offset(&board, center, -1, 0);
+        terrain(&mut board, lake, Terrain::Coast);
+        assert_eq!(score(&board), Some(6));
+    }
+
+    #[test]
+    fn fertility_counts_each_plot_once_on_a_narrow_wrapped_board() {
+        let mut board = Board::new(1, 3, true, Plot::default());
+        let rules = Ruleset::stock();
+        let center = PlotId(1);
+        let wonder = wonders(NaturalWonder::Yosemite, &[PlotId(0)]);
+        terrain(&mut board, PlotId(2), Terrain::Mountain);
+        let candidates = StockMajorStartCandidates {
+            board: &board,
+            rules: &rules,
+            wonders: &wonder,
+        };
+        assert_eq!(candidates.fertility(center, None), Some(11));
     }
 
     #[test]
