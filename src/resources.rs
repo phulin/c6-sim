@@ -296,21 +296,15 @@ pub fn connected_luxuries(
 
 fn connected_luxury_balances(rules: &Ruleset, game: &Game, actor: PlayerId) -> ResourceBalances {
     let mut result = ResourceBalances::default();
-    for plot in game.board.ids() {
-        let Some(tile) = game
-            .board
-            .get(plot)
-            .filter(|tile| tile.owner == Some(actor))
-        else {
-            continue;
-        };
-        if let Some(kind) = &tile.resource
-            && connected_tile(rules, tile).is_some()
-            && deposit_accessible(game, plot)
-            && rules.resources[*kind].class == ResourceClass::Luxury
-            && resource_revealed(rules, game, actor, *kind)
+    let Some(plots) = game.board.plots.owned_resource_plots(actor) else {
+        return result;
+    };
+    for &plot in plots.iter() {
+        if let Some(kind) = connected_deposit(rules, game, plot)
+            && rules.resources[kind].class == ResourceClass::Luxury
+            && resource_revealed(rules, game, actor, kind)
         {
-            add(&mut result, *kind, 1);
+            add(&mut result, kind, 1);
         }
     }
     result

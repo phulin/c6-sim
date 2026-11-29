@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
+mod plot_storage;
+pub use plot_storage::PlotStorage;
+
 pub(crate) type RiverEdge = (PlotId, PlotId);
 
 pub(crate) fn river_edge(a: PlotId, b: PlotId) -> RiverEdge {
@@ -340,7 +343,7 @@ pub struct Board {
     pub width: u32,
     pub height: u32,
     pub wrap_x: bool,
-    pub plots: Vec<crate::model::Plot>,
+    pub plots: PlotStorage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mountain_portals: Option<crate::movement::portals::MountainPortals>,
     #[serde(default)]
@@ -374,7 +377,7 @@ impl Board {
             width,
             height,
             wrap_x,
-            plots: vec![plot; len],
+            plots: vec![plot; len].into(),
             mountain_portals: None,
             river_edges: Default::default(),
             cliff_edges: Default::default(),
@@ -402,7 +405,7 @@ impl Board {
         self.plots.get(id.0 as usize)
     }
     pub fn get_mut(&mut self, id: PlotId) -> Option<&mut crate::model::Plot> {
-        let plot = self.plots.get_mut(id.0 as usize)?;
+        let plot = self.plots.get_plot_mut(id)?;
         self.plot_mutations.record(id);
         Some(plot)
     }

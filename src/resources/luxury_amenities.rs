@@ -378,6 +378,57 @@ mod tests {
     };
 
     #[test]
+    fn settlement_reads_live_connections_after_raw_edits_and_load() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = game.active_player;
+        let plot = PlotId(0);
+        game.board = Board::new(12, 12, false, Plot::default());
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            territory: [plot].into(),
+            population: 1,
+            ..Default::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        game.board.plots[0] = Plot {
+            owner: Some(owner),
+            city: Some(city),
+            resource: Some(ResourceKind::Silk),
+            ..Default::default()
+        };
+        initialize_luxury_amenities(&rules, &mut game);
+        let allocated = |game: &Game| query::luxury_amenities(&rules, game, city);
+        assert_eq!(allocated(&game), 1);
+
+        let wire = serde_json::to_vec(&game).unwrap();
+        let mut loaded: Game = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(serde_json::to_vec(&loaded).unwrap(), wire);
+        for current in [&mut game, &mut loaded] {
+            current.systems.environment.hazards.insert(
+                plot,
+                crate::environment::HazardMetadata {
+                    flooded: true,
+                    ..Default::default()
+                },
+            );
+            assert!(super::super::connected_luxuries(&rules, current, owner).is_empty());
+            assert_eq!(allocated(current), 1);
+            assert!(settle_luxury_amenities(&rules, current, owner));
+            assert_eq!(allocated(current), 0);
+            current.systems.environment.hazards.remove(&plot);
+            assert!(settle_luxury_amenities(&rules, current, owner));
+            assert_eq!(allocated(current), 1);
+
+            current.board.plots[0].resource = None;
+            assert!(settle_luxury_amenities(&rules, current, owner));
+            assert_eq!(allocated(current), 0);
+        }
+    }
+
+    #[test]
     fn stock_resource_order_reranks_cities_between_grants_and_waits_for_a_refresh() {
         let rules = Ruleset::stock();
         let mut game = new_game(
