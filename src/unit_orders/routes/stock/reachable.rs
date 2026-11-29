@@ -367,8 +367,9 @@ fn traverse(
             }
             if let Some(previous) = labels.get_mut(child) {
                 if arrival.score < previous.score {
+                    let previous_total = previous.score;
                     *previous = arrival;
-                    open.decrease(arrival.priority(), child);
+                    open.decrease(previous_total, arrival.priority(), child);
                 }
             } else {
                 labels.insert(child, arrival);

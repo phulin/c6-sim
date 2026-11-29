@@ -28,6 +28,8 @@ struct StockPriority {
     known: StockScore,
 }
 
+// Contiguous buckets are ordered by total score. Known scores within a bucket
+// can be out of order when a decrease appends an entry.
 struct StockOpen<N>(VecDeque<(StockPriority, N)>);
 
 impl<N: Copy + PartialEq> StockOpen<N> {
@@ -58,28 +60,54 @@ impl<N: Copy + PartialEq> StockOpen<N> {
         let from_head = (total - q8_as_float(head.total)).abs();
         let from_tail = (total - q8_as_float(tail.total)).abs();
         let index = if from_head <= from_tail {
-            let index = self.0.iter().position(|&(key, _)| key >= priority).unwrap();
-            index + usize::from(reachability && self.0[index].0 == priority)
-        } else {
-            let index = self
+            let start = self.bucket_start(priority.total);
+            let before = self
                 .0
-                .iter()
-                .rposition(|&(key, _)| key <= priority)
-                .unwrap();
-            index + usize::from(!reachability || self.0[index].0 < priority)
+                .range(start..)
+                .take_while(|(key, _)| key.total == priority.total && key.known < priority.known)
+                .count();
+            let index = start + before;
+            index
+                + usize::from(
+                    reachability && self.0.get(index).is_some_and(|&(key, _)| key == priority),
+                )
+        } else {
+            let end = self.bucket_end(priority.total);
+            let after = self
+                .0
+                .range(..end)
+                .rev()
+                .take_while(|(key, _)| key.total == priority.total && key.known > priority.known)
+                .count();
+            let index = end - after;
+            index - usize::from(reachability && index > 0 && self.0[index - 1].0 == priority)
         };
         self.0.insert(index, (priority, node));
     }
 
-    fn decrease(&mut self, priority: StockPriority, node: N) -> bool {
-        let Some(index) = self.0.iter().position(|&(_, entry)| entry == node) else {
+    fn bucket_start(&self, total: StockScore) -> usize {
+        self.0
+            .partition_point(|(priority, _)| priority.total < total)
+    }
+
+    fn bucket_end(&self, total: StockScore) -> usize {
+        self.0
+            .partition_point(|(priority, _)| priority.total <= total)
+    }
+
+    fn decrease(&mut self, previous_total: StockScore, priority: StockPriority, node: N) -> bool {
+        debug_assert!(priority.total < previous_total);
+        let start = self.bucket_start(previous_total);
+        let Some(offset) = self
+            .0
+            .range(start..)
+            .take_while(|(key, _)| key.total == previous_total)
+            .position(|&(_, entry)| entry == node)
+        else {
             return false;
         };
-        let mut before = index;
-        while before > 0 && self.0[before - 1].0.total > priority.total {
-            before -= 1;
-        }
-        self.0.remove(index);
+        let before = self.bucket_end(priority.total);
+        self.0.remove(start + offset);
         self.0.insert(before, (priority, node));
         true
     }
@@ -514,8 +542,12 @@ impl Search<'_, '_> {
             if label.priority.known >= record.label.priority.known {
                 return false;
             }
+            // Projection only produces normal and transit labels, including
+            // when revisiting saved edges. Their total equals their known score.
+            let previous_total = record.label.priority.total;
             record.label = label;
-            return !self.open.decrease(label.priority, key) && !record.children.is_empty();
+            return !self.open.decrease(previous_total, label.priority, key)
+                && !record.children.is_empty();
         }
         if insert {
             self.records.insert(key, label);
@@ -606,6 +638,52 @@ impl Search<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn priority(total: u64, known: u64) -> StockPriority {
+        StockPriority {
+            total: StockScore(total),
+            known: StockScore(known),
+        }
+    }
+
+    #[test]
+    fn stock_frontier_decrease_appends_within_total_before_inserting_ties() {
+        let mut open = StockOpen(VecDeque::from([
+            (priority(0, 0), 0),
+            (priority(20, 30), 1),
+            (priority(40, 40), 2),
+            (priority(40, 40), 3),
+            (priority(80, 80), 4),
+        ]));
+        assert!(open.decrease(StockScore(40), priority(20, 20), 3));
+        assert!(!open.decrease(StockScore(40), priority(10, 10), 3));
+        open.insert(priority(20, 20), 5);
+        open.insert_with_ties(priority(20, 20), 6, true);
+
+        let order: Vec<_> = std::iter::from_fn(|| open.pop())
+            .map(|(_, id)| id)
+            .collect();
+        assert_eq!(order, [0, 5, 6, 1, 3, 2, 4]);
+    }
+
+    #[test]
+    fn stock_frontier_keeps_tail_ties_and_floating_endpoint_choice() {
+        for (base, expected) in [(0, [0, 1, 4, 3, 2]), (1 << 55, [0, 3, 4, 1, 2])] {
+            let mut open = StockOpen(VecDeque::from([
+                (priority(base, base), 0),
+                (priority(base + 70, base + 70), 1),
+                (priority(base + 80, base + 80), 2),
+            ]));
+            let tied = priority(base + 70, base + 70);
+            open.insert(tied, 3);
+            open.insert_with_ties(tied, 4, true);
+
+            let order: Vec<_> = std::iter::from_fn(|| open.pop())
+                .map(|(_, id)| id)
+                .collect();
+            assert_eq!(order, expected);
+        }
+    }
 
     #[test]
     fn stock_overspend_tracks_turn_and_score_separately() {
