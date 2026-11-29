@@ -1,13 +1,12 @@
 //! Tactical orders derived from an owned unit and its disclosed surroundings.
 use super::{local_actions::TacticalAvailability, *};
-use crate::research::membership::TechnologyId;
 use crate::model::UnitKind;
+use crate::research::membership::TechnologyId;
 use crate::{
     action_space::{ActionFamily, Availability, Family},
     trade,
     visibility::{self, intelligence::PlayerEntityKnowledge},
 };
-use std::cell::OnceCell;
 
 pub(crate) struct Orders<'a> {
     rules: &'a Ruleset,
@@ -15,7 +14,6 @@ pub(crate) struct Orders<'a> {
     actor: PlayerId,
     player: &'a Player,
     sightings: Option<&'a PlayerEntityKnowledge>,
-    owned_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
 }
 
 #[derive(Default)]
@@ -81,7 +79,6 @@ impl<'a> Orders<'a> {
             sightings: published
                 .then(|| game.systems.entity_knowledge.for_player(actor))
                 .flatten(),
-            owned_by_plot: OnceCell::new(),
         }
     }
 
@@ -105,7 +102,7 @@ impl<'a> Orders<'a> {
         let Some(def) = self.rules.units.get(unit.kind) else {
             return false;
         };
-        if is_escorted(self.game, id) || self.owned_at(unit.plot).iter().any(|&peer| peer != id) {
+        if is_escorted(self.game, id) || self.owned_peers_at(unit.plot, id).next().is_some() {
             return true;
         }
         if unit.movement.is_empty() {
@@ -259,30 +256,24 @@ impl<'a> Orders<'a> {
             out.push(Command::UnlinkEscort { unit: id });
         }
         out.extend(
-            self.owned_at(unit.plot)
-                .iter()
-                .copied()
-                .filter(|&peer| peer != id)
+            self.owned_peers_at(unit.plot, id)
                 .filter_map(|peer| self.escort_link(id, peer)),
         );
     }
 
-    fn owned_at(&self, plot: PlotId) -> &[UnitId] {
-        self.owned_by_plot
-            .get_or_init(|| {
-                let mut index: BTreeMap<_, Vec<_>> = BTreeMap::new();
-                for &id in &self.player.units {
-                    if let Some(unit) = self.owned(id) {
-                        index.entry(unit.plot).or_default().push(id);
-                    }
-                }
-                for ids in index.values_mut() {
-                    ids.sort_unstable();
-                }
-                index
+    fn owned_peers_at(&self, plot: PlotId, id: UnitId) -> impl Iterator<Item = UnitId> + '_ {
+        self.game
+            .units
+            .units_at(plot)
+            .filter(move |&(peer, unit)| peer != id && unit.owner == self.actor && unit.hp > 0)
+            .flat_map(move |(peer, _)| {
+                // The plot index orders IDs. Authored rosters can omit or repeat them.
+                self.player
+                    .units
+                    .iter()
+                    .copied()
+                    .filter(move |&listed| listed == peer)
             })
-            .get(&plot)
-            .map_or(&[], Vec::as_slice)
     }
 
     fn escort_link(&self, id: UnitId, peer: UnitId) -> Option<Command> {
@@ -321,9 +312,11 @@ impl<'a> Orders<'a> {
 
     fn formation_peers(&self, id: UnitId, unit: &Unit) -> impl Iterator<Item = UnitId> + '_ {
         let plot = unit.plot;
-        None.into_iter()
-            .chain(self.game.board.neighbors(plot))
-            .flat_map(|plot| self.owned_at(plot).iter().copied())
+        (self.player.kind != PlayerKind::CityState)
+            .then(|| self.game.board.neighbors(plot))
+            .into_iter()
+            .flatten()
+            .flat_map(move |plot| self.owned_peers_at(plot, id))
             .filter(move |&peer| self.can_form(id, peer))
     }
 
@@ -778,4 +771,45 @@ impl<'a> Orders<'a> {
 struct Contact {
     owner: PlayerId,
     kind: UnitKind,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_peers_preserve_roster_membership_and_id_order() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+        game.units = Default::default();
+        let actor = PlayerId(0);
+        let plot = PlotId(0);
+        let mut place = |owner, hp| {
+            game.units.insert(Unit {
+                owner,
+                plot,
+                hp,
+                ..Default::default()
+            })
+        };
+        let active = place(actor, 100);
+        let first = place(actor, 100);
+        let second = place(actor, 100);
+        let _omitted = place(actor, 100);
+        let dead = place(actor, 0);
+        let foreign = place(PlayerId(1), 100);
+        let player = game.players.get_mut(actor).unwrap();
+        player.units = vec![second, dead, active, foreign, first, second];
+        let orders = Orders::new(
+            &rules,
+            &game,
+            actor,
+            game.players.get(actor).unwrap(),
+            false,
+        );
+        assert_eq!(
+            orders.owned_peers_at(plot, active).collect::<Vec<_>>(),
+            [first, second, second],
+        );
+    }
 }
