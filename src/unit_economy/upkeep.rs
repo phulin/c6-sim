@@ -167,32 +167,37 @@ fn stock_total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -
     {
         return 0;
     }
-    let discount = i64::from(stock_owner_maintenance_discount(rules, game, actor));
-    game.units
-        .owner_roster(actor)
-        .filter(|(id, unit)| unit.held().is_none() && !crate::diplomacy::is_levied_unit(game, *id))
-        .filter_map(|(id, unit)| {
-            let size = match unit {
-                OwnerRosterUnit::Placed(unit, _) if unit.owner == actor => {
-                    crate::tactics::formation(game, id)
-                }
-                OwnerRosterUnit::Placed(..) => return None,
-                OwnerRosterUnit::Unplaced(unit, _) => unit.formation.size(),
-            };
-            let maintenance = rules.units.get(*unit.kind())?.maintenance;
-            if maintenance <= 0 {
-                return None;
-            }
-            let base = i64::from(maintenance);
-            let formation_base = match size {
-                // Corps and Fleets round 150% upkeep to whole Gold, with ties rounding up.
-                2 => (base * 3 + 100) / 200 * 100,
-                3 => base * 2,
-                _ => base,
-            };
-            Some((formation_base - discount).clamp(0, i64::from(i32::MAX)) as i32)
-        })
-        .fold(0, i32::saturating_add)
+    let mut discount = None;
+    let mut total = 0i32;
+    for (id, unit) in game.units.owner_roster(actor) {
+        match unit {
+            OwnerRosterUnit::Placed(unit, None) if unit.owner == actor => {}
+            OwnerRosterUnit::Unplaced(_, false) => {}
+            _ => continue,
+        }
+        let Some(def) = rules.units.get(*unit.kind()) else {
+            continue;
+        };
+        if def.maintenance <= 0 || crate::diplomacy::is_levied_unit(game, id) {
+            continue;
+        }
+        let size = match unit {
+            OwnerRosterUnit::Placed(..) => crate::tactics::formation(game, id),
+            OwnerRosterUnit::Unplaced(unit, _) => unit.formation.size(),
+        };
+        let base = i64::from(def.maintenance);
+        let formation_base = match size {
+            // Corps and Fleets round 150% upkeep to whole Gold, with ties rounding up.
+            2 => (base * 3 + 100) / 200 * 100,
+            3 => base * 2,
+            _ => base,
+        };
+        let discount = *discount
+            .get_or_insert_with(|| i64::from(stock_owner_maintenance_discount(rules, game, actor)));
+        let cost = (formation_base - discount).clamp(0, i64::from(i32::MAX)) as i32;
+        total = total.saturating_add(cost);
+    }
+    total
 }
 
 pub(crate) fn stock_owner_maintenance_discount(
@@ -368,4 +373,70 @@ pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        diplomacy::ArmyLevy,
+        ids::PlotId,
+        model::{HeldUnitFacts, Player, Unit, UnitFormation, UnplacedUnit},
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn stock_gold_upkeep_reads_live_paid_units_and_definitions() {
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let owner = game.players.insert(Player {
+            kind: PlayerKind::FreeCities,
+            ..Player::default()
+        });
+        let other = game.active_player;
+        let mut place = |kind| {
+            game.units.insert(Unit {
+                owner,
+                kind,
+                plot: PlotId(0),
+                ..Unit::default()
+            })
+        };
+        let scout = place(UnitKind::Scout);
+        let levied = place(UnitKind::Archer);
+        let held = place(UnitKind::Archer);
+        game.units
+            .remove_with_delayed_owner_slot(held, HeldUnitFacts::default())
+            .unwrap();
+        let unplaced = UnplacedUnit {
+            owner,
+            kind: UnitKind::Warrior,
+            formation: UnitFormation::CorpsOrFleet,
+            ..UnplacedUnit::default()
+        };
+        game.units.insert_unplaced(unplaced.clone());
+        let held_unplaced = game.units.insert_unplaced(unplaced);
+        game.units.remove_unplaced(held_unplaced, true).unwrap();
+        game.systems.diplomacy.levies.push(ArmyLevy {
+            city_state: other,
+            controller: owner,
+            units: vec![levied],
+            expires: 1,
+            paid: 0,
+            returned: false,
+            stock_turns_remaining: None,
+        });
+        rules.units.get_mut(UnitKind::Scout).unwrap().maintenance = -2;
+        rules.units.get_mut(UnitKind::Warrior).unwrap().maintenance = 300;
+        rules.units.get_mut(UnitKind::Archer).unwrap().maintenance = 123;
+        assert_eq!(total_gold_maintenance(&rules, &game, owner), 500);
+
+        game.units.get_mut(scout).unwrap().kind = UnitKind::Archer;
+        assert_eq!(total_gold_maintenance(&rules, &game, owner), 623);
+
+        game.systems.diplomacy.levies[0].returned = true;
+        assert_eq!(total_gold_maintenance(&rules, &game, owner), 746);
+        rules.units.get_mut(UnitKind::Archer).unwrap().maintenance = i32::MAX;
+        assert_eq!(total_gold_maintenance(&rules, &game, owner), i32::MAX);
+    }
 }
