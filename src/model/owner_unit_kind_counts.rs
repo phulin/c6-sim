@@ -113,3 +113,38 @@ fn counts_rebuild_from_legacy_live_units_and_authored_kinds() {
     loaded.remove(id).unwrap();
     assert_counts(&loaded, FIRST);
 }
+
+#[test]
+fn placed_kind_proof_covers_detached_units_and_adopted_kind_edits() {
+    let mut units = UnitStore::new();
+    let detached = units.insert(Unit {
+        owner: FIRST,
+        kind: UnitKind::Spy,
+        ..Unit::default()
+    });
+    units.detach_owner_slot(detached, None);
+    let spy = |kind| kind == UnitKind::Spy;
+    assert!(units.might_have_placed_kind(spy));
+    let saved = serde_json::to_vec(&units).unwrap();
+    units = serde_json::from_slice(&saved).unwrap();
+    assert!(units.might_have_placed_kind(spy));
+    units.remove(detached).unwrap();
+    assert!(!units.might_have_placed_kind(spy));
+
+    let edited = units.insert(Unit {
+        owner: SECOND,
+        kind: UnitKind::Warrior,
+        ..Unit::default()
+    });
+    assert!(!units.might_have_placed_kind(spy));
+    units.get_mut(edited).unwrap().kind = UnitKind::Spy;
+    assert!(units.might_have_placed_kind(spy));
+    assert_eq!(units.ids_at_plot(PlotId(0)), [edited]);
+    units.get_mut(edited).unwrap().hp = 99;
+    assert!(units.might_have_placed_kind(spy));
+
+    units.insert(Unit::default());
+    assert!(units.might_have_placed_kind(spy));
+    units.remove(edited).unwrap();
+    assert!(!units.might_have_placed_kind(spy));
+}

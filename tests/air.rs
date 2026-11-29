@@ -496,6 +496,34 @@ fn disband_rebase_blocker(sim: &mut Simulator, blocker: UnitId) {
 }
 
 #[test]
+fn reconcile_finds_unbased_aircraft_after_unit_and_rules_edits() {
+    let (mut rules, mut game) = fixture();
+    let home = city(&mut game, 0, 0);
+    let first = unit(&mut game, 0, UnitKind::Warrior, 0);
+    let second = unit(&mut game, 0, UnitKind::Warrior, 0);
+    let stale_airstrip = PlotId(1);
+    game.systems
+        .air
+        .airstrip_owners
+        .insert(stale_airstrip, PlayerId(0));
+    let rng = game.rng.clone();
+
+    assert!(air::reconcile(&rules, &mut game).is_empty());
+    assert!(game.systems.air.airstrip_owners.is_empty());
+    assert!(game.systems.air.aircraft.is_empty());
+
+    rules.units.get_mut(UnitKind::Warrior).unwrap().domain = c6_sim::rules::Domain::Air;
+    game.units.get_mut(first).unwrap().kind = UnitKind::Fighter;
+    assert_eq!(
+        air::reconcile(&rules, &mut game),
+        ["unbased aircraft lost: no available air slot"]
+    );
+    assert_eq!(game.systems.air.aircraft[&first].base, Base::City(home));
+    assert!(!game.units.contains(second));
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
 fn antiair_is_automatic_without_policy_command() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);

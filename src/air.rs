@@ -1465,7 +1465,6 @@ pub(crate) fn reconcile_with_changes(
     owners.retain(|&plot, _| game.board.get(plot).is_some_and(is_airstrip));
     let mut changed = owners.len() != owners_before;
     let ids: Vec<_> = game.systems.air.aircraft.keys().copied().collect();
-    let _occupied: BTreeMap<Base, usize> = BTreeMap::new();
     for id in ids {
         let a = game.systems.air.aircraft[&id].clone();
         let Some(owner) = game.units.registered_owner(id) else {
@@ -1528,6 +1527,16 @@ pub(crate) fn reconcile_with_changes(
                 changed = true;
             }
         }
+    }
+    if game.systems.air.aircraft.is_empty()
+        && !game.units.might_have_placed_kind(|kind| {
+            rules
+                .units
+                .get(kind)
+                .is_some_and(|d| d.domain == Domain::Air)
+        })
+    {
+        return changed;
     }
     let unbased: Vec<_> = game
         .units

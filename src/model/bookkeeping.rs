@@ -918,7 +918,14 @@ impl UnitPresence {
     }
 
     pub(super) fn has_kind_edits(&self, units: &UnitStore) -> bool {
-        self.index(units).kind_edits
+        if let Some(index) = self.refreshed.get() {
+            return index.kind_edits;
+        }
+        self.index.kind_edits
+            || self
+                .pending
+                .iter()
+                .any(|&(id, _)| units.store.get(id).unwrap().plot_and_kind_edit().1)
     }
 
     pub(super) fn plots(&self, units: &UnitStore) -> &UnitsByPlot {
