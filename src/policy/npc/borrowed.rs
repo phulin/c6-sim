@@ -158,11 +158,14 @@ impl NpcPolicy {
                     && !view.npc_free_city_worker(unit)
             })
             .collect();
-        let allowed = |command: &Command| {
+        let allowed_from = |ready_source, command: &Command| {
             Self::optional_useful(&facts, command)
-                && npc_unit_ready(command, |id| unit_ready(&facts, id))
+                && npc_unit_ready(command, |id| {
+                    ready_source == Some(id) || unit_ready(&facts, id)
+                })
                 && (!current || self.activation.unused(command))
         };
+        let allowed = |command: &Command| allowed_from(None, command);
         let movement_plots = MovementScorePlots::default();
         let no_routes = ScoutRoutes::default();
         let score = |command: &Command| Self::score(&facts, command, &no_routes, &movement_plots);
@@ -227,7 +230,11 @@ impl NpcPolicy {
                 tree.refresh(
                     Family::Hold,
                     index,
-                    Best::from_orders(view.npc_attention_orders(id, &allowed), |_| true, &score),
+                    Best::from_orders(
+                        view.npc_attention_orders(id, |command| allowed_from(Some(id), command)),
+                        |_| true,
+                        &score,
+                    ),
                 );
             }
             if tree.needs(Family::Work, index) {
@@ -247,7 +254,7 @@ impl NpcPolicy {
                                 Command::ImproveTile { .. } | Command::RepairTile { .. }
                             )
                         }),
-                        &allowed,
+                        |command| allowed_from(Some(id), command),
                         &score,
                     ),
                 );
@@ -340,7 +347,7 @@ impl NpcPolicy {
                         settler: id,
                         name: view.founding_option(id).suggested_name,
                     }],
-                    &allowed,
+                    |command| allowed_from(Some(id), command),
                     &score,
                 );
             }
@@ -392,23 +399,19 @@ impl NpcPolicy {
             return OptionalChoice::Forced(skip, true);
         }
 
-        let units: Vec<_> = units
-            .into_iter()
-            .zip(eligible)
-            .filter_map(|(unit, eligible)| eligible.then_some(unit))
-            .collect();
-        let work = units
+        let units = units
             .iter()
-            .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))
-            .flat_map(|&(id, _)| view.worker_options(id))
-            .collect();
-        let mut best = rank(residual_base_orders(view, &units, work));
+            .copied()
+            .zip(eligible.iter().copied())
+            .filter_map(|(unit, eligible)| eligible.then_some(unit));
+        let mut best = Best::default();
+        rank_residual_base(view, units, &mut best, allowed_from, &score);
         tree.merge_families(Family::Move, Family::Move, &mut best);
-        best.merge(rank(view.npc_environment_orders()));
-        best.merge(rank(view.npc_city_economy_orders(true)));
+        best.extend(view.npc_environment_orders(), &allowed, &score);
+        best.extend(view.npc_city_economy_orders(true), &allowed, &score);
         tree.merge_families(Family::Attack, Family::Conditional, &mut best);
         best.merge_ref(tree.leaf(Tournament::STRIKES));
-        best.merge(rank(residual_domain_orders(view)));
+        rank_residual_domains(view, &mut best, &allowed, &score);
         best.merge_ref(tree.leaf(Tournament::PRODUCTION));
         let mut last_city = None;
         view.npc_visit_purchases(|city, item, currency| {
@@ -444,8 +447,12 @@ fn free_city_worker_skip(
         })
         .filter_map(|(unit, _)| {
             let skip = Command::SkipUnit { unit };
-            (allowed(&skip) && view.npc_unit_order_options(unit).any(|order| order == skip))
-                .then_some((unit, skip))
+            (allowed(&skip)
+                && view
+                    .npc_unit_order_options(unit, |order| *order == skip)
+                    .next()
+                    .is_some())
+            .then_some((unit, skip))
         })
         .min_by_key(|&(unit, _)| unit)
         .map(|(_, skip)| skip)
@@ -781,43 +788,68 @@ fn representative_rng(view: &PlayerView<'_>) -> Rng {
     rng
 }
 
-fn residual_base_orders(
+fn rank_residual_base<'a>(
     view: &PlayerView<'_>,
-    units: &[(UnitId, &Unit)],
-    work: Vec<Command>,
-) -> Vec<Command> {
-    // Direct choices and destinations already competed at 7,500 in the positive pass.
+    units: impl Iterator<Item = (UnitId, &'a Unit)> + Clone,
+    best: &mut Best,
+    allowed_from: impl Fn(Option<UnitId>, &Command) -> bool,
+    score: impl Fn(&Command) -> i64,
+) {
     // An eligible research choice would have skipped this fallback.
-    let mut commands: Vec<_> = view.government_orders().collect();
-    commands.extend(
-        units
-            .iter()
-            .flat_map(|&(unit, _)| view.npc_unit_order_options(unit)),
+    let allowed = |command: &Command| allowed_from(None, command);
+    best.extend(view.government_orders(), allowed, &score);
+    for (id, _) in units.clone() {
+        best.extend(
+            view.npc_unit_order_options(id, |order| allowed_from(Some(id), order)),
+            |_| true,
+            &score,
+        );
+    }
+    best.extend(view.npc_city_economy_orders(false), allowed, &score);
+    best.extend(view.end_turn_option(), allowed, &score);
+
+    let mut harvest = Vec::new();
+    for (id, unit) in units.clone() {
+        if !view.may_offer_worker_options(id, unit) {
+            continue;
+        }
+        for command in view.worker_options(id) {
+            if !allowed_from(Some(id), &command) {
+                continue;
+            }
+            if matches!(
+                command,
+                Command::HarvestResource { .. } | Command::RemoveImprovement { .. }
+            ) {
+                harvest.push(command);
+            } else {
+                best.offer(score(&command), command.into());
+            }
+        }
+    }
+    for (id, unit) in units {
+        if view.may_offer_upgrade_option(unit) && view.upgrade_option(id).is_some() {
+            best.extend(
+                [Command::UpgradeUnit { unit: id }],
+                |command| allowed_from(Some(id), command),
+                &score,
+            );
+        }
+    }
+    best.extend(harvest, |_| true, &score);
+    best.extend(
+        policy_loadout_representative(view, &mut Rng::new(0)),
+        allowed,
+        score,
     );
-    commands.extend(view.npc_city_economy_orders(false));
-    commands.extend(view.end_turn_option());
-    let (work, harvest): (Vec<_>, Vec<_>) = work.into_iter().partition(|command| {
-        !matches!(
-            command,
-            Command::HarvestResource { .. } | Command::RemoveImprovement { .. }
-        )
-    });
-    commands.extend(work);
-    commands.extend(
-        units
-            .iter()
-            .filter(|&&(_, unit)| view.may_offer_upgrade_option(unit))
-            .filter_map(|&(unit, _)| {
-                view.upgrade_option(unit)
-                    .map(|_| Command::UpgradeUnit { unit })
-            }),
-    );
-    commands.extend(harvest);
-    commands.extend(policy_loadout_representative(view, &mut Rng::new(0)));
-    commands
 }
 
-fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
+fn rank_residual_domains(
+    view: &PlayerView<'_>,
+    best: &mut Best,
+    allowed: impl Fn(&Command) -> bool,
+    score: impl Fn(&Command) -> i64,
+) {
     use crate::{
         air::Command as Air, culture::Command as Culture, espionage::Command as Spy,
         rock_bands::Command as Band,
@@ -827,19 +859,22 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
     let mut rng = None;
     let mut sample =
         |family: &ActionFamily| family.sample(rng.get_or_insert_with(|| representative_rng(view)));
-    let mut commands = Vec::new();
     if let Some(choices) = view.civilization_choices() {
         let mut conditional = Vec::new();
         let civilization = |command| Command::System(SystemCommand::Civilization(command));
         // Civilization advertises all known orders before conditional ones.
         for unit in choices.optional_unit_ids() {
             let [known, uncertain] = choices.local_options(unit).into_buckets();
-            commands.extend(known.into_iter().map(civilization));
+            best.extend(known.into_iter().map(civilization), &allowed, &score);
             conditional.extend(uncertain.into_iter().map(civilization));
         }
-        commands.extend(conditional);
+        best.extend(conditional, &allowed, &score);
     }
-    commands.extend(representatives(view.congress_options(), &mut sample));
+    best.extend(
+        representatives(view.congress_options(), &mut sample),
+        &allowed,
+        &score,
+    );
 
     let mut culture: Vec<_> = view
         .culture_scopes()
@@ -869,31 +904,35 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         };
         (choice.availability != Availability::Known, group)
     });
-    commands.extend(
+    best.extend(
         culture
             .into_iter()
             .map(|choice| Command::System(SystemCommand::Culture(choice.command))),
+        &allowed,
+        &score,
     );
-    let mut bands = representatives(
+    let mut bands: Vec<_> = representatives(
         view.rock_band_scopes()
             .into_iter()
             .flat_map(|scope| view.rock_band_scope_options(scope)),
         &mut sample,
-    );
+    )
+    .collect();
     bands.sort_by_key(|command| match command {
         Command::System(SystemCommand::RockBand(Band::Purchase { .. })) => 0,
         Command::System(SystemCommand::RockBand(Band::Name { .. })) => 1,
         Command::System(SystemCommand::RockBand(Band::Promote { .. })) => 2,
         _ => 3,
     });
-    commands.extend(bands);
+    best.extend(bands, &allowed, &score);
 
-    let mut air = representatives(
+    let mut air: Vec<_> = representatives(
         view.air_scopes()
             .into_iter()
             .flat_map(|scope| view.air_scope_options(scope)),
         &mut sample,
-    );
+    )
+    .collect();
     air.sort_by_key(|command| match command {
         Command::System(SystemCommand::Air(Air::Strike { .. })) => 1,
         Command::System(SystemCommand::Air(Air::Launch { .. })) => 2,
@@ -901,7 +940,7 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         Command::System(SystemCommand::Air(Air::Airlift { .. })) => 4,
         _ => 0,
     });
-    commands.extend(air);
+    best.extend(air, &allowed, &score);
     let mut religion = view.religion_scopes();
     religion.sort_by_key(|scope| match scope {
         crate::religion::DecisionScope::Pantheon => 0,
@@ -909,45 +948,54 @@ fn residual_domain_orders(view: &PlayerView<'_>) -> Vec<Command> {
         crate::religion::DecisionScope::City(_) => 2,
         crate::religion::DecisionScope::Founding(_) => 3,
     });
-    commands.extend(representatives(
-        religion
-            .into_iter()
-            .flat_map(|scope| view.religion_scope_options(scope)),
-        &mut sample,
-    ));
-    commands.extend(representatives(
-        view.npc_diplomatic_scopes()
-            .flat_map(|scope| view.diplomatic_scope_options(scope)),
-        &mut sample,
-    ));
-    let mut espionage = representatives(
+    best.extend(
+        representatives(
+            religion
+                .into_iter()
+                .flat_map(|scope| view.religion_scope_options(scope)),
+            &mut sample,
+        ),
+        &allowed,
+        &score,
+    );
+    best.extend(
+        representatives(
+            view.npc_diplomatic_scopes()
+                .flat_map(|scope| view.diplomatic_scope_options(scope)),
+            &mut sample,
+        ),
+        &allowed,
+        &score,
+    );
+    let mut espionage: Vec<_> = representatives(
         view.espionage_spies()
             .flat_map(|spy| view.espionage_options(spy)),
         &mut sample,
-    );
+    )
+    .collect();
     espionage.sort_by_key(|command| {
         matches!(
             command,
             Command::System(SystemCommand::Espionage(Spy::Release { .. }))
         )
     });
-    commands.extend(espionage);
-    commands.extend(
+    best.extend(espionage, &allowed, &score);
+    best.extend(
         view.owned_units()
             .filter(|&(_, unit)| view.may_offer_trade_options(unit))
             .flat_map(|(id, _)| view.trade_options(id))
             .map(|order| Command::System(SystemCommand::Trade(order))),
+        &allowed,
+        &score,
     );
-    commands
 }
 
 fn representatives(
     families: impl IntoIterator<Item = ActionOptions>,
     mut sample: impl FnMut(&ActionFamily) -> Option<Command>,
-) -> Vec<Command> {
+) -> impl Iterator<Item = Command> {
     families
         .into_iter()
         .filter(|family| !matches!(family.availability, Availability::Unconfirmed { .. }))
-        .flat_map(|family| family.choices.representative_commands_with(&mut sample))
-        .collect()
+        .flat_map(move |family| family.choices.representative_commands_with(&mut sample))
 }

@@ -1162,3 +1162,29 @@ fn local_move_invalidates_neighboring_navigation_and_distant_scout_routes() {
     assert!(!tree.needs(Family::Move, 2));
     assert!(tree.needs(Family::Move, 3));
 }
+
+#[test]
+fn residual_skip_ties_use_ready_units_in_id_order() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Barbarian);
+    let first = place_npc_unit(&mut sim, actor, PlotId(27), UnitKind::Builder, 100);
+    let waiting = place_npc_unit(&mut sim, actor, PlotId(28), UnitKind::Builder, 100);
+    let last = place_npc_unit(&mut sim, actor, PlotId(29), UnitKind::Builder, 100);
+    for id in [first, waiting, last] {
+        sim.game.units.get_mut(id).unwrap().movement = MovementPoints::ZERO;
+    }
+    sim.game.units.get_mut(waiting).unwrap().standing_order = StandingOrder::Sleep;
+    sim.game.players.get_mut(actor).unwrap().units.reverse();
+
+    let skips = [
+        Command::SkipUnit { unit: first },
+        Command::SkipUnit { unit: last },
+    ];
+    assert_ranked_choices(&sim, &skips);
+
+    let view = sim.player_view().unwrap();
+    let mut policy = NpcPolicy::new(0);
+    policy.activation.begin(view.turn(), view.player());
+    policy.activation.record(&skips[0]);
+    assert_eq!(policy.borrowed_choices(&view).unwrap().commands, skips[1..]);
+    assert_choice(&mut policy, &view, &skips[1..]);
+}

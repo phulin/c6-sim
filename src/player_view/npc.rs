@@ -420,31 +420,22 @@ impl PlayerView<'_> {
             .npc_attention_options(unit, self.can_offer_unit_orders(), include)
     }
 
-    pub(crate) fn npc_unit_order_options(
-        &self,
+    pub(crate) fn npc_unit_order_options<'a>(
+        &'a self,
         unit: UnitId,
-    ) -> impl Iterator<Item = Command> + '_ {
-        let Some(owned) = self
-            .owned_unit(unit)
-            .filter(|_| self.can_offer_unit_orders())
-        else {
-            return None.into_iter().flatten();
-        };
-        Some(unit_orders::choices(unit, owned).filter(move |command| {
-            unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
-                .allows_with_units(unit, command, |plot| {
-                    self.owned_units()
-                        .filter(move |(_, own)| own.plot == plot)
-                        .map(|(_, own)| own)
-                        .chain(
-                            self.npc_sightings()
-                                .current_units_at(plot)
-                                .filter_map(|(id, _)| self.game.units.get(id)),
-                        )
-                })
-        }))
-        .into_iter()
-        .flatten()
+        include: impl Fn(&Command) -> bool + 'a,
+    ) -> impl Iterator<Item = Command> + 'a {
+        unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
+            .npc_options_with_units(unit, self.can_offer_unit_orders(), include, |plot| {
+                self.owned_units()
+                    .filter(move |(_, own)| own.plot == plot)
+                    .map(|(_, own)| own)
+                    .chain(
+                        self.npc_sightings()
+                            .current_units_at(plot)
+                            .filter_map(|(id, _)| self.game.units.get(id)),
+                    )
+            })
     }
 
     fn npc_sightings(&self) -> &PlayerEntityKnowledge {

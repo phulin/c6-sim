@@ -6,6 +6,7 @@ use crate::{
     rules::Ruleset,
     visibility::unit_visible,
 };
+use std::cell::OnceCell;
 
 #[cfg(test)]
 pub(crate) fn unit(command: &Command) -> Option<UnitId> {
@@ -87,8 +88,39 @@ impl<'g> Orders<'g> {
             Command::RestAndRepair { unit: id },
             Command::AlertUnit { unit: id },
         ];
-        options.into_iter().filter(move |command| {
-            owned.is_some_and(|unit| include(command) && self.allows_owned(id, unit, command))
+        self.npc_options(id, owned, options.into_iter(), include, move |plot| {
+            self.observed_units_at(plot, true).map(|(_, unit)| unit)
+        })
+    }
+
+    pub(crate) fn npc_options_with_units<I: Iterator<Item = &'g Unit> + 'g>(
+        self,
+        id: UnitId,
+        admitted: bool,
+        include: impl Fn(&Command) -> bool + 'g,
+        units_at: impl Fn(PlotId) -> I + 'g,
+    ) -> impl Iterator<Item = Command> + 'g {
+        let owned = admitted.then(|| self.eligible_unit(id)).flatten();
+        let options = owned.into_iter().flat_map(move |unit| choices(id, unit));
+        self.npc_options(id, owned, options, include, units_at)
+    }
+
+    fn npc_options<I: Iterator<Item = &'g Unit> + 'g>(
+        self,
+        id: UnitId,
+        owned: Option<&'g Unit>,
+        options: impl Iterator<Item = Command> + 'g,
+        include: impl Fn(&Command) -> bool + 'g,
+        units_at: impl Fn(PlotId) -> I + 'g,
+    ) -> impl Iterator<Item = Command> + 'g {
+        let overstacked = OnceCell::new();
+        options.filter(move |command| {
+            owned.is_some_and(|unit| {
+                include(command)
+                    && self.allows_owned_with_overstack(id, unit, command, || {
+                        *overstacked.get_or_init(|| self.overstacked_with_units(id, &units_at))
+                    })
+            })
         })
     }
 
@@ -107,8 +139,10 @@ impl<'g> Orders<'g> {
     }
 
     fn allows_owned(&self, id: UnitId, unit: &Unit, command: &Command) -> bool {
-        self.allows_owned_with_units(id, unit, command, |plot| {
-            self.observed_units_at(plot, true).map(|(_, unit)| unit)
+        self.allows_owned_with_overstack(id, unit, command, || {
+            self.overstacked_with_units(id, |plot| {
+                self.observed_units_at(plot, true).map(|(_, unit)| unit)
+            })
         })
     }
 
@@ -171,30 +205,23 @@ impl<'g> Orders<'g> {
         published.chain(unpublished)
     }
 
-    pub(crate) fn allows_with_units<I: Iterator<Item = &'g Unit>>(
+    fn overstacked_with_units<I: Iterator<Item = &'g Unit>>(
         &self,
         id: UnitId,
-        command: &Command,
         units_at: impl Fn(PlotId) -> I,
     ) -> bool {
-        let Some(unit) = self.eligible_unit(id) else {
-            return false;
-        };
-        self.allows_owned_with_units(id, unit, command, units_at)
+        hold_placement::overstacked_with(self.rules, self.game, id, units_at, |owner, plot| {
+            owner == self.actor || self.player.visible.contains(&plot)
+        })
     }
 
-    fn allows_owned_with_units<I: Iterator<Item = &'g Unit>>(
+    fn allows_owned_with_overstack(
         &self,
         id: UnitId,
         unit: &Unit,
         command: &Command,
-        units_at: impl Fn(PlotId) -> I,
+        overstacked: impl FnOnce() -> bool,
     ) -> bool {
-        let overstacked = || {
-            hold_placement::overstacked_with(self.rules, self.game, id, units_at, |owner, plot| {
-                owner == self.actor || self.player.visible.contains(&plot)
-            })
-        };
         if matches!(command, Command::SkipUnit { .. }) {
             return prepare_hold(self.game, id, unit, overstacked).is_ok();
         }
