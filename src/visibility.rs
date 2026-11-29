@@ -2880,8 +2880,11 @@ mod tests {
 
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 0);
+        game.board = crate::hex::Board::new(24, 1, false, Plot::default());
         let (actor, rival) = (game.active_player, PlayerId(1));
-        let (left, right, reserve, patrol) = (PlotId(3), PlotId(8), PlotId(15), PlotId(5));
+        let (left, right, reserve, patrol) = (PlotId(5), PlotId(12), PlotId(21), PlotId(7));
+        let hill = PlotId(22);
+        game.board.get_mut(hill).unwrap().hills = true;
         for plot in [left, right, reserve] {
             game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
         }
@@ -2923,7 +2926,15 @@ mod tests {
             let plan = air::prepare_flight(&rules, game, actor, &command).unwrap();
             air::apply_flight(&rules, game, plan);
         };
+        let left_edge_visible = |game: &Game| {
+            game.players
+                .get(actor)
+                .unwrap()
+                .visible
+                .contains(&PlotId(0))
+        };
         check(&mut game, 6);
+        assert!(left_edge_visible(&game));
         check(&mut game, 0);
         fly(
             &mut game,
@@ -2934,6 +2945,7 @@ mod tests {
         );
         assert_eq!(game.systems.air.aircraft[&jet].patrol, Some(patrol));
         check(&mut game, 2);
+        assert!(!left_edge_visible(&game));
         fly(
             &mut game,
             Command::Rebase {
@@ -2951,13 +2963,24 @@ mod tests {
             },
         );
         check(&mut game, 3);
+        assert!(left_edge_visible(&game));
 
         game.units.get_mut(jet).unwrap().hp = 0;
         check(&mut game, 2);
+        assert!(!left_edge_visible(&game));
         game.units.get_mut(jet).unwrap().hp = 100;
         check(&mut game, 2);
-        assert!(game.board.set_cliff(left, PlotId(2), true));
+        assert!(left_edge_visible(&game));
+        assert!(game.board.set_cliff(reserve, hill, true));
         check(&mut game, 0);
+        assert_eq!(
+            game.players
+                .get(actor)
+                .unwrap()
+                .known_cliff_edges
+                .get(&(reserve, hill)),
+            Some(&true)
+        );
         for id in [first, jet, other] {
             crate::lifecycle::transfer_unit(
                 &rules,
