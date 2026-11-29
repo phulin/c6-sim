@@ -40,6 +40,8 @@ pub(crate) enum Source {
     Alliance,
     Government,
     Policies,
+    // Recruited people remain in the roster after retirement.
+    // Every registered grant emits GreatPersonRecruited.
     GreatPeople,
     GreatPersonClass(crate::culture::Class),
     Parks,
@@ -65,6 +67,7 @@ impl Source {
                 | Self::Religion
                 | Self::Alliance
                 | Self::Government
+                | Self::GreatPeople
                 | Self::Parks
         )
     }
@@ -713,7 +716,7 @@ mod tests {
     use crate::{
         content::stock_ruleset,
         model::{City, District, Improvement, Terrain},
-        research_boosts::{Event, TriggerPass, record},
+        research_boosts::{Event, IndexedTriggers, TriggerPass, record},
         setup::{GameConfig, new_game},
     };
 
@@ -742,7 +745,7 @@ mod tests {
             .map(|index| listeners.entries[index].key)
             .collect();
         assert_eq!(listeners.entries.len(), 62);
-        assert_eq!(standing_keys.len(), 6, "{standing_keys:?}");
+        assert_eq!(standing_keys.len(), 5, "{standing_keys:?}");
         assert!(listeners.entries.iter().enumerate().all(|(index, entry)| {
             !matches!(entry.condition, Condition::AtLeast(Metric::Buildings(_), _))
                 || !listeners.standing.contains(index)
@@ -765,6 +768,7 @@ mod tests {
             ),
             (Source::Parks, vec![TechnologyId::Radio.into()]),
             (Source::Alliance, vec![CivicId::DiplomaticService.into()]),
+            (Source::GreatPeople, vec![CivicId::Enlightenment.into()]),
             (
                 Source::Government,
                 vec![
@@ -783,6 +787,18 @@ mod tests {
         }
         assert!(standing_keys.contains(&CivicId::ReformedChurch.into()));
         assert!(standing_keys.contains(&TechnologyId::Astronomy.into()));
+        for key in [
+            CivicId::EarlyEmpire,
+            CivicId::CivilService,
+            CivicId::Urbanization,
+        ] {
+            assert!(
+                !listeners
+                    .entries
+                    .iter()
+                    .any(|entry| entry.key == key.into())
+            );
+        }
     }
 
     fn assert_dirty_matches_oracle(
@@ -802,6 +818,86 @@ mod tests {
         assert_eq!(
             serde_json::to_vec(game).unwrap(),
             serde_json::to_vec(&oracle).unwrap()
+        );
+    }
+
+    #[test]
+    fn enlightenment_counts_each_actors_recruits_at_publication_even_after_retirement() {
+        use crate::culture::{
+            Class, grant_competition_person, initialize_people_races, retire_defeated_stock_people,
+        };
+
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let other = PlayerId(1);
+        initialize_people_races(&rules, &mut game);
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+
+        grant_competition_person(&rules, &mut game, actor, Class::General).unwrap();
+        grant_competition_person(&rules, &mut game, actor, Class::Engineer).unwrap();
+        grant_competition_person(&rules, &mut game, other, Class::Scientist).unwrap();
+        assert_dirty_matches_oracle(&rules, &mut game, actor, &[]);
+        assert_dirty_matches_oracle(&rules, &mut game, other, &[]);
+
+        retire_defeated_stock_people(&mut game, actor);
+        assert_eq!(next_dirty_actor(&game, None), None);
+        require_standing_pass(&mut game);
+        grant_competition_person(&rules, &mut game, actor, Class::Merchant).unwrap();
+        assert!(
+            !game
+                .players
+                .get(actor)
+                .unwrap()
+                .boosted_civics
+                .contains(&CivicId::Enlightenment)
+        );
+        let mut oracle = game.clone();
+        assert!(!begin_standing_pass(&rules, &mut game));
+        let indexed = IndexedTriggers::new(&rules);
+        let pass = TriggerPass::indexed(&rules, &indexed);
+        let boosts = pass.apply_standing(&mut game, actor, false);
+        assert_eq!(boosts, TriggerPass::new(&rules).apply(&mut oracle, actor));
+        assert_eq!(boosts.len(), 1);
+        assert_eq!(boosts[0].key, CivicId::Enlightenment.into());
+        assert_eq!(next_dirty_actor(&game, None), None);
+    }
+
+    #[test]
+    fn enlightenment_first_pass_reads_a_raw_roster_after_clone() {
+        use crate::culture::{Person, PersonDefId, PersonLocation};
+
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+
+        let mut snapshot = game.clone();
+        for definition in [
+            PersonDefId::Hypatia,
+            PersonDefId::Aryabhata,
+            PersonDefId::Euclid,
+        ] {
+            snapshot.systems.culture.people.push(Person {
+                definition,
+                owner: actor,
+                charges: 0,
+                location: PersonLocation::Retired,
+                activations: 1,
+                charge_grants: BTreeMap::new(),
+            });
+        }
+        track(&mut snapshot);
+        let anchor = begin_standing_pass(&rules, &mut snapshot);
+        assert!(anchor);
+        let indexed = IndexedTriggers::new(&rules);
+        let pass = TriggerPass::indexed(&rules, &indexed);
+        assert_eq!(
+            pass.apply_standing(&mut snapshot, actor, anchor),
+            [Boost {
+                key: CivicId::Enlightenment.into(),
+                civic: true
+            }]
         );
     }
 
