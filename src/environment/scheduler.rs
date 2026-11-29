@@ -114,22 +114,45 @@ impl WeatherDefinition {
         base.checked_add(warming)
     }
 
-    fn find_location(self, game: &mut Game) -> Option<PlotId> {
-        let drought = (self.kind == DisasterKind::Drought).then(|| DroughtPlacement::new(game));
-        let locations: Vec<_> = game
-            .board
-            .ids()
-            .filter(|&plot| match &drought {
-                Some(history) => history.eligible(game, plot),
-                None => stock_storm_origin_eligible(game, self.kind, self.severity, plot),
-            })
-            .collect();
-        if locations.is_empty() {
-            return None;
+    fn select(self, game: &mut Game) -> SelectedEvent {
+        let severity = self.severity;
+        if self.kind == DisasterKind::Drought {
+            let placement = DroughtPlacement::new(game);
+            let footprints = game
+                .board
+                .ids()
+                .filter_map(|plot| placement.footprint(plot))
+                .collect();
+            match draw_location(&mut game.rng.gameplay, footprints) {
+                Some(footprint) => SelectedEvent::Drought {
+                    severity,
+                    footprint,
+                },
+                None => SelectedEvent::DroughtWithoutOrigin { severity },
+            }
+        } else {
+            let kind = self.kind;
+            let locations = game
+                .board
+                .ids()
+                .filter(|&plot| stock_storm_origin_eligible(game, kind, severity, plot))
+                .collect();
+            match draw_location(&mut game.rng.gameplay, locations) {
+                Some(plot) => {
+                    SelectedEvent::Disaster(DisasterOccurrence::new(kind, plot, severity))
+                }
+                None => SelectedEvent::StormWithoutOrigin { kind, severity },
+            }
         }
-        let index = game.rng.gameplay.native_below(locations.len() as u16) as usize;
-        Some(locations[index])
     }
+}
+
+fn draw_location<T>(rng: &mut Rng, mut locations: Vec<T>) -> Option<T> {
+    if locations.is_empty() {
+        return None;
+    }
+    let index = rng.native_below(locations.len() as u16) as usize;
+    Some(locations.swap_remove(index))
 }
 
 #[derive(Clone, Copy)]
@@ -153,8 +176,17 @@ enum WorldEvent {
 
 pub(super) enum SelectedEvent {
     Disaster(DisasterOccurrence),
-    StormWithoutOrigin { kind: DisasterKind, severity: u32 },
-    DroughtWithoutOrigin { severity: u32 },
+    Drought {
+        severity: u32,
+        footprint: DroughtFootprint,
+    },
+    StormWithoutOrigin {
+        kind: DisasterKind,
+        severity: u32,
+    },
+    DroughtWithoutOrigin {
+        severity: u32,
+    },
     SeaLevel(u8),
 }
 
@@ -234,21 +266,7 @@ pub(super) fn draw_world_event(game: &mut Game, sea_level: Option<u8>) -> Option
         (ordinary_entries(game), total_floor)
     };
     let occurrence = match *draw_world_ticket(&mut game.rng.gameplay, &entries, total_floor)? {
-        WorldEvent::Weather(event) => {
-            let Some(plot) = event.find_location(game) else {
-                return Some(if event.kind == DisasterKind::Drought {
-                    SelectedEvent::DroughtWithoutOrigin {
-                        severity: event.severity,
-                    }
-                } else {
-                    SelectedEvent::StormWithoutOrigin {
-                        kind: event.kind,
-                        severity: event.severity,
-                    }
-                });
-            };
-            DisasterOccurrence::new(event.kind, plot, event.severity)
-        }
+        WorldEvent::Weather(event) => return Some(event.select(game)),
         WorldEvent::Flood {
             river,
             epicenter,
@@ -789,6 +807,50 @@ mod tests {
                 .filter(|event| event.severity == 3)
                 .all(|event| event.weight(&game, 10.0).is_none())
         );
+    }
+
+    #[test]
+    fn scheduled_drought_placement_blocks_physical_river_edges_without_plot_flags() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(
+            9,
+            7,
+            false,
+            Plot {
+                terrain: Terrain::Desert,
+                ..Default::default()
+            },
+        );
+        game.systems.geography.wonders.clear();
+        let center = PlotId(31);
+        let bank = PlotId(32);
+        let opposite = PlotId(33);
+        for plot in std::iter::once(center).chain(game.board.neighbors(center)) {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+        }
+        assert!(game.board.set_river(bank, opposite, true));
+        for plot in [bank, opposite] {
+            game.board.get_mut(plot).unwrap().river = false;
+        }
+
+        let event = weather_definitions()
+            .find(|event| event.kind == DisasterKind::Drought && event.severity == 3)
+            .unwrap();
+        let mut expected = game.rng.gameplay.clone();
+        assert!(matches!(
+            event.select(&mut game),
+            SelectedEvent::DroughtWithoutOrigin { severity: 3 }
+        ));
+        assert_eq!(game.rng.gameplay, expected);
+
+        assert!(game.board.set_river(bank, opposite, false));
+        assert!(matches!(
+            event.select(&mut game),
+            SelectedEvent::Drought { severity: 3, .. }
+        ));
+        expected.native_below(1);
+        assert_eq!(game.rng.gameplay, expected);
     }
 
     #[test]

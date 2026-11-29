@@ -442,12 +442,19 @@ fn drought_coastal_tiles(game: &Game) -> Vec<bool> {
 }
 
 pub(super) struct DroughtPlacement {
-    blocked: Vec<bool>,
+    geometry: HexGeometry,
+    allowed: Vec<bool>,
 }
+
+pub(super) struct DroughtFootprint([PlotId; 7]);
 
 impl DroughtPlacement {
     pub(super) fn new(game: &Game) -> Self {
-        let mut blocked = drought_coastal_tiles(game);
+        let geometry = game.board.geometry();
+        let mut allowed = drought_coastal_tiles(game);
+        for (allowed, tile) in allowed.iter_mut().zip(game.board.plots.iter()) {
+            *allowed = !*allowed && drought_terrain(tile) && tile.feature.is_none() && !tile.river;
+        }
         let storm_tiles = game
             .systems
             .environment
@@ -461,40 +468,43 @@ impl DroughtPlacement {
             .values()
             .flat_map(|wonder| &wonder.tiles);
         for &plot in storm_tiles.chain(wonder_tiles) {
-            if let Some(tile) = blocked.get_mut(plot.0 as usize) {
-                *tile = true;
+            if let Some(allowed) = allowed.get_mut(plot.0 as usize) {
+                *allowed = false;
             }
         }
-        Self { blocked }
+
+        let mut neighbors = [PlotId(0); 6];
+        for &(bank, opposite) in &game.board.river_edges {
+            if bank < opposite
+                && geometry
+                    .neighbors_into(bank, &mut neighbors)
+                    .contains(&opposite)
+            {
+                for plot in [bank, opposite] {
+                    if let Some(allowed) = allowed.get_mut(plot.0 as usize) {
+                        *allowed = false;
+                    }
+                }
+            }
+        }
+        Self { geometry, allowed }
     }
 
-    pub(super) fn eligible(&self, game: &Game, center: PlotId) -> bool {
-        self.footprint(game, center).is_some()
-    }
-
-    fn footprint(&self, game: &Game, center: PlotId) -> Option<[PlotId; 7]> {
-        let eligible = |plot: PlotId| {
-            game.board.get(plot).is_some_and(|tile| {
-                !self.blocked[plot.0 as usize]
-                    && drought_terrain(tile)
-                    && tile.feature.is_none()
-                    && !tile.river
-                    && !has_river_edge(&game.board, plot)
-            })
-        };
+    pub(super) fn footprint(&self, center: PlotId) -> Option<DroughtFootprint> {
+        let eligible = |plot: PlotId| self.allowed.get(plot.0 as usize) == Some(&true);
         if !eligible(center) {
             return None;
         }
-        let geometry = game.board.geometry();
-        let hex = geometry.hex(center)?;
+        let hex = self.geometry.hex(center)?;
         let mut affected = [center; 7];
         // Native order starts southeast and keeps any alias from horizontal wrapping.
         for (plot, direction) in affected[1..].iter_mut().zip([5, 4, 3, 2, 1, 0]) {
-            *plot = geometry
+            *plot = self
+                .geometry
                 .id_at(hex.neighbor(direction))
                 .filter(|&plot| eligible(plot))?;
         }
-        Some(affected)
+        Some(DroughtFootprint(affected))
     }
 }
 
@@ -509,16 +519,27 @@ pub(super) fn drought_footprint(game: &Game, epicenter: PlotId) -> Vec<PlotId> {
     affected.into_iter().collect()
 }
 
-pub(super) fn resolve_drought(game: &mut Game, epicenter: PlotId, severity: u32, scheduled: bool) {
+pub(super) fn resolve_drought(game: &mut Game, epicenter: PlotId, severity: u32) {
+    let affected = drought_footprint(game, epicenter);
+    apply_drought(game, epicenter, severity, affected, false);
+}
+
+pub(super) fn resolve_scheduled_drought(
+    game: &mut Game,
+    severity: u32,
+    DroughtFootprint(affected): DroughtFootprint,
+) {
+    apply_drought(game, affected[0], severity, affected.to_vec(), true);
+}
+
+fn apply_drought(
+    game: &mut Game,
+    epicenter: PlotId,
+    severity: u32,
+    affected: Vec<PlotId>,
+    scheduled: bool,
+) {
     const DESTRUCTION_SALT: u64 = 0x6982_d37e_16f9_749c;
-    let affected = if scheduled {
-        let Some(footprint) = DroughtPlacement::new(game).footprint(game, epicenter) else {
-            return;
-        };
-        footprint.to_vec()
-    } else {
-        drought_footprint(game, epicenter)
-    };
     let speed = u64::from(speed_percent(game));
     let turns = if severity == 3 { 10 } else { 5 };
     let duration = (turns * speed / 100) as u32;
@@ -591,7 +612,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
     };
     match kind {
         DisasterKind::Flood => flood_eligible(&game.board, id, p),
-        DisasterKind::Drought => DroughtPlacement::new(game).eligible(game, id),
+        DisasterKind::Drought => DroughtPlacement::new(game).footprint(id).is_some(),
         DisasterKind::Storm => query::is_water(p),
         DisasterKind::Hurricane => p.terrain == Terrain::Ocean,
         DisasterKind::Volcano => super::volcanoes::natural_eruption_eligible(game, id),
@@ -622,7 +643,7 @@ pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
             DisasterKind::MeteorShower,
         ] {
             let eligible = match kind {
-                DisasterKind::Drought => drought.eligible(game, id),
+                DisasterKind::Drought => drought.footprint(id).is_some(),
                 _ => disaster_eligible(game, kind, id),
             };
             if eligible {

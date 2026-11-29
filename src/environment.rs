@@ -1219,7 +1219,7 @@ pub fn resolve_disaster(
         return;
     }
     if kind == DisasterKind::Drought {
-        resolve_drought(game, epicenter, severity, false);
+        resolve_drought(game, epicenter, severity);
         return;
     }
     if kind == DisasterKind::ForestFire {
@@ -2038,6 +2038,10 @@ pub(crate) fn settle_round_random_events(rules: &Ruleset, game: &mut Game, sea_l
         Some(SelectedEvent::Disaster(occurrence)) => {
             apply_scheduled_disaster(rules, game, occurrence)
         }
+        Some(SelectedEvent::Drought {
+            severity,
+            footprint,
+        }) => resolve_scheduled_drought(game, severity, footprint),
         Some(SelectedEvent::StormWithoutOrigin { kind, severity }) => {
             game.systems
                 .environment
@@ -2086,8 +2090,6 @@ fn apply_scheduled_disaster(rules: &Ruleset, game: &mut Game, occurrence: Disast
                 river: Some(river),
             });
         }
-    } else if kind == DisasterKind::Drought {
-        resolve_drought(game, plot, severity, true);
     } else if kind == DisasterKind::NuclearAccident {
         reactors::resolve_scheduled_accident(rules, game, occurrence);
     } else if kind == DisasterKind::Volcano {
