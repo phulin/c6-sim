@@ -1,5 +1,6 @@
 //! Route changed plots to the observers that can currently see them.
 use super::*;
+use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct VisibleObservers {
@@ -86,8 +87,46 @@ pub(super) enum SightRecalculation {
     Local(coverage::DirtyWords),
 }
 
+/// Most publications touch only a few players. Keep their rows in ID order,
+/// and retain the drained queue's storage for the next publication.
+#[derive(Default)]
+pub(super) struct ObserverQueue(VecDeque<(PlayerId, ObserverWork)>);
+
+impl ObserverQueue {
+    pub(super) fn schedule(&mut self, id: PlayerId) -> &mut ObserverWork {
+        let position = match self.0.back() {
+            None => 0,
+            Some((last, _)) if *last < id => self.0.len(),
+            Some((last, _)) if *last == id => return &mut self.0.back_mut().unwrap().1,
+            Some(_) => match self.0.binary_search_by_key(&id, |(id, _)| *id) {
+                Ok(position) => return &mut self.0[position].1,
+                Err(position) => position,
+            },
+        };
+        self.0.insert(position, (id, ObserverWork::default()));
+        &mut self.0[position].1
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (PlayerId, &ObserverWork)> + '_ {
+        self.0.iter().map(|(id, row)| (*id, row))
+    }
+
+    pub(super) fn get(&self, id: PlayerId) -> Option<&ObserverWork> {
+        let position = self.0.binary_search_by_key(&id, |(id, _)| *id).ok()?;
+        Some(&self.0[position].1)
+    }
+
+    pub(super) fn pop_first(&mut self) -> Option<(PlayerId, ObserverWork)> {
+        self.0.pop_front()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 pub(super) fn route_plots(
-    work: &mut BTreeMap<PlayerId, ObserverWork>,
+    work: &mut ObserverQueue,
     observation: &VisibleObservers,
     plots: impl IntoIterator<Item = PlotId>,
     after: Option<PlayerId>,
@@ -95,7 +134,7 @@ pub(super) fn route_plots(
     for plot in plots {
         for actor in observation.observers_at(plot) {
             if after.is_none_or(|previous| actor > previous) {
-                work.entry(actor).or_default().plots.insert(plot);
+                work.schedule(actor).plots.insert(plot);
             }
         }
     }
@@ -103,6 +142,7 @@ pub(super) fn route_plots(
 
 #[derive(Default)]
 pub(super) struct ObserverHistory {
+    pub(super) work: ObserverQueue,
     resources: Vec<Option<ResourceMask>>,
     pub(super) visible: Option<VisibleObservers>,
     pub(super) untracked_coverage: Option<coverage::UntrackedCoverage>,
@@ -122,7 +162,7 @@ impl ObserverHistory {
         game: &Game,
         requirements: &ResourceRevealRequirements,
         changes: Option<&WorldChanges>,
-        work: &mut BTreeMap<PlayerId, ObserverWork>,
+        work: &mut ObserverQueue,
     ) {
         if let Some(changes) = changes
             && let Some(relationships) = &changes.relationships
@@ -146,7 +186,7 @@ impl ObserverHistory {
                     ResourceDisclosure::Resource(resource) => std::iter::once(resource).collect(),
                 };
                 if hidden.release(revealed) {
-                    work.entry(actor).or_default().resources_changed = true;
+                    work.schedule(actor).resources_changed = true;
                 }
             }
             return;
@@ -160,7 +200,7 @@ impl ObserverHistory {
             let actor = PlayerId::from_index(index);
             let current = player.map(|player| hidden_resources(requirements, game, actor, player));
             if recorded.is_some_and(|old| current.is_some_and(|mask| mask != old)) {
-                work.entry(actor).or_default().resources_changed = true;
+                work.schedule(actor).resources_changed = true;
             }
             *recorded = current;
         }
@@ -181,7 +221,7 @@ pub(super) struct ObserverInputs<'a> {
 }
 
 pub(super) struct ObserverPlan {
-    pub(super) work: BTreeMap<PlayerId, ObserverWork>,
+    pub(super) work: ObserverQueue,
     pub(super) visible_observers: Option<VisibleObservers>,
 }
 
@@ -209,22 +249,22 @@ impl ObserverPlan {
             history.processed.clear();
             history.untracked_rows_checked = 0;
         }
-        let mut work = BTreeMap::<PlayerId, ObserverWork>::new();
+        let mut work = std::mem::take(&mut history.work);
         if let Some(bases) = managed_bases {
             let plot_count = game.board.plots.len();
             for actor in sharing_changes.sight {
                 if game.players.contains(actor) {
-                    work.entry(actor).or_default().recalculation = Some(SightRecalculation::Full);
+                    work.schedule(actor).recalculation = Some(SightRecalculation::Full);
                 }
             }
             for actor in sharing_changes.detectors {
                 if game.players.contains(actor) {
-                    work.entry(actor).or_default().detector_sharing_changed = true;
+                    work.schedule(actor).detector_sharing_changed = true;
                 }
             }
             let mut touch = |actor, plots: &[PlotId]| {
                 if let Some(player) = game.players.get(actor) {
-                    let recalculation = &mut work.entry(actor).or_default().recalculation;
+                    let recalculation = &mut work.schedule(actor).recalculation;
                     let local = || SightRecalculation::Local(Default::default());
                     if let SightRecalculation::Local(dirty) =
                         recalculation.get_or_insert_with(local)
@@ -255,7 +295,7 @@ impl ObserverPlan {
             if changed_entities.is_none() {
                 // Bootstrap every row, including observers who lost all sight sources.
                 for id in game.players.ids() {
-                    work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
+                    work.schedule(id).recalculation = Some(SightRecalculation::Full);
                 }
             } else if let Some(relationships) =
                 world_changes.and_then(|changes| changes.relationships.as_ref())
@@ -263,11 +303,11 @@ impl ObserverPlan {
                 // Within the exclusive session, this publisher owns visible sight
                 // and entity knowledge. Lifecycle adds an empty Free Cities row.
                 if let Some(id) = relationships.new_free_cities {
-                    work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
+                    work.schedule(id).recalculation = Some(SightRecalculation::Full);
                 }
                 if !targeted {
                     for id in game.players.ids() {
-                        work.entry(id).or_default();
+                        work.schedule(id);
                     }
                 }
             } else {
@@ -284,11 +324,11 @@ impl ObserverPlan {
                             .as_ref()
                             .is_some_and(|coverage| coverage.uses_visible(id, &player.visible));
                     if invalid {
-                        work.entry(id).or_default().recalculation = Some(SightRecalculation::Full);
+                        work.schedule(id).recalculation = Some(SightRecalculation::Full);
                         rebuild_observers = true;
                     }
                     if !targeted || game.systems.entity_knowledge.for_player(id).is_none() {
-                        work.entry(id).or_default();
+                        work.schedule(id);
                     }
                 }
             }
@@ -309,7 +349,7 @@ impl ObserverPlan {
                 for &(first, second) in &changes.cliff_edges {
                     for actor in observation.observers_at(first) {
                         if observation.contains(actor, second) {
-                            work.entry(actor).or_default();
+                            work.schedule(actor);
                         }
                     }
                 }
@@ -319,13 +359,13 @@ impl ObserverPlan {
                     {
                         for &plot in plots {
                             if observation.contains(recipient, plot) {
-                                work.entry(recipient).or_default().plots.insert(plot);
+                                work.schedule(recipient).plots.insert(plot);
                             }
                         }
                     }
                 }
                 for &actor in changes.new_owners.keys() {
-                    work.entry(actor).or_default();
+                    work.schedule(actor);
                 }
             }
         } else {
@@ -338,13 +378,12 @@ impl ObserverPlan {
                             .iter()
                             .any(|owner| sharing.suzerains.get(owner) == Some(&id))
                 });
-                work.entry(id).or_default().recalculation =
-                    owner_changed.then_some(SightRecalculation::Full);
+                work.schedule(id).recalculation = owner_changed.then_some(SightRecalculation::Full);
             }
         }
         if let Some(passage) = passage {
             for id in std::iter::once(passage.actor).chain(sharing.recipients(passage.actor)) {
-                work.entry(id).or_default();
+                work.schedule(id);
             }
         }
         Self {
@@ -368,20 +407,26 @@ mod tests {
         let outside = PlotId(9);
         let early = PlayerId(3);
         let late = PlayerId(71);
+        let last = PlayerId(u32::MAX);
         visible.update(early, &[on_board], &[]);
         visible.update(late, &[on_board, outside], &[]);
         assert!(visible.contains(early, on_board));
         assert!(visible.contains(late, outside));
 
-        let mut queue = BTreeMap::from([(early, ObserverWork::default())]);
+        let mut queue = ObserverQueue::default();
+        queue.schedule(last).resources_changed = true;
+        queue.schedule(early);
         let (published, _) = queue.pop_first().unwrap();
-        assert!(queue.is_empty());
+        assert_eq!(published, early);
         route_plots(&mut queue, &visible, [on_board, outside], Some(published));
         let (next, work) = queue.pop_first().unwrap();
         assert_eq!(next, late);
         assert_eq!(work.plots, BTreeSet::from([on_board, outside]));
         assert!(work.recalculation.is_none());
-        assert!(queue.is_empty());
+        let (next, work) = queue.pop_first().unwrap();
+        assert_eq!(next, last);
+        assert!(work.resources_changed);
+        assert!(queue.pop_first().is_none());
 
         visible.update(late, &[], &[on_board, outside]);
         assert_eq!(
@@ -390,5 +435,38 @@ mod tests {
         );
         assert_eq!(visible.observers_at(outside).next(), None);
         assert!(!visible.contains(late, on_board));
+    }
+    #[test]
+    fn ordered_observer_queue_reuses_capacity_across_dense_and_sparse_publications() {
+        let mut queue = ObserverQueue::default();
+        for id in (0..70).map(PlayerId) {
+            queue.schedule(id).recalculation = Some(SightRecalculation::Full);
+        }
+        queue.schedule(PlayerId(20)).resources_changed = true;
+        let capacity = queue.0.capacity();
+        assert_eq!(queue.len(), 70);
+        assert_eq!(
+            queue.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            (0..70).map(PlayerId).collect::<Vec<_>>()
+        );
+        assert!(queue.get(PlayerId(20)).unwrap().resources_changed);
+        assert!(queue.get(PlayerId(70)).is_none());
+        for expected in (0..70).map(PlayerId) {
+            let (id, row) = queue.pop_first().unwrap();
+            assert_eq!(id, expected);
+            assert!(matches!(row.recalculation, Some(SightRecalculation::Full)));
+        }
+        assert!(queue.pop_first().is_none());
+
+        queue.schedule(PlayerId(u32::MAX));
+        queue.schedule(PlayerId(7));
+        assert_eq!(queue.0.capacity(), capacity);
+        let (id, row) = queue.pop_first().unwrap();
+        assert_eq!(id, PlayerId(7));
+        assert!(row.recalculation.is_none());
+        assert!(!row.resources_changed);
+        assert!(queue.get(PlayerId(20)).is_none());
+        assert_eq!(queue.pop_first().unwrap().0, PlayerId(u32::MAX));
+        assert!(queue.pop_first().is_none());
     }
 }

@@ -1232,7 +1232,7 @@ fn refresh(
     );
     let recalculating_observers = || {
         work.iter()
-            .filter_map(|(&id, row)| row.recalculation.as_ref().map(|_| id))
+            .filter_map(|(id, row)| row.recalculation.as_ref().map(|_| id))
     };
     let mut needed_bases = BTreeSet::new();
     let mut shared_bases = BTreeSet::new();
@@ -1390,7 +1390,7 @@ fn refresh(
     let assault_reveals =
         city_state_assault_reveals::Source::new(rules, game, passage, moved_units).and_then(
             |source| {
-                work.get(&source.owner)?.recalculation.as_ref()?;
+                work.get(source.owner)?.recalculation.as_ref()?;
                 let observer = source.owner;
                 let plots = source.district_additions(rules, game, terrain);
                 (!plots.is_empty()).then_some((observer, plots))
@@ -1486,7 +1486,7 @@ fn refresh(
         });
     if let Some(events) = &sight_events {
         for owner in events.moved_owners() {
-            work.entry(owner).or_default();
+            work.schedule(owner);
         }
     }
     let mut passage_players = BTreeSet::new();
@@ -1527,7 +1527,7 @@ fn refresh(
             .get(&actor)
             .is_none_or(|state| state.home_continent.is_none())
         {
-            work.entry(actor).or_default();
+            work.schedule(actor);
         }
     }
     while let Some((id, observer_work)) = work.pop_first() {
@@ -1933,7 +1933,7 @@ fn refresh(
                             .new_owners
                             .range((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded))
                         {
-                            work.entry(actor).or_default();
+                            work.schedule(actor);
                         }
                     } else {
                         contact_plots.extend(&changes.plots);
@@ -1971,6 +1971,7 @@ fn refresh(
         observer_history.visible = visible_observers;
     }
     observer_history.untracked_coverage = untracked_coverage;
+    observer_history.work = work;
     sites.observer_history = observer_history;
     if world_changes.is_some() {
         sites.sharing = Some(sharing);
