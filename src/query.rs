@@ -3685,7 +3685,10 @@ fn visit_modifiers<'a>(
             .for_each(&mut visit);
     }
     for (_, policy) in ActivePolicySources::definitions(rules, game, owner, policies) {
-        policy.modifiers.iter().filter(selects).for_each(&mut visit);
+        policy
+            .generic_modifiers()
+            .filter(selects)
+            .for_each(&mut visit);
     }
     // Empire effects apply once per source; local effects stay with their owning city.
     let relevant = |source: &City, m: &&Modifier| {
@@ -6684,7 +6687,7 @@ mod tests {
                     resource: Some(ResourceKind::Iron),
                     ..Requirements::default()
                 },
-                modifiers: vec![make_modifier(3)],
+                modifiers: vec![make_modifier(3).into()],
                 ..PolicyDef::default()
             },
         );
@@ -6910,23 +6913,25 @@ mod tests {
                     PolicyEffect::CityYields(large_city, food(300)),
                     PolicyEffect::CityYieldPercent(large_city, food(100)),
                     PolicyEffect::ImprovementYields(ImprovementKind::Farm, food(700)),
-                    PolicyEffect::TypedModifier(recipient::Modifier::District(
-                        DistrictModifier::AdjacencyPercent(Adjustment {
-                            conditions: vec![DistrictCondition::Family(DistrictFamily::Campus)],
-                            value: 100,
-                        }),
-                    )),
                     PolicyEffect::BuildingYieldModifier(BuildingYieldModifier {
                         district: DistrictKind::Campus,
                         condition: BuildingYieldCondition::City(large_city),
                         operation: Operation::AddPercent(Value::Food(100)),
                     }),
                 ],
-                modifiers: vec![Modifier {
-                    target: Target::City,
-                    condition: Condition::Always,
-                    effect: Effect::FlatYields(food(100)),
-                }],
+                modifiers: vec![
+                    recipient::Modifier::District(DistrictModifier::AdjacencyPercent(Adjustment {
+                        conditions: vec![DistrictCondition::Family(DistrictFamily::Campus)],
+                        value: 100,
+                    }))
+                    .into(),
+                    Modifier {
+                        target: Target::City,
+                        condition: Condition::Always,
+                        effect: Effect::FlatYields(food(100)),
+                    }
+                    .into(),
+                ],
                 ..PolicyDef::default()
             },
         );

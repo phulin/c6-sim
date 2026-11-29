@@ -7,7 +7,7 @@ use crate::{
         CityItemProductionModifier, Condition, Effect, Modifier, Operation, RecipientCondition,
         RecipientKind, Rule, Target, TradeRouteCondition, TradeRouteEndpoint, Value,
     },
-    rules::{Domain, Requirements, Ruleset},
+    rules::{Domain, PolicyModifierDef, Requirements, Ruleset},
     yields::Yields,
 };
 use std::collections::BTreeSet;
@@ -903,52 +903,61 @@ fn validate_modifiers(
     modifiers: &[Modifier],
     source: std::fmt::Arguments<'_>,
 ) -> Result<(), String> {
-    for (index, m) in modifiers.iter().enumerate() {
-        validate_modifier_condition(rules, &m.condition)
-            .map_err(|error| format!("{source} modifier [{index}]: {error}"))?;
-        // Match the supported recipients in the city, unit, trade and recurring Science queries.
-        let guidance = match (m.target, &m.effect) {
-            (Target::Player, Effect::TradeCapacity(_))
-            | (
-                Target::City,
-                Effect::FlatYields(_)
-                | Effect::YieldPercent(_)
-                | Effect::Amenities(_)
-                | Effect::Housing(_)
-                | Effect::ProductionPercent(_)
-                | Effect::DistrictAdjacencyPercent { .. },
-            )
-            | (
-                Target::Unit,
-                Effect::CombatStrength(_) | Effect::Movement(_) | Effect::ReligiousStrength(_),
-            ) => continue,
-            (Target::Player, Effect::YieldPercent(yields))
-                if (Yields {
-                    science: 0,
-                    ..*yields
-                }) == Yields::ZERO =>
-            {
-                continue;
-            }
-            (Target::Player, _) => {
-                "Player supports TradeCapacity and YieldPercent for recurring Science only. Use City for local yield effects."
-            }
-            (Target::City, _) => {
-                "City supports FlatYields, YieldPercent, Amenities, Housing, ProductionPercent and DistrictAdjacencyPercent."
-            }
-            (Target::Plot, _) => {
-                "Use WonderDef::modifier_rules with a typed Rule and RecipientKind::Plot for wonder tile yields, or use a typed improvement effect."
-            }
-            (Target::Unit, _) => {
-                "Unit supports CombatStrength, Movement and ReligiousStrength. Use UnitDef::support_modifier for a unit support aura."
-            }
-        };
-        return Err(format!(
-            "{source} modifier [{index}]: unsupported legacy modifier target {:?} with effect {:?}. {guidance}",
-            m.target, m.effect
-        ));
+    for (index, modifier) in modifiers.iter().enumerate() {
+        validate_modifier(rules, modifier, source, index)?;
     }
     Ok(())
+}
+
+fn validate_modifier(
+    rules: &Ruleset,
+    m: &Modifier,
+    source: std::fmt::Arguments<'_>,
+    index: usize,
+) -> Result<(), String> {
+    validate_modifier_condition(rules, &m.condition)
+        .map_err(|error| format!("{source} modifier [{index}]: {error}"))?;
+    // Match the supported recipients in the city, unit, trade and recurring Science queries.
+    let guidance = match (m.target, &m.effect) {
+        (Target::Player, Effect::TradeCapacity(_))
+        | (
+            Target::City,
+            Effect::FlatYields(_)
+            | Effect::YieldPercent(_)
+            | Effect::Amenities(_)
+            | Effect::Housing(_)
+            | Effect::ProductionPercent(_)
+            | Effect::DistrictAdjacencyPercent { .. },
+        )
+        | (
+            Target::Unit,
+            Effect::CombatStrength(_) | Effect::Movement(_) | Effect::ReligiousStrength(_),
+        ) => return Ok(()),
+        (Target::Player, Effect::YieldPercent(yields))
+            if (Yields {
+                science: 0,
+                ..*yields
+            }) == Yields::ZERO =>
+        {
+            return Ok(());
+        }
+        (Target::Player, _) => {
+            "Player supports TradeCapacity and YieldPercent for recurring Science only. Use City for local yield effects."
+        }
+        (Target::City, _) => {
+            "City supports FlatYields, YieldPercent, Amenities, Housing, ProductionPercent and DistrictAdjacencyPercent."
+        }
+        (Target::Plot, _) => {
+            "Use WonderDef::modifier_rules with a typed Rule and RecipientKind::Plot for wonder tile yields, or use a typed improvement effect."
+        }
+        (Target::Unit, _) => {
+            "Unit supports CombatStrength, Movement and ReligiousStrength. Use UnitDef::support_modifier for a unit support aura."
+        }
+    };
+    Err(format!(
+        "{source} modifier [{index}]: unsupported legacy modifier target {:?} with effect {:?}. {guidance}",
+        m.target, m.effect
+    ))
 }
 
 fn validate_city_or_plot_condition(
@@ -1870,7 +1879,19 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for (key, policy) in rules.policies.iter() {
         validate_requirements(rules, &policy.requirements)?;
-        validate_modifiers(rules, &policy.modifiers, format_args!("policy {key:?}"))?;
+        for (index, modifier) in policy.modifiers.iter().enumerate() {
+            match modifier {
+                PolicyModifierDef::Recipient(modifier) => require(
+                    crate::modifier::valid_policy_adjacency_modifier(rules, modifier),
+                    format!(
+                        "policy {key:?} modifier [{index}]: invalid or unsupported recipient modifier"
+                    ),
+                )?,
+                PolicyModifierDef::Legacy(modifier) => {
+                    validate_modifier(rules, modifier, format_args!("policy {key:?}"), index)?;
+                }
+            }
+        }
         crate::ordinary_content::validate_policy_definition(rules, key, policy)?;
     }
     require(

@@ -950,8 +950,37 @@ pub struct PolicyDef {
     pub requirements: Requirements,
     pub eligibility: PolicyEligibility,
     pub effects: Vec<crate::ordinary_content::PolicyEffect>,
-    pub modifiers: Vec<Modifier>,
+    pub modifiers: Vec<PolicyModifierDef>,
 }
+
+impl PolicyDef {
+    pub(crate) fn generic_modifiers(&self) -> impl Iterator<Item = &Modifier> {
+        self.modifiers.iter().filter_map(|modifier| match modifier {
+            PolicyModifierDef::Legacy(modifier) => Some(modifier),
+            PolicyModifierDef::Recipient(_) => None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PolicyModifierDef {
+    Recipient(crate::modifier::recipient::Modifier),
+    Legacy(Modifier),
+}
+
+impl From<crate::modifier::recipient::Modifier> for PolicyModifierDef {
+    fn from(modifier: crate::modifier::recipient::Modifier) -> Self {
+        Self::Recipient(modifier)
+    }
+}
+
+impl From<Modifier> for PolicyModifierDef {
+    fn from(modifier: Modifier) -> Self {
+        Self::Legacy(modifier)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PolicyEligibility {
     pub government: Option<GovernmentKind>,

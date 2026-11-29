@@ -737,7 +737,7 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
                 count: CityStateCount::Suzerainties,
                 operations: vec![Operation::AddPercent(Value::Science(5))],
             })],
-            modifiers: vec![modifier(Target::Player, 7)],
+            modifiers: vec![modifier(Target::Player, 7).into()],
             ..Default::default()
         },
     );

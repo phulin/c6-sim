@@ -6,8 +6,8 @@ use super::{
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{DistrictKind, Feature, Game, Plot, Terrain},
-    ordinary_content::{ActivePolicySources, PolicyEffect},
-    rules::{DistrictFamily, Ruleset},
+    ordinary_content::ActivePolicySources,
+    rules::{DistrictFamily, PolicyModifierDef, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -112,10 +112,10 @@ impl<'a> DistrictAdjacencyModifiers<'a> {
     ) -> Self {
         let mut result = Self::default();
         for (_, definition) in ActivePolicySources::definitions(rules, game, owner, policies) {
-            for effect in &definition.effects {
-                let PolicyEffect::TypedModifier(recipient::Modifier::District(
+            for modifier in &definition.modifiers {
+                let PolicyModifierDef::Recipient(recipient::Modifier::District(
                     DistrictModifier::AdjacencyPercent(adjustment),
-                )) = effect
+                )) = modifier
                 else {
                     continue;
                 };

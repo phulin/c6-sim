@@ -56,15 +56,6 @@ fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> Policy
     })
 }
 
-fn district_adjacency(family: DistrictFamily, percent: i32) -> PolicyEffect {
-    TypedModifier(recipient::Modifier::District(
-        DistrictModifier::AdjacencyPercent(Adjustment {
-            conditions: vec![DistrictCondition::Family(family)],
-            value: percent,
-        }),
-    ))
-}
-
 fn upgrade_discount(channel: UpgradeCostChannel, percent: i32) -> PolicyEffect {
     UpgradeCostModifier(crate::modifier::UpgradeCostModifier {
         recipient: UpgradeCostRecipient::OwnedUnitUpgrade,
@@ -236,7 +227,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::SportsMedia],
-            effects: vec![district_adjacency(DistrictFamily::TheaterSquare, 100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::AfterActionReports,
@@ -612,7 +603,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FiveYearPlan],
-            effects: vec![district_adjacency(DistrictFamily::IndustrialZone, 100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Cryptography,
@@ -858,10 +849,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                district_adjacency(DistrictFamily::CommercialHub, 100),
-                district_adjacency(DistrictFamily::Harbor, 100),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::EliteForces,
@@ -1010,10 +998,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                district_adjacency(DistrictFamily::Campus, 100),
-                district_adjacency(DistrictFamily::IndustrialZone, 100),
-            ],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FlowerPower,
@@ -2327,7 +2312,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::FiveYearPlan],
-            effects: vec![district_adjacency(DistrictFamily::Campus, 100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NavalInfrastructure,
@@ -2343,7 +2328,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::EconomicUnion],
-            effects: vec![district_adjacency(DistrictFamily::Harbor, 100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Navigation,
@@ -2880,7 +2865,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![district_adjacency(DistrictFamily::HolySite, 100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SecondStrikeCapability,
@@ -3038,13 +3023,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![
-                district_adjacency(DistrictFamily::TheaterSquare, 100),
-                RegionalBuildingModifier {
-                    building: BuildingKind::Stadium,
-                    rule: Rule::regional_building_amenities(6, 1),
-                },
-            ],
+            effects: vec![RegionalBuildingModifier {
+                building: BuildingKind::Stadium,
+                rule: Rule::regional_building_amenities(6, 1),
+            }],
         },
         PolicyRule {
             key: PolicyKind::StrategicAirForce,
@@ -3217,7 +3199,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[PolicyKind::EconomicUnion],
-            effects: vec![district_adjacency(DistrictFamily::CommercialHub, 100)],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::TradeConfederation,
@@ -3427,7 +3409,6 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                 card.effects = vec![
                     improvement_modifier(ImprovementKind::Farm, Value::Food(100)),
                     city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
-                    district_adjacency(DistrictFamily::IndustrialZone, 100),
                     GreatPeoplePercent(-50),
                 ]
             }
@@ -3514,6 +3495,30 @@ fn build_policy_rules() -> Vec<PolicyRule> {
     });
     rules
 }
+fn stock_adjacency_modifiers(
+    key: PolicyKind,
+) -> impl Iterator<Item = crate::rules::PolicyModifierDef> {
+    use DistrictFamily::*;
+    let families: &[DistrictFamily] = match key {
+        PolicyKind::Aesthetics | PolicyKind::SportsMedia => &[TheaterSquare],
+        PolicyKind::Collectivism | PolicyKind::Craftsmen => &[IndustrialZone],
+        PolicyKind::EconomicUnion => &[CommercialHub, Harbor],
+        PolicyKind::FiveYearPlan => &[Campus, IndustrialZone],
+        PolicyKind::NaturalPhilosophy => &[Campus],
+        PolicyKind::NavalInfrastructure => &[Harbor],
+        PolicyKind::Scripture => &[HolySite],
+        PolicyKind::TownCharters => &[CommercialHub],
+        _ => &[],
+    };
+    families.iter().map(|&family| {
+        recipient::Modifier::District(DistrictModifier::AdjacencyPercent(Adjustment {
+            conditions: vec![DistrictCondition::Family(family)],
+            value: 100,
+        }))
+        .into()
+    })
+}
+
 pub(super) fn install(rules: &mut Ruleset) {
     for p in build_policy_rules() {
         // These fixed Science penalties apply to the empire's recurring Science.
@@ -3522,16 +3527,19 @@ pub(super) fn install(rules: &mut Ruleset) {
             PolicyKind::Inquisition => -25,
             _ => 0,
         };
-        let mut modifiers = Vec::new();
+        let mut modifiers: Vec<_> = stock_adjacency_modifiers(p.key).collect();
         if science != 0 {
-            modifiers.push(Modifier {
-                target: Target::Player,
-                condition: Condition::Always,
-                effect: Effect::YieldPercent(Yields {
-                    science,
-                    ..Yields::ZERO
-                }),
-            });
+            modifiers.push(
+                Modifier {
+                    target: Target::Player,
+                    condition: Condition::Always,
+                    effect: Effect::YieldPercent(Yields {
+                        science,
+                        ..Yields::ZERO
+                    }),
+                }
+                .into(),
+            );
         }
         rules.policies.insert(
             p.key,

@@ -27,7 +27,10 @@ use c6_sim::{
     ordinary_content::{CityCondition as CityFact, PolicyEffect},
     production::{self, ConstructionStatus},
     query,
-    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, DistrictFamily, Ruleset},
+    rules::{
+        DistrictAdjacencyRule, DistrictAdjacencySource, DistrictFamily, PolicyDef,
+        PolicyModifierDef, Ruleset,
+    },
     setup::{GameConfig, new_game},
     yields::Yields,
 };
@@ -521,12 +524,12 @@ fn stock_adjacency_cards_target_the_documented_district_families() {
         ),
     ] {
         let families: Vec<_> = rules.policies[key]
-            .effects
+            .modifiers
             .iter()
-            .filter_map(|effect| {
-                let PolicyEffect::TypedModifier(recipient::Modifier::District(
+            .filter_map(|modifier| {
+                let PolicyModifierDef::Recipient(recipient::Modifier::District(
                     DistrictModifier::AdjacencyPercent(adjustment),
-                )) = effect
+                )) = modifier
                 else {
                     return None;
                 };
@@ -534,16 +537,40 @@ fn stock_adjacency_cards_target_the_documented_district_families() {
                 let [DistrictCondition::Family(family)] = adjustment.conditions.as_slice() else {
                     panic!("{key} must target one district family");
                 };
-                let serialized = serde_json::to_string(effect).unwrap();
-                assert_eq!(
-                    serde_json::from_str::<PolicyEffect>(&serialized).unwrap(),
-                    *effect
-                );
                 Some(*family)
             })
             .collect();
         assert_eq!(families, expected, "{key}");
+        let serialized = serde_json::to_value(&rules.policies[key]).unwrap();
+        assert_eq!(
+            serialized["modifiers"][0]["District"]["AdjacencyPercent"]["value"],
+            100
+        );
+        let restored: PolicyDef = serde_json::from_value(serialized).unwrap();
+        assert_eq!(restored.modifiers, rules.policies[key].modifiers);
     }
+}
+
+#[test]
+fn policy_modifier_list_round_trips_recipient_and_generic_declarations() {
+    let generic = legacy_adjacency(DistrictKind::Lavra, Condition::Always, 40);
+    let policy = PolicyDef {
+        modifiers: vec![
+            adjacency_adjustment(
+                vec![DistrictCondition::Family(DistrictFamily::HolySite)],
+                60,
+            ),
+            generic.clone().into(),
+        ],
+        ..PolicyDef::default()
+    };
+    let serialized = serde_json::to_value(&policy).unwrap();
+    assert_eq!(
+        serialized["modifiers"][1],
+        serde_json::to_value(generic).unwrap()
+    );
+    let restored: PolicyDef = serde_json::from_value(serialized).unwrap();
+    assert_eq!(restored.modifiers, policy.modifiers);
 }
 
 #[test]
@@ -606,7 +633,7 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
         .policies
         .get_mut(PolicyKind::Scripture)
         .unwrap()
-        .effects = vec![adjacency_adjustment(
+        .modifiers = vec![adjacency_adjustment(
         vec![DistrictCondition::Family(DistrictFamily::HolySite)],
         33,
     )];
@@ -669,10 +696,12 @@ fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
     );
 }
 
-fn adjacency_adjustment(conditions: Vec<DistrictCondition>, value: i32) -> PolicyEffect {
-    PolicyEffect::TypedModifier(recipient::Modifier::District(
-        DistrictModifier::AdjacencyPercent(Adjustment { conditions, value }),
-    ))
+fn adjacency_adjustment(conditions: Vec<DistrictCondition>, value: i32) -> PolicyModifierDef {
+    recipient::Modifier::District(DistrictModifier::AdjacencyPercent(Adjustment {
+        conditions,
+        value,
+    }))
+    .into()
 }
 
 fn legacy_adjacency(district: DistrictKind, condition: Condition, percent: i32) -> Modifier {
@@ -714,7 +743,7 @@ fn city_and_building_sources_follow_the_installed_district() {
         .policies
         .get_mut(PolicyKind::Scripture)
         .unwrap()
-        .effects = vec![
+        .modifiers = vec![
         adjacency_adjustment(
             vec![
                 DistrictCondition::City(CityCondition::City(CityFact::Capital)),

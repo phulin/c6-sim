@@ -2162,8 +2162,7 @@ fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
             r.effects.iter().filter_map(move |e| match e {
                 PolicyEffect::ReligiousCombatStrength(n)
                     if !r
-                        .modifiers
-                        .iter()
+                        .generic_modifiers()
                         .any(|m| matches!(m.effect, Effect::ReligiousStrength(_))) =>
                 {
                     Some(*n)
