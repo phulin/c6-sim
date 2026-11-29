@@ -1,9 +1,8 @@
 use super::{
-    BuildingKind, BuildingStatus, CityId, DistrictId, DistrictKind, Game, Id, PlayerId, PlotId,
-    Ruleset, UnitId, UnitStore, shared::Shared,
+    BuildingKind, CityId, DistrictId, DistrictKind, Game, Id, PlayerId, PlotId, UnitId, UnitStore,
+    shared::Shared,
 };
 use crate::{
-    civilization::is_building,
     environment::RegionalYieldSource,
     geography::{NaturalWonder, WonderId, WonderInstance},
     hex::{Board, HexGeometry},
@@ -111,100 +110,6 @@ impl<I: Id> Bitmap<I> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum BuildingMembership {
-    Installed,
-    Operating,
-}
-
-#[derive(Debug)]
-struct CityBuildingMasks {
-    districts: Vec<DistrictId>,
-    installed: Bitmap<BuildingKind>,
-    operating: Bitmap<BuildingKind>,
-}
-
-#[derive(Debug)]
-struct BuildingMasks {
-    inputs: [StoreRevision; 2],
-    cities: Vec<Option<CityBuildingMasks>>,
-}
-
-impl BuildingMasks {
-    fn inputs(game: &Game) -> [StoreRevision; 2] {
-        [game.cities.revision(), game.districts.revision()]
-    }
-
-    fn new(game: &Game, inputs: [StoreRevision; 2]) -> Self {
-        let cities = game
-            .cities
-            .slots()
-            .map(|data| {
-                let data = data?;
-                let mut masks = CityBuildingMasks {
-                    districts: data.districts.clone(),
-                    installed: Bitmap::new(BuildingKind::ALL.len()),
-                    operating: Bitmap::new(BuildingKind::ALL.len()),
-                };
-                for district in data
-                    .districts
-                    .iter()
-                    .filter_map(|&id| game.districts.get(id))
-                {
-                    let operational = district_operational(district);
-                    for (kind, status) in district.buildings.entries() {
-                        masks.installed.insert(kind);
-                        if operational && status == BuildingStatus::Intact {
-                            masks.operating.insert(kind);
-                        }
-                    }
-                }
-                Some(masks)
-            })
-            .collect();
-        Self { inputs, cities }
-    }
-
-    fn matches_inputs(&self, game: &Game, city: CityId, inputs: [StoreRevision; 2]) -> bool {
-        let [cities, districts] = inputs;
-        if self.inputs[1] != districts {
-            return false;
-        }
-        // Most city edits change stocks or yields. Only this city's district
-        // membership affects its masks when the districts themselves are unchanged.
-        self.inputs[0] == cities
-            || self
-                .cities
-                .get(city.index())
-                .and_then(Option::as_ref)
-                .map(|state| state.districts.as_slice())
-                == game
-                    .cities
-                    .get(city)
-                    .map(|state| state.districts.as_slice())
-    }
-
-    fn contains(
-        &self,
-        rules: &Ruleset,
-        city: CityId,
-        kind: BuildingKind,
-        membership: BuildingMembership,
-    ) -> bool {
-        let Some(Some(masks)) = self.cities.get(city.index()) else {
-            return false;
-        };
-        let mask = match membership {
-            BuildingMembership::Installed => &masks.installed,
-            BuildingMembership::Operating => &masks.operating,
-        };
-        (mask.contains(kind) == Some(true) && is_building(rules, kind, kind))
-            || mask
-                .ids()
-                .any(|actual| actual != kind && is_building(rules, actual, kind))
-    }
-}
-
 /// Operating districts by exact building kind, sampled at publication boundaries.
 /// Rules queries choose which kinds to combine, so the index can serve any Ruleset.
 #[derive(Debug, Default)]
@@ -216,8 +121,6 @@ pub(crate) struct OperatingBuildingDistricts {
     changed_cities: Vec<CityId>,
     changed_districts: Vec<DistrictId>,
 }
-
-const _: () = assert!(BuildingKind::ALL.len() <= u128::BITS as usize);
 
 impl OperatingBuildingDistricts {
     pub(crate) fn refresh(game: &mut Game) -> Vec<(PlayerId, BuildingKind)> {
@@ -277,9 +180,11 @@ impl OperatingBuildingDistricts {
                 if !ids.contains(&id) {
                     return None;
                 }
-                let kinds = district
-                    .operating_buildings()
-                    .fold(0_u128, |mask, kind| mask | 1 << kind.index());
+                let kinds = if district_operational(district) {
+                    district.buildings.membership_mask(false)
+                } else {
+                    0
+                };
                 (kinds != 0).then_some((owner, kinds))
             });
             let previous = index.districts.get(&id).copied();
@@ -291,7 +196,7 @@ impl OperatingBuildingDistricts {
                     .filter(|&(other, _)| owner == other)
                     .map_or(0, |(_, kinds)| kinds);
                 let buildings = index.by_owner.get_mut(&owner).expect("indexed owner");
-                for kind in Self::kinds(kinds & !kept) {
+                for kind in BuildingKind::in_membership_mask(kinds & !kept) {
                     buildings
                         .get_mut(kind)
                         .expect("indexed building")
@@ -304,7 +209,7 @@ impl OperatingBuildingDistricts {
                     .filter(|&(other, _)| owner == other)
                     .map_or(0, |(_, kinds)| kinds);
                 let buildings = index.by_owner.entry(owner).or_default();
-                for kind in Self::kinds(kinds & !kept) {
+                for kind in BuildingKind::in_membership_mask(kinds & !kept) {
                     buildings.get_or_insert_with(kind, BTreeSet::new).insert(id);
                     changed.push((owner, kind));
                 }
@@ -314,17 +219,6 @@ impl OperatingBuildingDistricts {
             }
         }
         changed
-    }
-
-    fn kinds(mut mask: u128) -> impl Iterator<Item = BuildingKind> {
-        std::iter::from_fn(move || {
-            if mask == 0 {
-                return None;
-            }
-            let index = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            Some(BuildingKind::ALL[index])
-        })
     }
 
     /// Count each district once even if it contains more than one requested kind.
@@ -686,7 +580,6 @@ impl RiverBanks {
 
 #[derive(Debug, Default)]
 pub struct GameBookkeeping {
-    buildings: RwLock<Option<Shared<BuildingMasks>>>,
     pub(super) operating_building_districts: Option<OperatingBuildingDistricts>,
     districts: RwLock<Option<DistrictIndexCache>>,
     construction_plots: RwLock<Option<ConstructionPlotCache>>,
@@ -701,7 +594,6 @@ pub struct GameBookkeeping {
 impl Clone for GameBookkeeping {
     fn clone(&self) -> Self {
         Self {
-            buildings: RwLock::new(self.buildings.read().unwrap().clone()),
             operating_building_districts: None,
             districts: RwLock::new(self.districts.read().unwrap().clone()),
             construction_plots: RwLock::new(self.construction_plots.read().unwrap().clone()),
@@ -717,8 +609,6 @@ impl Clone for GameBookkeeping {
 
 impl GameBookkeeping {
     pub(super) fn rebuild(game: &mut Game) {
-        let buildings = BuildingMasks::new(game, BuildingMasks::inputs(game));
-        *game.bookkeeping.buildings.get_mut().unwrap() = Some(buildings.into());
         *game.bookkeeping.districts.get_mut().unwrap() = Some(DistrictIndexCache::new(
             game,
             game.districts.revision(),
@@ -810,31 +700,6 @@ impl GameBookkeeping {
             *cache = ConstructionPlotCache::new(inputs);
         }
         cache.add(game, city)
-    }
-
-    pub(super) fn contains_building(
-        &self,
-        rules: &Ruleset,
-        game: &Game,
-        city: CityId,
-        kind: BuildingKind,
-        membership: BuildingMembership,
-    ) -> bool {
-        let inputs = BuildingMasks::inputs(game);
-        let current = self.buildings.read().unwrap();
-        if let Some(buildings) = current
-            .as_ref()
-            .filter(|masks| masks.matches_inputs(game, city, inputs))
-        {
-            return buildings.contains(rules, city, kind, membership);
-        }
-        drop(current);
-        let mut current = self.buildings.write().unwrap();
-        let buildings = current.get_or_insert_with(|| BuildingMasks::new(game, inputs).into());
-        if !buildings.matches_inputs(game, city, inputs) {
-            *buildings = BuildingMasks::new(game, inputs).into();
-        }
-        buildings.contains(rules, city, kind, membership)
     }
 
     fn with_districts<T>(
@@ -1093,6 +958,7 @@ mod tests {
         model::{City, District, PlayerId, Unit, UnplacedUnit, UnplacedUnitReadiness},
         ordinary_content::has_building,
         production::ConstructionStatus,
+        rules::Ruleset,
         setup::{GameConfig, new_game},
     };
 
@@ -1232,7 +1098,60 @@ mod tests {
     }
 
     #[test]
-    fn city_building_masks_follow_membership_damage_and_snapshot_rebuild() {
+    fn building_inventory_round_trips_legacy_statuses_and_repair_metadata() {
+        use crate::model::{BuildingInventory, BuildingStatus};
+
+        let saved =
+            r#"{"granary":"Pillaged","monument":"Intact","sukiennice":{"repair_baseline":18}}"#;
+        let mut inventory: BuildingInventory = serde_json::from_str(saved).unwrap();
+        assert_eq!(serde_json::to_string(&inventory).unwrap(), saved);
+        assert_eq!(
+            inventory.installed().collect::<Vec<_>>(),
+            [
+                BuildingKind::Granary,
+                BuildingKind::Monument,
+                BuildingKind::Sukiennice
+            ]
+        );
+        assert_eq!(
+            inventory.unpillaged().collect::<Vec<_>>(),
+            [BuildingKind::Monument]
+        );
+        assert_eq!(
+            inventory.pillaged().collect::<Vec<_>>(),
+            [BuildingKind::Granary, BuildingKind::Sukiennice]
+        );
+
+        inventory.install(BuildingKind::Sukiennice);
+        inventory.set_pillaged(BuildingKind::Sukiennice, true);
+        assert_eq!(
+            inventory.repair_baseline(BuildingKind::Sukiennice),
+            Some(18)
+        );
+        assert!(inventory.pillage_all());
+        assert!(!inventory.pillage_all());
+        assert_eq!(
+            inventory.repair_baseline(BuildingKind::Sukiennice),
+            Some(18)
+        );
+        inventory.set_pillaged(BuildingKind::Sukiennice, false);
+        assert_eq!(inventory.repair_baseline(BuildingKind::Sukiennice), None);
+        inventory.set_repair_baseline(BuildingKind::Sukiennice, 20);
+        inventory.rekey(&[(BuildingKind::Sukiennice, BuildingKind::Granary)].into());
+        assert_eq!(
+            inventory.status(BuildingKind::Granary),
+            Some(BuildingStatus::Pillaged)
+        );
+        assert_eq!(inventory.repair_baseline(BuildingKind::Granary), Some(20));
+        assert_eq!(inventory.status(BuildingKind::Sukiennice), None);
+        inventory.remove(BuildingKind::Granary);
+        inventory.install(BuildingKind::Granary);
+        assert!(inventory.is_unpillaged(BuildingKind::Granary));
+        assert_eq!(inventory.repair_baseline(BuildingKind::Granary), None);
+    }
+
+    #[test]
+    fn city_building_membership_follows_damage_and_snapshot_rebuild() {
         let mut rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         let city = game.cities.insert(City::default());
@@ -1252,11 +1171,8 @@ mod tests {
         game.cities.get_mut(city).unwrap().districts.push(district);
         assert!(installed_market(&rules, &game));
         assert!(!stock_market(&rules, &game));
-        let before = game.bookkeeping.buildings.read().unwrap().clone().unwrap();
         game.cities.get_mut(city).unwrap().hp = 100;
         assert!(installed_market(&rules, &game));
-        let after = game.bookkeeping.buildings.read().unwrap().clone().unwrap();
-        assert!(std::ptr::eq(&*before, &*after));
 
         let mut branch = game.clone();
         branch.districts.get_mut(district).unwrap().construction = ConstructionStatus::Complete;
@@ -1281,6 +1197,29 @@ mod tests {
         let mut restored: Game = serde_json::from_str(&saved).unwrap();
         assert_eq!(serde_json::to_string(&restored).unwrap(), saved);
         assert!(stock_market(&rules, &restored));
+        restored.cities.get_mut(city).unwrap().districts.clear();
+        assert!(!stock_market(&rules, &restored));
+        restored
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .push(district);
+        assert!(stock_market(&rules, &restored));
+
+        rules
+            .unique_content
+            .buildings
+            .get_mut(BuildingKind::Sukiennice)
+            .unwrap()
+            .replaces = Some(BuildingKind::Sukiennice);
+        assert!(!stock_market(&rules, &restored));
+        assert!(!has_building(
+            &rules,
+            &restored,
+            city,
+            BuildingKind::Sukiennice
+        ));
         rules
             .unique_content
             .buildings

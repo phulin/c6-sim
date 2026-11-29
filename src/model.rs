@@ -13,7 +13,7 @@ use crate::{
     rules::{PolicySlot, Ruleset},
     store::Store,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::SerializeMap};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -785,117 +785,177 @@ enum BuildingEntry {
     Damaged { repair_baseline: u32 },
 }
 
-impl BuildingEntry {
-    fn status(self) -> BuildingStatus {
-        match self {
-            Self::Status(status) => status,
-            Self::Damaged { .. } => BuildingStatus::Pillaged,
-        }
+const _: () = assert!(BuildingKind::ALL.len() <= u128::BITS as usize);
+
+impl BuildingKind {
+    pub(crate) const fn membership_bit(self) -> u128 {
+        1 << self.index()
+    }
+
+    pub(crate) fn in_membership_mask(mut mask: u128) -> impl Iterator<Item = Self> {
+        std::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let kind = Self::ALL[mask.trailing_zeros() as usize];
+            mask &= mask - 1;
+            Some(kind)
+        })
     }
 }
 
 /// The district owns all installed buildings in content-key order.
-/// Each installed building has its own pillage status.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct BuildingInventory(BTreeMap<BuildingKind, BuildingEntry>);
+/// Exact installed and intact membership, with repair metadata for damaged buildings.
+#[derive(Clone, Debug, Default)]
+pub struct BuildingInventory {
+    installed: u128,
+    intact: u128,
+    repair_baselines: BTreeMap<BuildingKind, u32>,
+}
+
+impl Serialize for BuildingInventory {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut entries = serializer.serialize_map(Some(self.installed.count_ones() as usize))?;
+        for kind in self.installed() {
+            entries.serialize_entry(&kind, &self.entry(kind))?;
+        }
+        entries.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for BuildingInventory {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = BTreeMap::<BuildingKind, BuildingEntry>::deserialize(deserializer)?;
+        let mut inventory = Self::default();
+        for (kind, entry) in entries {
+            inventory.write_entry(kind, entry);
+        }
+        Ok(inventory)
+    }
+}
 
 impl BuildingInventory {
     pub fn status(&self, kind: BuildingKind) -> Option<BuildingStatus> {
-        self.0.get(&kind).copied().map(BuildingEntry::status)
+        self.is_installed(kind).then(|| self.installed_status(kind))
+    }
+
+    fn installed_status(&self, kind: BuildingKind) -> BuildingStatus {
+        if self.is_unpillaged(kind) {
+            BuildingStatus::Intact
+        } else {
+            BuildingStatus::Pillaged
+        }
     }
 
     /// Whole Production already invested at the time of damage.
     pub(crate) fn repair_baseline(&self, kind: BuildingKind) -> Option<u32> {
-        match self.0.get(&kind)? {
-            BuildingEntry::Status(_) => None,
-            BuildingEntry::Damaged { repair_baseline } => Some(*repair_baseline),
-        }
+        self.repair_baselines.get(&kind).copied()
     }
 
     pub fn is_installed(&self, kind: BuildingKind) -> bool {
-        self.0.contains_key(&kind)
+        self.installed & kind.membership_bit() != 0
     }
 
     pub fn is_unpillaged(&self, kind: BuildingKind) -> bool {
-        self.status(kind) == Some(BuildingStatus::Intact)
+        self.intact & kind.membership_bit() != 0
     }
 
     pub fn is_pillaged(&self, kind: BuildingKind) -> bool {
-        self.status(kind) == Some(BuildingStatus::Pillaged)
+        self.installed & !self.intact & kind.membership_bit() != 0
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.installed == 0
+    }
+
+    pub(crate) fn membership_mask(&self, include_pillaged: bool) -> u128 {
+        if include_pillaged {
+            self.installed
+        } else {
+            self.intact
+        }
     }
 
     pub fn installed(&self) -> impl Iterator<Item = BuildingKind> + '_ {
-        self.0.keys().copied()
+        BuildingKind::in_membership_mask(self.installed)
     }
 
     pub fn unpillaged(&self) -> impl Iterator<Item = BuildingKind> + '_ {
-        self.with_status(BuildingStatus::Intact)
+        BuildingKind::in_membership_mask(self.intact)
     }
 
     pub fn pillaged(&self) -> impl Iterator<Item = BuildingKind> + '_ {
-        self.with_status(BuildingStatus::Pillaged)
+        BuildingKind::in_membership_mask(self.installed & !self.intact)
     }
 
-    pub(crate) fn entries(&self) -> impl Iterator<Item = (BuildingKind, BuildingStatus)> + '_ {
-        self.0.iter().map(|(&kind, &entry)| (kind, entry.status()))
+    fn entry(&self, kind: BuildingKind) -> BuildingEntry {
+        if let Some(repair_baseline) = self.repair_baseline(kind) {
+            BuildingEntry::Damaged { repair_baseline }
+        } else {
+            BuildingEntry::Status(self.installed_status(kind))
+        }
     }
 
-    fn with_status(&self, wanted: BuildingStatus) -> impl Iterator<Item = BuildingKind> + '_ {
-        self.entries()
-            .filter_map(move |(kind, status)| (status == wanted).then_some(kind))
+    fn write_entry(&mut self, kind: BuildingKind, entry: BuildingEntry) {
+        let bit = kind.membership_bit();
+        self.installed |= bit;
+        self.intact &= !bit;
+        match entry {
+            BuildingEntry::Status(status) => {
+                self.repair_baselines.remove(&kind);
+                if status == BuildingStatus::Intact {
+                    self.intact |= bit;
+                }
+            }
+            BuildingEntry::Damaged { repair_baseline } => {
+                self.repair_baselines.insert(kind, repair_baseline);
+            }
+        }
     }
 
     pub fn install(&mut self, kind: BuildingKind) {
-        self.0
-            .entry(kind)
-            .or_insert(BuildingEntry::Status(BuildingStatus::Intact));
+        let bit = kind.membership_bit();
+        self.intact |= bit & !self.installed;
+        self.installed |= bit;
     }
 
     /// Ownership conversion preserves the installed damage status.
     pub(crate) fn rekey(&mut self, kinds: &BTreeMap<BuildingKind, BuildingKind>) {
-        self.0 = std::mem::take(&mut self.0)
-            .into_iter()
-            .map(|(kind, entry)| (kinds.get(&kind).copied().unwrap_or(kind), entry))
-            .collect();
+        let previous = std::mem::take(self);
+        for kind in previous.installed() {
+            let replacement = kinds.get(&kind).copied().unwrap_or(kind);
+            self.write_entry(replacement, previous.entry(kind));
+        }
     }
 
     pub fn remove(&mut self, kind: BuildingKind) {
-        self.0.remove(&kind);
+        let bit = kind.membership_bit();
+        self.installed &= !bit;
+        self.intact &= !bit;
+        self.repair_baselines.remove(&kind);
     }
 
     pub fn set_pillaged(&mut self, kind: BuildingKind, pillaged: bool) {
-        let status = if pillaged {
-            BuildingStatus::Pillaged
-        } else {
-            BuildingStatus::Intact
-        };
-        if let Some(entry) = self.0.get_mut(&kind)
-            && entry.status() != status
-        {
-            *entry = BuildingEntry::Status(status);
+        if self.is_installed(kind) && self.is_pillaged(kind) != pillaged {
+            self.write_entry(
+                kind,
+                BuildingEntry::Status(if pillaged {
+                    BuildingStatus::Pillaged
+                } else {
+                    BuildingStatus::Intact
+                }),
+            );
         }
     }
 
     pub(crate) fn set_repair_baseline(&mut self, kind: BuildingKind, repair_baseline: u32) {
-        if let Some(entry) = self.0.get_mut(&kind) {
-            *entry = BuildingEntry::Damaged { repair_baseline };
+        if self.is_installed(kind) {
+            self.write_entry(kind, BuildingEntry::Damaged { repair_baseline });
         }
     }
 
     pub fn pillage_all(&mut self) -> bool {
-        let mut changed = false;
-        for entry in self.0.values_mut() {
-            if entry.status() == BuildingStatus::Intact {
-                changed = true;
-                *entry = BuildingEntry::Status(BuildingStatus::Pillaged);
-            }
-        }
-        changed
+        std::mem::take(&mut self.intact) != 0
     }
 }
 
@@ -2667,13 +2727,7 @@ impl Game {
         city: CityId,
         kind: BuildingKind,
     ) -> bool {
-        self.bookkeeping.contains_building(
-            rules,
-            self,
-            city,
-            kind,
-            bookkeeping::BuildingMembership::Installed,
-        )
+        self.city_has_building(rules, city, kind, true)
     }
 
     pub(crate) fn city_has_operating_building(
@@ -2682,13 +2736,44 @@ impl Game {
         city: CityId,
         kind: BuildingKind,
     ) -> bool {
-        self.bookkeeping.contains_building(
-            rules,
-            self,
-            city,
-            kind,
-            bookkeeping::BuildingMembership::Operating,
-        )
+        self.city_has_building(rules, city, kind, false)
+    }
+
+    fn city_has_building(
+        &self,
+        rules: &Ruleset,
+        city: CityId,
+        kind: BuildingKind,
+        include_pillaged: bool,
+    ) -> bool {
+        let Some(city) = self.cities.get(city) else {
+            return false;
+        };
+        if !rules.buildings.contains_key(kind) {
+            return false;
+        }
+        let mut mask = 0;
+        for district in city
+            .districts
+            .iter()
+            .filter_map(|&id| self.districts.get(id))
+        {
+            if include_pillaged || crate::production::district_operational(district) {
+                mask |= district.buildings.membership_mask(include_pillaged);
+            }
+        }
+        let exact = kind.membership_bit();
+        if mask & exact != 0 && crate::civilization::is_building(rules, kind, kind) {
+            return true;
+        }
+        BuildingKind::in_membership_mask(mask & !exact).any(|actual| {
+            rules
+                .unique_content
+                .buildings
+                .get(actual)
+                .is_some_and(|definition| definition.replaces.is_some())
+                && crate::civilization::is_building(rules, actual, kind)
+        })
     }
 
     pub(crate) fn operating_building_districts(

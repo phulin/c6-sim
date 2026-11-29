@@ -1,7 +1,7 @@
 //! Checked district and building replacement ancestry, independent of ownership.
 use crate::{
     ids::Id,
-    model::{BuildingInventory, BuildingKind, BuildingStatus, DistrictKind, Player},
+    model::{BuildingInventory, BuildingKind, DistrictKind, Player},
     rules::{BuildingDef, CivilizationKind, LeaderKind, Ruleset},
 };
 use std::fmt;
@@ -154,12 +154,12 @@ impl<I: Id> Ancestry<I> {
 }
 
 struct BuildingRequirements {
-    ancestry: Ancestry<BuildingKind>,
+    family: u128,
     district: Option<DistrictKind>,
-    // Outer option records whether the definition specified a requirement.
-    prerequisite: Option<Option<BuildingKind>>,
-    alternatives: Option<Vec<BuildingKind>>,
-    exclusions: Vec<BuildingKind>,
+    // None means there was no requirement. An empty mask cannot be satisfied.
+    prerequisite: Option<u128>,
+    alternatives: Option<u128>,
+    exclusions: u128,
     hydroelectric_dam: bool,
 }
 
@@ -196,35 +196,39 @@ impl CompiledInfrastructure {
     pub(crate) fn new(rules: &Ruleset) -> Self {
         let installed = |kind: DistrictKind| rules.districts.contains_key(kind).then_some(kind);
         let installed_building = |kind| rules.buildings.contains_key(kind).then_some(kind);
+        let mut descendants = [0; BuildingKind::ALL.len()];
+        let mut families = [0; BuildingKind::ALL.len()];
+        let mut roots = [None; BuildingKind::ALL.len()];
+        for (kind, _) in rules.buildings.iter() {
+            let Ok((root, ancestors)) = fold_building_ancestors(rules, kind, 0, |mask, current| {
+                *mask |= current.membership_bit();
+            }) else {
+                continue;
+            };
+            roots[kind.index()] = Some(root);
+            families[root.index()] |= kind.membership_bit();
+            for required in BuildingKind::in_membership_mask(ancestors) {
+                descendants[required.index()] |= kind.membership_bit();
+            }
+        }
+
+        let matching = |required: BuildingKind| descendants[required.index()];
+        let any_matching = |required: &[BuildingKind]| {
+            required.iter().fold(0, |mask, &kind| mask | matching(kind))
+        };
         let mut buildings = BuildingKind::ALL
             .iter()
             .map(|&kind| {
                 let facts = || {
+                    let root = roots[kind.index()]?;
                     let def = rules.buildings.get(kind)?;
-                    let (root, parents) =
-                        fold_building_ancestors(rules, kind, Vec::new(), |parents, current| {
-                            if current != kind {
-                                parents.push(current);
-                            }
-                        })
-                        .ok()?;
                     Some(BuildingRequirements {
-                        ancestry: Ancestry { root, parents },
+                        family: families[root.index()] & !kind.membership_bit(),
                         district: installed(def.district),
-                        prerequisite: def.prerequisite_building.map(installed_building),
-                        alternatives: (!def.prerequisite_building_any.is_empty()).then(|| {
-                            def.prerequisite_building_any
-                                .iter()
-                                .copied()
-                                .filter_map(installed_building)
-                                .collect()
-                        }),
-                        exclusions: def
-                            .mutually_exclusive_buildings
-                            .iter()
-                            .copied()
-                            .filter_map(installed_building)
-                            .collect(),
+                        prerequisite: def.prerequisite_building.map(matching),
+                        alternatives: (!def.prerequisite_building_any.is_empty())
+                            .then(|| any_matching(&def.prerequisite_building_any)),
+                        exclusions: any_matching(&def.mutually_exclusive_buildings),
                         hydroelectric_dam: kind == BuildingKind::HydroelectricDam,
                     })
                 };
@@ -349,44 +353,21 @@ impl CompiledBuildingAdmission<'_> {
     }
 
     pub(crate) fn has_other_family_member(&self, buildings: &BuildingInventory) -> bool {
-        let Some(facts) = &self.entry().ancestry else {
-            return false;
-        };
-        buildings.installed().any(|actual| {
-            actual != self.id
-                && self.infrastructure.buildings[actual.index()]
-                    .ancestry
-                    .as_ref()
-                    .is_some_and(|other| other.ancestry.root == facts.ancestry.root)
-        })
+        self.entry()
+            .ancestry
+            .as_ref()
+            .is_some_and(|facts| facts.family & buildings.membership_mask(true) != 0)
     }
 
     fn has_building(
-        &self,
         buildings: &BuildingInventory,
-        scheduled: impl Iterator<Item = BuildingKind>,
-        required: &[BuildingKind],
+        mut scheduled: impl Iterator<Item = BuildingKind>,
+        required: u128,
         include_pillaged: bool,
     ) -> bool {
-        if required.is_empty() {
-            return false;
-        }
-        buildings
-            .entries()
-            .filter_map(|(id, status)| {
-                (include_pillaged || status == BuildingStatus::Intact).then_some(id)
-            })
-            .chain(scheduled)
-            .any(|actual| {
-                self.infrastructure.buildings[actual.index()]
-                    .ancestry
-                    .as_ref()
-                    .is_some_and(|facts| {
-                        required
-                            .iter()
-                            .any(|&id| facts.ancestry.includes(actual, id))
-                    })
-            })
+        required != 0
+            && (required & buildings.membership_mask(include_pillaged) != 0
+                || scheduled.any(|actual| required & actual.membership_bit() != 0))
     }
 
     pub(crate) fn missing_prerequisite(
@@ -398,7 +379,7 @@ impl CompiledBuildingAdmission<'_> {
             .ancestry
             .as_ref()
             .and_then(|facts| facts.prerequisite)
-            .is_some_and(|id| !self.has_building(buildings, scheduled, id.as_slice(), false))
+            .is_some_and(|id| !Self::has_building(buildings, scheduled, id, false))
     }
 
     pub(crate) fn missing_alternative(
@@ -409,8 +390,8 @@ impl CompiledBuildingAdmission<'_> {
         self.entry()
             .ancestry
             .as_ref()
-            .and_then(|facts| facts.alternatives.as_deref())
-            .is_some_and(|ids| !self.has_building(buildings, scheduled, ids, false))
+            .and_then(|facts| facts.alternatives)
+            .is_some_and(|ids| !Self::has_building(buildings, scheduled, ids, false))
     }
 
     pub(crate) fn has_conflict(
@@ -421,7 +402,7 @@ impl CompiledBuildingAdmission<'_> {
         self.entry()
             .ancestry
             .as_ref()
-            .is_some_and(|facts| self.has_building(buildings, scheduled, &facts.exclusions, true))
+            .is_some_and(|facts| Self::has_building(buildings, scheduled, facts.exclusions, true))
     }
 }
 
@@ -647,6 +628,30 @@ mod tests {
                 admission.has_conflict(&inventory, std::iter::empty()),
                 expected
             );
+            inventory.set_pillaged(building(member), true);
+            assert!(admission.missing_prerequisite(&inventory, std::iter::empty()));
+            assert!(admission.missing_alternative(&inventory, std::iter::empty()));
+            assert_eq!(
+                admission.has_conflict(&inventory, std::iter::empty()),
+                expected
+            );
+
+            let ordered = [
+                building("undefined"),
+                building(member),
+                building("undefined"),
+            ];
+            let mut visited = Vec::new();
+            assert_eq!(
+                admission.missing_prerequisite(
+                    &inventory,
+                    ordered.into_iter().inspect(|&kind| visited.push(kind)),
+                ),
+                !expected
+            );
+            if expected {
+                assert_eq!(visited, ordered[..2]);
+            }
         }
     }
 
