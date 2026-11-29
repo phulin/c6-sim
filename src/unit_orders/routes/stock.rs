@@ -59,28 +59,35 @@ impl<N: Copy + PartialEq> StockOpen<N> {
         let total = q8_as_float(priority.total);
         let from_head = (total - q8_as_float(head.total)).abs();
         let from_tail = (total - q8_as_float(tail.total)).abs();
+        // Skip buckets only when the chosen end is outside the target total.
+        // Search known scores in stock order from there.
         let index = if from_head <= from_tail {
-            let start = self.bucket_start(priority.total);
-            let before = self
-                .0
-                .range(start..)
-                .take_while(|(key, _)| key.total == priority.total && key.known < priority.known)
-                .count();
-            let index = start + before;
-            index
-                + usize::from(
-                    reachability && self.0.get(index).is_some_and(|&(key, _)| key == priority),
-                )
+            let index = if head.total == priority.total {
+                self.0.iter().position(|&(key, _)| key >= priority).unwrap()
+            } else {
+                let start = self.bucket_start(priority.total);
+                start
+                    + self
+                        .0
+                        .range(start..)
+                        .position(|&(key, _)| key >= priority)
+                        .unwrap()
+            };
+            index + usize::from(reachability && self.0[index].0 == priority)
         } else {
-            let end = self.bucket_end(priority.total);
-            let after = self
-                .0
-                .range(..end)
-                .rev()
-                .take_while(|(key, _)| key.total == priority.total && key.known > priority.known)
-                .count();
-            let index = end - after;
-            index - usize::from(reachability && index > 0 && self.0[index - 1].0 == priority)
+            let index = if tail.total == priority.total {
+                self.0
+                    .iter()
+                    .rposition(|&(key, _)| key <= priority)
+                    .unwrap()
+            } else {
+                let end = self.bucket_end(priority.total);
+                self.0
+                    .range(..end)
+                    .rposition(|&(key, _)| key <= priority)
+                    .unwrap()
+            };
+            index + usize::from(!reachability || self.0[index].0 < priority)
         };
         self.0.insert(index, (priority, node));
     }
@@ -97,7 +104,17 @@ impl<N: Copy + PartialEq> StockOpen<N> {
 
     fn decrease(&mut self, previous_total: StockScore, priority: StockPriority, node: N) -> bool {
         debug_assert!(priority.total < previous_total);
-        let start = self.bucket_start(previous_total);
+        let Some(&(head, _)) = self.0.front() else {
+            return false;
+        };
+        if previous_total < head.total {
+            return false;
+        }
+        let start = if previous_total == head.total {
+            0
+        } else {
+            self.bucket_start(previous_total)
+        };
         let Some(offset) = self
             .0
             .range(start..)
@@ -106,8 +123,14 @@ impl<N: Copy + PartialEq> StockOpen<N> {
         else {
             return false;
         };
-        let before = self.bucket_end(priority.total);
-        self.0.remove(start + offset);
+        let index = start + offset;
+        // The entry only moves past strictly larger totals.
+        let before = if index == 0 || self.0[index - 1].0.total <= priority.total {
+            index
+        } else {
+            self.bucket_end(priority.total)
+        };
+        self.0.remove(index);
         self.0.insert(before, (priority, node));
         true
     }
