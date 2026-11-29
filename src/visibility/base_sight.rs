@@ -388,6 +388,16 @@ impl Bases {
         additions
     }
 
+    pub(super) fn people_sources_match(&self, game: &Game) -> bool {
+        // Great People live outside the unit journal. An exact sequence match
+        // proves the same sources without allocating. Reconcile any other order
+        // or repeated source through the normal footprint update.
+        self.people
+            .keys()
+            .copied()
+            .eq(crate::culture::all_people_sight_sources(game))
+    }
+
     pub(super) fn update(
         &mut self,
         rules: &crate::rules::Ruleset,

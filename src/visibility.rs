@@ -877,28 +877,59 @@ pub(crate) fn publish_incremental_with_relationship_changes(
                 .ground_sight()
                 .is_some_and(|ground| ground.geometry == geometry)
     }) {
+        let had_post_contact = sites.post_contact.is_some();
         if let Some(post_contact) = sites.post_contact.take() {
             changes.merge(*post_contact);
         }
         if managed_relationships {
             changes.relationships = relationships;
         }
-        sites.record_wonder_changes(game, &mut changes);
-        sites.apply_changes(rules, game, &mut changes);
-        let dirty = std::mem::take(&mut changes.plots);
+        let wonder_changed = sites.record_wonder_changes(game, &mut changes);
         let refresh_all_cliffs = sites.scoped_cliff_changes(&game.board, &mut changes.cliff_edges);
-        refresh(
-            rules,
-            game,
-            passage,
-            owners,
-            Some(&dirty),
-            moved_units,
-            &mut sites,
-            refresh_all_cliffs,
-            resource_reveals,
-            Some(&mut changes),
-        );
+        if changes
+            .relationships
+            .as_ref()
+            .is_some_and(RelationshipChanges::is_empty)
+            && !had_post_contact
+            && !changes.has_input_changes()
+            && passage.is_none()
+            && moved_units.is_empty()
+            && owners.is_none_or(BTreeSet::is_empty)
+            && !wonder_changed
+            && !refresh_all_cliffs
+            && changes.cliff_edges.is_empty()
+            && sites.tracks_plot_changes
+            && sites.sharing.is_some()
+            && sites.observer_history.visible.is_some()
+            && game.systems.environment.volcano_sites.is_some()
+            && sites.bases.as_ref().unwrap().people_sources_match(game)
+        {
+            // The warm observer state has no changed facts to publish. Preserve
+            // the hazard index refresh that accompanies discovery preparation.
+            crate::environment::prepare_volcano_discovery(game);
+            #[cfg(test)]
+            {
+                sites.idle_publications += 1;
+                sites.unit_sample_work = 0;
+                sites.observer_history.processed.clear();
+                sites.observer_history.untracked_rows_checked = 0;
+            }
+        } else {
+            sites.apply_changes(rules, game, &mut changes);
+            let dirty = std::mem::take(&mut changes.plots);
+            refresh(
+                rules,
+                game,
+                passage,
+                owners,
+                Some(&dirty),
+                moved_units,
+                &mut sites,
+                refresh_all_cliffs,
+                resource_reveals,
+                Some(&mut changes),
+            );
+        }
     } else {
         sites.post_contact = None;
         sites.reconcile_for_publication(game);
@@ -2893,6 +2924,71 @@ mod tests {
 
     mod river_discovery;
     mod volcano_discovery;
+
+    #[test]
+    fn warm_managed_visibility_skips_idle_publication_and_tracks_great_person_sight() {
+        use crate::culture::{Person, PersonDefId, PersonLocation};
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (previous, destination) = (PlotId(3), PlotId(12));
+        let on_map = |plot| PersonLocation::OnMap {
+            plot,
+            movement: crate::MovementPoints::from_whole(4),
+            embarked: false,
+        };
+        game.systems.culture.people.push(Person {
+            definition: PersonDefId::LeifErikson,
+            owner: actor,
+            charges: 1,
+            activations: 0,
+            location: on_map(previous),
+            charge_grants: Default::default(),
+        });
+        let publish = |game: &mut Game| {
+            publish_incremental_with_relationship_changes(
+                &rules,
+                game,
+                None,
+                None,
+                &[],
+                None,
+                true,
+            );
+        };
+        let idle = |game: &Game| {
+            game.bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .idle_publications
+        };
+        let visible = |game: &Game, plot| game.players.get(actor).unwrap().visible.contains(&plot);
+
+        publish(&mut game);
+        assert!(visible(&game, previous));
+        assert!(!visible(&game, destination));
+        let before = serde_json::to_vec(&game).unwrap();
+        publish(&mut game);
+        assert_eq!(idle(&game), 1);
+        assert_eq!(serde_json::to_vec(&game).unwrap(), before);
+
+        // Great Person relocation writes neither the unit store nor the board.
+        game.systems.culture.people[0].location = on_map(destination);
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
+        publish(&mut game);
+        assert_eq!(idle(&game), 1);
+        assert!(!visible(&game, previous));
+        assert!(visible(&game, destination));
+        assert_eq!(
+            serde_json::to_vec(&game).unwrap(),
+            serde_json::to_vec(&full).unwrap()
+        );
+        publish(&mut game);
+        assert_eq!(idle(&game), 2);
+    }
 
     #[test]
     fn city_only_publication_registers_legacy_volcano_and_unit_sight_names_water() {

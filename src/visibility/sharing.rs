@@ -9,6 +9,15 @@ pub(crate) struct RelationshipChanges {
     pub(super) detectors: bool,
 }
 
+impl RelationshipChanges {
+    pub(super) fn is_empty(&self) -> bool {
+        self.new_free_cities.is_none()
+            && self.city_states.is_empty()
+            && !self.military
+            && !self.detectors
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sharing {
     pub(super) observers: BTreeMap<PlayerId, ObserverSharing>,

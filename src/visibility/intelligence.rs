@@ -370,6 +370,8 @@ pub(crate) struct Sites {
     wonder_footprints:
         BTreeMap<crate::geography::WonderId, (crate::geography::NaturalWonder, BTreeSet<PlotId>)>,
     #[cfg(test)]
+    pub(super) idle_publications: usize,
+    #[cfg(test)]
     pub(crate) player_support_work: (usize, usize),
     #[cfg(test)]
     pub(super) unit_sample_work: usize,
@@ -513,7 +515,11 @@ impl Sites {
         result
     }
 
-    pub(super) fn record_wonder_changes(&mut self, game: &Game, changes: &mut super::WorldChanges) {
+    pub(super) fn record_wonder_changes(
+        &mut self,
+        game: &Game,
+        changes: &mut super::WorldChanges,
+    ) -> bool {
         let wonders = &game.systems.geography.wonders;
         let revision = wonders.revision();
         if self.wonder_revision != Some(revision) {
@@ -532,6 +538,9 @@ impl Sites {
                 ground.update_wonder_obstructions(game, &changes.wonder_plots);
             }
             self.wonder_footprints = wonders;
+            true
+        } else {
+            false
         }
     }
 
