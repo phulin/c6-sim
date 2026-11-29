@@ -76,13 +76,18 @@ struct MutationReaders {
 
 impl MutationReaders {
     fn compact<I>(&mut self, ids: &mut Vec<I>) {
-        let consumed = std::iter::once(self.primary)
-            .chain(self.additional)
-            .flatten()
-            .min()
-            .unwrap_or(ids.len());
+        let len = ids.len();
+        let consumed = self
+            .primary
+            .unwrap_or(len)
+            .min(self.additional[0].unwrap_or(len))
+            .min(self.additional[1].unwrap_or(len));
         if consumed != 0 {
-            ids.drain(..consumed);
+            if consumed == len {
+                ids.clear();
+            } else {
+                ids.drain(..consumed);
+            }
             self.primary = self.primary.map(|offset| offset - consumed);
             for offset in self.additional.iter_mut().flatten() {
                 *offset -= consumed;
@@ -238,22 +243,29 @@ impl<I: Id, T> Store<I, T> {
     /// Read the same writes independently from `take_changes`. The first call
     /// starts tracking and asks the caller to establish its baseline.
     pub(crate) fn take_secondary_changes(&mut self) -> Option<Vec<I>> {
-        self.take_additional_changes(0)
+        self.read_additional_changes(0, <[I]>::to_vec)
     }
 
     pub(crate) fn stop_secondary_changes(&mut self) {
         self.stop_additional_changes(0);
     }
 
-    pub(crate) fn take_building_changes(&mut self) -> Option<Vec<I>> {
-        self.take_additional_changes(1)
+    /// Read building changes into a reusable buffer. `false` asks for a fresh sample.
+    pub(crate) fn copy_building_changes(&mut self, changes: &mut Vec<I>) -> bool {
+        changes.clear();
+        self.read_additional_changes(1, |ids| changes.extend_from_slice(ids))
+            .is_some()
     }
 
     pub(crate) fn stop_building_changes(&mut self) {
         self.stop_additional_changes(1);
     }
 
-    fn take_additional_changes(&mut self, reader: usize) -> Option<Vec<I>> {
+    fn read_additional_changes<R>(
+        &mut self,
+        reader: usize,
+        read: impl FnOnce(&[I]) -> R,
+    ) -> Option<R> {
         let primary = self.mutations.0.as_ref().map(|_| 0);
         let readers = self.mutation_readers.get_or_insert_with(|| {
             Box::new(MutationReaders {
@@ -262,11 +274,12 @@ impl<I: Id, T> Store<I, T> {
             })
         });
         let ids = self.mutations.0.get_or_insert_with(Vec::new);
-        let changes = readers.additional[reader]
-            .replace(ids.len())
-            .map(|start| ids[start..].to_vec());
-        readers.compact(ids);
-        changes
+        let start = readers.additional[reader].replace(ids.len())?;
+        let changes = read(&ids[start..]);
+        if start != ids.len() {
+            readers.compact(ids);
+        }
+        Some(changes)
     }
 
     fn stop_additional_changes(&mut self, reader: usize) {
@@ -358,22 +371,26 @@ mod tests {
     #[test]
     fn building_mutation_reader_is_independent_of_religion_and_visibility() {
         let mut store = Store::<UnitId, u32>::new();
-        assert_eq!(store.take_building_changes(), None);
+        let mut changes = Vec::new();
+        assert!(!store.copy_building_changes(&mut changes));
         let first = store.insert(1);
         assert_eq!(store.take_secondary_changes(), None);
         let second = store.insert(2);
         assert_eq!(store.take_changes(), None);
-        assert_eq!(store.take_building_changes(), Some(vec![first, second]));
+        assert!(store.copy_building_changes(&mut changes));
+        assert_eq!(changes, [first, second]);
         store.remove(first);
         store.stop_building_changes();
         assert_eq!(store.take_secondary_changes(), Some(vec![second, first]));
         assert_eq!(store.take_changes(), Some(vec![first]));
 
-        assert_eq!(store.take_building_changes(), None);
+        assert!(!store.copy_building_changes(&mut changes));
+        assert!(changes.is_empty());
         store.get_mut(second);
         store.stop_secondary_changes();
         assert_eq!(store.take_changes(), Some(vec![second]));
-        assert_eq!(store.take_building_changes(), Some(vec![second]));
+        assert!(store.copy_building_changes(&mut changes));
+        assert_eq!(changes, [second]);
         assert_eq!(store.take_secondary_changes(), None);
     }
 }

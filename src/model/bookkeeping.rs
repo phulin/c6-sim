@@ -213,47 +213,36 @@ pub(crate) struct OperatingBuildingDistricts {
     districts: BTreeMap<DistrictId, (PlayerId, u128)>,
     by_owner:
         BTreeMap<PlayerId, crate::rules::stock_kinds::KindMap<BuildingKind, BTreeSet<DistrictId>>>,
+    changed_cities: Vec<CityId>,
+    changed_districts: Vec<DistrictId>,
 }
 
 const _: () = assert!(BuildingKind::ALL.len() <= u128::BITS as usize);
 
 impl OperatingBuildingDistricts {
     pub(crate) fn refresh(game: &mut Game) -> Vec<(PlayerId, BuildingKind)> {
-        let city_changes = game.cities.take_building_changes();
-        let district_changes = game.districts.take_building_changes();
-        let previous = game.bookkeeping.operating_building_districts.as_ref();
-        let (mut cities, mut districts) = match (previous, city_changes, district_changes) {
-            (Some(_), Some(cities), Some(districts)) => (cities, districts),
-            _ => (
-                game.cities
-                    .ids()
-                    .chain(
-                        previous
-                            .into_iter()
-                            .flat_map(|index| index.cities.keys().copied()),
-                    )
-                    .collect(),
-                game.districts
-                    .ids()
-                    .chain(
-                        previous
-                            .into_iter()
-                            .flat_map(|index| index.districts.keys().copied()),
-                    )
-                    .collect(),
-            ),
-        };
-        if previous.is_some() && cities.is_empty() && districts.is_empty() {
-            return Vec::new();
-        }
-        let mut index = game
+        let had_index = game.bookkeeping.operating_building_districts.is_some();
+        let index = game
             .bookkeeping
             .operating_building_districts
-            .take()
-            .unwrap_or_default();
-        cities.sort_unstable();
-        cities.dedup();
-        for id in cities {
+            .get_or_insert_with(Self::default);
+        let cities_tracked = game.cities.copy_building_changes(&mut index.changed_cities);
+        let districts_tracked = game
+            .districts
+            .copy_building_changes(&mut index.changed_districts);
+        if !had_index || !cities_tracked || !districts_tracked {
+            index.changed_cities.clear();
+            index
+                .changed_cities
+                .extend(game.cities.ids().chain(index.cities.keys().copied()));
+            index.changed_districts.clear();
+            index
+                .changed_districts
+                .extend(game.districts.ids().chain(index.districts.keys().copied()));
+        }
+        index.changed_cities.sort_unstable();
+        index.changed_cities.dedup();
+        for &id in &index.changed_cities {
             let current = game.cities.get(id);
             let previous = index.cities.get(&id);
             if previous.map(|(owner, ids)| (*owner, ids.as_slice()))
@@ -262,7 +251,7 @@ impl OperatingBuildingDistricts {
                 continue;
             }
             if let Some((_, ids)) = index.cities.remove(&id) {
-                districts.extend(ids);
+                index.changed_districts.extend(ids);
             }
             if let Some(city) = current
                 && game
@@ -270,16 +259,16 @@ impl OperatingBuildingDistricts {
                     .get(city.owner)
                     .is_some_and(|owner| owner.cities.contains(&id))
             {
-                districts.extend_from_slice(&city.districts);
+                index.changed_districts.extend_from_slice(&city.districts);
                 index
                     .cities
                     .insert(id, (city.owner, city.districts.clone()));
             }
         }
-        districts.sort_unstable();
-        districts.dedup();
+        index.changed_districts.sort_unstable();
+        index.changed_districts.dedup();
         let mut changed = Vec::new();
-        for id in districts {
+        for &id in &index.changed_districts {
             let current = game.districts.get(id).and_then(|district| {
                 if district.buildings.is_empty() {
                     return None;
@@ -324,7 +313,6 @@ impl OperatingBuildingDistricts {
                 index.districts.remove(&id);
             }
         }
-        game.bookkeeping.operating_building_districts = Some(index);
         changed
     }
 
