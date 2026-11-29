@@ -3,17 +3,20 @@ use crate::model::UnitKind;
 use crate::{
     engine::{GameEvent, emit_game_event},
     environment::{HistoricMoment, historic_moment},
-    ordinary_content::{PolicyEffect, active_policy_effects},
+    modifier::recipient::PlayerModifier,
+    ordinary_content::active_player_policy_modifiers,
 };
 
 pub(super) const EVANGELIZE_CHARGES: u32 = 3;
 
-pub(super) fn inquisition_charges<'a>(mut effects: impl Iterator<Item = &'a PolicyEffect>) -> u32 {
-    if effects.any(|effect| *effect == PolicyEffect::InquisitionOneCharge) {
-        1
-    } else {
-        3
-    }
+fn inquisition_charges(rules: &Ruleset, game: &Game, actor: PlayerId) -> u32 {
+    active_player_policy_modifiers(rules, game, actor)
+        .filter_map(|modifier| match *modifier {
+            PlayerModifier::InquisitionLaunchChargeCost(charges) => Some(charges),
+            _ => None,
+        })
+        .min()
+        .unwrap_or(3)
 }
 
 pub(super) fn founded_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
@@ -114,7 +117,7 @@ impl ApostleDecisionPlan {
             {
                 return Err("Inquisition requires owned territory".into());
             }
-            let charges = inquisition_charges(active_policy_effects(rules, game, actor));
+            let charges = inquisition_charges(rules, game, actor);
             if unit.charges < charges {
                 return Err("Apostle has insufficient charges to launch an Inquisition".into());
             }
@@ -146,7 +149,7 @@ impl ApostleDecisionPlan {
                 }
             }
             Command::LaunchInquisition { .. } => {
-                let charges = inquisition_charges(active_policy_effects(rules, game, actor));
+                let charges = inquisition_charges(rules, game, actor);
                 if !faith
                     .is_some_and(|faith| founder_apostle_ready(game, actor, unit, faith, charges))
                     || game.systems.religion.inquisitions.contains(&religion)

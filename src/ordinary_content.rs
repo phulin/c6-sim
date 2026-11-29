@@ -65,7 +65,6 @@ pub enum TourismSource {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyEffect {
-    CannotHealOutsideTerritory,
     UnitProductionCostPercent(i32),
     /// Legacy Trade Route-only percentage, also used by Letters of Marque.
     TradePlunderYieldPercent(i32),
@@ -75,22 +74,11 @@ pub enum PolicyEffect {
         trade_routes: bool,
     },
     KillEarlierEraGoldPercent(i32),
-    TraderImmune,
     /// Legacy serialized discount on the Gold fee for a border tile purchase.
     PlotPurchaseDiscount(i32),
     TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier),
-    NoInfluence,
-    FirstEnvoyDouble,
-    DifferentGovernmentEnvoyDouble,
-    OpenCityStates,
-    AllRockBandPromotions,
-    BlockForeignRockBands,
     CongressRefundPercent(i32),
     GovernorForeignPressure(i32),
-    NoSettlers,
-    GovernorsDisabled,
-    NoGrievanceDecay,
-    InquisitionOneCharge,
     FaithCivilianPurchase,
     BuilderPurchaseDiscount(i32),
     FaithEntertainmentPurchase,
@@ -355,15 +343,22 @@ pub(crate) fn active_policy_definitions<'a>(
 }
 
 /// Trusted Player-only evaluator: callers must prevalidate world-dependent eligibility.
-pub(crate) fn player_policy_effects<'a>(
+pub(crate) fn player_policy_definitions<'a>(
     rules: &'a Ruleset,
     player: &'a Player,
-) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
+) -> impl Iterator<Item = (PolicyKind, &'a PolicyDef)> + 'a {
     (!player.in_anarchy() && !player.policies.effects_detached())
         .then(|| player.policies.definitions(&rules.policies))
         .into_iter()
         .flatten()
-        .flat_map(|(_, policy)| policy.effects.iter())
+}
+
+/// Trusted Player-only evaluator: callers must prevalidate world-dependent eligibility.
+pub(crate) fn player_policy_effects<'a>(
+    rules: &'a Ruleset,
+    player: &'a Player,
+) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
+    player_policy_definitions(rules, player).flat_map(|(_, policy)| &policy.effects)
 }
 
 pub(crate) use wonders::is_lake;

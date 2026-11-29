@@ -2040,16 +2040,19 @@ fn prepare_envoy_placement(
             border_tiles,
         };
     }
-    use crate::ordinary_content::{PolicyEffect, active_policy_effects};
+    use crate::{
+        modifier::recipient::PlayerModifier, ordinary_content::active_player_policy_modifiers,
+    };
     let different_government = previous_suzerain
         .filter(|&s| s != actor)
         .and_then(|s| game.players.get(s))
         .is_some_and(|q| q.government != p.government);
-    let doubles_envoys = active_policy_effects(rules, game, actor).any(|effect| match effect {
-        PolicyEffect::FirstEnvoyDouble => previous == 0,
-        PolicyEffect::DifferentGovernmentEnvoyDouble => different_government,
-        _ => false,
-    });
+    let doubles_envoys =
+        active_player_policy_modifiers(rules, game, actor).any(|modifier| match modifier {
+            PlayerModifier::DoubleFirstEnvoy => previous == 0,
+            PlayerModifier::DoubleEnvoysAgainstDifferentGovernment => different_government,
+            _ => false,
+        });
     let policy_multiplier = if doubles_envoys { 2 } else { 1 };
     let actual = count
         .saturating_mul(policy_multiplier)

@@ -468,10 +468,7 @@ fn recovery_territory(game: &Game, unit: &Unit) -> Territory {
 }
 
 fn recovery_forbidden(rules: &Ruleset, game: &Game, unit: &Unit, territory: Territory) -> bool {
-    !territory.is_friendly()
-        && crate::ordinary_content::active_policy_effects(rules, game, unit.owner).any(|effect| {
-            *effect == crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
-        })
+    !crate::ordinary_content::can_heal_in_territory(rules, game, unit.owner, territory)
 }
 
 fn can_rest_and_repair(

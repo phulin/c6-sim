@@ -354,7 +354,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![DifferentGovernmentEnvoyDouble],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Corvee,
@@ -434,7 +434,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![NoGrievanceDecay],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Decentralization,
@@ -498,7 +498,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![FirstEnvoyDouble],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Discipline,
@@ -850,7 +850,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![AllRockBandPromotions],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::FutureVictoryDiplomatic,
@@ -1139,7 +1139,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![OpenCityStates],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::HeartbeatOfSteam,
@@ -1203,7 +1203,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![InquisitionOneCharge],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Inspiration,
@@ -1315,7 +1315,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![NoSettlers],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::LaissezFaire,
@@ -1720,7 +1720,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![BlockForeignRockBands],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::NationalIdentity,
@@ -2059,7 +2059,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: true,
             obsolete_by: &[],
-            effects: vec![TraderImmune],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::ReligiousOrders,
@@ -2171,7 +2171,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![NoInfluence],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::Sakdina,
@@ -2206,7 +2206,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GovernorsDisabled],
+            effects: vec![],
         },
         PolicyRule {
             key: PolicyKind::SatelliteBroadcasts,
@@ -2662,7 +2662,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         unsupported_reason: None,
         dramatic_age_only: false,
         obsolete_by: &[],
-        effects: vec![CannotHealOutsideTerritory],
+        effects: vec![],
     });
     rules.push(PolicyRule {
         key: PolicyKind::LettersOfMarque,
@@ -3608,6 +3608,28 @@ fn stock_tourism_modifiers(key: PolicyKind) -> Vec<Modifier> {
     }
 }
 
+fn stock_permission_modifier(key: PolicyKind) -> Option<Modifier> {
+    use recipient::UnitModifier;
+
+    Some(match key {
+        PolicyKind::Containment => {
+            Modifier::Player(PlayerModifier::DoubleEnvoysAgainstDifferentGovernment)
+        }
+        PolicyKind::CyberWarfare => Modifier::Player(PlayerModifier::GrievanceDecayDisabled),
+        PolicyKind::DiplomaticLeague => Modifier::Player(PlayerModifier::DoubleFirstEnvoy),
+        PolicyKind::GunboatDiplomacy => Modifier::Player(PlayerModifier::OpenCityStateBorders),
+        PolicyKind::Inquisition => Modifier::Player(PlayerModifier::InquisitionLaunchChargeCost(1)),
+        PolicyKind::Isolationism => Modifier::Player(PlayerModifier::CityFoundingProhibited),
+        PolicyKind::MusicCensorship => Modifier::Player(PlayerModifier::ForeignRockBandsProhibited),
+        PolicyKind::RogueState => Modifier::Player(PlayerModifier::InfluenceDisabled),
+        PolicyKind::Samoderzhaviye => Modifier::Player(PlayerModifier::GovernorsDisabled),
+        PolicyKind::FutureVictoryCulture => Modifier::Unit(UnitModifier::AllRockBandPromotions),
+        PolicyKind::ReformTheCoinage => Modifier::Unit(UnitModifier::TraderPlunderImmune),
+        PolicyKind::TwilightValor => Modifier::Unit(UnitModifier::HealingRequiresFriendlyTerritory),
+        _ => return None,
+    })
+}
+
 fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
     use crate::modifier::{BuildingYieldCondition, DistrictAdjacencyYieldCopy, YieldChannel};
     use recipient::{
@@ -3628,6 +3650,7 @@ fn stock_modifiers(key: PolicyKind) -> Vec<recipient::Modifier> {
         .chain(stock_great_person_modifiers(key))
         .chain(stock_diplomacy_and_arsenal_modifiers(key))
         .chain(stock_tourism_modifiers(key))
+        .chain(stock_permission_modifier(key))
         .collect();
     use DistrictFamily::{Campus, CommercialHub, Harbor};
     use YieldChannel::{Gold as GoldYield, Production as ProductionYield, Science as ScienceYield};

@@ -1914,8 +1914,19 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 RecipientModifier::Player(
                     PlayerModifier::CityStateYields(_)
                         | PlayerModifier::GreatPersonMovement { .. }
-                        | PlayerModifier::HomeWarWearinessImmune,
+                        | PlayerModifier::HomeWarWearinessImmune
+                        | PlayerModifier::InfluenceDisabled
+                        | PlayerModifier::CityFoundingProhibited
+                        | PlayerModifier::GovernorsDisabled
+                        | PlayerModifier::GrievanceDecayDisabled
+                        | PlayerModifier::DoubleFirstEnvoy
+                        | PlayerModifier::DoubleEnvoysAgainstDifferentGovernment
+                        | PlayerModifier::OpenCityStateBorders
+                        | PlayerModifier::ForeignRockBandsProhibited,
                 ) => true,
+                RecipientModifier::Player(PlayerModifier::InquisitionLaunchChargeCost(charges)) => {
+                    *charges > 0
+                }
                 RecipientModifier::Player(PlayerModifier::TourismPercent { scope, .. }) => {
                     matches!(
                         scope,
@@ -1950,7 +1961,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                     UnitModifier::OffensiveSpyRank(_)
                     | UnitModifier::SpyMissionDurationPercent(_)
                     | UnitModifier::ExtraUndetectedTechBoost
-                    | UnitModifier::AllSpyPromotions,
+                    | UnitModifier::AllSpyPromotions
+                    | UnitModifier::HealingRequiresFriendlyTerritory
+                    | UnitModifier::TraderPlunderImmune
+                    | UnitModifier::AllRockBandPromotions,
                 ) => true,
                 RecipientModifier::Unit(UnitModifier::CombatStrength(adjustment)) => adjustment
                     .conditions

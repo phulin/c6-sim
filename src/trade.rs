@@ -858,8 +858,8 @@ fn assess_plunder(
 }
 
 fn plunder_immune(rules: &Ruleset, game: &Game, trader: &Unit, sea: bool) -> bool {
-    crate::ordinary_content::active_policy_effects(rules, game, trader.owner)
-        .any(|e| e == &crate::ordinary_content::PolicyEffect::TraderImmune)
+    crate::ordinary_content::active_unit_policy_modifiers(rules, game, trader.owner)
+        .any(|modifier| *modifier == crate::modifier::recipient::UnitModifier::TraderPlunderImmune)
         || crate::environment::trader_plunder_immune(game, trader.owner)
         || (sea && crate::diplomacy::citystate_trade_pillage_immune(game, trader.owner))
         || crate::civilization::complete::trader_guarded(game, trader, sea)

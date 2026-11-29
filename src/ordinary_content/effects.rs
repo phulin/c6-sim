@@ -682,7 +682,9 @@ pub fn unit_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
     crate::modifier::unit_movement_modifier(rules, game, unit)
 }
 pub fn influence_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<i32> {
-    if active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoInfluence) {
+    if active_player_policy_modifiers(rules, game, actor)
+        .any(|modifier| *modifier == PlayerModifier::InfluenceDisabled)
+    {
         return None;
     }
     Some(
@@ -764,15 +766,34 @@ pub fn suzerain_favor_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
         })
         .sum()
 }
+pub(crate) fn can_heal_in_territory(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    territory: crate::territory::Territory,
+) -> bool {
+    territory.is_friendly()
+        || !active_unit_policy_modifiers(rules, game, actor)
+            .any(|modifier| *modifier == UnitModifier::HealingRequiresFriendlyTerritory)
+}
+
 pub fn governors_disabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::GovernorsDisabled)
+    active_player_policy_modifiers(rules, game, actor)
+        .any(|modifier| *modifier == PlayerModifier::GovernorsDisabled)
 }
 /// Trusted fixture/pure evaluator over caller-validated cards; live queries use `no_settlers`.
 pub fn no_settlers_for_player(rules: &Ruleset, player: &Player) -> bool {
-    player_policy_effects(rules, player).any(|e| e == &PolicyEffect::NoSettlers)
+    player_policy_definitions(rules, player).any(|(_, policy)| {
+        policy
+            .modifiers
+            .contains(&crate::modifier::recipient::Modifier::Player(
+                PlayerModifier::CityFoundingProhibited,
+            ))
+    })
 }
 pub fn no_settlers(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoSettlers)
+    active_player_policy_modifiers(rules, game, actor)
+        .any(|modifier| *modifier == PlayerModifier::CityFoundingProhibited)
 }
 pub fn policy_slot_bonus(rules: &Ruleset, game: &Game, actor: PlayerId, slot: PolicySlot) -> u32 {
     wonder_effects(rules, game, actor)
@@ -995,7 +1016,8 @@ pub fn alliance_points_per_turn(rules: &Ruleset, game: &Game, actor: PlayerId) -
         .sum()
 }
 pub fn grievances_do_not_decay(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoGrievanceDecay)
+    active_player_policy_modifiers(rules, game, actor)
+        .any(|modifier| *modifier == PlayerModifier::GrievanceDecayDisabled)
 }
 
 pub(crate) const BIOSPHERE_KEY: WonderKind = WonderKind::Biosphere;
@@ -1096,10 +1118,12 @@ pub fn archaeologist_open_borders(rules: &Ruleset, game: &Game, actor: PlayerId)
     wonder_effects(rules, game, actor).any(|(_, _, e)| *e == WonderEffect::ArchaeologistBorders)
 }
 pub fn blocks_foreign_rock_bands(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::BlockForeignRockBands)
+    active_player_policy_modifiers(rules, game, actor)
+        .any(|modifier| *modifier == PlayerModifier::ForeignRockBandsProhibited)
 }
 pub fn all_rock_band_promotions(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
-    active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::AllRockBandPromotions)
+    active_unit_policy_modifiers(rules, game, actor)
+        .any(|modifier| *modifier == UnitModifier::AllRockBandPromotions)
 }
 /// Local and same-owner yield percentages from installed suzerainty effects.
 pub fn kilwa_city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {

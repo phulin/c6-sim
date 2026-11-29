@@ -1364,7 +1364,7 @@ fn stock_great_person_healing_amount(
     let owner = person.owner;
     let tile = game.board.get(plot)?;
     let relations = territory::from_game(game, owner, tile.owner);
-    if !can_heal_in_territory(rules, game, owner, relations) {
+    if !crate::ordinary_content::can_heal_in_territory(rules, game, owner, relations) {
         return None;
     }
     let city = stock_recovery_city(game, owner, plot, relations);
@@ -1401,18 +1401,6 @@ fn stock_great_person_healing_amount(
     (amount > 0).then_some(amount)
 }
 
-fn can_heal_in_territory(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    territory: crate::territory::Territory,
-) -> bool {
-    territory.is_friendly()
-        || !crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
-            effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
-        })
-}
-
 fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
     use crate::territory;
 
@@ -1441,7 +1429,7 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
     let plot = game.board.get(unit.plot)?;
     let territory = territory::from_game(game, actor, plot.owner);
     let _friendly = territory.is_friendly();
-    if !can_heal_in_territory(rules, game, actor, territory) {
+    if !crate::ordinary_content::can_heal_in_territory(rules, game, actor, territory) {
         return None;
     }
     let healing =

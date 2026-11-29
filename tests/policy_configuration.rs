@@ -1,4 +1,5 @@
 //! Political configuration timing, pricing, and available commands.
+use c6_sim::modifier::recipient::{Modifier as PolicyModifier, PlayerModifier};
 use c6_sim::research::{ResearchKey, membership::CivicId, membership::TechnologyId};
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
@@ -125,8 +126,6 @@ fn adoption_is_free_through_a_policy_repair_but_locks_out_a_second_change() {
 
 #[test]
 fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
-    use ordinary_content::PolicyEffect;
-
     let mut r = rules();
     let old = r.governments.get_mut(GovernmentKind::Chiefdom).unwrap();
     old.military_slots = 3;
@@ -141,7 +140,9 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
         .requirements
         .civic = Some(CivicId::Craftsmanship);
     let mut m3 = r.policies[PolicyKind::Bastions].clone();
-    m3.effects.push(PolicyEffect::NoSettlers);
+    m3.modifiers.push(PolicyModifier::Player(
+        PlayerModifier::CityFoundingProhibited,
+    ));
     r.policies.insert(PolicyKind::Chivalry, m3);
     r.policies.insert(
         PolicyKind::Conscription,
@@ -161,11 +162,7 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
             PolicyKind::Aesthetics,
         ],
     );
-    assert!(
-        ordinary_content::active_policy_effects(&s.rules, &s.game, A)
-            .next()
-            .is_some()
-    );
+    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
 
     s.execute(
         A,
@@ -196,11 +193,7 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
         A,
         PolicyKind::Bastions
     ));
-    assert!(
-        ordinary_content::active_policy_effects(&s.rules, &s.game, A)
-            .next()
-            .is_none()
-    );
+    assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
     assert!(!ordinary_content::no_settlers_for_player(
         &s.rules,
         s.game.players.get(A).unwrap(),
@@ -222,10 +215,7 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
             PolicyKind::Agoge,
         ],
     );
-    assert!(
-        ordinary_content::active_policy_effects(&s.rules, &s.game, A)
-            .any(|effect| effect == &PolicyEffect::NoSettlers)
-    );
+    assert!(ordinary_content::no_settlers(&s.rules, &s.game, A));
     assert!(ordinary_content::no_settlers_for_player(
         &s.rules,
         s.game.players.get(A).unwrap(),
@@ -456,8 +446,13 @@ fn ineligible_cards_are_retained_pending_external_repair_and_snapshot_roundtrip(
         .unwrap()
         .eligibility
         .max_era = Era::Ancient;
-    r.policies.get_mut(PolicyKind::Agoge).unwrap().effects =
-        vec![ordinary_content::PolicyEffect::NoSettlers];
+    r.policies
+        .get_mut(PolicyKind::Agoge)
+        .unwrap()
+        .modifiers
+        .push(PolicyModifier::Player(
+            PlayerModifier::CityFoundingProhibited,
+        ));
     let mut s = fixture(r);
     grant(&mut s, &ResearchKey::Civic(CivicId::CodeOfLaws), true);
     set(&mut s, &[PolicyKind::Agoge, PolicyKind::Aesthetics]);
@@ -950,8 +945,13 @@ fn physical_plaza_building_opens_opportunity_but_district_and_repair_do_not() {
 #[test]
 fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
     let mut r = rules();
-    r.policies.get_mut(PolicyKind::Agoge).unwrap().effects =
-        vec![ordinary_content::PolicyEffect::NoSettlers];
+    r.policies
+        .get_mut(PolicyKind::Agoge)
+        .unwrap()
+        .modifiers
+        .push(PolicyModifier::Player(
+            PlayerModifier::CityFoundingProhibited,
+        ));
     // A bounded fixture wonder uses the stock slot capability and ordinary physical lifecycle.
     let mut wonder = r.wonders[WonderKind::ForbiddenCity].clone();
     wonder.requirements = Default::default();

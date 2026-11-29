@@ -862,8 +862,11 @@ fn has_open_borders_with_enforcement(
                 !p.civics
                     .contains(&crate::research::membership::CivicId::EarlyEmpire)
             })
-            || crate::ordinary_content::active_policy_effects(rules, game, visitor)
-                .any(|effect| effect == &crate::ordinary_content::PolicyEffect::OpenCityStates)
+            || crate::ordinary_content::active_player_policy_modifiers(rules, game, visitor).any(
+                |modifier| {
+                    *modifier == crate::modifier::recipient::PlayerModifier::OpenCityStateBorders
+                },
+            )
             || suzerain(game, owner) == Some(visitor)
             || crate::civilization::complete::city_state_open_borders(game, visitor))
     {
