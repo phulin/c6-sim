@@ -378,7 +378,12 @@ fn begin_activation(
         })
     };
     let stock_treasury_income = settle_owner_economy(rules, game, actor, events, compiled);
-    crate::npc::city_state_assault_strategics::sample_research(rules, game, actor);
+    crate::npc::city_state_assault_strategics::sample_research(
+        rules,
+        game,
+        actor,
+        compiled.map(|(research, _)| research),
+    );
     // Military and CityBuild read the earlier Targets knowledge after owner
     // Production has delivered its completion notifications.
     let assault_candidate = assault::freeze_candidate(rules, game, actor);

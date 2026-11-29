@@ -349,6 +349,14 @@ impl Compiled {
         }
     }
 
+    pub(crate) fn technology_prerequisites(
+        &self,
+        technology: TechnologyId,
+    ) -> Option<&[ResearchKey]> {
+        let node = self.technologies.nodes[technology.index()].as_ref()?;
+        Some(&node.prerequisites)
+    }
+
     pub(super) fn destination_step(
         &self,
         player: &Player,

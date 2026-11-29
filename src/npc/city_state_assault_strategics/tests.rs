@@ -2,7 +2,7 @@ use super::*;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::model::UnitKind;
-use crate::research::{ResearchKey, membership::TechnologyId};
+use crate::research::membership::CivicId;
 use crate::{
     Command, Simulator,
     ids::{PlotId, UnitId},
@@ -94,8 +94,14 @@ fn forecast_matches_uncached_prerequisites_and_serialized_order() {
         .requirements
         .technology = Some(TechnologyId::FutureTech);
     let mut game = game(&rules);
+    let compiled = Compiled::new(&rules, &game);
+    assert!(
+        game.research_layout
+            .technologies
+            .contains_key(&TechnologyId::FutureTech.into())
+    );
     for technology in TechnologyId::ALL {
-        sample_research(&rules, &mut game, OWNER);
+        sample_research(&rules, &mut game, OWNER, None);
         let player = game.players.get(OWNER).unwrap();
         let content = ContentAccess::new(&rules, player);
         let expected: BTreeSet<_> = rules
@@ -119,6 +125,9 @@ fn forecast_matches_uncached_prerequisites_and_serialized_order() {
             actual.into_iter().flatten().copied().collect::<Vec<_>>(),
             expected.iter().copied().collect::<Vec<_>>()
         );
+        let snapshots = snapshots.clone();
+        sample_research(&rules, &mut game, OWNER, Some(&compiled));
+        assert_eq!(game.systems.npc.city_state_assault_strategics, snapshots);
         let json = serde_json::to_string(&expected).unwrap();
         let loaded: Technologies = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&loaded).unwrap(), json);
@@ -127,6 +136,73 @@ fn forecast_matches_uncached_prerequisites_and_serialized_order() {
             .unwrap()
             .technologies
             .insert(*technology);
+    }
+}
+
+#[test]
+fn forecast_uses_seeded_future_prerequisites_and_owned_missing_parents() {
+    for seed in [101, 122] {
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                seed,
+                major_players: 2,
+                city_states: 1,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let technology = TechnologyId::FutureTech;
+        let layout = &game.research_layout.technologies[&technology.into()];
+        let parent = layout.prerequisites[0].technology().unwrap();
+        // An owned prerequisite satisfies the forecast even if there is no definition.
+        rules.technologies.remove(&parent.into());
+        rules
+            .technologies
+            .get_mut(&technology.into())
+            .unwrap()
+            .prerequisites = vec![CivicId::CodeOfLaws.into()];
+        rules
+            .units
+            .get_mut(UnitKind::Swordsman)
+            .unwrap()
+            .requirements
+            .technology = Some(technology);
+
+        let compiled = Compiled::new(&rules, &game);
+        let forecast_contains = |game: &Game| {
+            game.systems
+                .npc
+                .city_state_assault_strategics
+                .0
+                .get(&OWNER)
+                .is_some_and(|owner| owner.pending_research.contains(&technology))
+        };
+        let player = game.players.get_mut(OWNER).unwrap();
+        player
+            .technologies
+            .extend(TechnologyId::ALL.iter().copied());
+        player.technologies.remove(&technology);
+        player.technologies.remove(&parent);
+        for graph in [None, Some(&compiled)] {
+            sample_research(&rules, &mut game, OWNER, graph);
+            assert!(!forecast_contains(&game));
+        }
+
+        game.players
+            .get_mut(OWNER)
+            .unwrap()
+            .technologies
+            .insert(parent);
+        for graph in [None, Some(&compiled)] {
+            sample_research(&rules, &mut game, OWNER, graph);
+            assert!(forecast_contains(&game));
+        }
+        finish_activation(&mut game, OWNER);
+        let snapshot = &game.systems.npc.city_state_assault_strategics.0[&OWNER];
+        assert!(snapshot.prior_research.contains(&technology));
+        assert!(snapshot.pending_research.is_empty());
     }
 }
 
@@ -258,7 +334,7 @@ fn production_boost_enters_forecast_at_deactivation() {
     crate::production::select(&rules, &mut game, city, walls.clone()).unwrap();
     let cost = crate::query::production_cost_in_city(&rules, &game, city, &walls).unwrap();
     crate::production::add(&rules, &mut game, city, cost).unwrap();
-    sample_research(&rules, &mut game, OWNER);
+    sample_research(&rules, &mut game, OWNER, None);
     finish_activation(&mut game, OWNER);
     assert_eq!(value(&rules, &game, ResourceKind::Iron), 0);
 
@@ -308,14 +384,14 @@ fn current_unlock_and_cutoff_do_not_rebuild_the_prior_forecast() {
     let swordsman = rules.units.get_mut(UnitKind::Swordsman).unwrap();
     swordsman.requirements.technology = Some(TechnologyId::HorsebackRiding);
     let mut game = game(&rules);
-    sample_research(&rules, &mut game, OWNER);
+    sample_research(&rules, &mut game, OWNER, None);
     finish_activation(&mut game, OWNER);
     game.players
         .get_mut(OWNER)
         .unwrap()
         .technologies
         .insert(TechnologyId::Astrology);
-    sample_research(&rules, &mut game, OWNER);
+    sample_research(&rules, &mut game, OWNER, None);
     assert_eq!(value(&rules, &game, ResourceKind::Iron), 0);
     finish_activation(&mut game, OWNER);
     assert_eq!(value(&rules, &game, ResourceKind::Iron), 960);

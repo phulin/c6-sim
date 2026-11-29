@@ -9,7 +9,7 @@ use crate::{
     civilization::{ContentAccess, ContentKind},
     ids::PlayerId,
     model::{Game, Player, PlayerKind, ProjectKind},
-    research::{ResearchKind, layout},
+    research::{ResearchKey, ResearchKind, layout, planning::Compiled},
     rules::{ResourceClass, Ruleset, UnitAcquisition},
     unit_economy,
 };
@@ -67,9 +67,8 @@ fn city_state<'a>(_rules: &Ruleset, game: &'a Game, owner: PlayerId) -> Option<&
         .filter(|player| player.alive && player.kind == PlayerKind::CityState)
 }
 
-fn in_research_forecast(
-    rules: &Ruleset,
-    game: &Game,
+fn in_research_forecast<'a>(
+    prerequisites: impl Fn(TechnologyId) -> Option<&'a [ResearchKey]> + Copy,
     player: &Player,
     technology: TechnologyId,
     layers: usize,
@@ -81,23 +80,32 @@ fn in_research_forecast(
     }
     let reachable = player.technologies.contains(&technology)
         || (layers > 0
-            && layout::resolve(rules, game, ResearchKind::Technology, &technology.into())
-                .is_some_and(|node| {
-                    node.prerequisites.iter().all(|prerequisite| {
-                        prerequisite.technology().is_some_and(|id| {
-                            in_research_forecast(rules, game, player, id, layers - 1, forecast)
-                        })
+            && prerequisites(technology).is_some_and(|parents| {
+                parents.iter().all(|parent| {
+                    parent.technology().is_some_and(|id| {
+                        in_research_forecast(prerequisites, player, id, layers - 1, forecast)
                     })
-                }));
+                })
+            }));
     forecast[layers][index] = Some(reachable);
     reachable
 }
 
 /// Sample the Research analysis after this activation's technology and civic settlement.
 /// Military continues to read the previous analysis until owner deactivation.
-pub(crate) fn sample_research(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+pub(crate) fn sample_research(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    compiled: Option<&Compiled>,
+) {
     let Some(player) = city_state(rules, game, owner) else {
         return;
+    };
+    let prerequisites = |technology: TechnologyId| match compiled {
+        Some(compiled) => compiled.technology_prerequisites(technology),
+        None => layout::resolve(rules, game, ResearchKind::Technology, &technology.into())
+            .map(|node| node.prerequisites),
     };
     let content = ContentAccess::new(rules, player);
     let mut forecast = [[None; TechnologyId::ALL.len()]; FORECAST_LAYERS + 1];
@@ -112,8 +120,7 @@ pub(crate) fn sample_research(rules: &Ruleset, game: &mut Game, owner: PlayerId)
         if !research.contains(&technology)
             && !player.technologies.contains(&technology)
             && in_research_forecast(
-                rules,
-                game,
+                prerequisites,
                 player,
                 technology,
                 FORECAST_LAYERS,
