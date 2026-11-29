@@ -1633,12 +1633,10 @@ fn refresh(
                 crate::npc::on_unit_sight(game, addition.unit, addition.owner, addition.plot);
             }
         }
-        if !new_contacts.is_empty() {
-            crate::research_boosts::mark(game, id, crate::research_boosts::Source::Contacts);
-        }
         let first_meets = game.systems.diplomacy.first_meet_envoys.len();
         let mut met_major = false;
         for target in new_contacts {
+            crate::research_boosts::contact_added(game, id, target);
             crate::diplomacy::on_players_met(rules, game, id, target);
             if major_observer
                 && game

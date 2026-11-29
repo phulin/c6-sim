@@ -7,8 +7,8 @@ use crate::research::{
 };
 use crate::{
     engine::{GameEvent, Production},
-    ids::{PlayerId, PlotId},
-    model::{BuildingKind, DistrictKind, Era, Game, UnitKind},
+    ids::{CityId, PlayerId, PlotId},
+    model::{BuildingKind, DistrictKind, Era, Game, PlayerKind, UnitKind},
     rules::Ruleset,
 };
 use std::{
@@ -31,13 +31,16 @@ pub(crate) enum Source {
     Districts,
     Improvements,
     Population,
-    Contacts,
+    MetMajor,
+    MetCityState,
     TradeRoutes,
+    ForeignTradeRoutes,
     ReligionCities,
     Pantheon,
     Religion,
     Alliance,
     Government,
+    Policies,
     GreatPeople,
     GreatPersonClass(crate::culture::Class),
     Parks,
@@ -46,7 +49,28 @@ pub(crate) enum Source {
     ForeignAirfield,
 }
 
-fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
+impl Source {
+    /// Every write that can change these inputs is accounted for while tracking.
+    fn is_exact(self) -> bool {
+        matches!(
+            self,
+            Self::Historical(_)
+                | Self::Killer(_)
+                | Self::Victim(_)
+                | Self::Research(_)
+                | Self::MetMajor
+                | Self::MetCityState
+                | Self::TradeRoutes
+                | Self::Pantheon
+                | Self::Religion
+                | Self::Alliance
+                | Self::Government
+                | Self::Parks
+        )
+    }
+}
+
+fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) -> bool {
     use Metric as M;
     use Source as S;
     match condition {
@@ -80,21 +104,24 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
             | M::ImprovementOnResource(_, _)
             | M::ResourceImproved(_) => S::Improvements,
             M::CityPopulation | M::MaximumPopulation => S::Population,
-            M::MetMajors | M::MetCityStates => S::Contacts,
-            M::TradeRoutes | M::ForeignTradeRoutes => S::TradeRoutes,
+            M::MetMajors => S::MetMajor,
+            M::MetCityStates => S::MetCityState,
+            M::TradeRoutes => S::TradeRoutes,
+            M::ForeignTradeRoutes => S::ForeignTradeRoutes,
             M::ReligionCities => S::ReligionCities,
             M::GreatPeople => S::GreatPeople,
             M::GreatPeopleClass(class) => S::GreatPersonClass(*class),
             M::Artifacts | M::Works => S::ThemedBuilding,
             M::Parks => S::Parks,
-            M::GovernmentSlots | M::GovernmentTier | M::Policies => S::Government,
+            M::GovernmentSlots | M::GovernmentTier => S::Government,
+            M::Policies => S::Policies,
         }),
         Condition::Technology(key) => add(S::Research((*key).into())),
         Condition::Civic(key) => add(S::Research((*key).into())),
         Condition::Pantheon => add(S::Pantheon),
         Condition::Religion => add(S::Religion),
         Condition::Alliance => add(S::Alliance),
-        Condition::WorldWonder => {}
+        Condition::WorldWonder => return false,
         Condition::WonderEraAtLeast(minimum) => {
             for era in [
                 Era::Ancient,
@@ -124,14 +151,17 @@ fn dependencies(condition: &Condition, add: &mut impl FnMut(Source)) {
         Condition::ForeignContinentAirfield => add(S::ForeignAirfield),
         Condition::ThemedBuilding => add(S::ThemedBuilding),
         Condition::All(children) => {
+            let mut complete = !children.is_empty();
             for child in children {
-                dependencies(child, add);
+                complete &= dependencies(child, add);
             }
+            return complete;
         }
         Condition::ResourceImprovementEvent { .. }
         | Condition::ExternalOnly(_)
-        | Condition::Unavailable(_) => {}
+        | Condition::Unavailable(_) => return false,
     }
+    true
 }
 
 const TRIGGER_BATCHES: usize =
@@ -193,31 +223,19 @@ struct Listeners {
     standing: TriggerSet,
 }
 
-impl From<catalog::RecordedInput> for Source {
-    fn from(input: catalog::RecordedInput) -> Self {
-        use catalog::RecordedInput::*;
-        match input {
-            HasResearch(key) => Self::Research(key),
-            KilledUnitWith(unit) => Self::Killer(unit),
-            KilledUnit(unit) => Self::Victim(unit),
-            KilledBarbarian => Self::Historical(Historical::BarbarianKills),
-            Occurred(event) => Self::Historical(event),
-        }
-    }
-}
-
 impl Listeners {
     fn new(rules: &Ruleset) -> Self {
         let entries: Vec<_> = catalog::publication(rules).collect();
         let mut by_source = BTreeMap::<_, TriggerSet>::new();
         let mut standing = TriggerSet::default();
         for (index, entry) in entries.iter().enumerate() {
-            let mut subscribe = |source| by_source.entry(source).or_default().insert(index);
-            if let Some(input) = entry.recorded_input() {
-                subscribe(input.into());
-            } else {
+            let mut exact = true;
+            let complete = dependencies(entry.condition, &mut |source| {
+                exact &= source.is_exact();
+                by_source.entry(source).or_default().insert(index);
+            });
+            if !complete || !exact {
                 standing.insert(index);
-                dependencies(entry.condition, &mut subscribe);
             }
         }
 
@@ -262,12 +280,13 @@ impl Listeners {
 }
 
 /// Derived data maintained only while an exclusive runner owns all mutations.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TrackedInputs {
     listeners: Option<Arc<Listeners>>,
     needs_standing_pass: bool,
     dirty: BTreeMap<PlayerId, TriggerSet>,
     improvements: OnceLock<ImprovementIndex>,
+    counts: StandingCounts,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -315,6 +334,140 @@ impl ImprovementIndex {
     }
 }
 
+/// Counts of live records touched only by the corresponding membership writes.
+#[derive(Clone, Debug, Default)]
+pub(super) struct StandingCounts {
+    routes: BTreeMap<PlayerId, u32>,
+    alliances: BTreeMap<PlayerId, u32>,
+    parks: BTreeMap<PlayerId, u32>,
+    parks_by_city: BTreeMap<CityId, u32>,
+}
+
+impl StandingCounts {
+    fn new(game: &Game) -> Self {
+        let mut counts = Self::default();
+        for (_, route) in game.trade_routes.iter() {
+            *counts.routes.entry(route.owner).or_default() += 1;
+        }
+        for (&key, relation) in &game.diplomacy.relations {
+            let a = PlayerId((key >> 32) as u32);
+            let b = PlayerId(key as u32);
+            if relation.alliance && a < b && game.players.contains(a) && game.players.contains(b) {
+                *counts.alliances.entry(a).or_default() += 1;
+                *counts.alliances.entry(b).or_default() += 1;
+            }
+        }
+        for park in &game.systems.culture.parks {
+            *counts.parks_by_city.entry(park.city).or_default() += 1;
+            if let Some(city) = game.cities.get(park.city) {
+                *counts.parks.entry(city.owner).or_default() += 1;
+            }
+        }
+        counts
+    }
+
+    pub(super) fn routes(&self, actor: PlayerId) -> u32 {
+        self.routes.get(&actor).copied().unwrap_or(0)
+    }
+
+    pub(super) fn parks(&self, actor: PlayerId) -> u32 {
+        self.parks.get(&actor).copied().unwrap_or(0)
+    }
+
+    pub(super) fn allied(&self, actor: PlayerId) -> bool {
+        self.alliances.contains_key(&actor)
+    }
+}
+
+fn adjust<K: Ord>(counts: &mut BTreeMap<K, u32>, key: K, count: u32, added: bool) {
+    if added {
+        *counts.entry(key).or_default() += count;
+    } else if let std::collections::btree_map::Entry::Occupied(mut entry) = counts.entry(key) {
+        *entry.get_mut() -= count;
+        if *entry.get() == 0 {
+            entry.remove();
+        }
+    }
+}
+
+fn counts_mut(game: &mut Game) -> Option<&mut StandingCounts> {
+    let tracking = game.systems.research_boosts.tracking.as_mut()?;
+    tracking.listeners.as_ref()?;
+    Some(&mut tracking.counts)
+}
+
+pub(super) fn standing_counts(game: &Game) -> Option<&StandingCounts> {
+    let tracking = game.systems.research_boosts.tracking.as_ref()?;
+    tracking.listeners.as_ref()?;
+    Some(&tracking.counts)
+}
+
+pub(crate) fn contact_added(game: &mut Game, actor: PlayerId, other: PlayerId) {
+    let source = match game.players.get(other).map(|player| player.kind) {
+        Some(PlayerKind::Major) => Source::MetMajor,
+        Some(PlayerKind::CityState) => Source::MetCityState,
+        _ => return,
+    };
+    mark(game, actor, source);
+}
+
+pub(crate) fn route_changed(game: &mut Game, actor: PlayerId, added: bool) {
+    if let Some(counts) = counts_mut(game) {
+        adjust(&mut counts.routes, actor, 1, added);
+        mark(game, actor, Source::TradeRoutes);
+    }
+}
+
+/// The relationship's alliance flag changed for both participants.
+pub(crate) fn alliance_changed(game: &mut Game, a: PlayerId, b: PlayerId, allied: bool) {
+    if a == b || !game.players.contains(a) || !game.players.contains(b) {
+        return;
+    }
+    if let Some(counts) = counts_mut(game) {
+        adjust(&mut counts.alliances, a, 1, allied);
+        adjust(&mut counts.alliances, b, 1, allied);
+        mark(game, a, Source::Alliance);
+        mark(game, b, Source::Alliance);
+    }
+}
+
+pub(crate) fn park_changed(game: &mut Game, city: CityId, added: bool) {
+    let owner = game.cities.get(city).map(|city| city.owner);
+    if let Some(counts) = counts_mut(game) {
+        adjust(&mut counts.parks_by_city, city, 1, added);
+        if let Some(owner) = owner {
+            adjust(&mut counts.parks, owner, 1, added);
+            mark(game, owner, Source::Parks);
+        }
+    }
+}
+
+pub(crate) fn park_city_owner_changed(
+    game: &mut Game,
+    city: CityId,
+    previous: Option<PlayerId>,
+    current: Option<PlayerId>,
+) {
+    if previous == current {
+        return;
+    }
+    let Some(counts) = counts_mut(game) else {
+        return;
+    };
+    let Some(count) = counts.parks_by_city.get(&city).copied() else {
+        return;
+    };
+    if let Some(previous) = previous {
+        adjust(&mut counts.parks, previous, count, false);
+    }
+    if let Some(current) = current {
+        adjust(&mut counts.parks, current, count, true);
+    }
+    for owner in [previous, current].into_iter().flatten() {
+        mark(game, owner, Source::Parks);
+    }
+}
+
 pub(crate) fn track(game: &mut Game) {
     game.systems.research_boosts.tracking = Some(TrackedInputs::default());
 }
@@ -345,12 +498,14 @@ pub(crate) fn begin_standing_pass(rules: &Ruleset, game: &mut Game) -> bool {
     // A conservative pass can follow mutations outside the scoped plot hooks.
     tracking.improvements.take();
     tracking.needs_standing_pass = false;
-    if tracking.listeners.is_none() {
-        tracking.listeners = Some(Arc::new(Listeners::new(rules)));
-        true
-    } else {
-        false
+    if tracking.listeners.is_some() {
+        return false;
     }
+    let counts = StandingCounts::new(game);
+    let tracking = game.systems.research_boosts.tracking.as_mut().unwrap();
+    tracking.counts = counts;
+    tracking.listeners = Some(Arc::new(Listeners::new(rules)));
+    true
 }
 
 pub(crate) fn mark(game: &mut Game, actor: PlayerId, source: Source) {
@@ -363,8 +518,8 @@ pub(crate) fn mark(game: &mut Game, actor: PlayerId, source: Source) {
     let Some(&subscribed) = listeners.by_source.get(&source) else {
         return;
     };
-    // A scheduled snapshot pass already visits the standing subset. Recorded
-    // inputs must stay pending so they can enter that pass in catalog order.
+    // A scheduled snapshot pass already visits the standing subset. Exact
+    // inputs stay pending so they can enter that pass in catalog order.
     let pending = if tracking.needs_standing_pass {
         subscribed.without(listeners.standing)
     } else {
@@ -444,6 +599,7 @@ pub(crate) fn apply_dirty(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> 
         actor,
         dirty.indices().map(|index| listeners.entries[index]),
         evaluate::PlotSources::Tracked(&tracking.improvements),
+        Some(&tracking.counts),
     );
     grant_eligible(rules, game, actor, eligible)
 }
@@ -500,13 +656,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
             mark(game, *actor, S::Districts);
         }
         GameEvent::CityCaptured { actor, .. } | GameEvent::CityLiberated { actor, .. } => {
-            for source in [
-                S::Population,
-                S::Buildings,
-                S::Districts,
-                S::Parks,
-                S::ThemedBuilding,
-            ] {
+            for source in [S::Population, S::Buildings, S::Districts, S::ThemedBuilding] {
                 mark(game, *actor, source);
             }
         }
@@ -524,11 +674,11 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
             // System projects and repairs have multiple possible effects.
             Production::Project(_) | Production::Repair(_) => require_standing_pass(game),
         },
-        GameEvent::TradeEstablished { actor, .. } => mark(game, *actor, S::TradeRoutes),
         GameEvent::ImprovementBuilt { plot, .. } | GameEvent::OutpostCleared { plot, .. } => {
             plot_changed(game, *plot);
         }
-        GameEvent::ReligionCompleted { .. }
+        GameEvent::TradeEstablished { .. }
+        | GameEvent::ReligionCompleted { .. }
         | GameEvent::FoundingReligion { .. }
         | GameEvent::TheologicalCombat { .. }
         | GameEvent::UnitCreated { .. }
@@ -568,24 +718,293 @@ mod tests {
     }
 
     #[test]
-    fn stock_listeners_skip_only_the_recorded_rows_in_a_conservative_pass() {
-        use catalog::RecordedInput::*;
-
+    fn stock_standing_pass_keeps_only_rows_without_complete_notifications() {
         let (rules, _) = fixture();
         let listeners = Listeners::new(&rules);
-        let mut work = [0; 4];
-        for (index, entry) in listeners.entries.iter().enumerate() {
-            let category = match entry.recorded_input() {
-                Some(HasResearch(_)) => 0,
-                Some(KilledUnitWith(_) | KilledUnit(_) | KilledBarbarian) => 1,
-                Some(Occurred(_)) => 2,
-                None => 3,
-            };
-            work[category] += 1;
-            assert_eq!(listeners.standing.contains(index), category == 3);
+        let standing_keys: BTreeSet<_> = listeners
+            .standing
+            .indices()
+            .map(|index| listeners.entries[index].key)
+            .collect();
+        assert_eq!(listeners.entries.len(), 62);
+        assert_eq!(standing_keys.len(), 27);
+
+        for (source, keys) in [
+            (Source::Pantheon, vec![CivicId::Mysticism.into()]),
+            (Source::Religion, vec![CivicId::Theology.into()]),
+            (Source::MetMajor, vec![TechnologyId::Writing.into()]),
+            (
+                Source::MetCityState,
+                vec![CivicId::PoliticalPhilosophy.into()],
+            ),
+            (
+                Source::TradeRoutes,
+                vec![
+                    TechnologyId::Currency.into(),
+                    CivicId::MedievalFaires.into(),
+                ],
+            ),
+            (Source::Parks, vec![TechnologyId::Radio.into()]),
+            (Source::Alliance, vec![CivicId::DiplomaticService.into()]),
+            (
+                Source::Government,
+                vec![
+                    TechnologyId::Castles.into(),
+                    TechnologyId::Computers.into(),
+                    CivicId::NearFutureGovernance.into(),
+                ],
+            ),
+        ] {
+            let selected: Vec<_> = listeners.by_source[&source]
+                .indices()
+                .map(|index| listeners.entries[index].key)
+                .collect();
+            assert_eq!(selected, keys);
+            assert!(selected.iter().all(|key| !standing_keys.contains(key)));
         }
-        assert_eq!(&work[..3], &[10, 7, 7]);
-        assert!(work[3] > 0);
+        assert!(standing_keys.contains(&CivicId::ReformedChurch.into()));
+        assert!(standing_keys.contains(&TechnologyId::Astronomy.into()));
+    }
+
+    fn assert_dirty_matches_oracle(
+        rules: &Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+        keys: &[ResearchKey],
+    ) {
+        let mut oracle = game.clone();
+        untrack(&mut oracle);
+        let actual = apply_dirty(rules, game, actor);
+        assert_eq!(actual, TriggerPass::new(rules).apply(&mut oracle, actor));
+        assert_eq!(
+            actual.iter().map(|boost| boost.key).collect::<Vec<_>>(),
+            keys,
+        );
+        assert_eq!(
+            serde_json::to_vec(game).unwrap(),
+            serde_json::to_vec(&oracle).unwrap()
+        );
+    }
+
+    #[test]
+    fn city_state_first_meets_publish_a_distinct_contact_threshold() {
+        let rules = stock_ruleset();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 3,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let actor = PlayerId(0);
+        let city_states: Vec<_> = game
+            .players
+            .iter()
+            .filter_map(|(id, player)| (player.kind == PlayerKind::CityState).then_some(id))
+            .collect();
+        game.players.get_mut(actor).unwrap().met.clear();
+        game.systems.diplomacy.first_meet_envoys.clear();
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+
+        for (index, &city_state) in city_states.iter().enumerate() {
+            game.players.get_mut(city_state).unwrap().met.insert(actor);
+            crate::diplomacy::on_players_met(&rules, &mut game, city_state, actor);
+            assert_eq!(next_dirty_actor(&game, None), Some(actor));
+            let keys = if index == 2 {
+                &[CivicId::PoliticalPhilosophy.into()][..]
+            } else {
+                &[]
+            };
+            assert_dirty_matches_oracle(&rules, &mut game, actor, keys);
+            crate::diplomacy::on_players_met(&rules, &mut game, city_state, actor);
+            assert_eq!(next_dirty_actor(&game, None), None);
+        }
+    }
+
+    #[test]
+    fn removing_a_route_does_not_latch_the_four_route_threshold() {
+        use crate::{
+            ids::UnitId,
+            trade::{Itinerary, Plan, TradeRoute, apply_plan, cancel},
+        };
+
+        let (rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let other = PlayerId(1);
+        let origin_plot = PlotId(0);
+        let destination_plot = game.board.neighbors(origin_plot)[0];
+        let origin = game.cities.insert(City {
+            owner: actor,
+            plot: origin_plot,
+            ..Default::default()
+        });
+        let destination = game.cities.insert(City {
+            owner: other,
+            plot: destination_plot,
+            ..Default::default()
+        });
+        let route = TradeRoute {
+            owner: actor,
+            origin,
+            destination,
+            trader: UnitId(u32::MAX),
+            path: vec![],
+            path_domains: vec![],
+            path_index: 0,
+            returning: false,
+            elapsed_turns: 0,
+            started_turn: None,
+        };
+        let removed = game.trade_routes.insert(route.clone());
+        for _ in 0..3 {
+            game.trade_routes.insert(route.clone());
+        }
+        game.trade_routes.insert(TradeRoute {
+            owner: other,
+            ..route
+        });
+        let trader = game.units.insert(crate::model::Unit {
+            owner: actor,
+            kind: UnitKind::Trader,
+            plot: origin_plot,
+            hp: 100,
+            ..Default::default()
+        });
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        assert_eq!(standing_counts(&game).unwrap().routes(actor), 4);
+
+        cancel(&mut game, removed);
+        cancel(&mut game, removed);
+        assert_eq!(standing_counts(&game).unwrap().routes(actor), 3);
+        assert_eq!(standing_counts(&game).unwrap().routes(other), 1);
+        assert_dirty_matches_oracle(&rules, &mut game, actor, &[TechnologyId::Currency.into()]);
+
+        apply_plan(
+            &rules,
+            &mut game,
+            actor,
+            Plan::Establish {
+                trader,
+                origin,
+                destination,
+                itinerary: Itinerary {
+                    path: vec![origin_plot, destination_plot],
+                    domains: vec![crate::trade::RouteDomain::Land],
+                },
+            },
+        );
+        assert_eq!(standing_counts(&game).unwrap().routes(actor), 4);
+        assert_dirty_matches_oracle(&rules, &mut game, actor, &[CivicId::MedievalFaires.into()]);
+    }
+
+    #[test]
+    fn alliance_expiration_refreshes_both_members_of_a_loaded_relationship() {
+        let (rules, mut game) = fixture();
+        let a = PlayerId(0);
+        let b = PlayerId(1);
+        game.diplomacy.relation_mut(a, b).alliance = true;
+        let saved = serde_json::to_vec(&game).unwrap();
+        let mut game: Game = serde_json::from_slice(&saved).unwrap();
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+        assert!(standing_counts(&game).unwrap().allied(a));
+        assert!(standing_counts(&game).unwrap().allied(b));
+
+        // A flag without a supporting treaty is cleared by round settlement.
+        crate::diplomacy::settle_round_relations(&rules, &mut game);
+        assert!(!game.diplomacy.relation(a, b).unwrap().alliance);
+        assert!(!standing_counts(&game).unwrap().allied(a));
+        assert!(!standing_counts(&game).unwrap().allied(b));
+        assert_eq!(next_dirty_actor(&game, None), Some(a));
+        assert_eq!(next_dirty_actor(&game, Some(a)), Some(b));
+        assert_dirty_matches_oracle(&rules, &mut game, a, &[]);
+        assert_dirty_matches_oracle(&rules, &mut game, b, &[]);
+    }
+
+    #[test]
+    fn a_transferred_park_counts_for_the_recipient_only() {
+        let (rules, mut game) = fixture();
+        let from = PlayerId(0);
+        let to = PlayerId(1);
+        let site = game
+            .board
+            .ids()
+            .find(|&plot| {
+                let tile = game.board.get(plot).unwrap();
+                tile.terrain == Terrain::Grassland && tile.city.is_none()
+            })
+            .unwrap();
+        let city = crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner: from,
+                founder: from,
+                population: 1,
+                plot: site,
+                territory: BTreeSet::from([site]),
+                ..City::default()
+            },
+        );
+        let tile = game.board.get_mut(site).unwrap();
+        tile.owner = Some(from);
+        tile.city = Some(city);
+        game.systems.culture.parks.push(crate::culture::Park {
+            city,
+            plots: [site; 4],
+        });
+        track(&mut game);
+        assert!(begin_standing_pass(&rules, &mut game));
+
+        crate::lifecycle::CityTransfer::prepare(&rules, &game, city, to)
+            .unwrap()
+            .apply(&rules, &mut game);
+        assert_eq!(standing_counts(&game).unwrap().parks(from), 0);
+        assert_eq!(standing_counts(&game).unwrap().parks(to), 1);
+        assert_dirty_matches_oracle(&rules, &mut game, from, &[]);
+        assert_dirty_matches_oracle(&rules, &mut game, to, &[TechnologyId::Radio.into()]);
+    }
+
+    #[test]
+    fn a_cloned_game_reestablishes_standing_truth_after_raw_edits() {
+        let (rules, mut tracked) = fixture();
+        let actor = PlayerId(0);
+        let other = PlayerId(1);
+        track(&mut tracked);
+        assert!(begin_standing_pass(&rules, &mut tracked));
+
+        let mut snapshot = tracked.clone();
+        snapshot.diplomacy.relation_mut(actor, other).alliance = true;
+        assert!(standing_counts(&snapshot).is_none());
+        assert!(needs_standing_pass(&snapshot));
+        assert_eq!(
+            TriggerPass::new(&rules)
+                .apply_standing(&mut snapshot, actor, false)
+                .iter()
+                .map(|boost| boost.key)
+                .collect::<Vec<_>>(),
+            [CivicId::DiplomaticService.into()]
+        );
+    }
+
+    #[test]
+    fn compound_conditions_subscribe_to_each_input_and_keep_incomplete_dependencies() {
+        let mut sources = Vec::new();
+        assert!(dependencies(
+            &Condition::All(vec![Condition::Alliance, Condition::Pantheon]),
+            &mut |source| sources.push(source),
+        ));
+        assert_eq!(sources, [Source::Alliance, Source::Pantheon]);
+        sources.clear();
+        assert!(!dependencies(
+            &Condition::All(vec![Condition::WorldWonder, Condition::Religion]),
+            &mut |source| sources.push(source),
+        ));
+        assert_eq!(sources, [Source::Religion]);
     }
 
     #[test]

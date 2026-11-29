@@ -1113,32 +1113,6 @@ pub(super) struct Automatic {
     pub(super) condition: &'static Condition,
 }
 
-/// Standing inputs for which every authoritative write notifies publication.
-/// Other standing conditions still use a snapshot check on conservative passes.
-#[derive(Clone, Copy)]
-pub(super) enum RecordedInput {
-    HasResearch(ResearchKey),
-    KilledUnitWith(UnitKind),
-    KilledUnit(UnitKind),
-    KilledBarbarian,
-    Occurred(H),
-}
-
-impl Automatic {
-    pub(super) fn recorded_input(self) -> Option<RecordedInput> {
-        use RecordedInput::*;
-        match *self.condition {
-            Condition::Technology(id) => Some(HasResearch(id.into())),
-            Condition::Civic(id) => Some(HasResearch(id.into())),
-            Condition::AtLeast(Metric::Kills(kind), _) => Some(KilledUnitWith(kind)),
-            Condition::AtLeast(Metric::Victims(kind), _) => Some(KilledUnit(kind)),
-            Condition::AtLeast(Metric::Historical(H::BarbarianKills), _) => Some(KilledBarbarian),
-            Condition::AtLeast(Metric::Historical(event), _) => Some(Occurred(event)),
-            _ => None,
-        }
-    }
-}
-
 pub(super) fn automatic_entry(
     rules: &Ruleset,
     kind: ResearchKind,

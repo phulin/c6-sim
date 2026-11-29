@@ -1129,8 +1129,9 @@ pub(super) fn accept_offer(
         if terms.friendship {
             r.friendship = true;
         }
-        if terms.alliance.is_some() {
+        if terms.alliance.is_some() && !r.alliance {
             r.alliance = true;
+            crate::research_boosts::alliance_changed(game, from, to, true);
         }
         let resources_changed = !terms.luxuries.is_empty() || !terms.resources.is_empty();
         if keep_deal || registration.is_some() {
@@ -1480,7 +1481,7 @@ fn start_war(
             } else {
                 super::record_contact(game, observer, subject);
             }
-            crate::research_boosts::mark(game, observer, crate::research_boosts::Source::Contacts);
+            crate::research_boosts::contact_added(game, observer, subject);
         }
         // Meeting sets both contact flags before notifying either participant.
         // Each listener can enter the full declaration while this pair is pending.
@@ -1856,7 +1857,10 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     let r = game.diplomacy.relation_mut(a, b);
     r.open_borders = false;
     r.friendship = false;
-    r.alliance = false;
+    if r.alliance {
+        r.alliance = false;
+        crate::research_boosts::alliance_changed(game, a, b, false);
+    }
 }
 
 pub(super) fn end_stock_alliance_friendship(game: &mut Game, key: u64) {
@@ -1896,6 +1900,7 @@ pub(super) fn expire_relations(rules: &Ruleset, game: &mut Game) {
         .map(|(&key, alliance)| (key, alliance.active(game)))
         .collect();
     let mut expired_alliances = Vec::new();
+    let mut alliance_changes = Vec::new();
     for (&key, relation) in &mut game.diplomacy.relations {
         let active = || {
             state.treaties.iter().filter(|t| {
@@ -1918,10 +1923,20 @@ pub(super) fn expire_relations(rules: &Ruleset, game: &mut Game) {
         {
             expired_alliances.push((alliance.a, alliance.b));
         }
-        relation.alliance = typed_alliance;
+        if relation.alliance != typed_alliance {
+            relation.alliance = typed_alliance;
+            alliance_changes.push((
+                PlayerId((key >> 32) as u32),
+                PlayerId(key as u32),
+                typed_alliance,
+            ));
+        }
         relation.friendship = (relation.alliance) || active().any(|t| t.terms.friendship);
         // Grievances are recorded in the diplomacy system.
         relation.grievances = 0;
+    }
+    for (a, b, allied) in alliance_changes {
+        crate::research_boosts::alliance_changed(game, a, b, allied);
     }
     for (a, b) in expired_alliances {
         crate::espionage::stock_alliance_type_changed(rules, game, a, b);

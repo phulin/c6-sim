@@ -865,6 +865,12 @@ impl CityTransfer {
         state.governor = None;
         state.worked_plots.clear();
         state.workforce = None;
+        crate::research_boosts::park_city_owner_changed(
+            game,
+            city,
+            Some(old_owner),
+            Some(recipient),
+        );
         crate::diplomacy::refresh_stock_grievance_occupation(game, old_owner, recipient);
         crate::capital::city_gained(game, recipient, city);
         let mut donors = BTreeSet::new();
@@ -1156,6 +1162,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     // Direct destruction skips the transfer notification and leaves the units alive.
     crate::npc::free_cities::remove_city(game, city);
     let state = game.cities.remove(city).unwrap();
+    crate::research_boosts::park_city_owner_changed(game, city, Some(owner), None);
     game.systems
         .npc
         .free_city_defenders

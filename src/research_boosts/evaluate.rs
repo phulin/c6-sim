@@ -1,4 +1,7 @@
-use super::{Condition, Historical, History, Metric, incremental::ImprovementIndex};
+use super::{
+    Condition, Historical, History, Metric,
+    incremental::{ImprovementIndex, StandingCounts},
+};
 use crate::civilization::district_for;
 use crate::model::BuildingKind;
 use crate::model::DistrictKind;
@@ -202,6 +205,7 @@ pub(super) struct Evaluation<'a> {
     player: &'a Player,
     history: Option<&'a History>,
     replacement_bases: Option<&'a ReplacementBases>,
+    standing_counts: Option<&'a StandingCounts>,
     government_slots: OnceCell<u32>,
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     district_slots: OnceCell<usize>,
@@ -229,6 +233,7 @@ impl<'a> Evaluation<'a> {
             player,
             history: game.systems.research_boosts.players.get(&actor),
             replacement_bases,
+            standing_counts: None,
             government_slots: OnceCell::new(),
             cities: OnceCell::new(),
             district_slots: OnceCell::new(),
@@ -239,6 +244,11 @@ impl<'a> Evaluation<'a> {
             improvements: OnceCell::new(),
             unpillaged: OnceCell::new(),
         }
+    }
+
+    pub(super) fn with_standing_counts(mut self, counts: Option<&'a StandingCounts>) -> Self {
+        self.standing_counts = counts;
+        self
     }
 
     pub(super) fn recorded_events(&self) -> impl Iterator<Item = (Historical, u32)> + '_ {
@@ -663,11 +673,15 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                 })
             })
             .count() as u32,
-        TradeRoutes => game
-            .trade_routes
-            .iter()
-            .filter(|(_, r)| r.owner == actor)
-            .count() as u32,
+        TradeRoutes => evaluation.standing_counts.map_or_else(
+            || {
+                game.trade_routes
+                    .iter()
+                    .filter(|(_, route)| route.owner == actor)
+                    .count() as u32
+            },
+            |counts| counts.routes(actor),
+        ),
         ForeignTradeRoutes => game
             .trade_routes
             .iter()
@@ -738,13 +752,21 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
                     && w.location.owner(game) == Some(actor)
             })
             .count() as u32,
-        Parks => game
-            .systems
-            .culture
-            .parks
-            .iter()
-            .filter(|park| game.cities.get(park.city).is_some_and(|c| c.owner == actor))
-            .count() as u32,
+        Parks => evaluation.standing_counts.map_or_else(
+            || {
+                game.systems
+                    .culture
+                    .parks
+                    .iter()
+                    .filter(|park| {
+                        game.cities
+                            .get(park.city)
+                            .is_some_and(|city| city.owner == actor)
+                    })
+                    .count() as u32
+            },
+            |counts| counts.parks(actor),
+        ),
         GovernmentTier => match p.government {
             Some(GovernmentKind::Chiefdom) => 0,
             Some(
@@ -794,13 +816,18 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
         Condition::Civic(key) => p.civics.contains(key),
         Condition::Pantheon => p.pantheon.is_some(),
         Condition::Religion => p.religion.is_some(),
-        Condition::Alliance => game.players.iter().any(|(other, _)| {
-            other != actor
-                && game
-                    .diplomacy
-                    .relation(actor, other)
-                    .is_some_and(|r| r.alliance)
-        }),
+        Condition::Alliance => evaluation.standing_counts.map_or_else(
+            || {
+                game.players.iter().any(|(other, _)| {
+                    other != actor
+                        && game
+                            .diplomacy
+                            .relation(actor, other)
+                            .is_some_and(|r| r.alliance)
+                })
+            },
+            |counts| counts.allied(actor),
+        ),
         Condition::WorldWonder => owns_world_wonder(game, actor),
         Condition::WonderEraAtLeast(era) => history.is_some_and(|h| {
             h.counters.iter().any(|(kind, n)| {

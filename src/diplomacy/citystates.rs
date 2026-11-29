@@ -2821,7 +2821,7 @@ pub fn on_players_met(rules: &Ruleset, game: &mut Game, a: PlayerId, b: PlayerId
             .get_mut(b)
             .is_some_and(|p| p.alive && p.met.insert(a))
     {
-        crate::research_boosts::mark(game, b, crate::research_boosts::Source::Contacts);
+        crate::research_boosts::contact_added(game, b, a);
         stock_quests::attempt_issue(rules, game, cs, major);
     }
     if let std::collections::btree_map::Entry::Vacant(e) =

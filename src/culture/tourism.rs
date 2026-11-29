@@ -1887,6 +1887,7 @@ pub fn on_city_removed(game: &mut Game, city: CityId) {
     if let Some(removed) = game.cities.get(city) {
         let board = &game.board;
         let culture = &mut game.systems.culture;
+        let mut removed_parks = Vec::new();
         culture.parks.retain(|park| {
             let Some(reference) = park_reference(board, park) else {
                 return true;
@@ -1897,10 +1898,14 @@ pub fn on_city_removed(game: &mut Game, city: CityId) {
                     .is_some_and(|tile| tile.owner == Some(removed.owner))
             {
                 culture.park_designators.remove(&reference);
+                removed_parks.push(park.city);
                 return false;
             }
             true
         });
+        for city in removed_parks {
+            crate::research_boosts::park_changed(game, city, false);
+        }
     }
     if let Some(settled) = &mut game.systems.culture.settled_park_amenities {
         settled.remove(&city);

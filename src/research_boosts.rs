@@ -25,12 +25,22 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub players: BTreeMap<PlayerId, History>,
     #[serde(skip)]
     pub(crate) tracking: Option<TrackedInputs>,
 }
+impl Clone for State {
+    fn clone(&self) -> Self {
+        Self {
+            players: self.players.clone(),
+            // A copied game can be edited outside the exclusive decision session.
+            tracking: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct History {
     pub counters: BTreeMap<Historical, u32>,
@@ -259,6 +269,7 @@ pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
         actor,
         catalog::automatic(rules),
         PlotSources::Board,
+        None,
     )
 }
 
@@ -268,11 +279,13 @@ fn eligible_with_sources(
     actor: PlayerId,
     automatic: impl Iterator<Item = catalog::Automatic>,
     sources: PlotSources<'_>,
+    standing_counts: Option<&StandingCounts>,
 ) -> Vec<Boost> {
     let Some(player) = game.players.get(actor) else {
         return vec![];
     };
-    let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources, None);
+    let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources, None)
+        .with_standing_counts(standing_counts);
     matching_boosts(
         &evaluation,
         automatic.filter(|entry| entry.kind.can_receive_boost(player, &entry.key)),
@@ -402,6 +415,7 @@ pub(crate) fn apply_completion_triggers(
         actor,
         installed.filter(|entry| matches_completion_event(rules, game, event, entry.condition)),
         PlotSources::Board,
+        None,
     );
     grant_eligible(rules, game, actor, boosts)
 }
@@ -679,6 +693,7 @@ impl<'a> TriggerPass<'a> {
         actor: PlayerId,
         selection: Option<TriggerSet>,
     ) -> Vec<Boost> {
+        let counts = selection.and_then(|_| standing_counts(game));
         let sources = PlotSources::FullPass(&self.improvements);
         let boosts = match &self.automatic {
             TriggerEntries::Named(entries) => eligible_with_sources(
@@ -694,6 +709,7 @@ impl<'a> TriggerPass<'a> {
                         selected.then_some(entry)
                     }),
                 sources,
+                counts,
             ),
             TriggerEntries::Indexed {
                 triggers,
@@ -709,7 +725,8 @@ impl<'a> TriggerPass<'a> {
                     player,
                     sources,
                     Some(replacement_bases),
-                );
+                )
+                .with_standing_counts(counts);
                 triggers.eligible(player, &evaluation, selection)
             }
         };

@@ -201,9 +201,10 @@ impl ParkDesignation {
                 .park_designators
                 .insert(reference, self.actor);
         }
+        let city = self.park.city;
         game.systems.culture.parks.push(self.park);
+        crate::research_boosts::park_changed(game, city, true);
         crate::diplomacy::opinion::on_national_park(game, self.actor);
-        crate::research_boosts::mark(game, self.actor, crate::research_boosts::Source::Parks);
         historic_moment(game, self.actor, moment);
         if self.retain_unit {
             let unit = game.units.get_mut(self.unit).unwrap();

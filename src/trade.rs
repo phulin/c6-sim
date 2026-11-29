@@ -392,6 +392,7 @@ pub(crate) fn apply_plan(
             if !portal_legs.is_empty() {
                 game.systems.trade.portal_legs.insert(id, portal_legs);
             }
+            crate::research_boosts::route_changed(game, actor, true);
             crate::engine::emit_game_event(
                 game,
                 crate::engine::GameEvent::TradeEstablished {
@@ -413,7 +414,9 @@ pub fn cancel(game: &mut Game, id: TradeRouteId) {
 fn remove_route(game: &mut Game, id: TradeRouteId) -> Option<TradeRoute> {
     game.systems.trade.launched_this_activation.remove(&id);
     game.systems.trade.portal_legs.remove(&id);
-    game.trade_routes.remove(id)
+    let route = game.trade_routes.remove(id)?;
+    crate::research_boosts::route_changed(game, route.owner, false);
+    Some(route)
 }
 fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
     let Some(r) = remove_route(game, id) else {
