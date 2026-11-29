@@ -875,6 +875,63 @@ mod tests {
     }
 
     #[test]
+    fn passage_applies_matterhorn_training_to_the_next_edge() {
+        use crate::geography::{NaturalWonder, WonderId, WonderInstance};
+
+        let (rules, mut game, mover, _) = line();
+        game.board = Board::new(7, 2, false, Plot::default());
+        for id in 7..14 {
+            game.board.get_mut(PlotId(id)).unwrap().terrain = Terrain::Mountain;
+        }
+        let destination = PlotId(2);
+        game.board.get_mut(destination).unwrap().hills = true;
+        visibility::refresh_visibility(&rules, &mut game);
+
+        let plan = |game: &Game| {
+            let view = PlayerView::new(&rules, game).unwrap();
+            plan_move_to_route(
+                &rules,
+                view.movement_facts(),
+                true,
+                mover,
+                destination,
+                false,
+            )
+        };
+        assert!(plan(&game).is_none());
+
+        let matterhorn = PlotId(8);
+        let wonder = WonderId(0);
+        game.systems.geography.wonders.insert(
+            wonder,
+            WonderInstance {
+                kind: NaturalWonder::Matterhorn,
+                tiles: [matterhorn].into_iter().collect(),
+            },
+        );
+        game.players
+            .get_mut(ACTOR)
+            .unwrap()
+            .discovered
+            .insert(matterhorn);
+        game.systems
+            .geography
+            .knowledge
+            .entry(ACTOR)
+            .or_default()
+            .wonders
+            .insert(wonder);
+
+        let route = plan(&game).unwrap();
+        assert!(route.first_ready());
+        assert_eq!(route.first_segment(), [PlotId(1), destination]);
+        assert!(
+            movement::prepare_transit(&rules, &game, mover, route.first_segment(), destination,)
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn borrowed_routes_check_current_sight_when_publication_may_be_stale() {
         let (rules, mut game, mover, blocker) = line();
         // The blocker leaves the last published plot for one still in sight.
