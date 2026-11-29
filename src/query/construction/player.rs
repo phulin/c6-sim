@@ -2494,6 +2494,29 @@ mod tests {
                 .purchase_deployment_blocked(city, &scout)
         );
         assert!(sim.validate(actor, &command).is_err());
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .insert(center);
+        sim.game.units.get_mut(occupant).unwrap().hp = 0;
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .purchase_deployment_blocked(city, &scout)
+        );
+        assert!(sim.validate(actor, &command).is_err());
+
+        let foreign_center = sim.game.cities.get(foreign).unwrap().plot;
+        sim.game.units.get_mut(occupant).unwrap().plot = foreign_center;
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .purchase_deployment_blocked(city, &scout)
+        );
+        sim.validate(actor, &command).unwrap();
     }
 
     #[test]

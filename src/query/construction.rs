@@ -3912,9 +3912,8 @@ fn stock_plot_occupants<'a>(
     plot: PlotId,
     layer: StockUnitLayer,
 ) -> impl Iterator<Item = (UnitId, &'a Unit, &'a UnitDef)> {
-    game.units.iter().filter_map(move |(id, unit)| {
-        if unit.plot != plot
-            || unit.kind == UnitKind::Spy
+    game.units.units_at(plot).filter_map(move |(id, unit)| {
+        if unit.kind == UnitKind::Spy
             || crate::trade::is_trader(unit.kind)
             || crate::religion::religious_kind(unit.kind) != (layer == StockUnitLayer::Religious)
         {
