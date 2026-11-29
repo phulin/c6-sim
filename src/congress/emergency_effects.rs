@@ -172,13 +172,13 @@ pub fn emergency_vision_partners(game: &Game, actor: PlayerId) -> Vec<PlayerId> 
 
 pub(crate) fn emergency_vision_groups(
     game: &Game,
-) -> impl Iterator<Item = impl Iterator<Item = PlayerId> + '_> + '_ {
+) -> impl Iterator<Item = (u32, impl Iterator<Item = PlayerId> + '_)> + '_ {
     game.systems
         .congress
         .competitions
         .iter()
         .filter(|c| !c.kind.aid() && active_competition(game, c))
-        .map(|c| emergency_vision_members(game, c))
+        .map(|c| (c.deadline, emergency_vision_members(game, c)))
 }
 
 /// A coalition cannot conclude peace with its target or attack fellow members.

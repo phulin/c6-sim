@@ -830,7 +830,7 @@ impl CityTransfer {
         if let Some(air_bases) = stock_air_bases {
             air_bases.evacuate(rules, game, &improvements);
         }
-        clear_governors(game, city);
+        clear_governors(game, city, old_owner);
         {
             let previous_owner = game.players.get(old_owner).unwrap();
             if previous_owner.alive
@@ -1197,7 +1197,7 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
         }
     }
 
-    clear_governors(game, city);
+    clear_governors(game, city, owner);
     let removes_free_power_wonder =
         crate::environment::city_has_free_power_wonder(rules, game, city);
     game.world.wonders.retain(|_, id| *id != city);
@@ -1332,10 +1332,8 @@ fn claim_territory(game: &mut Game, city: CityId, owner: PlayerId) {
     }
 }
 
-fn clear_governors(game: &mut Game, city: CityId) {
-    if let Some(city) = game.cities.get(city) {
-        crate::visibility::city_state_sight_changed(game, city.owner);
-    }
+fn clear_governors(game: &mut Game, city: CityId, owner: PlayerId) {
+    crate::visibility::city_state_sight_changed(game, owner);
     for (_, player) in game.players.iter_mut() {
         for governor in &mut player.governors {
             governor.established_departures.remove(&city);

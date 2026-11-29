@@ -300,6 +300,7 @@ pub(crate) fn preflight_end_turn(
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     settle_round_end(rules, game);
     game.turn += 1;
+    crate::visibility::advance_relationship_sight_clock(game);
     crate::diplomacy::note_legacy_amani_establishment(game);
     game.flow.revived_players.clear();
     {

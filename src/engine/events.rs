@@ -455,7 +455,7 @@ impl PublicationState {
     pub(super) fn stop(&mut self, game: &mut Game) {
         if self.managed {
             game.cities.stop_secondary_changes();
-            game.bookkeeping.sight_suzerainty_changes = None;
+            game.bookkeeping.sight_relationship_changes = None;
         }
         if self.tracking {
             crate::research_boosts::untrack(game);
@@ -622,7 +622,7 @@ impl PublicationState {
         if self.managed && self.full_count == 0 {
             // A Game cloned out of another session may carry its derived cursor.
             game.cities.stop_secondary_changes();
-            game.bookkeeping.sight_suzerainty_changes = None;
+            game.bookkeeping.sight_relationship_changes = None;
             // Public Game edits can add orders between exclusive sessions.
             game.bookkeeping.exploring_units = crate::unit_orders::exploring_units(game);
         }

@@ -999,7 +999,7 @@ pub(crate) fn neutralizable_governor(game: &Game, city: CityId) -> Option<&Gover
 
 /// Deadline-based saves can still have Amani assignments that predate stock tenure.
 pub(crate) fn note_legacy_amani_establishment(game: &mut Game) {
-    let Some(changes) = &mut game.bookkeeping.sight_suzerainty_changes else {
+    let Some(changes) = &mut game.bookkeeping.sight_relationship_changes else {
         return;
     };
     for (_, player) in game
@@ -1013,7 +1013,7 @@ pub(crate) fn note_legacy_amani_establishment(game: &mut Game) {
                 && governor.established_turn == game.turn
                 && let Some(city) = governor.city.and_then(|city| game.cities.get(city))
             {
-                changes.insert(city.owner);
+                changes.city_states.insert(city.owner);
             }
         }
     }

@@ -997,7 +997,7 @@ fn settle_stock_peace_pair(
     let relation = game.diplomacy.relation_mut(from, to);
     relation.at_war = false;
     relation.peace_until = peace_until;
-    crate::visibility::city_state_war_sight_changed(game, from, to);
+    crate::visibility::war_sight_changed(game, from, to);
     crate::npc::city_state_assault::cancel_at_peace(game, from, to);
     for (visitor, territory_owner) in [(from, to), (to, from)] {
         relocate(
@@ -1503,7 +1503,7 @@ fn start_war(
     let turn = game.turn;
     let r = game.diplomacy.relation_mut(actor, target);
     r.at_war = true;
-    crate::visibility::city_state_war_sight_changed(game, actor, target);
+    crate::visibility::war_sight_changed(game, actor, target);
     game.systems.diplomacy.wars.insert(
         Diplomacy::key(actor, target),
         War {
@@ -1849,6 +1849,9 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
         .get_mut(&Diplomacy::key(a, b))
     {
         alliance.until = game.turn;
+        if alliance.kind == AllianceKind::Military {
+            crate::visibility::military_sight_changed(game);
+        }
     }
     for o in &mut game.systems.diplomacy.offers {
         if !o.resolved && Diplomacy::key(o.proposer, o.target) == Diplomacy::key(a, b) {
@@ -2263,7 +2266,7 @@ fn end_aligned_war(game: &mut Game, key: u64, ended: &mut BTreeSet<(PlayerId, Pl
     {
         let a = PlayerId((key >> 32) as u32);
         let b = PlayerId(key as u32);
-        crate::visibility::city_state_war_sight_changed(game, a, b);
+        crate::visibility::war_sight_changed(game, a, b);
         {
             crate::npc::city_state_assault::cancel_at_peace(game, a, b);
         }
@@ -2537,10 +2540,14 @@ fn apply_extended_terms(
                 until,
                 boost_elapsed: 0,
             });
+        let military = a.kind == AllianceKind::Military || kind == AllianceKind::Military;
         a.kind = kind;
         a.until = until;
         {
             a.boost_elapsed = 0;
+        }
+        if military {
+            crate::visibility::military_sight_changed(game);
         }
     }
     declared_wars
@@ -3480,7 +3487,7 @@ pub fn peace_after_liberation(game: &mut Game, liberator: PlayerId, recipient: P
     let r = game.diplomacy.relation_mut(liberator, recipient);
     r.at_war = false;
     r.peace_until = game.turn.saturating_add(10);
-    crate::visibility::city_state_war_sight_changed(game, liberator, recipient);
+    crate::visibility::war_sight_changed(game, liberator, recipient);
     game.systems.diplomacy.aligned_wars.remove(&key);
     if was_war {
         if !crate::systems::is_at_war(game, liberator, recipient) {

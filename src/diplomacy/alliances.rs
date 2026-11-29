@@ -259,6 +259,9 @@ impl AllianceRenewal {
         state
             .stock_alliance_declarations
             .insert(self.key, self.declaration);
+        if self.kind == AllianceKind::Military {
+            crate::visibility::military_sight_changed(game);
+        }
         vec!["Alliance renewed".into()]
     }
 }
@@ -417,15 +420,12 @@ pub fn alliance_free_promotion(game: &Game, actor: PlayerId) -> bool {
 pub fn alliance_shared_visibility(game: &Game, a: PlayerId, b: PlayerId) -> bool {
     alliance(game, a, b).is_some_and(|a| a.grants_shared_visibility(game))
 }
-pub(crate) fn alliances_sharing_visibility(
-    game: &Game,
-) -> impl Iterator<Item = (PlayerId, PlayerId)> + '_ {
+pub(crate) fn alliances_sharing_visibility(game: &Game) -> impl Iterator<Item = &Alliance> + '_ {
     game.systems
         .diplomacy
         .alliances
         .values()
         .filter(|alliance| alliance.grants_shared_visibility(game) && alliance.active(game))
-        .map(|alliance| (alliance.a, alliance.b))
 }
 pub fn alliance_shared_suzerain(game: &Game, actor: PlayerId, cs: PlayerId) -> bool {
     game.systems.diplomacy.alliances.values().any(|a| {
@@ -600,6 +600,9 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
         a.experience = a.experience.saturating_add(points);
         let level = a.level_at(game);
         if old < 2 && level >= 2 {
+            if active && a.kind == AllianceKind::Military {
+                crate::visibility::military_sight_changed(game);
+            }
             for p in [a.a, a.b] {
                 crate::research_boosts::record(
                     game,

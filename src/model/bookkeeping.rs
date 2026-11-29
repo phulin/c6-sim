@@ -567,7 +567,7 @@ pub struct GameBookkeeping {
     pub(crate) dirty_outposts: BTreeSet<PlotId>,
     pub(crate) short_sight: Option<crate::visibility::ShortFootprints>,
     pub(crate) sight_coverage: crate::visibility::SightCoverage,
-    pub(crate) sight_suzerainty_changes: Option<BTreeSet<PlayerId>>,
+    pub(crate) sight_relationship_changes: Option<crate::visibility::RelationshipChanges>,
     pub(crate) sight_sites: Option<Box<crate::visibility::intelligence::Sites>>,
 }
 
@@ -582,7 +582,7 @@ impl Clone for GameBookkeeping {
             dirty_outposts: BTreeSet::new(),
             short_sight: None,
             sight_coverage: Default::default(),
-            sight_suzerainty_changes: None,
+            sight_relationship_changes: None,
             sight_sites: None,
         }
     }

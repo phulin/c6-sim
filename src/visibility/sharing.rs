@@ -1,6 +1,13 @@
 //! Relationships that contribute to an observer's sight and detection.
 use super::*;
 
+#[derive(Debug, Default)]
+pub(crate) struct RelationshipChanges {
+    pub(crate) city_states: BTreeSet<PlayerId>,
+    pub(super) military: bool,
+    pub(super) detectors: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Sharing {
     pub(super) observers: BTreeMap<PlayerId, ObserverSharing>,
@@ -8,6 +15,12 @@ pub(super) struct Sharing {
     city_recipients: BTreeMap<CityId, (PlayerId, PlotId)>,
     detectors: Vec<SharingPair>,
     military: Vec<SharingPair>,
+    pub(super) military_expiration: Option<u32>,
+    pub(super) emergency_expiration: Option<u32>,
+    #[cfg(test)]
+    pub(super) alliance_reconciliations: usize,
+    #[cfg(test)]
+    pub(super) detector_reconciliations: usize,
     #[cfg(test)]
     pub(super) suzerainty_reconciliations: usize,
     pair_scratch: Vec<SharingPair>,
@@ -32,8 +45,8 @@ pub(super) struct SharingChanges {
 }
 
 impl Sharing {
-    /// An exclusive decision session records the City-States affected by authoritative
-    /// writes. Bootstrap and raw edits sample relationships from the game.
+    /// An exclusive decision session records relationship writes. Bootstrap and raw
+    /// edits sample relationships from the game.
     pub(super) fn reconcile(
         &mut self,
         game: &Game,
@@ -47,9 +60,15 @@ impl Sharing {
             }
         }
 
-        self.update_player_sharing(game, &mut changes);
-        if let Some(dirty) = cities.and_then(|changes| changes.suzerainty_changes.as_ref()) {
-            for owner in self.update_suzerains(game, dirty.iter().copied()) {
+        let relationships = cities.and_then(|changes| changes.relationships.as_ref());
+        if changes.roster || relationships.is_none_or(|dirty| dirty.detectors) {
+            self.update_detectors(game, &mut changes);
+        }
+        if changes.roster || relationships.is_none_or(|dirty| dirty.military) {
+            self.update_military(game, &mut changes);
+        }
+        if let Some(dirty) = relationships {
+            for owner in self.update_suzerains(game, dirty.city_states.iter().copied()) {
                 if let Some(player) = game.players.get(owner) {
                     for &city in &player.cities {
                         self.update_city(city, game.cities.get(city), &mut changes.sight);
@@ -78,11 +97,20 @@ impl Sharing {
         changes
     }
 
-    fn update_player_sharing(&mut self, game: &Game, changes: &mut SharingChanges) {
+    fn update_detectors(&mut self, game: &Game, changes: &mut SharingChanges) {
+        #[cfg(test)]
+        {
+            self.detector_reconciliations += 1;
+        }
         self.pair_scratch.clear();
-        for group in crate::congress::emergency_vision_groups(game) {
+        self.emergency_expiration = None;
+        for (deadline, group) in crate::congress::emergency_vision_groups(game) {
             self.group_scratch.clear();
             self.group_scratch.extend(group);
+            if self.group_scratch.len() < 2 {
+                continue;
+            }
+            record_earliest(&mut self.emergency_expiration, deadline);
             for (index, &actor) in self.group_scratch.iter().enumerate() {
                 self.pair_scratch.extend(
                     self.group_scratch[index + 1..]
@@ -117,11 +145,20 @@ impl Sharing {
             &mut changes.detectors,
         );
         changes.sight.extend(&changes.detectors);
+    }
 
+    fn update_military(&mut self, game: &Game, changes: &mut SharingChanges) {
+        #[cfg(test)]
+        {
+            self.alliance_reconciliations += 1;
+        }
         self.pair_scratch.clear();
-        self.pair_scratch.extend(
-            crate::diplomacy::alliances_sharing_visibility(game).map(|(a, b)| (a.min(b), a.max(b))),
-        );
+        self.military_expiration = None;
+        for alliance in crate::diplomacy::alliances_sharing_visibility(game) {
+            record_earliest(&mut self.military_expiration, alliance.until);
+            let (a, b) = (alliance.a, alliance.b);
+            self.pair_scratch.push((a.min(b), a.max(b)));
+        }
         update_pairs(
             &mut self.observers,
             &mut self.military,
@@ -279,6 +316,10 @@ impl ObserverSharing {
         sources.dedup_by_key(|(source, _)| *source);
         sources
     }
+}
+
+fn record_earliest(slot: &mut Option<u32>, deadline: u32) {
+    *slot = Some(slot.map_or(deadline, |current| current.min(deadline)));
 }
 
 fn peaceful_suzerain(game: &Game, owner: PlayerId) -> Option<PlayerId> {

@@ -1426,6 +1426,7 @@ fn activate_emergency(game: &mut Game, index: usize, events: &mut Vec<String>) {
         }
     }
     c.started = true;
+    let shares_sight = !c.kind.aid();
     if stock_aid {
         let members = c
             .invited
@@ -1437,6 +1438,9 @@ fn activate_emergency(game: &mut Game, index: usize, events: &mut Vec<String>) {
             })
             .collect();
         state.stock_aid_members.insert(index, members);
+    }
+    if shares_sight {
+        crate::visibility::emergency_sight_changed(game);
     }
     start_emergency_diplomacy(game, index);
     reconcile_emergency_movement_grants(game, previous_movement);
@@ -1595,7 +1599,7 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
                 borders.insert(key, baseline.unwrap_or(relation.open_borders));
                 relation.at_war = false;
                 relation.open_borders = true;
-                crate::visibility::city_state_war_sight_changed(game, actor, other);
+                crate::visibility::war_sight_changed(game, actor, other);
             }
         }
     }
@@ -1706,6 +1710,9 @@ fn finish_emergency(
 ) {
     let previous_movement = emergency_movement_grants(game);
     complete_stock_emergency(game, index, Some(game.turn.saturating_sub(1)));
+    if !game.systems.congress.competitions[index].kind.aid() {
+        crate::visibility::emergency_sight_changed(game);
+    }
     let stock_aid = game.systems.congress.competitions[index].stock_aid(game);
     let state = &mut game.systems.congress;
     let c = &mut state.competitions[index];

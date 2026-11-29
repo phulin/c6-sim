@@ -35,6 +35,7 @@ use coverage::Contributor;
 pub(crate) use coverage::SightCoverage;
 pub(crate) use opening::discover_opening_geography;
 use publication::{ObserverInputs, ObserverPlan, SightRecalculation, route_plots};
+pub(crate) use sharing::RelationshipChanges;
 use sharing::{Sharing, SharingChanges};
 pub(crate) use stock_sight::ShortFootprints;
 use unit_sight_events::{UnitSightEvents, collect_moved_unit_sight};
@@ -134,7 +135,8 @@ pub(crate) fn remember_forced_landing(rules: &crate::rules::Ruleset, game: &mut 
     let mut observers = BTreeSet::from([owner]);
     observers.extend(crate::congress::emergency_vision_partners(game, owner));
     observers.extend(permanent_team_vision_partners(game, owner));
-    for (a, b) in crate::diplomacy::alliances_sharing_visibility(game) {
+    for alliance in crate::diplomacy::alliances_sharing_visibility(game) {
+        let (a, b) = (alliance.a, alliance.b);
         if a == owner {
             observers.insert(b);
         } else if b == owner {
@@ -490,7 +492,7 @@ pub(crate) fn refresh_visibility_for_owners(
     moved_units: &[UnitId],
 ) {
     if game.bookkeeping.sight_sites.is_some() {
-        let managed_relationships = game.bookkeeping.sight_suzerainty_changes.is_some();
+        let managed_relationships = game.bookkeeping.sight_relationship_changes.is_some();
         publish_incremental_with_relationship_changes(
             rules,
             game,
@@ -564,7 +566,7 @@ struct WorldChanges {
     new_owners: BTreeMap<PlayerId, OwnershipChanges>,
     city_sites_changed: bool,
     gift_units: BTreeSet<UnitId>,
-    suzerainty_changes: Option<BTreeSet<PlayerId>>,
+    relationships: Option<RelationshipChanges>,
 }
 
 #[derive(Clone, Default)]
@@ -622,40 +624,84 @@ impl WorldChanges {
 }
 
 pub(crate) fn city_state_sight_changed(game: &mut Game, owner: PlayerId) {
-    if let Some(changes) = &mut game.bookkeeping.sight_suzerainty_changes
+    if let Some(changes) = &mut game.bookkeeping.sight_relationship_changes
         && game
             .players
             .get(owner)
             .is_some_and(|player| player.kind == PlayerKind::CityState)
     {
-        changes.insert(owner);
+        changes.city_states.insert(owner);
     }
 }
 
-pub(crate) fn city_state_war_sight_changed(game: &mut Game, a: PlayerId, b: PlayerId) {
+pub(crate) fn war_sight_changed(game: &mut Game, a: PlayerId, b: PlayerId) {
+    if game.bookkeeping.sight_relationship_changes.is_none() {
+        return;
+    }
     city_state_sight_changed(game, a);
     city_state_sight_changed(game, b);
+    if game
+        .systems
+        .diplomacy
+        .alliances
+        .get(&Diplomacy::key(a, b))
+        .is_some_and(|alliance| alliance.kind == crate::diplomacy::AllianceKind::Military)
+    {
+        military_sight_changed(game);
+    }
+}
+
+pub(crate) fn military_sight_changed(game: &mut Game) {
+    if let Some(changes) = &mut game.bookkeeping.sight_relationship_changes {
+        changes.military = true;
+    }
+}
+
+pub(crate) fn emergency_sight_changed(game: &mut Game) {
+    if let Some(changes) = &mut game.bookkeeping.sight_relationship_changes {
+        changes.detectors = true;
+    }
+}
+
+pub(crate) fn advance_relationship_sight_clock(game: &mut Game) {
+    let Some(changes) = &mut game.bookkeeping.sight_relationship_changes else {
+        return;
+    };
+    if let Some(sites) = &game.bookkeeping.sight_sites
+        && let Some(sharing) = &sites.sharing
+    {
+        changes.military |= sharing
+            .military_expiration
+            .is_some_and(|deadline| deadline <= game.turn);
+        changes.detectors |= sharing
+            .emergency_expiration
+            .is_some_and(|deadline| deadline <= game.turn);
+    }
 }
 
 pub(crate) fn player_sight_life_changed(game: &mut Game, actor: PlayerId) {
-    let Some(changes) = &mut game.bookkeeping.sight_suzerainty_changes else {
+    let Some(changes) = &mut game.bookkeeping.sight_relationship_changes else {
         return;
     };
     let Some(player) = game.players.get(actor) else {
         return;
     };
+    changes.military = true;
+    changes.detectors = true;
     match player.kind {
         PlayerKind::CityState => {
-            changes.insert(actor);
+            changes.city_states.insert(actor);
         }
         PlayerKind::Major => {
-            changes.extend(player.envoys.keys().copied());
-            changes.extend(player.governors.iter().filter_map(|governor| {
-                if governor.kind != crate::diplomacy::GovernorKind::Amani {
-                    return None;
-                }
-                game.cities.get(governor.city?).map(|city| city.owner)
-            }));
+            changes.city_states.extend(player.envoys.keys().copied());
+            changes
+                .city_states
+                .extend(player.governors.iter().filter_map(|governor| {
+                    if governor.kind != crate::diplomacy::GovernorKind::Amani {
+                        return None;
+                    }
+                    game.cities.get(governor.city?).map(|city| city.owner)
+                }));
         }
         _ => {}
     }
@@ -690,9 +736,9 @@ pub(crate) fn publish_incremental_with_relationship_changes(
     resource_reveals: Option<&ResourceRevealRequirements>,
     managed_relationships: bool,
 ) {
-    let suzerainty_changes = std::mem::replace(
-        &mut game.bookkeeping.sight_suzerainty_changes,
-        managed_relationships.then(BTreeSet::new),
+    let relationships = std::mem::replace(
+        &mut game.bookkeeping.sight_relationship_changes,
+        managed_relationships.then(RelationshipChanges::default),
     );
     let previous = game.bookkeeping.sight_sites.take();
     let mut sites =
@@ -706,7 +752,7 @@ pub(crate) fn publish_incremental_with_relationship_changes(
     }) {
         changes.merge(std::mem::take(&mut sites.pending));
         if managed_relationships {
-            changes.suzerainty_changes = suzerainty_changes;
+            changes.relationships = relationships;
         }
         sites.record_support_changes(rules, game, &mut changes);
         sites.apply_changes(rules, game, &mut changes);
@@ -2826,7 +2872,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_suzerainty_reads_only_dirty_city_states() {
+    fn managed_movement_skips_unchanged_relationships() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 1);
         let (actor, city_state) = (PlayerId(0), PlayerId(3));
@@ -2860,6 +2906,8 @@ mod tests {
             let sites = game.bookkeeping.sight_sites.as_ref().unwrap();
             let sharing = sites.sharing.as_ref().unwrap();
             assert_eq!(sharing.suzerainty_reconciliations, reconciliations);
+            assert_eq!(sharing.alliance_reconciliations, reconciliations);
+            assert_eq!(sharing.detector_reconciliations, reconciliations);
             assert_eq!(
                 game.players.get(actor).unwrap().visible.contains(&center),
                 visible
@@ -3095,10 +3143,18 @@ mod tests {
         let visible = game.players.get(actor).unwrap().visible.clone();
         assert!(visible.contains(&plot));
 
-        let check = |game: &mut Game, expected: &[PlayerId], detects: bool| {
+        let check = |game: &mut Game, expected: &[PlayerId], detects: bool, managed| {
             let mut oracle = game.clone();
             refresh_visibility(&rules, &mut oracle);
-            publish_incremental(&rules, game, None, None, &[], None);
+            publish_incremental_with_relationship_changes(
+                &rules,
+                game,
+                None,
+                None,
+                &[],
+                None,
+                managed,
+            );
             assert_eq!(
                 game.bookkeeping
                     .sight_sites
@@ -3125,7 +3181,7 @@ mod tests {
                 serde_json::to_vec(&oracle).unwrap()
             );
         };
-        check(&mut game, &[], false);
+        check(&mut game, &[], false, false);
         game.systems.congress.competitions.push(Competition {
             kind: EmergencyKind::Military {
                 victim: actor,
@@ -3146,18 +3202,40 @@ mod tests {
             away_turns: 0,
             previous_open_borders: BTreeMap::new(),
         });
-        check(&mut game, &[actor, ally], true);
+        check(&mut game, &[actor, ally], true, false);
         game.teams_share_visibility = true;
         game.players.get_mut(actor).unwrap().team = Some(1);
         game.players.get_mut(ally).unwrap().team = Some(1);
-        check(&mut game, &[], true); // Duplicate sharing via a shared team.
+        check(&mut game, &[], true, true); // Duplicate sharing via a shared team.
         game.turn = deadline;
-        check(&mut game, &[], true);
+        advance_relationship_sight_clock(&mut game);
+        check(&mut game, &[], true, true);
+        assert_eq!(
+            game.bookkeeping
+                .sight_sites
+                .as_ref()
+                .unwrap()
+                .sharing
+                .as_ref()
+                .unwrap()
+                .emergency_expiration,
+            None
+        );
         game.players.get_mut(ally).unwrap().team = None;
-        check(&mut game, &[actor, ally], false);
+        check(&mut game, &[actor, ally], false, false);
+        check(&mut game, &[], false, true);
 
         game.turn += 1;
-        publish_incremental(&rules, &mut game, None, None, &[], None);
+        advance_relationship_sight_clock(&mut game);
+        publish_incremental_with_relationship_changes(
+            &rules,
+            &mut game,
+            None,
+            None,
+            &[],
+            None,
+            true,
+        );
         assert!(game.players.get(actor).unwrap().visible.contains(&plot));
         assert!(
             !game
