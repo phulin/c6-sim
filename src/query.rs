@@ -487,7 +487,10 @@ struct PlotYieldContext<'a, 'g> {
 enum PlotYieldScope<'a, 'g> {
     #[default]
     Board,
-    City(&'a CityPlotWonders<'g>),
+    City {
+        wonders: &'a CityPlotWonders<'g>,
+        buildings: &'a OnceCell<crate::ordinary_content::PreparedPlotBuildingYields<'g>>,
+    },
     Border(BorderPlotFacts<'a, 'g>),
 }
 
@@ -569,7 +572,7 @@ fn tile_yields_after_hazards(
         PlotYieldScope::Board => {
             crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind)
         }
-        PlotYieldScope::City(wonders) => wonders.kind_at(plot),
+        PlotYieldScope::City { wonders, .. } => wonders.kind_at(plot),
         PlotYieldScope::Border(wonders) => wonders.kind,
     };
     let contextual = || match context.owner {
@@ -590,7 +593,7 @@ fn tile_yields_after_hazards(
     };
     let wonder_yields = |wonder| match &context.scope {
         PlotYieldScope::Board => crate::geography::tile_yields_with_wonder(game, plot, wonder),
-        PlotYieldScope::City(wonders) => wonders.tile_yields(game, plot, wonder),
+        PlotYieldScope::City { wonders, .. } => wonders.tile_yields(game, plot, wonder),
         PlotYieldScope::Border(facts) => {
             let neighbors = if facts.has_wonder_neighbor {
                 facts.neighbors
@@ -3972,7 +3975,7 @@ pub fn trade_route_yields(rules: &Ruleset, game: &Game, route: &TradeRoute) -> Y
 
 /// Tile output in the context of a city's citizen assignment.
 pub fn worked_plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
-    composed_plot_yields(rules, game, city, plot, false, PlotYieldContext::default())
+    composed_plot_yields(rules, game, city, plot, false)
 }
 
 /// Composed plot yields for one city while its plot yield inputs remain unchanged.
@@ -4028,6 +4031,7 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
         })
     });
     let wonders = LazyCell::new(|| CityPlotWonders::new(game, city));
+    let buildings = OnceCell::new();
     move |plot| {
         composed_plot_yields_in_city(
             rules,
@@ -4039,7 +4043,10 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
             PlotYieldContext {
                 improvements,
                 owner: owner.as_ref(),
-                scope: PlotYieldScope::City(&wonders),
+                scope: PlotYieldScope::City {
+                    wonders: &wonders,
+                    buildings: &buildings,
+                },
             },
         )
     }
@@ -4053,7 +4060,7 @@ pub(crate) fn flight_plot_yields(
     city: CityId,
     plot: PlotId,
 ) -> Yields {
-    composed_plot_yields(rules, game, city, plot, true, PlotYieldContext::default())
+    composed_plot_yields(rules, game, city, plot, true)
 }
 
 fn composed_plot_yields(
@@ -4062,22 +4069,29 @@ fn composed_plot_yields(
     city: CityId,
     plot: PlotId,
     flight: bool,
-    context: PlotYieldContext<'_, '_>,
 ) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
-    composed_plot_yields_in_city(rules, game, city, c, plot, flight, context)
+    composed_plot_yields_in_city(
+        rules,
+        game,
+        city,
+        c,
+        plot,
+        flight,
+        PlotYieldContext::default(),
+    )
 }
 
-fn composed_plot_yields_in_city(
-    rules: &Ruleset,
-    game: &Game,
+fn composed_plot_yields_in_city<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
     city: CityId,
     c: &City,
     plot: PlotId,
     flight: bool,
-    context: PlotYieldContext<'_, '_>,
+    context: PlotYieldContext<'_, 'a>,
 ) -> Yields {
     let Some(tile) = game.board.get(plot) else {
         return Yields::ZERO;
@@ -4088,6 +4102,10 @@ fn composed_plot_yields_in_city(
     if plot_yields_blocked_by_hazards(game, plot) {
         return Yields::ZERO;
     }
+    let buildings = match context.scope {
+        PlotYieldScope::City { buildings, .. } => Some(buildings),
+        _ => None,
+    };
     let base = tile_yields_after_hazards(
         rules,
         game,
@@ -4098,7 +4116,21 @@ fn composed_plot_yields_in_city(
         context,
     ) + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
-    crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base)
+    crate::ordinary_content::plot_yields_from_base(
+        rules,
+        game,
+        city,
+        plot,
+        base,
+        || match buildings {
+            Some(buildings) => buildings
+                .get_or_init(|| {
+                    crate::ordinary_content::PreparedPlotBuildingYields::new(rules, game, city)
+                })
+                .for_plot(plot, tile),
+            None => crate::ordinary_content::ordinary_building_plot_yields(rules, game, city, plot),
+        },
+    )
 }
 
 /// Civilization restrictions on a potential route; action validation adds trader,
@@ -5704,6 +5736,75 @@ mod tests {
                 .resources
                 .remove(ResourceKind::Diamonds);
         }
+    }
+
+    #[test]
+    fn worked_plot_evaluator_applies_installed_stock_building_rules_per_plot() {
+        use crate::production::ConstructionStatus;
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(4, 3, false, Plot::default());
+        game.systems.geography.wonders.clear();
+        game.systems.environment.hazards.clear();
+        let owner = game.active_player;
+        let center = PlotId(5);
+        let farm = PlotId(6);
+        let pillaged_farm = PlotId(9);
+        let city = game.cities.insert(City {
+            owner,
+            plot: center,
+            territory: [center, farm, pillaged_farm].into(),
+            ..City::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        for (plot, pillaged) in [(farm, false), (pillaged_farm, true)] {
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(owner);
+            tile.terrain = Terrain::Grassland;
+            tile.resource = Some(ResourceKind::Wheat);
+            tile.improvement = Some(Improvement {
+                kind: ImprovementKind::Farm,
+                pillaged,
+            });
+        }
+        let district = game.districts.insert(District {
+            city,
+            plot: center,
+            kind: DistrictKind::CityCenter,
+            construction: ConstructionStatus::Complete,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let evaluate = |game: &Game| {
+            let compose = worked_plot_yields_for_city(
+                &rules,
+                game,
+                city,
+                game.cities.get(city).unwrap(),
+                None,
+            );
+            [pillaged_farm, farm].map(|plot| {
+                let yields = compose(plot);
+                assert_eq!(yields, worked_plot_yields(&rules, game, city, plot));
+                yields.food
+            })
+        };
+        let [pillaged_farm_food, farm_food] = evaluate(&game);
+
+        let buildings = &mut game.districts.get_mut(district).unwrap().buildings;
+        buildings.install(BuildingKind::WaterMill);
+        assert_eq!(evaluate(&game), [pillaged_farm_food, farm_food + 100]);
+
+        game.districts.get_mut(district).unwrap().pillaged = true;
+        assert_eq!(evaluate(&game), [pillaged_farm_food, farm_food + 100]);
+
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .set_pillaged(BuildingKind::WaterMill, true);
+        assert_eq!(evaluate(&game), [pillaged_farm_food, farm_food]);
     }
 
     #[test]

@@ -620,7 +620,9 @@ fn wonder_production_matches(rules: &Ruleset, item: &Production, from: Era, thro
 }
 
 pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
-    plot_yields_from_base(rules, game, city, plot, Yields::ZERO)
+    plot_yields_from_base(rules, game, city, plot, Yields::ZERO, || {
+        ordinary_building_plot_yields(rules, game, city, plot)
+    })
 }
 pub(crate) fn plot_yields_from_base(
     rules: &Ruleset,
@@ -628,6 +630,7 @@ pub(crate) fn plot_yields_from_base(
     city: CityId,
     plot: PlotId,
     base: Yields,
+    building_yields: impl FnOnce() -> Yields,
 ) -> Yields {
     if game.cities.get(city).is_none() || game.board.get(plot).is_none() {
         return Yields::ZERO;
@@ -638,7 +641,7 @@ pub(crate) fn plot_yields_from_base(
         });
     let (mut out, wonder) = plot_modifiers(rules, game, city, plot, policy);
     out += infrastructure_plot_yields(rules, game, city, plot);
-    out += ordinary_building_plot_yields(rules, game, city, plot);
+    out += building_yields();
     let total = base + out + wonder.add.yields;
     if wonder.percent.yields == Yields::ZERO {
         total

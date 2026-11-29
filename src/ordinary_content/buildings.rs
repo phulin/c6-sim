@@ -6,11 +6,12 @@ use crate::model::CivilizationKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::modifier::{
-    Condition, LandTraining, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind,
-    Rule, Value, city_building_modifiers_without_power, plot_building_effects,
-    regional_building_amenities,
+    Condition, LandTraining, Operation, PlotBuildingEffect, Recipient, RecipientCondition,
+    RecipientFacts, RecipientKind, Rule, Value, city_building_modifiers_without_power,
+    plot_building_effects, regional_building_amenities,
 };
 use crate::research::membership::TechnologyId;
+use std::cell::LazyCell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +56,23 @@ pub enum BuildingEffect {
     RiverRequired,
     OnePerCity,
 }
+
+impl BuildingEffect {
+    pub(crate) fn is_ordinary_plot_yield(self) -> bool {
+        matches!(
+            self,
+            FarmBonusResourceFood(_)
+                | FreshwaterPlotFood(_)
+                | CoastFood(_)
+                | UnimprovedCoastProduction(_)
+                | CoastGold(_)
+                | RainforestMarshScience(_)
+                | CoastalResourceReefScience(_)
+                | CoastalResourceProduction(_)
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct BuildingAbility {
     pub key: BuildingKind,
@@ -613,25 +631,86 @@ pub fn ordinary_building_plot_yields(
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
     };
+    building_plot_yields_with(
+        rules,
+        game,
+        city,
+        plot,
+        p,
+        plot_building_effects(rules, game, city),
+    )
+}
+
+/// Reuse effect sources across an immutable view of one city's plots.
+pub(crate) struct PreparedPlotBuildingYields<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    effects: Vec<PlotBuildingEffect<'a>>,
+}
+
+impl<'a> PreparedPlotBuildingYields<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, city: CityId) -> Self {
+        Self {
+            rules,
+            game,
+            city,
+            effects: plot_building_effects(rules, game, city).collect(),
+        }
+    }
+
+    pub(crate) fn for_plot(&self, plot: PlotId, tile: &Plot) -> Yields {
+        building_plot_yields_with(
+            self.rules,
+            self.game,
+            self.city,
+            plot,
+            tile,
+            self.effects.iter().copied(),
+        )
+    }
+}
+
+fn building_plot_yields_with<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    plot: PlotId,
+    p: &Plot,
+    effects: impl IntoIterator<Item = PlotBuildingEffect<'a>>,
+) -> Yields {
     let mut out = Yields::ZERO;
-    let revealed_shipwreck = game.cities.get(city).is_some_and(|c| {
-        p.owner == Some(c.owner)
-            && game.systems.culture.sites.get(&plot).is_some_and(|site| {
-                site.kind == crate::culture::SiteKind::Shipwreck
-                    && crate::culture::site_revealed(game, c.owner, plot)
-            })
+    let facts =
+        LazyCell::new(|| RecipientFacts::resolve(rules, game, Recipient::Plot { city, plot }));
+    let revealed_shipwreck = LazyCell::new(|| {
+        game.cities.get(city).is_some_and(|c| {
+            p.owner == Some(c.owner)
+                && game.systems.culture.sites.get(&plot).is_some_and(|site| {
+                    site.kind == crate::culture::SiteKind::Shipwreck
+                        && crate::culture::site_revealed(game, c.owner, plot)
+                })
+        })
     });
-    for effect in plot_building_effects(rules, game, city, plot) {
+    for effect in effects {
         let e = match effect {
             PlotBuildingEffect::Legacy(effect) => effect,
-            PlotBuildingEffect::Yields(yields) => {
-                out += yields;
+            PlotBuildingEffect::Rule {
+                source,
+                rule,
+                yields,
+            } => {
+                if facts
+                    .as_ref()
+                    .is_some_and(|facts| facts.matches_plot_building_rule(game, source, rule))
+                {
+                    out += yields;
+                }
                 continue;
             }
         };
         match e {
             CoastalResourceProduction(n)
-                if (p.terrain == Terrain::Coast && p.resource.is_some()) || revealed_shipwreck =>
+                if (p.terrain == Terrain::Coast && p.resource.is_some()) || *revealed_shipwreck =>
             {
                 out.production += n;
             }
@@ -663,7 +742,7 @@ pub fn ordinary_building_plot_yields(
             CoastalResourceReefScience(n)
                 if (p.terrain == Terrain::Coast && p.resource.is_some())
                     || p.feature == Some(Feature::Reef)
-                    || revealed_shipwreck =>
+                    || *revealed_shipwreck =>
             {
                 out.science += n
             }

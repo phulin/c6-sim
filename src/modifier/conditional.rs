@@ -1849,6 +1849,22 @@ impl<'a> RecipientFacts<'a> {
         self.assess_with_range_bonus(game, source_city, source_owner, source_plot, 0, rule)
     }
 
+    pub(crate) fn matches_plot_building_rule(
+        &self,
+        game: &'a Game,
+        source: PlotId,
+        rule: &Rule,
+    ) -> bool {
+        self.rule_applies(
+            game,
+            Some(self.city_id),
+            self.location.owner,
+            || Some(source),
+            0,
+            rule,
+        )
+    }
+
     pub(crate) fn matches_local_city_rule(&self, game: &'a Game, rule: &Rule) -> bool {
         rule.recipient == RecipientKind::City
             && self.rule_applies(
@@ -3117,36 +3133,46 @@ pub(crate) fn powered_building_amenities(rules: &Ruleset, game: &Game, city: Cit
     PoweredBuildingAmenities::new(rules, game, recipient.owner).for_city(city, recipient.plot)
 }
 
-pub(crate) enum PlotBuildingEffect {
+#[derive(Clone, Copy)]
+pub(crate) enum PlotBuildingEffect<'a> {
     Legacy(BuildingEffect),
-    Yields(Yields),
+    Rule {
+        source: PlotId,
+        rule: &'a Rule,
+        yields: Yields,
+    },
 }
 
-/// Visit Building plot modifiers in district and building order.
+/// Prepare additive plot effects in district, building and definition order.
 pub(crate) fn plot_building_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
-    plot: PlotId,
-) -> impl Iterator<Item = PlotBuildingEffect> + 'a {
-    let facts = RecipientFacts::resolve(rules, game, Recipient::Plot { city, plot });
-    intact_building_definitions(rules, game, city).flat_map(move |(_, source, _, definition)| {
-        let facts = facts.clone();
+) -> impl Iterator<Item = PlotBuildingEffect<'a>> + 'a {
+    intact_building_definitions(rules, game, city).flat_map(|(_, source, _, definition)| {
         let legacy = definition
             .effects
             .iter()
             .copied()
+            .filter(|effect| effect.is_ordinary_plot_yield())
             .map(PlotBuildingEffect::Legacy);
         let modifiers = definition.modifier_rules.iter().filter_map(move |rule| {
-            let facts = facts.as_ref()?;
-            let adjustments = facts.assess(
-                game,
-                Some(city),
-                facts.location.owner,
-                || Some(source),
+            if !matches!(
+                rule.recipient,
+                RecipientKind::Plot | RecipientKind::PlotInCityContext | RecipientKind::OwnedPlot
+            ) || !rule
+                .operations
+                .iter()
+                .any(|&op| WonderChannel::FlatYields.selects(op))
+            {
+                return None;
+            }
+            let yields = Adjustments::from_operations(&rule.operations).add.yields;
+            (yields != Yields::ZERO).then_some(PlotBuildingEffect::Rule {
+                source,
                 rule,
-            )?;
-            Some(PlotBuildingEffect::Yields(adjustments.add.yields))
+                yields,
+            })
         });
         legacy.chain(modifiers)
     })
