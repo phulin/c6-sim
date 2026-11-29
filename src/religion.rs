@@ -1525,11 +1525,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     }
 }
 
-struct PassivePressure {
-    city: i64,
-    trade: i64,
-}
-
 pub(crate) fn restore_legacy_stock_passive_pressure(game: &mut Game) {
     let state = &game.systems.religion;
     if state.fractional_pressure.is_empty() && state.city_pressure_remainder.is_empty() {
@@ -1634,10 +1629,19 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         10
     };
     let holy_city = faith.holy_city;
+    let geometry = game.board.geometry();
     let cities: Vec<_> = game
         .players
         .iter()
         .flat_map(|(_, player)| player.cities.iter().copied())
+        .map(|id| {
+            let center = game
+                .cities
+                .get(id)
+                .filter(|city| city.plot.index() < game.board.plots.len())
+                .and_then(|city| geometry.distance_point(city.plot));
+            (id, center)
+        })
         .collect();
     let mut trade_pressure: BTreeMap<(CityId, CityId), i64> = BTreeMap::new();
     let mut operating_edges = BTreeSet::new();
@@ -1665,9 +1669,23 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
             .or_default() += reverse_base + reverse_base * modifier / 100;
     }
 
+    // A trade neighbor may appear more than once in the rosters. Keep each
+    // occurrence so that pressure is applied in the original roster order.
+    let mut trade_roster = Vec::new();
+    if !trade_pressure.is_empty() {
+        trade_roster.extend(
+            cities
+                .iter()
+                .enumerate()
+                .map(|(index, &(id, _))| (id, index)),
+        );
+        trade_roster.sort_unstable();
+    }
+
     let speed = i64::from(crate::environment::speed_percent(game));
     let mut changed = false;
-    for &source in &cities {
+    let mut recipients = Vec::new();
+    for &(source, source_center) in &cities {
         let Some(city) = game
             .cities
             .get(source)
@@ -1675,7 +1693,6 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
         else {
             continue;
         };
-        let source_plot = city.plot;
         let source_owner = city.owner;
         let source_player = game.players.get(source_owner).unwrap();
         let scripture_bonus = if source_player
@@ -1719,47 +1736,149 @@ pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: Pla
             let modified = base * PRESSURE_SCALE * i64::from(percent) / 100;
             (modified * 100 / speed).clamp(0, i64::from(i32::MAX))
         };
-        // Finish this source before reading any later city's majority.
-        for &destination in &cities {
+        recipients.clear();
+        if let Some(source_center) = source_center.filter(|_| amount > 0) {
+            for (index, &(destination, center)) in cities.iter().enumerate() {
+                if destination != source
+                    && center.is_some_and(|center| {
+                        geometry.distance_between_points(source_center, center) <= range
+                    })
+                {
+                    recipients.push((index, amount));
+                }
+            }
+        }
+        for (&(_, destination), &trade) in
+            trade_pressure.range((source, CityId(0))..=(source, CityId(u32::MAX)))
+        {
             if destination == source {
                 continue;
             }
-            let nearby = game
-                .cities
-                .get(destination)
-                .is_some_and(|city| near(game, source_plot, city.plot, range));
-            let addition = PassivePressure {
-                city: if nearby { amount } else { 0 },
-                trade: trade_pressure
-                    .get(&(source, destination))
-                    .copied()
-                    .unwrap_or(0),
-            };
-            if (addition.city > 0 || addition.trade > 0)
-                && !crate::diplomacy::ignores_foreign_religious_pressure(
-                    game,
-                    destination,
-                    religion,
-                )
+            let first = trade_roster.partition_point(|&(id, _)| id < destination);
+            for &(_, index) in trade_roster[first..]
+                .iter()
+                .take_while(|&&(id, _)| id == destination)
+            {
+                match recipients.binary_search_by_key(&index, |&(index, _)| index) {
+                    Ok(position) => recipients[position].1 += trade,
+                    Err(position) => recipients.insert(position, (index, trade)),
+                }
+            }
+        }
+
+        // Finish this source before reading any later city's majority.
+        for &(index, pressure) in &recipients {
+            let destination = cities[index].0;
+            if !crate::diplomacy::ignores_foreign_religious_pressure(game, destination, religion)
                 && !crate::diplomacy::alliance_blocks_religious_pressure(
                     game,
                     destination,
                     religion,
                 )
             {
-                {
-                    settle_stock_passive_pressure(
-                        game,
-                        destination,
-                        religion,
-                        addition.city + addition.trade,
-                    );
-                    changed = true;
-                }
+                settle_stock_passive_pressure(game, destination, religion, pressure);
+                changed = true;
             }
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod passive_spread_tests {
+    use super::*;
+
+    #[test]
+    fn trade_pressure_preserves_roster_occurrences_and_direction() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(
+            &rules,
+            crate::setup::GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let founder = PlayerId(0);
+        let neighbor = PlayerId(1);
+        for owner in [founder, neighbor] {
+            let player = game.players.get_mut(owner).unwrap();
+            player.civilization = None;
+            player.leader = None;
+        }
+        game.board.wrap_x = true;
+        let mut add_city = |owner, plot| {
+            game.cities.insert(City {
+                owner,
+                plot,
+                population: 4,
+                ..Default::default()
+            })
+        };
+        let source = add_city(founder, PlotId(0));
+        let nearby = add_city(neighbor, PlotId(game.board.width - 1));
+        let far = add_city(neighbor, PlotId(game.board.width / 2));
+        let invalid_center = add_city(neighbor, PlotId(u32::MAX));
+        let unrostered = add_city(neighbor, PlotId(1));
+        let absent = CityId(u32::MAX);
+        game.players.get_mut(founder).unwrap().cities = vec![source];
+        game.players.get_mut(neighbor).unwrap().cities =
+            vec![far, nearby, absent, far, invalid_center, nearby];
+        let faith = game.world.religions.insert(Religion {
+            founder,
+            holy_city: Some(source),
+            ..Default::default()
+        });
+        game.players.get_mut(founder).unwrap().religion = Some(faith);
+        add_pressure(&mut game, source, faith, 6_000);
+
+        for (owner, origin, destination) in [
+            (founder, source, far),
+            (founder, source, far),
+            (neighbor, far, source),
+            (founder, source, nearby),
+            (founder, source, invalid_center),
+            (founder, source, unrostered),
+            (founder, source, absent),
+            (founder, source, source),
+        ] {
+            let trader = game.units.insert(Unit {
+                owner,
+                kind: UnitKind::Trader,
+                hp: 100,
+                ..Default::default()
+            });
+            game.trade_routes.insert(crate::trade::TradeRoute {
+                owner,
+                origin,
+                destination,
+                trader,
+                path: Vec::new(),
+                path_domains: Vec::new(),
+                path_index: 0,
+                returning: true,
+                elapsed_turns: 0,
+                started_turn: None,
+            });
+        }
+
+        assert!(settle_passive_spread(&rules, &mut game, founder));
+        for (city, expected) in [
+            (source, 6_000),
+            (nearby, 10),
+            (far, 3),
+            (invalid_center, 1),
+            (unrostered, 0),
+        ] {
+            assert_eq!(
+                pressure_raw(game.cities.get(city).unwrap(), faith),
+                expected * PRESSURE_SCALE,
+                "pressure for {city:?}"
+            );
+        }
+    }
 }
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
