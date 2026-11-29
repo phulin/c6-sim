@@ -1104,6 +1104,99 @@ fn barrier_cost_follows_lowland_count_and_completed_barrier_reclaims_land() {
     reconcile_barriers(&mut g);
     assert!(!g.systems.environment.hazards[&plot].flooded);
 }
+
+#[test]
+fn flood_barrier_reclamation_respects_live_district_status_and_territory() {
+    use c6_sim::production::ConstructionStatus::{Complete, Placed};
+
+    let (_, mut game, _, city, district) = fixture();
+    let plot = game.board.neighbors(game.cities.get(city).unwrap().plot)[0];
+    let barrier = BuildingKind::FloodBarrier;
+    game.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .flooded = true;
+    reconcile_barriers(&mut game);
+
+    let site = game.districts.get_mut(district).unwrap();
+    site.buildings.install(barrier);
+    site.construction = Placed;
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    reconcile_barriers(&mut game);
+    assert!(flood_at(&game, plot));
+
+    let site = game.districts.get_mut(district).unwrap();
+    site.construction = Complete;
+    site.pillaged = true;
+    reconcile_barriers(&mut game);
+    assert!(flood_at(&game, plot));
+
+    let site = game.districts.get_mut(district).unwrap();
+    site.pillaged = false;
+    site.buildings.set_pillaged(barrier, true);
+    reconcile_barriers(&mut game);
+    assert!(flood_at(&game, plot));
+
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged(barrier, false);
+    game.cities.get_mut(city).unwrap().territory.remove(&plot);
+    reconcile_barriers(&mut game);
+    assert!(flood_at(&game, plot));
+
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    reconcile_barriers(&mut game);
+    assert!(!game.systems.environment.hazards[&plot].flooded);
+}
+
+#[test]
+fn flood_barrier_reclamation_handles_bulk_edits_and_legacy_hazard_maps() {
+    let (_, mut game, _, city, district) = fixture();
+    let neighbors = game.board.neighbors(game.cities.get(city).unwrap().plot);
+    let [flooded, submerged, unclaimed] = neighbors[..3] else {
+        unreachable!();
+    };
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .extend([flooded, submerged]);
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install(BuildingKind::FloodBarrier);
+    let hazards = &mut game.systems.environment.hazards;
+    hazards.entry(submerged).or_default().submerged = true;
+    let edits: &mut std::collections::BTreeMap<_, _> = hazards;
+    for plot in [flooded, submerged, unclaimed] {
+        edits.entry(plot).or_default().flooded = true;
+    }
+
+    let legacy_hazards = serde_json::to_value(&*edits).unwrap();
+    let saved = serde_json::to_vec(&game).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(json["systems"]["environment"]["hazards"], legacy_hazards);
+    let mut loaded: Game = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(serde_json::to_vec(&loaded).unwrap(), saved);
+    for variant in [&mut game, &mut loaded] {
+        reconcile_barriers(variant);
+        let hazards = &variant.systems.environment.hazards;
+        assert!(!hazards[&flooded].flooded);
+        assert!(hazards[&submerged].flooded);
+        assert!(hazards[&submerged].submerged);
+        assert!(hazards[&unclaimed].flooded);
+    }
+    assert_eq!(
+        serde_json::to_vec(&game).unwrap(),
+        serde_json::to_vec(&loaded).unwrap()
+    );
+}
+
 #[test]
 fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
     use c6_sim::{

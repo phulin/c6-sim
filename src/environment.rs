@@ -31,6 +31,7 @@ mod coastal_units;
 mod deforestation;
 mod disaster_damage;
 mod forest_fires;
+mod hazards;
 mod meteors;
 mod power;
 mod reactors;
@@ -49,6 +50,7 @@ pub(crate) use carbon::{
     CarbonUsage, is_carbon_fuel, record_carbon_payment, record_carbon_use, sample_carbon_round,
 };
 pub(crate) use deforestation::record_removed_feature;
+pub use hazards::HazardStore;
 pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
@@ -290,7 +292,9 @@ pub struct State {
     pub world_firsts: Milestones,
     /// 100 is Standard. This independent timing/threshold scale is public.
     pub speed_percent: u32,
-    pub hazards: BTreeMap<PlotId, HazardMetadata>,
+    pub hazards: HazardStore,
+    #[serde(skip)]
+    barrier_cities: disasters::BarrierCities,
     /// Cumulative flood events for each Floodplains tile's first mapped river.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub river_flood_history: Option<BTreeMap<PlotId, u32>>,
@@ -534,7 +538,7 @@ fn initialize_hazards(
             volcano_sites.push(VolcanoSite::new(id));
         }
     }
-    game.systems.environment.hazards = hazards;
+    game.systems.environment.hazards = hazards.into();
     game.systems.environment.volcano_sites = Some(volcano_sites);
     game.systems.environment.volcano_active_until.clear();
     game.systems.environment.volcano_erupting_through.clear();

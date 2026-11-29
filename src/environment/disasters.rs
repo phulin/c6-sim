@@ -5,6 +5,7 @@ use crate::model::BuildingKind;
 use crate::model::DistrictKind;
 use crate::model::ImprovementKind;
 use crate::model::WonderKind;
+use crate::store::StoreRevision;
 
 /// Setup level for naturally scheduled disasters. The saved representation
 /// matches the 0–4 setup scale.
@@ -741,20 +742,49 @@ pub fn climate_phase_for_emissions(game: &Game) -> u8 {
 
 /// Barriers reclaim flooded land immediately; permanently submerged tiles remain sea.
 pub fn reconcile_barriers(game: &mut Game) {
-    let protected: Vec<_> = game
-        .cities
+    let state = &mut game.systems.environment;
+    let coastal_floods = state.hazards.coastal_floods();
+    if coastal_floods.is_empty() {
+        return;
+    }
+
+    let protected: BTreeSet<_> = state
+        .barrier_cities
+        .operating(&game.districts)
         .iter()
-        .filter(|(cid, _)| buildings(game, *cid).any(|b| b == BuildingKind::FloodBarrier))
-        .flat_map(|(_, c)| c.territory.iter().copied())
+        .filter_map(|&id| game.cities.get(id))
+        .flat_map(|city| city.territory.intersection(coastal_floods).copied())
         .collect();
     for plot in protected {
-        if let Some(h) = game.systems.environment.hazards.get_mut(&plot)
-            && !h.submerged
-            && h.flooded
-        {
-            h.flooded = false;
-            crate::resources::note_luxury_plot_change(game, plot);
+        game.systems.environment.hazards.reclaim_coastal_flood(plot);
+        crate::resources::note_luxury_plot_change(game, plot);
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct BarrierCities {
+    revision: Option<StoreRevision>,
+    operating: BTreeSet<CityId>,
+}
+
+impl BarrierCities {
+    fn operating(
+        &mut self,
+        districts: &crate::store::Store<DistrictId, District>,
+    ) -> &BTreeSet<CityId> {
+        let revision = districts.revision();
+        if self.revision != Some(revision) {
+            self.operating = districts
+                .iter()
+                .filter_map(|(_, district)| {
+                    district
+                        .building_operational(BuildingKind::FloodBarrier)
+                        .then_some(district.city)
+                })
+                .collect();
+            self.revision = Some(revision);
         }
+        &self.operating
     }
 }
 
