@@ -2205,7 +2205,7 @@ fn fact_member_landing<'a>(
         stock_enemy_defensive_district(rules, facts.game, facts.actor(), plot, tile)
     } else if edge.actual_terrain {
         facts.stock_enemy_defensive_district(rules, plot)
-    } else if edge.visible() {
+    } else if tile.district.is_some() && edge.visible() {
         stock_enemy_defensive_district(rules, facts.game, facts.actor(), plot, tile)
     } else {
         None
@@ -2228,27 +2228,16 @@ fn fact_member_landing<'a>(
         || unit.kind == UnitKind::Archaeologist)
         .then(capabilities)
         .flatten();
-    let protected = || {
-        if operation {
-            stock_neutral_defensive_district_blocks_entry(
-                rules,
-                facts.game,
-                facts.actor(),
-                plot,
-                tile,
-            )
-        } else {
-            edge.visible()
-                && stock_neutral_defensive_district_blocks_entry(
-                    rules,
-                    facts.game,
-                    facts.actor(),
-                    plot,
-                    tile,
-                )
-        }
-    };
-    if !assault && protected()
+    if !assault
+        && tile.district.is_some()
+        && (operation || edge.visible())
+        && stock_neutral_defensive_district_blocks_entry(
+            rules,
+            facts.game,
+            facts.actor(),
+            plot,
+            tile,
+        )
         || def.domain == Domain::Land
             && !water
             && !bridge.dry_exit_allowed(caps.is_some_and(|caps| caps.can_embark), unit.embarked)
@@ -2286,7 +2275,13 @@ fn fact_member_landing<'a>(
             } else {
                 facts.visible_foreign_city(plot, publication())
             }
-        || !facts.territorial_entry(rules, unit, caps.as_ref(), tile.owner)
+        || !facts.territorial_entry_with_class(
+            rules,
+            unit.kind,
+            || Some(def.class),
+            caps.as_ref(),
+            tile.owner,
+        )
     {
         return Landing::Blocked;
     }
@@ -2327,11 +2322,15 @@ fn fact_member_landing<'a>(
     }
     let mut enemy = None;
     occupants(&mut |other| {
-        let hostile = facts.at_war(other.owner);
+        if other.id == id {
+            return false;
+        }
+        let friendly = other.owner == facts.actor();
+        let hostile = !friendly && facts.at_war(other.owner);
         if defensive_district.is_some() && hostile && other.hp > 0 {
             other.consider_attack_placement_enemy(rules, facts.game, plot, &unit.kind, &mut enemy);
         }
-        if other.id == id {
+        if *other.kind == UnitKind::Spy {
             return false;
         }
         let (mover, embarked, surface) = placement();
@@ -2360,10 +2359,10 @@ fn fact_member_landing<'a>(
         landing = landing.combine(super::occupancy_landing(
             mover,
             super::OccupancyLayer::for_unit_kind(rules, other.kind, other.embarked),
-            other.owner == facts.actor(),
+            friendly,
             hostile,
             hostile_entry,
-            *other.kind == UnitKind::Spy,
+            false,
         ));
         landing == Landing::Blocked
     });
@@ -2601,6 +2600,14 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
     }
 
     fn bridge(&self) -> crate::bridges::Step {
+        if !self.operation_placement
+            && !self.destination_movement.bridge_site()
+            && !self
+                .source_tile()
+                .is_some_and(|(_, movement)| movement.bridge_site())
+        {
+            return crate::bridges::Step::default();
+        }
         *self.bridge.get_or_init(|| {
             if self.operation_placement {
                 return self.physical.bridge(self.rules, self.facts.game);
@@ -3043,6 +3050,7 @@ struct StepQuery<'a, 'r> {
     group: Option<tactics::EscortGroup<'a>>,
     published: bool,
     publication: OnceCell<Option<&'a PlayerEntityKnowledge>>,
+    residents: OnceCell<&'a crate::model::UnitPlotRoster>,
     ready: OnceCell<bool>,
     source: OnceCell<Option<(&'a Plot, TileMovement)>>,
     source_visible: OnceCell<bool>,
@@ -3096,6 +3104,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
             group,
             published,
             publication: OnceCell::new(),
+            residents: OnceCell::new(),
             ready: OnceCell::new(),
             source: OnceCell::new(),
             source_visible: OnceCell::new(),
@@ -3254,7 +3263,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                         member.unit,
                         (|| self.publication(), RouteLanding::Move),
                         arrival,
-                        |test| self.any_disclosed_occupant(&edge, &occupants, test),
+                        |test| self.any_visible_occupant(edge.physical.to, &occupants, test),
                     )
                     .can_stop()
         }) {
@@ -3263,17 +3272,21 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         self.step_affordability(route, &edge, &arrivals, quote_remaining)
     }
 
-    fn any_disclosed_occupant(
+    // Move landing visits occupants only after confirming destination visibility.
+    fn any_visible_occupant(
         &self,
-        edge: &RouteEdgeFacts<'a, 'r>,
+        to: PlotId,
         formation_occupants: &OnceCell<Vec<Occupant<'a>>>,
         test: &mut OccupantTest<'a, '_>,
     ) -> bool {
         let visit = |predicate: &mut OccupantTest<'a, '_>| {
+            let residents = self
+                .residents
+                .get_or_init(|| self.facts.game.units.units_by_plot());
             self.facts.units_at_with_disclosure(
                 self.rules,
-                edge.physical.to,
-                || edge.visible(),
+                (to, residents.get(to).unwrap_or_default()),
+                || true,
                 || self.publication(),
                 predicate,
             )

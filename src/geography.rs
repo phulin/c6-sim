@@ -1635,7 +1635,13 @@ fn has_gift(game: &Game, unit: UnitId, gift: Gift) -> bool {
         .is_some_and(|g| g.contains(&gift))
 }
 pub fn ignores_hills(game: &Game, unit: UnitId) -> bool {
-    has_gift(game, unit, Gift::AlpineTraining) || has_gift(game, unit, Gift::EverestTraining)
+    game.systems
+        .geography
+        .unit_gifts
+        .get(&unit)
+        .is_some_and(|gifts| {
+            gifts.contains(&Gift::AlpineTraining) || gifts.contains(&Gift::EverestTraining)
+        })
 }
 pub fn combat_bonus(game: &Game, unit: UnitId) -> i32 {
     i32::from(has_gift(game, unit, Gift::SpearOfFionn)) * 5

@@ -98,11 +98,11 @@ impl<'a> Facts<'a> {
             player,
         } = self;
 
+        let (id, kind) = crate::geography::natural_wonder_at(game, plot)?;
         if !player.discovered.contains(&plot) {
             return None;
         }
         let known = game.systems.geography.knowledge.get(&actor)?;
-        let (id, kind) = crate::geography::natural_wonder_at(game, plot)?;
         known.wonders.contains(&id).then_some(kind)
     }
 
@@ -299,23 +299,35 @@ impl<'a> Facts<'a> {
         caps: Option<&MovementCapabilities>,
         owner: Option<PlayerId>,
     ) -> bool {
+        self.territorial_entry_with_class(
+            rules,
+            unit.kind,
+            || {
+                rules
+                    .units
+                    .get(unit.kind)
+                    .map(|definition| definition.class)
+            },
+            caps,
+            owner,
+        )
+    }
+
+    pub(super) fn territorial_entry_with_class(
+        self,
+        rules: &Ruleset,
+        kind: UnitKind,
+        class: impl FnOnce() -> Option<UnitClass>,
+        caps: Option<&MovementCapabilities>,
+        owner: Option<PlayerId>,
+    ) -> bool {
         let Some(owner) = owner.filter(|owner| *owner != self.actor()) else {
             return true;
         };
-        let (war, open) = {
-            let Self { game, actor, .. } = self;
-            (
-                self.at_war(owner),
-                crate::diplomacy::has_open_borders(rules, game, owner, actor),
-            )
-        };
-        let exempt = rules
-            .units
-            .get(unit.kind)
-            .is_some_and(|d| ignores_closed_borders(unit.kind, d.class))
-            || unit.kind == UnitKind::Archaeologist
-                && caps.is_some_and(|c| c.archaeologist_borders);
-        border_permission(false, war, open, exempt)
+        class().is_some_and(|class| ignores_closed_borders(kind, class))
+            || kind == UnitKind::Archaeologist && caps.is_some_and(|c| c.archaeologist_borders)
+            || self.at_war(owner)
+            || crate::diplomacy::has_open_borders(rules, self.game, owner, self.actor)
     }
 
     pub(crate) fn stock_enemy_defensive_district(
@@ -432,7 +444,7 @@ impl<'a> Facts<'a> {
     ) -> bool {
         self.units_at_with_disclosure(
             rules,
-            plot,
+            (plot, self.game.units.ids_at_plot(plot)),
             || self.visible(plot),
             || self.published_units(published),
             predicate,
@@ -442,7 +454,7 @@ impl<'a> Facts<'a> {
     pub(super) fn units_at_with_disclosure(
         self,
         rules: &Ruleset,
-        plot: PlotId,
+        (plot, occupants): (PlotId, &[UnitId]),
         visible: impl FnOnce() -> bool,
         knowledge: impl FnOnce() -> Option<&'a PlayerEntityKnowledge>,
         mut predicate: impl FnMut(Occupant<'a>) -> bool,
@@ -462,20 +474,33 @@ impl<'a> Facts<'a> {
             grounded_at_airfield: game.systems.air.aircraft.contains_key(&id)
                 && crate::air::grounded_at_airfield(rules, game, id, unit),
         };
-        let occupants = game.units.ids_at_plot(plot);
-        if occupants
-            .iter()
-            .any(|&id| game.units.get(id).unwrap().owner == actor)
-            && player
-                .units
-                .iter()
-                .copied()
-                .filter(|id| occupants.binary_search(id).is_ok())
-                .any(|id| {
-                    let unit = game.units.get(id).unwrap();
-                    unit.owner == actor && predicate(live(id, unit))
-                })
-        {
+        let own_match = match occupants {
+            [] => false,
+            &[id] => {
+                let unit = game.units.get(id).unwrap();
+                unit.owner == actor
+                    && player
+                        .units
+                        .iter()
+                        .filter(|&&owned_id| owned_id == id)
+                        .any(|_| predicate(live(id, unit)))
+            }
+            _ => {
+                occupants
+                    .iter()
+                    .any(|&id| game.units.get(id).unwrap().owner == actor)
+                    && player
+                        .units
+                        .iter()
+                        .copied()
+                        .filter(|id| occupants.binary_search(id).is_ok())
+                        .any(|id| {
+                            let unit = game.units.get(id).unwrap();
+                            unit.owner == actor && predicate(live(id, unit))
+                        })
+            }
+        };
+        if own_match {
             return true;
         }
         if !visible() {
@@ -930,6 +955,44 @@ mod tests {
         game.units.get_mut(enemy).unwrap().plot = to;
         let navigation = Navigation::new(&rules, &game, ACTOR, mover).unwrap();
         assert!(!navigation.accepts_step(to));
+    }
+
+    #[test]
+    fn occupant_lookup_keeps_owned_roster_order_and_published_positions() {
+        let (rules, mut game, from, to) = fixture();
+        let _mover = unit(&mut game, ACTOR, UnitKind::Warrior, from);
+        let first = unit(&mut game, ACTOR, UnitKind::Warrior, to);
+        let second = unit(&mut game, ACTOR, UnitKind::Builder, to);
+        let foreign = unit(&mut game, OTHER, UnitKind::Warrior, to);
+        refresh_visibility(&rules, &mut game);
+
+        game.units.get_mut(foreign).unwrap().plot = from;
+        game.players.get_mut(ACTOR).unwrap().units.reverse();
+        let occupants = |game: &Game, published| {
+            let facts = Facts {
+                game,
+                actor: ACTOR,
+                player: game.players.get(ACTOR).unwrap(),
+            };
+            let mut ids = Vec::new();
+            facts.units_at_with_publication(&rules, to, published, |occupant| {
+                ids.push(occupant.id);
+                false
+            });
+            ids
+        };
+        assert_eq!(occupants(&game, true), [second, first, foreign]);
+        assert_eq!(occupants(&game, false), [second, first]);
+
+        game.units.get_mut(first).unwrap().plot = from;
+        assert_eq!(occupants(&game, true), [second, foreign]);
+        game.players
+            .get_mut(ACTOR)
+            .unwrap()
+            .units
+            .retain(|id| *id != second);
+        assert_eq!(occupants(&game, true), [foreign]);
+        assert!(occupants(&game, false).is_empty());
     }
 
     #[test]
