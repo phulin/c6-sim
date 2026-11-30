@@ -2524,7 +2524,7 @@ pub(crate) struct RouteEdgeFacts<'a, 'r> {
     actual_terrain: bool,
     operation_placement: bool,
     actual_wonder: Option<NaturalWonder>,
-    source: OnceCell<Option<(&'a Plot, TileMovement)>>,
+    source: Option<(&'a Plot, TileMovement)>,
     bridge: OnceCell<crate::bridges::Step>,
     visible: OnceCell<bool>,
     wonder: OnceCell<Option<NaturalWonder>>,
@@ -2536,7 +2536,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
     pub(crate) fn new(
         rules: &'r Ruleset,
         facts: Facts<'a>,
-        from: PlotId,
+        (from, source): (PlotId, Option<(&'a Plot, TileMovement)>),
         route: RouteEdge,
         destination: &'a Plot,
     ) -> Self {
@@ -2549,7 +2549,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             actual_terrain: false,
             operation_placement: false,
             actual_wonder: None,
-            source: OnceCell::new(),
+            source,
             bridge: OnceCell::new(),
             visible: OnceCell::new(),
             wonder: OnceCell::new(),
@@ -2575,7 +2575,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
             actual_terrain,
             operation_placement,
             actual_wonder: destination.actual_wonder,
-            source: OnceCell::from(source.map(|tile| (tile.tile, tile.movement))),
+            source: source.map(|tile| (tile.tile, tile.movement)),
             bridge: OnceCell::new(),
             visible: OnceCell::from(destination.visible),
             wonder: OnceCell::from(destination.wonder),
@@ -2585,7 +2585,7 @@ impl<'a, 'r> RouteEdgeFacts<'a, 'r> {
     }
 
     fn source_tile(&self) -> Option<(&'a Plot, TileMovement)> {
-        self.source.get().copied().flatten()
+        self.source
     }
 
     fn source(&self) -> Option<&'a Plot> {
@@ -3015,7 +3015,7 @@ pub(crate) fn fact_affordability(
         .affordability(RouteEdge {
             to,
             slot: geometry.movement_edge_slot(unit.plot, to),
-            tunnel: query.tunnel_exits().contains(&to),
+            tunnel: query.tunnel_exits(None).contains(&to),
         })
         .affordability();
     if escort.is_err() {
@@ -3056,6 +3056,7 @@ struct StepQuery<'a, 'r> {
     source_visible: OnceCell<bool>,
     source_movement_bonus: OnceCell<i32>,
     group_has_moved: OnceCell<bool>,
+    movement_marked: OnceCell<bool>,
 }
 
 impl<'a, 'r> StepQuery<'a, 'r> {
@@ -3110,6 +3111,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
             source_visible: OnceCell::new(),
             source_movement_bonus: OnceCell::new(),
             group_has_moved: OnceCell::new(),
+            movement_marked: OnceCell::new(),
         })
     }
 
@@ -3160,7 +3162,10 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         self.source_tile().map(|(tile, _)| tile)
     }
 
-    fn tunnel_exits(&self) -> Vec<PlotId> {
+    fn tunnel_exits(
+        &self,
+        adjacent: Option<crate::movement::portals::TunnelSources>,
+    ) -> Vec<PlotId> {
         // Route definitions and movement capabilities assign land to the same units.
         if self
             .current_member()
@@ -3170,19 +3175,26 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         {
             return Vec::new();
         }
-        crate::movement::portals::known_exits(
-            self.rules,
-            self.facts.game,
-            self.facts.actor,
-            self.unit.plot,
-            |plot| {
-                if plot == self.unit.plot {
-                    self.source()
-                } else {
-                    self.facts.tile(plot)
-                }
-            },
-        )
+        let tile = |plot| {
+            if plot == self.unit.plot {
+                self.source()
+            } else {
+                self.facts.tile(plot)
+            }
+        };
+        let (rules, facts, from) = (self.rules, self.facts, self.unit.plot);
+        if let Some(sources) = adjacent {
+            crate::movement::portals::known_exits_with_sources(
+                rules,
+                facts.game,
+                facts.actor,
+                from,
+                tile,
+                |_| sources,
+            )
+        } else {
+            crate::movement::portals::known_exits(rules, facts.game, facts.actor, from, tile)
+        }
     }
 
     fn cliff_blocked(
@@ -3232,11 +3244,15 @@ impl<'a, 'r> StepQuery<'a, 'r> {
             .get_or_init(|| self.facts.published_units(true))
     }
 
-    fn assess(&self, route: RouteEdge, quote_remaining: bool) -> StepAssessment {
+    fn assess<const QUOTE: bool>(
+        &self,
+        route: RouteEdge,
+        destination: Option<&'a Plot>,
+    ) -> StepAssessment {
         if !route.adjacent() && !route.tunnel {
             return StepAssessment::Blocked;
         }
-        let Some(edge) = self.edge(route) else {
+        let Some(destination) = destination else {
             return if self.unknown_cliff_blocked(route.to)
                 || self.members().any(|member| {
                     member.facts.definition.is_none_or(|definition| {
@@ -3248,6 +3264,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                 StepAssessment::Conditional
             };
         };
+        let edge = self.edge(route, destination);
         let occupants = OnceCell::new();
         let arrivals = [const { OnceCell::new() }; 3];
         if self.members().zip(&arrivals).any(|(member, arrival)| {
@@ -3269,7 +3286,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         }) {
             return StepAssessment::Blocked;
         }
-        self.step_affordability(route, &edge, &arrivals, quote_remaining)
+        self.step_affordability::<QUOTE>(route, &edge, &arrivals)
     }
 
     // Move landing visits occupants only after confirming destination visibility.
@@ -3308,25 +3325,29 @@ impl<'a, 'r> StepQuery<'a, 'r> {
             .any(test)
     }
 
-    fn edge(&self, route: RouteEdge) -> Option<RouteEdgeFacts<'a, 'r>> {
-        let destination = self.facts.tile(route.to)?;
-        let mut edge =
-            RouteEdgeFacts::new(self.rules, self.facts, self.unit.plot, route, destination);
-        edge.source = OnceCell::from(self.source_tile());
-        Some(edge)
+    #[inline]
+    fn edge(&self, route: RouteEdge, destination: &'a Plot) -> RouteEdgeFacts<'a, 'r> {
+        RouteEdgeFacts::new(
+            self.rules,
+            self.facts,
+            (self.unit.plot, self.source_tile()),
+            route,
+            destination,
+        )
     }
 
     fn affordability(&self, route: RouteEdge) -> StepAssessment {
         if !self.opening_movement() {
             return StepAssessment::Blocked;
         }
-        let Some(edge) = self.edge(route) else {
+        let Some(destination) = self.facts.tile(route.to) else {
             return if self.unknown_cliff_blocked(route.to) {
                 StepAssessment::Blocked
             } else {
                 StepAssessment::Conditional
             };
         };
+        let edge = self.edge(route, destination);
         if self.members().any(|member| {
             edge.cliff_blocked(member.unit, || {
                 member.facts.cliff_checks(self.rules, member.unit)
@@ -3334,16 +3355,15 @@ impl<'a, 'r> StepQuery<'a, 'r> {
         }) {
             StepAssessment::Blocked
         } else {
-            self.step_affordability(route, &edge, &[const { OnceCell::new() }; 3], false)
+            self.step_affordability::<false>(route, &edge, &[const { OnceCell::new() }; 3])
         }
     }
 
-    fn step_affordability(
+    fn step_affordability<const QUOTE: bool>(
         &self,
         route: RouteEdge,
         edge: &RouteEdgeFacts<'a, 'r>,
         arrivals: &[OnceCell<Option<bool>>; 3],
-        quote_remaining: bool,
     ) -> StepAssessment {
         let (rules, facts) = (self.rules, self.facts);
         let to = route.to;
@@ -3393,6 +3413,47 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                 .get_or_init(|| facts.movement_bonus(self.unit.owner, source));
             facts.movement_bonus(self.unit.owner, edge.destination) - source_bonus
         };
+        let budget = if let Some(group) = self.group {
+            let member = |id| self.members().find(|member| member.facts.id == id).unwrap();
+            formation_movement(rules, facts.game, group, delta, |id| member(id).unit)
+        } else {
+            self.unit.movement.with_whole_bonus(delta)
+        };
+        if budget.is_empty() {
+            return StepAssessment::Blocked;
+        }
+        let has_moved = || {
+            if let Some(group) = self.group {
+                return *self
+                    .group_has_moved
+                    .get_or_init(|| group.has_moved(rules, facts.game));
+            }
+            *self
+                .movement_marked
+                .get_or_init(|| tactics::escort_movement_marked(facts.game, self.id))
+                || self
+                    .first
+                    .facts
+                    .full_movement
+                    .get_or_init(|| {
+                        self.unit
+                            .movement_start
+                            .or_else(|| facts.full_movement(rules, self.id))
+                    })
+                    .is_some_and(|full| budget < full.with_whole_bonus(delta))
+        };
+        // A fresh unit with movement may spend its full budget on any ordinary edge.
+        // Tunnels still need an exact price because they require two full points.
+        if !QUOTE
+            && route.adjacent()
+            && !route.tunnel
+            && self
+                .members()
+                .all(|member| member.facts.definition.is_some())
+            && !has_moved()
+        {
+            return StepAssessment::Affordable;
+        }
         let cost = |member: &PreparedStepMember<'_, '_>| {
             let tunnel = route.tunnel
                 && member
@@ -3410,7 +3471,7 @@ impl<'a, 'r> StepQuery<'a, 'r> {
                 })
             })
             .and_then(StepCost::with_tunnel);
-        if quote_remaining
+        if QUOTE
             && !formation_ignores_zone_of_control(rules, facts.game, self.id)
             && let Some(cost) = combined.as_mut()
             && let Some(mover) = facts.owned_unit(control_member(facts.game, self.id))
@@ -3426,36 +3487,17 @@ impl<'a, 'r> StepQuery<'a, 'r> {
             );
         }
 
-        let (budget, has_moved) = if let Some(group) = self.group {
-            let member = |id| self.members().find(|member| member.facts.id == id).unwrap();
-            (
-                formation_movement(rules, facts.game, group, delta, |id| member(id).unit),
-                *self
-                    .group_has_moved
-                    .get_or_init(|| group.has_moved(rules, facts.game)),
-            )
-        } else {
-            let full = *self.first.facts.full_movement.get_or_init(|| {
-                self.unit
-                    .movement_start
-                    .or_else(|| facts.full_movement(rules, self.id))
-            });
-            let budget = self.unit.movement.with_whole_bonus(delta);
-            (
-                budget,
-                tactics::escort_movement_marked(facts.game, self.id)
-                    || full.is_some_and(|full| budget < full.with_whole_bonus(delta)),
-            )
-        };
-        if quote_remaining {
+        if QUOTE {
             combined = combined.map(|cost| {
                 cost.stock_settlement(budget, self.members().any(|member| member.facts.can_attack))
             });
         }
+        let has_moved =
+            combined.is_some_and(|cost| !cost.strict && cost.price > budget) && has_moved();
         match formation_affordability(combined, budget, has_moved) {
             Affordability::Unaffordable => StepAssessment::Blocked,
             Affordability::Unresolved => StepAssessment::Conditional,
-            Affordability::Affordable if !quote_remaining => StepAssessment::Affordable,
+            Affordability::Affordable if !QUOTE => StepAssessment::Affordable,
             Affordability::Affordable => {
                 let cost = combined.unwrap();
                 let remaining = if let Some(group) = self.group {

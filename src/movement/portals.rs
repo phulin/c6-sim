@@ -267,8 +267,13 @@ pub(crate) fn truth_exits(rules: &Ruleset, game: &Game, from: PlotId) -> Vec<Plo
         if !crate::geography::passable(game, from) {
             return Vec::new();
         }
-        let mut exits =
-            combine_with_qhapaq_nan(geometry, from, &tile, portals.exits(from).iter().copied());
+        let mut exits = combine_with_qhapaq_nan(
+            geometry,
+            from,
+            &tile,
+            &TunnelSources::read(geometry, from, &tile),
+            portals.exits(from).iter().copied().collect(),
+        );
         exits.retain(|&plot| land_entrance(game, plot));
         exits
     } else {
@@ -283,10 +288,24 @@ pub(crate) fn known_exits<'a>(
     from: PlotId,
     tile: impl Fn(PlotId) -> Option<&'a Plot>,
 ) -> Vec<PlotId> {
+    known_exits_with_sources(rules, game, actor, from, &tile, |geometry| {
+        TunnelSources::read(geometry, from, &tile)
+    })
+}
+
+pub(crate) fn known_exits_with_sources<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    from: PlotId,
+    tile: impl Fn(PlotId) -> Option<&'a Plot>,
+    sources: impl FnOnce(HexGeometry) -> TunnelSources,
+) -> Vec<PlotId> {
     if !tile(from).is_some_and(is_passable_land) {
         return Vec::new();
     }
     let geometry = game.board.geometry();
+    let sources = sources(geometry);
     if let Some(portals) = stock_graph(rules, game) {
         let remembered = portals
             .observed
@@ -297,7 +316,7 @@ pub(crate) fn known_exits<'a>(
             .flat_map(|known| known.exits.iter().copied())
             .filter(|&plot| tile(plot).is_some_and(is_passable_land))
             .collect::<Vec<_>>();
-        for next in inferred_exits(geometry, from, &tile) {
+        for next in inferred_tunnel_exits(geometry, from, &tile, &sources, false) {
             if geometry.distance(from, next) != Some(1)
                 && remembered.is_none_or(|known| !known.absent.contains(&next))
                 && !exits.contains(&next)
@@ -305,9 +324,11 @@ pub(crate) fn known_exits<'a>(
                 exits.push(next);
             }
         }
-        combine_with_qhapaq_nan(geometry, from, tile, exits.into_iter())
+        combine_with_qhapaq_nan(geometry, from, tile, &sources, exits)
     } else {
-        inferred_exits(geometry, from, tile).into_iter().collect()
+        inferred_tunnel_exits(geometry, from, tile, &sources, false)
+            .into_iter()
+            .collect()
     }
 }
 
@@ -319,10 +340,10 @@ fn combine_with_qhapaq_nan<'a>(
     geometry: HexGeometry,
     from: PlotId,
     tile: impl Fn(PlotId) -> Option<&'a Plot>,
-    exits: impl Iterator<Item = PlotId>,
+    sources: &TunnelSources,
+    mut exits: Vec<PlotId>,
 ) -> Vec<PlotId> {
-    let mut exits: Vec<_> = exits.collect();
-    for next in inferred_tunnel_exits(geometry, from, tile, true) {
+    for next in inferred_tunnel_exits(geometry, from, tile, sources, true) {
         if !exits.contains(&next) {
             exits.push(next);
         }
@@ -429,14 +450,72 @@ pub(crate) fn refresh_knowledge(rules: &Ruleset, game: &mut Game, actor: PlayerI
 
 /// Shared infrastructure identity; malformed pillaged captures are unusable.
 pub(crate) fn legacy_tunnel_plot(plot: &Plot) -> bool {
-    plot.terrain == Terrain::Mountain
-        && plot.improvement.as_ref().is_some_and(|improvement| {
-            !improvement.pillaged
-                && matches!(
-                    improvement.kind,
-                    ImprovementKind::MountainTunnel | ImprovementKind::QhapaqNan
-                )
-        })
+    legacy_tunnel_kind(plot).is_some()
+}
+
+fn legacy_tunnel_kind(plot: &Plot) -> Option<ImprovementKind> {
+    if plot.terrain != Terrain::Mountain {
+        return None;
+    }
+    let improvement = plot.improvement.as_ref()?;
+    (!improvement.pillaged
+        && matches!(
+            improvement.kind,
+            ImprovementKind::MountainTunnel | ImprovementKind::QhapaqNan
+        ))
+    .then_some(improvement.kind)
+}
+
+#[derive(Default)]
+pub(crate) struct TunnelSources {
+    plots: [PlotId; 6],
+    entrances: u8,
+    qhapaq_nan: u8,
+}
+
+impl TunnelSources {
+    pub(crate) fn record(&mut self, index: usize, id: PlotId, tile: Option<&Plot>) {
+        if let Some(kind) = tile.and_then(legacy_tunnel_kind) {
+            let bit = 1 << index;
+            self.plots[index] = id;
+            self.entrances |= bit;
+            if kind == ImprovementKind::QhapaqNan {
+                self.qhapaq_nan |= bit;
+            }
+        }
+    }
+
+    fn read<'a>(
+        geometry: HexGeometry,
+        from: PlotId,
+        tile: impl Fn(PlotId) -> Option<&'a Plot>,
+    ) -> Self {
+        let mut adjacent = [PlotId(0); 6];
+        let mut sources = Self::default();
+        for (index, &id) in geometry
+            .neighbors_into(from, &mut adjacent)
+            .iter()
+            .enumerate()
+        {
+            sources.record(index, id, tile(id));
+        }
+        sources
+    }
+
+    fn pending(&self, require_qhapaq_nan: bool) -> Vec<(PlotId, bool)> {
+        let mut entrances = self.entrances;
+        let mut pending = Vec::with_capacity(entrances.count_ones() as usize);
+        while entrances != 0 {
+            let index = entrances.trailing_zeros() as usize;
+            let bit = 1 << index;
+            entrances &= !bit;
+            pending.push((
+                self.plots[index],
+                !require_qhapaq_nan || self.qhapaq_nan & bit != 0,
+            ));
+        }
+        pending
+    }
 }
 
 /// Profile interpretation of a mountain range: an adjacent mountain component.
@@ -447,34 +526,24 @@ fn inferred_exits<'a>(
     from: PlotId,
     tile: impl Fn(PlotId) -> Option<&'a Plot>,
 ) -> BTreeSet<PlotId> {
-    inferred_tunnel_exits(geometry, from, tile, false)
+    let sources = TunnelSources::read(geometry, from, &tile);
+    inferred_tunnel_exits(geometry, from, tile, &sources, false)
 }
 
 pub(crate) fn is_qhapaq_nan(plot: &Plot) -> bool {
-    legacy_tunnel_plot(plot)
-        && plot
-            .improvement
-            .as_ref()
-            .is_some_and(|improvement| improvement.kind == ImprovementKind::QhapaqNan)
+    legacy_tunnel_kind(plot) == Some(ImprovementKind::QhapaqNan)
 }
 
 fn inferred_tunnel_exits<'a>(
     geometry: HexGeometry,
     from: PlotId,
     tile: impl Fn(PlotId) -> Option<&'a Plot>,
+    sources: &TunnelSources,
     require_qhapaq_nan: bool,
 ) -> BTreeSet<PlotId> {
     let mut visited = BTreeSet::new();
     let mut adjacent = [PlotId(0); 6];
-    let mut pending: Vec<_> = geometry
-        .neighbors_into(from, &mut adjacent)
-        .iter()
-        .copied()
-        .filter_map(|id| {
-            let plot = tile(id)?;
-            legacy_tunnel_plot(plot).then_some((id, !require_qhapaq_nan || is_qhapaq_nan(plot)))
-        })
-        .collect();
+    let mut pending = sources.pending(require_qhapaq_nan);
     let mut exits = BTreeSet::new();
     while let Some((id, eligible)) = pending.pop() {
         if !visited.insert((id, eligible)) {

@@ -630,7 +630,7 @@ impl<'a> Navigation<'a> {
     }
 
     fn tunnels(&self) -> &[PlotId] {
-        self.tunnels.get_or_init(|| self.query.tunnel_exits())
+        self.tunnels.get_or_init(|| self.query.tunnel_exits(None))
     }
 
     pub(crate) fn destinations(&self) -> Vec<PlotId> {
@@ -652,8 +652,17 @@ impl<'a> Navigation<'a> {
         let adjacent = query
             .geometry
             .movement_neighbors_into::<false>(query.unit.plot, &mut neighbors);
-        let tunnels = self.tunnels();
-        for &neighbor in adjacent {
+        let mut destinations = [None; 6];
+        let mut sources = crate::movement::portals::TunnelSources::default();
+        for (index, &neighbor) in adjacent.iter().enumerate() {
+            let destination = query.facts.tile(neighbor.plot);
+            destinations[index] = destination;
+            sources.record(index, neighbor.plot, destination);
+        }
+        let tunnels = self
+            .tunnels
+            .get_or_init(|| query.tunnel_exits(Some(sources)));
+        for (&neighbor, destination) in adjacent.iter().zip(destinations) {
             let to = neighbor.plot;
             if !include(to) {
                 continue;
@@ -663,7 +672,7 @@ impl<'a> Navigation<'a> {
                 slot: Some(neighbor.slot),
                 tunnel: tunnels.contains(&to),
             };
-            if self.assess_edge(edge, false) != StepAssessment::Blocked {
+            if query.assess::<false>(edge, destination) != StepAssessment::Blocked {
                 visit(to);
             }
         }
@@ -680,21 +689,21 @@ impl<'a> Navigation<'a> {
                 slot: None,
                 tunnel: true,
             };
-            if self.assess_edge(edge, false) != StepAssessment::Blocked {
+            if query.assess::<false>(edge, query.facts.tile(to)) != StepAssessment::Blocked {
                 visit(to);
             }
         }
     }
 
     pub(crate) fn accepts_step(&self, to: PlotId) -> bool {
-        self.assess(to, false) != StepAssessment::Blocked
+        self.assess::<false>(to) != StepAssessment::Blocked
     }
 
     pub(crate) fn step(&self, to: PlotId) -> StepAssessment {
-        self.assess(to, true)
+        self.assess::<true>(to)
     }
 
-    fn assess(&self, to: PlotId, quote_remaining: bool) -> StepAssessment {
+    fn assess<const QUOTE: bool>(&self, to: PlotId) -> StepAssessment {
         let query = &self.query;
         if !query.can_step() || query.unit.plot == to {
             return StepAssessment::Blocked;
@@ -702,18 +711,14 @@ impl<'a> Navigation<'a> {
         if query.geometry.hex(to).is_none() {
             return StepAssessment::Blocked;
         }
-        self.assess_edge(
+        query.assess::<QUOTE>(
             RouteEdge {
                 to,
                 slot: query.geometry.movement_edge_slot(query.unit.plot, to),
                 tunnel: self.tunnels().contains(&to),
             },
-            quote_remaining,
+            query.facts.tile(to),
         )
-    }
-
-    fn assess_edge(&self, edge: RouteEdge, quote_remaining: bool) -> StepAssessment {
-        self.query.assess(edge, quote_remaining)
     }
 
     pub(crate) fn move_to_suggestions(&self) -> Vec<PlotId> {
@@ -928,6 +933,39 @@ mod tests {
         let mut filtered = Vec::new();
         navigation.visit_destinations(|plot| plot != to, |plot| filtered.push(plot));
         assert_eq!(filtered, expected);
+    }
+
+    #[test]
+    fn destination_admission_applies_the_full_allowance_rule_after_landing() {
+        let (rules, mut game, from, to) = fixture();
+        let id = unit(&mut game, ACTOR, UnitKind::Warrior, from);
+        let rough = game.board.get_mut(to).unwrap();
+        rough.hills = true;
+        rough.feature = Some(Feature::Woods);
+        game.board.set_river(from, to, true);
+        refresh_visibility(&rules, &mut game);
+
+        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
+        assert!(navigation.destinations().contains(&to));
+        assert!(navigation.accepts_step(to));
+        assert_eq!(
+            navigation.step(to),
+            StepAssessment::Known {
+                remaining: MovementPoints::ZERO
+            }
+        );
+
+        game.systems
+            .tactics
+            .units
+            .entry(id)
+            .or_default()
+            .escort_has_moved = true;
+        let navigation = Navigation::new(&rules, &game, ACTOR, id).unwrap();
+        assert!(!navigation.destinations().contains(&to));
+        assert!(navigation.destinations().iter().any(|&plot| plot != to));
+        assert!(!navigation.accepts_step(to));
+        assert_eq!(navigation.step(to), StepAssessment::Blocked);
     }
 
     #[test]

@@ -235,6 +235,20 @@ fn shared_mixed_portals_cross_bare_mountain_chain_for_flat_two_points() {
     sim.game.board.get_mut(from).unwrap().road = RouteTier::Railroad;
     know(&mut sim);
     assert!(offered(&sim, id, to));
+    let view = sim.player_view().unwrap();
+    let destinations = view.move_unit_destinations(id);
+    let exit = destinations.iter().position(|&plot| plot == to).unwrap();
+    assert!(
+        destinations[..exit]
+            .iter()
+            .any(|&plot| sim.game.board.distance(from, plot) == Some(1))
+    );
+    assert!(
+        destinations[exit..]
+            .iter()
+            .all(|&plot| sim.game.board.distance(from, plot) != Some(1))
+    );
+    assert_eq!(view.move_unit_remaining(id, to), Some(Mp::from_whole(2)));
     assert_eq!(
         query::movement_cost(&sim.rules, &sim.game, id, to).unwrap(),
         Mp::from_whole(2)
